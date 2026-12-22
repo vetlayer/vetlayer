@@ -9,6 +9,9 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
+
+from vetlayer.cli import app
 
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
 MARKER = "not-a-real-value-12345"
@@ -249,6 +252,13 @@ def lint_file(path: Path | str, *extra: str):
     return run(script(), "lint", "--file", str(path), *extra)
 
 
+def invoke(*args: str):
+    """Run `vetlayer <args>` in process with unstyled output; stdout and stderr stay separate."""
+    env: dict[str, str | None] = {k: None for k in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS")}
+    env.update(NO_COLOR="1", TERM="dumb")
+    return CliRunner().invoke(app, list(args), env=env)
+
+
 def test_lint_requires_a_source():
     result = run(script(), "lint")
     assert result.returncode == 2
@@ -479,8 +489,8 @@ def warnings_only_file(directory: Path) -> Path:
 
 
 def test_warnings_only_surface_has_only_warnings(tmp_path):
-    result = lint_file(warnings_only_file(tmp_path), "--json")
-    assert result.returncode == 0, result.stderr
+    result = invoke("lint", "--file", str(warnings_only_file(tmp_path)), "--json")
+    assert result.exit_code == 0, result.stderr
     severities = {f["severity"] for f in json.loads(result.stdout)["findings"]}
     assert severities == {"warning"}
 
@@ -508,20 +518,20 @@ def test_lint_fail_on_changes_only_the_exit_code(surface, extra, expected, tmp_p
         "bikeshop": BIKESHOP_FILE,
     }
     path = paths[surface]
-    result = lint_file(path, *extra)
-    assert result.returncode == expected, result.stderr
+    result = invoke("lint", "--file", str(path), *extra)
+    assert result.exit_code == expected, result.stderr
     assert result.stderr == ""
     if "--fail-on" in extra:
         without = [arg for arg in extra if arg == "--json"]
-        assert result.stdout == lint_file(path, *without).stdout
+        assert result.stdout == invoke("lint", "--file", str(path), *without).stdout
 
 
 @pytest.mark.parametrize("value", ["info", "error", "Warning", ""])
 def test_lint_fail_on_rejects_other_values(value, tmp_path):
     marker = tmp_path / "started"
     command = shlex.join([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
-    result = lint(command, "--fail-on", value)
-    assert result.returncode == 2
+    result = invoke("lint", "--stdio", command, "--fail-on", value)
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert "Usage" in result.stderr
     assert "--fail-on" in result.stderr
@@ -530,8 +540,8 @@ def test_lint_fail_on_rejects_other_values(value, tmp_path):
 
 
 def test_lint_unreadable_file_exits_2_whatever_fail_on_says(tmp_path):
-    result = lint_file(tmp_path / "nope.json", "--fail-on", "warning")
-    assert result.returncode == 2
+    result = invoke("lint", "--file", str(tmp_path / "nope.json"), "--fail-on", "warning")
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
     assert result.stderr.count("\n") == 1
@@ -543,3 +553,18 @@ def test_lint_help_names_fail_on_and_its_choices():
     assert "--fail-on" in result.stdout
     assert "critical" in result.stdout
     assert "warning" in result.stdout
+
+
+def test_lint_fail_on_warning_exits_1_through_the_console_script(tmp_path):
+    path = warnings_only_file(tmp_path)
+    result = lint_file(path, "--fail-on", "warning")
+    assert result.returncode == 1, result.stderr
+    assert result.stderr == ""
+    assert result.stdout == lint_file(path).stdout
+
+
+def test_lint_fail_on_invalid_value_exits_2_through_the_console_script(tmp_path):
+    result = lint_file(warnings_only_file(tmp_path), "--fail-on", "info")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--fail-on" in result.stderr
