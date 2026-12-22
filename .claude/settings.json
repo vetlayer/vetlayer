@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "ask": ["Bash(git push*)", "Bash(git tag*)"],
+    "deny": ["Bash(gh release*)", "Bash(uv publish*)", "Bash(twine*)", "Bash(npm publish*)", "Bash(git push --force*)", "Bash(git push -f*)"]
+  }
+}
