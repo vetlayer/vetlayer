@@ -1,0 +1,218 @@
+"""Reads a tool surface over stdio and validates raw tools/list payloads."""
+
+import shlex
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import anyio
+import pytest
+from pydantic import ValidationError
+
+from vetlayer.surface import Surface, SurfaceError, load_stdio, read_stdio
+
+SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
+
+BIKESHOP_TOOLS = [
+    "get_tickets",
+    "list_tickets",
+    "get_ticket_by_id",
+    "post_tickets",
+    "put_ticket_by_id",
+    "delete_ticket",
+    "get_customers",
+    "get_customer_by_id",
+    "post_ticket_comments",
+]
+
+
+def command_for(path: Path) -> str:
+    return shlex.join([sys.executable, str(path)])
+
+
+def bikeshop_surface() -> Surface:
+    return load_stdio(command_for(SERVER))
+
+
+def test_bikeshop_surface():
+    surface = bikeshop_surface()
+    assert surface.server_name == "bikeshop"
+    assert surface.protocol_version
+    assert [tool.name for tool in surface.tools] == BIKESHOP_TOOLS
+    by_name = {tool.name: tool for tool in surface.tools}
+    assert by_name["get_tickets"].input_schema["properties"]["options"]["type"] == "object"
+    assert by_name["delete_ticket"].description == "Delete ticket."
+
+
+def test_read_stdio_is_awaitable():
+    surface = anyio.run(read_stdio, command_for(SERVER))
+    assert len(surface.tools) == 9
+
+
+def test_wire_shape_validates_directly():
+    surface = Surface.model_validate(
+        {
+            "tools": [
+                {"name": "a", "inputSchema": {"type": "object"}},
+                {
+                    "name": "b",
+                    "description": None,
+                    "inputSchema": {"type": "object"},
+                    "outputSchema": {"type": "object"},
+                    "annotations": {"readOnlyHint": True},
+                    "somethingNew": 1,
+                },
+            ]
+        }
+    )
+    a, b = surface.tools
+    assert (a.name, b.name) == ("a", "b")
+    assert a.description == "" and b.description == ""
+    assert a.input_schema == {"type": "object"}
+    assert a.output_schema is None and a.annotations is None
+    assert b.output_schema == {"type": "object"}
+    assert b.annotations == {"readOnlyHint": True}
+    assert not hasattr(b, "somethingNew") and not hasattr(b, "something_new")
+
+
+def test_python_field_names_are_accepted_too():
+    surface = Surface.model_validate({"tools": [{"name": "a", "input_schema": {"type": "object"}}]})
+    assert surface.tools[0].input_schema == {"type": "object"}
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [{"inputSchema": {"type": "object"}}, {"name": "a"}],
+    ids=["no-name", "no-input-schema"],
+)
+def test_tool_missing_required_field_is_a_validation_error(tool):
+    with pytest.raises(ValidationError):
+        Surface.model_validate({"tools": [tool]})
+
+
+def test_round_trip_through_wire_names():
+    surface = bikeshop_surface()
+    dumped = surface.model_dump(by_alias=True)
+    assert "inputSchema" in dumped["tools"][0]
+    assert Surface.model_validate(dumped) == surface
+
+
+def assert_one_line_with_advice(message: str):
+    assert message and "\n" not in message
+    assert any(word in message.lower() for word in ("check", "run", "pass", "raise", "try"))
+
+
+def raises_surface_error(command: str, *, chained: bool = True, **kwargs) -> str:
+    with pytest.raises(SurfaceError) as excinfo:
+        load_stdio(command, **kwargs)
+    assert type(excinfo.value) is SurfaceError
+    if chained:
+        assert excinfo.value.__cause__ is not None
+    assert_one_line_with_advice(str(excinfo.value))
+    return str(excinfo.value)
+
+
+@pytest.mark.parametrize("command", ["", "   "])
+def test_empty_command(command):
+    raises_surface_error(command, chained=False)
+
+
+def test_command_not_found():
+    message = raises_surface_error("vetlayer-no-such-command-xyz --flag")
+    assert "vetlayer-no-such-command-xyz" in message
+
+
+def test_server_that_exits_without_speaking_mcp():
+    raises_surface_error(shlex.join([sys.executable, "-c", "pass"]))
+
+
+def test_server_that_never_answers_times_out():
+    started = time.monotonic()
+    message = raises_surface_error(
+        shlex.join([sys.executable, "-c", "import time; time.sleep(60)"]), timeout_s=2
+    )
+    assert time.monotonic() - started < 15
+    assert "2" in message
+
+
+def test_environment_is_inherited(tmp_path, monkeypatch):
+    monkeypatch.setenv("VETLAYER_TEST_MARKER", "marker-value-42")
+    script = tmp_path / "env_server.py"
+    script.write_text(
+        textwrap.dedent(
+            """
+            import os
+            from mcp.server.mcpserver import MCPServer
+
+            mcp = MCPServer("envserver")
+
+            @mcp.tool(description=os.environ.get("VETLAYER_TEST_MARKER", "missing"))
+            def probe() -> str:
+                return ""
+
+            mcp.run()
+            """
+        )
+    )
+    surface = load_stdio(command_for(script))
+    assert surface.tools[0].description == "marker-value-42"
+
+
+def test_pagination_is_followed_to_the_end(tmp_path):
+    surface = load_stdio(command_for(write_paging_server(tmp_path, pages=3)))
+    assert [tool.name for tool in surface.tools] == ["t0", "t1", "t2", "t3", "t4", "t5"]
+    assert surface.server_name == "pager"
+
+
+def test_a_server_that_never_stops_paginating_is_bounded(tmp_path):
+    started = time.monotonic()
+    message = raises_surface_error(
+        command_for(write_paging_server(tmp_path, pages=None)), chained=False, timeout_s=20
+    )
+    assert time.monotonic() - started < 15
+    assert "page" in message.lower()
+
+
+def write_paging_server(directory: Path, pages: int | None) -> Path:
+    """A hand-written JSON-RPC server: two tools per page, `pages` pages (None: endless)."""
+    script = directory / "paging_server.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import json, sys
+
+            PAGES = {pages!r}
+
+            def reply(msg_id, result=None, error=None):
+                body = {{"jsonrpc": "2.0", "id": msg_id}}
+                body.update({{"error": error}} if error else {{"result": result}})
+                print(json.dumps(body), flush=True)
+
+            for line in sys.stdin:
+                msg = json.loads(line)
+                method, msg_id = msg.get("method"), msg.get("id")
+                if msg_id is None:
+                    continue
+                if method == "initialize":
+                    reply(msg_id, {{
+                        "protocolVersion": msg["params"]["protocolVersion"],
+                        "capabilities": {{"tools": {{}}}},
+                        "serverInfo": {{"name": "pager", "version": "1"}},
+                    }})
+                elif method == "tools/list":
+                    page = int((msg.get("params") or {{}}).get("cursor") or 0)
+                    tools = [
+                        {{"name": f"t{{2 * page + i}}", "inputSchema": {{"type": "object"}}}}
+                        for i in range(2)
+                    ]
+                    result = {{"tools": tools}}
+                    if PAGES is None or page + 1 < PAGES:
+                        result["nextCursor"] = str(page + 1)
+                    reply(msg_id, result)
+                else:
+                    reply(msg_id, error={{"code": -32601, "message": "Method not found"}})
+            """
+        )
+    )
+    return script
