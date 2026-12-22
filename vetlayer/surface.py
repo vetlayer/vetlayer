@@ -7,7 +7,8 @@ from typing import Any
 
 import anyio
 from mcp import Client, StdioServerParameters
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from mcp.shared.exceptions import MCPError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 MAX_PAGES = 100
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -77,7 +78,7 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
             async with Client(params, mode="auto") as client:
                 server_info = client.server_info
                 protocol_version = client.protocol_version
-                tools = await _list_all_tools(client)
+                tools = await _list_tools(client)
     except TimeoutError as exc:
         raise SurfaceError(
             f"No answer from `{program}` within {timeout_s:g}s; check that it speaks MCP "
@@ -88,14 +89,14 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
             raise
         for leaf in _leaf_exceptions(exc):
             if isinstance(leaf, SurfaceError):
-                raise leaf from None
+                raise leaf from leaf.__cause__
         raise _describe_failure(exc, program) from exc
 
     return Surface(
         server_name=server_info.name if server_info else None,
         server_version=server_info.version if server_info else None,
         protocol_version=protocol_version,
-        tools=[Tool.model_validate(tool) for tool in tools],
+        tools=tools,
     )
 
 
@@ -106,6 +107,50 @@ def load_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
 
 async def _read_stdio_kw(command: str, timeout_s: float) -> Surface:
     return await read_stdio(command, timeout_s=timeout_s)
+
+
+async def _list_tools(client: Client) -> list[Tool]:
+    """List and validate every tool; failures here happen after a successful handshake."""
+    try:
+        raw_tools = await _list_all_tools(client)
+        tools: list[Tool] = []
+        for index, raw in enumerate(raw_tools):
+            try:
+                tools.append(Tool.model_validate(raw))
+            except ValidationError as exc:
+                raise _invalid_result(exc, ("tools", index)) from exc
+        return tools
+    except MCPError as exc:
+        message = " ".join(exc.message.strip().splitlines()[:1])[:200].strip()
+        raise SurfaceError(
+            f"The server completed the handshake but tools/list failed "
+            f"(error {exc.code}: {message}); check the server's tools/list handler."
+        ) from exc
+    except ValidationError as exc:
+        raise _invalid_result(exc, ()) from exc
+
+
+def _invalid_result(exc: ValidationError, prefix: tuple[str | int, ...]) -> SurfaceError:
+    """Name where a tools/list result is invalid, never what it contained."""
+    locations: list[str] = []
+    for error in exc.errors(include_input=False, include_url=False):
+        location = f"{_format_loc(prefix + tuple(error['loc']))}: {error['type']}"
+        if location not in locations:
+            locations.append(location)
+    return SurfaceError(
+        "The server completed the handshake but its tools/list result is not valid "
+        f"({'; '.join(locations[:3])}); check the server's tool definitions."
+    )
+
+
+def _format_loc(loc: tuple[str | int, ...]) -> str:
+    text = ""
+    for part in loc:
+        if isinstance(part, int):
+            text += f"[{part}]"
+        else:
+            text += f".{part}" if text else str(part)
+    return text[:100]
 
 
 async def _list_all_tools(client: Client) -> list[dict[str, Any]]:

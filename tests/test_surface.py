@@ -208,8 +208,34 @@ def test_a_server_that_never_stops_paginating_is_bounded(tmp_path):
     assert "page" in message.lower()
 
 
-def write_paging_server(directory: Path, pages: int | None) -> Path:
-    """A hand-written JSON-RPC server: two tools per page, `pages` pages (None: endless)."""
+@pytest.mark.parametrize(
+    ("fault", "expected", "forbidden"),
+    [
+        ("rpc-error", ["-32603", "listing exploded"], ["SECOND-LINE-MARKER"]),
+        ("no-schema", ["tools[0].inputSchema"], []),
+        ("bad-description", ["tools[0].description"], ["BAD-VALUE-MARKER"]),
+    ],
+)
+def test_tools_list_failure_after_handshake_is_not_a_handshake_failure(
+    tmp_path, fault, expected, forbidden
+):
+    command = command_for(write_paging_server(tmp_path, pages=1, fault=fault))
+    message = raises_surface_error(command)
+    assert "tools/list" in message
+    assert "did not complete the MCP handshake" not in message
+    for text in expected:
+        assert text in message
+    for text in forbidden:
+        assert text not in message
+
+
+def write_paging_server(directory: Path, pages: int | None, fault: str | None = None) -> Path:
+    """A hand-written JSON-RPC server: two tools per page, `pages` pages (None: endless).
+
+    `fault` makes tools/list misbehave after a successful handshake: "rpc-error" answers
+    with a two-line JSON-RPC error, "no-schema" returns a tool without inputSchema, and
+    "bad-description" returns a tool whose description is not a string.
+    """
     script = directory / "paging_server.py"
     script.write_text(
         textwrap.dedent(
@@ -217,6 +243,7 @@ def write_paging_server(directory: Path, pages: int | None) -> Path:
             import json, sys
 
             PAGES = {pages!r}
+            FAULT = {fault!r}
 
             def reply(msg_id, result=None, error=None):
                 body = {{"jsonrpc": "2.0", "id": msg_id}}
@@ -235,6 +262,22 @@ def write_paging_server(directory: Path, pages: int | None) -> Path:
                         "serverInfo": {{"name": "pager", "version": "1"}},
                     }})
                 elif method == "tools/list":
+                    if FAULT == "rpc-error":
+                        reply(msg_id, error={{
+                            "code": -32603,
+                            "message": "  listing exploded\\nSECOND-LINE-MARKER",
+                        }})
+                        continue
+                    if FAULT == "no-schema":
+                        reply(msg_id, {{"tools": [{{"name": "t0"}}]}})
+                        continue
+                    if FAULT == "bad-description":
+                        reply(msg_id, {{"tools": [{{
+                            "name": "t0",
+                            "inputSchema": {{"type": "object"}},
+                            "description": ["BAD-VALUE-MARKER"],
+                        }}]}})
+                        continue
                     page = int((msg.get("params") or {{}}).get("cursor") or 0)
                     tools = [
                         {{"name": f"t{{2 * page + i}}", "inputSchema": {{"type": "object"}}}}
