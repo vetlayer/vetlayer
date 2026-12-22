@@ -1,0 +1,222 @@
+"""Loopback servers for the streamable HTTP tests.
+
+Every server binds `127.0.0.1` on a port the operating system picks. Nothing here is
+reachable from outside the machine, and nothing talks to any other host.
+"""
+
+import asyncio
+import importlib.util
+import json
+import socket
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import uvicorn
+
+BIKESHOP = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
+
+# What a failing server echoes back into a body, a reason phrase or a JSON-RPC error.
+REFLECTED = "reflected-by-the-server"
+
+
+def closed_port() -> int:
+    """A loopback port nothing listens on."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class _QuietServer(ThreadingHTTPServer):
+    """Does not print a traceback when a client drops the connection mid-request."""
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        return
+
+
+class Stub:
+    """A stdlib HTTP server in a thread. `requests` logs every request it received.
+
+    `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
+    "html", "bad-json", "hang", or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
+    "endless"). Error bodies, reason phrases and JSON-RPC error text all reflect the
+    request's headers and target.
+    """
+
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+        self.requests: list[tuple[str, str, list[tuple[str, str]]]] = []
+        self._release = threading.Event()
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args) -> None:
+                return
+
+            def _body(self) -> bytes:
+                length = int(self.headers.get("Content-Length") or 0)
+                return self.rfile.read(length) if length else b""
+
+            def _reflection(self) -> str:
+                headers = "; ".join(f"{k}={v}" for k, v in self.headers.items())
+                return f"{REFLECTED} {self.command} {self.path} {headers}"
+
+            def _send(self, status: int, body: bytes, content_type: str, reason: str | None = None):
+                self.send_response(status, reason)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _reply_json(self, payload: dict, status: int = 200) -> None:
+                self._send(status, json.dumps(payload).encode(), "application/json")
+
+            def _handle(self) -> None:
+                body = self._body()
+                stub.requests.append((self.command, self.path, list(self.headers.items())))
+                mode = stub.mode
+                if mode in {"401", "403", "404", "500"}:
+                    reflection = self._reflection()
+                    self._send(int(mode), reflection.encode(), "text/plain", reason=reflection[:80])
+                elif mode == "redirect":
+                    self.send_response(307)
+                    self.send_header("Location", f"http://other.invalid/{REFLECTED}-location")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif mode == "html":
+                    self._send(200, b"<html><body>hello</body></html>", "text/html")
+                elif mode == "bad-json":
+                    self._send(200, b"{not json", "application/json")
+                elif mode == "hang":
+                    stub._release.wait(30)
+                else:
+                    self._rpc(body)
+
+            def _rpc(self, body: bytes) -> None:
+                if self.command != "POST":
+                    self._send(405, b"", "text/plain")
+                    return
+                message = json.loads(body)
+                method, msg_id = message.get("method"), message.get("id")
+                if msg_id is None:
+                    self._send(202, b"", "text/plain")
+                elif method == "initialize":
+                    self._reply_json(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg_id,
+                            "result": {
+                                "protocolVersion": message["params"]["protocolVersion"],
+                                "capabilities": {"tools": {}},
+                                "serverInfo": {"name": "stub", "version": "1"},
+                            },
+                        }
+                    )
+                elif method == "tools/list":
+                    self._tools_list(msg_id, message)
+                else:
+                    error = {"code": -32601, "message": "Method not found"}
+                    self._reply_json({"jsonrpc": "2.0", "id": msg_id, "error": error})
+
+            def _tools_list(self, msg_id, message) -> None:
+                if stub.mode == "rpc-error":
+                    error = {"code": -32603, "message": self._reflection()}
+                    self._reply_json({"jsonrpc": "2.0", "id": msg_id, "error": error})
+                    return
+                if stub.mode == "invalid-result":
+                    result = {"tools": [{"name": "t0", "description": self._reflection()}]}
+                else:
+                    page = int((message.get("params") or {}).get("cursor") or 0)
+                    result = {
+                        "tools": [{"name": f"t{page}", "inputSchema": {"type": "object"}}],
+                        "nextCursor": str(page + 1),
+                    }
+                self._reply_json({"jsonrpc": "2.0", "id": msg_id, "result": result})
+
+            do_GET = do_POST = do_DELETE = do_PUT = _handle
+
+        self._server = _QuietServer(("127.0.0.1", 0), Handler)
+        self.port = self._server.server_address[1]
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def start(self) -> "Stub":
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._release.set()
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(5)
+
+
+@contextmanager
+def stub_server(mode: str) -> Iterator[Stub]:
+    stub = Stub(mode).start()
+    try:
+        yield stub
+    finally:
+        stub.stop()
+
+
+class RecordingApp:
+    """ASGI middleware that logs the headers of every HTTP request."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self.requests: list[list[tuple[str, str]]] = []
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            self.requests.append(
+                [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
+            )
+        await self.app(scope, receive, send)
+
+
+class BikeshopServer:
+    """The invented bike shop served over streamable HTTP on a free loopback port."""
+
+    def __init__(self) -> None:
+        spec = importlib.util.spec_from_file_location("bikeshop_server_for_tests", BIKESHOP)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.app = RecordingApp(module.mcp.streamable_http_app())
+        config = uvicorn.Config(
+            self.app, host="127.0.0.1", port=0, log_level="critical", lifespan="on"
+        )
+        self._server = uvicorn.Server(config)
+        self._thread = threading.Thread(
+            target=lambda: asyncio.run(self._server.serve()), daemon=True
+        )
+        self.port = 0
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/mcp"
+
+    def start(self) -> "BikeshopServer":
+        self._thread.start()
+        deadline = threading.Event()
+        for _ in range(500):
+            if self._server.started:
+                break
+            deadline.wait(0.02)
+        assert self._server.started, "the bike shop server did not start"
+        self.port = self._server.servers[0].sockets[0].getsockname()[1]
+        return self
+
+    def stop(self) -> None:
+        self._server.should_exit = True
+        self._thread.join(10)
