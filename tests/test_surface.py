@@ -118,6 +118,40 @@ def test_empty_command(command):
     raises_surface_error(command, chained=False)
 
 
+ASSIGNMENT = "VETLAYER_TEST_SETTING=not-a-real-value-12345"
+
+
+def assert_assignment_not_echoed(excinfo):
+    exc = excinfo.value
+    texts = [str(exc), repr(exc.__cause__), str(exc.__context__)]
+    for text in texts:
+        assert "not-a-real-value-12345" not in text
+        assert "VETLAYER_TEST_SETTING" not in text
+    assert "\n" not in str(exc)
+    assert "environment assignment" in str(exc)
+
+
+@pytest.mark.parametrize("rest", [["vetlayer-no-such-command-xyz"], [sys.executable, "-c", "pass"]])
+def test_leading_environment_assignment_is_rejected_without_echo(rest):
+    with pytest.raises(SurfaceError) as excinfo:
+        load_stdio(shlex.join([ASSIGNMENT, *rest]))
+    assert_assignment_not_echoed(excinfo)
+
+
+def test_leading_environment_assignment_starts_nothing(tmp_path):
+    marker = tmp_path / "started"
+    code = f"open({str(marker)!r}, 'w').close()"
+    with pytest.raises(SurfaceError) as excinfo:
+        load_stdio(shlex.join([ASSIGNMENT, sys.executable, "-c", code]))
+    assert_assignment_not_echoed(excinfo)
+    assert not marker.exists()
+
+
+def test_equals_in_later_arguments_is_not_an_assignment():
+    message = raises_surface_error(shlex.join([sys.executable, "-c", "x=1"]))
+    assert "environment assignment" not in message
+
+
 def test_command_not_found():
     message = raises_surface_error("vetlayer-no-such-command-xyz --flag")
     assert "vetlayer-no-such-command-xyz" in message
