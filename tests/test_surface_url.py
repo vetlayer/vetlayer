@@ -9,11 +9,12 @@ from contextlib import ExitStack
 
 import pytest
 from test_surface import SERVER, command_for
-from url_servers import REFLECTED, BikeshopServer, closed_port, stub_server
+from url_servers import NOTIFIED, REFLECTED, BikeshopServer, closed_port, stub_server
 
 from vetlayer.surface import (
     SurfaceError,
     _describe_url_failure,
+    _quiet_logging,
     _url_label,
     load_file,
     load_stdio,
@@ -176,14 +177,27 @@ LOGGING_SCRIPT = """
 import sys
 from vetlayer.surface import SurfaceError, load_url
 try:
-    load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=5)
+    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=5)
 except SurfaceError:
-    pass
+    print("failed")
+else:
+    print("tools:", [tool.name for tool in surface.tools])
 """
 
+# (mode, whether the read succeeds). "notify" sends the client a notification it rejects
+# and still answers; the library logs the rejected text.
+LOGGING_ROWS = [
+    ("redirect", False),
+    ("html", False),
+    ("bad-json", False),
+    ("401", False),
+    ("rpc-error", False),
+    ("notify", True),
+]
 
-@pytest.mark.parametrize("mode", ["redirect", "html", "bad-json", "401", "rpc-error"])
-def test_nothing_reaches_stderr_when_a_read_fails(mode):
+
+@pytest.mark.parametrize(("mode", "succeeds"), LOGGING_ROWS, ids=[row[0] for row in LOGGING_ROWS])
+def test_nothing_reaches_stderr_whether_a_read_succeeds_or_fails(mode, succeeds):
     # A subprocess, because pytest's own log handlers would hide the logging module's
     # last-resort stderr output.
     with stub_server(mode) as stub:
@@ -200,17 +214,39 @@ def test_nothing_reaches_stderr_when_a_read_fails(mode):
             timeout=60,
         )
     assert done.stderr == ""
-    assert done.stdout == ""
+    assert NOTIFIED not in done.stdout
+    assert done.stdout == ("tools: ['t0']\n" if succeeds else "failed\n")
 
 
 def test_logger_handlers_are_left_as_they_were():
     import logging
 
-    names = ["", "mcp", "httpx2", "httpcore"]
-    before = {name: list(logging.getLogger(name).handlers) for name in names}
+    before = list(logging.getLogger().handlers)
     with stub_server("html") as stub, pytest.raises(SurfaceError):
         load_url(stub.origin)
-    assert {name: list(logging.getLogger(name).handlers) for name in names} == before
+    assert list(logging.getLogger().handlers) == before
+
+
+def test_handlers_an_application_installed_still_see_the_records():
+    import logging
+
+    class Collect(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__()
+            self.records: list[logging.LogRecord] = []
+
+        def emit(self, record: logging.LogRecord) -> None:
+            self.records.append(record)
+
+    collector = Collect()
+    root = logging.getLogger()
+    root.addHandler(collector)
+    try:
+        with _quiet_logging():
+            logging.getLogger("client").warning("seen")
+    finally:
+        root.removeHandler(collector)
+    assert [record.getMessage() for record in collector.records] == ["seen"]
 
 
 # --- input is checked before the network is touched ------------------------------------------

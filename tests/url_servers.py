@@ -21,6 +21,9 @@ BIKESHOP = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "s
 # What a failing server echoes back into a body, a reason phrase or a JSON-RPC error.
 REFLECTED = "reflected-by-the-server"
 
+# Text a server puts in a notification the client rejects; the SDK logs such text.
+NOTIFIED = "notified-by-the-server"
+
 
 def closed_port() -> int:
     """A loopback port nothing listens on."""
@@ -43,7 +46,7 @@ class Stub:
 
     `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
     "html", "bad-json", "hang", or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
-    "endless"). Error bodies, reason phrases and JSON-RPC error text all reflect the
+    "endless", "notify"). Error bodies, reason phrases and JSON-RPC error text all reflect the
     request's headers and target.
     """
 
@@ -129,6 +132,9 @@ class Stub:
                     error = {"code": -32603, "message": self._reflection()}
                     self._reply_json({"jsonrpc": "2.0", "id": msg_id, "error": error})
                     return
+                if stub.mode == "notify":
+                    self._notify_then_reply(msg_id)
+                    return
                 if stub.mode == "invalid-result":
                     result = {"tools": [{"name": "t0", "description": self._reflection()}]}
                 else:
@@ -138,6 +144,21 @@ class Stub:
                         "nextCursor": str(page + 1),
                     }
                 self._reply_json({"jsonrpc": "2.0", "id": msg_id, "result": result})
+
+            def _notify_then_reply(self, msg_id) -> None:
+                """An SSE reply: one invalid notification, then a valid result."""
+                notification = {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/message",
+                    "params": {"level": NOTIFIED, "data": "x"},
+                }
+                result = {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "result": {"tools": [{"name": "t0", "inputSchema": {"type": "object"}}]},
+                }
+                body = "".join(f"data: {json.dumps(m)}\n\n" for m in (notification, result))
+                self._send(200, body.encode(), "text/event-stream")
 
             do_GET = do_POST = do_DELETE = do_PUT = _handle
 

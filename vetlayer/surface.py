@@ -29,8 +29,6 @@ _ECHOABLE_HOST = re.compile(r"[A-Za-z0-9.-]+")
 _ECHOABLE_IPV6 = re.compile(r"[0-9A-Fa-f:.]+")
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+\-.^_`|~]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-# Loggers whose records can carry a request URL, a redirect target or response text.
-_QUIET_LOGGERS = ("mcp", "httpx2", "httpcore")
 
 
 class Tool(BaseModel):
@@ -421,20 +419,20 @@ class _StatusTap:
 
 @contextmanager
 def _quiet_logging() -> Iterator[None]:
-    """Keep the SDK's and the HTTP library's log records away from the last-resort stderr handler.
+    """Keep every library's log records away from the last-resort stderr handler.
 
-    Their warnings quote redirect targets and response details. A null handler prints nothing;
-    handlers the application installed itself still see the records.
+    Records quote server-supplied text, redirect targets and response details. A null handler
+    on the root logger gives each propagating logger a handler, whatever its name, so the
+    last-resort handler never fires; handlers the application installed itself still see the
+    records, and the root logger's handler list is as it was afterwards.
     """
-    loggers = [logging.getLogger(name) for name in _QUIET_LOGGERS]
+    root = logging.getLogger()
     handler = logging.NullHandler()
-    for logger in loggers:
-        logger.addHandler(handler)
+    root.addHandler(handler)
     try:
         yield
     finally:
-        for logger in loggers:
-            logger.removeHandler(handler)
+        root.removeHandler(handler)
 
 
 def _describe_url_failure(exc: BaseException, label: str, status: int | None) -> SurfaceError:
