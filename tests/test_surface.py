@@ -1,5 +1,6 @@
 """Reads a tool surface over stdio and validates raw tools/list payloads."""
 
+import json
 import shlex
 import sys
 import textwrap
@@ -14,6 +15,7 @@ from vetlayer.surface import (
     Surface,
     SurfaceError,
     _program_label,
+    load_file,
     load_stdio,
     one_line,
     read_stdio,
@@ -484,3 +486,122 @@ def write_paging_server(directory: Path, pages: int | None, fault: str | None = 
         )
     )
     return script
+
+
+MARKER = "SECRET-MARKER-9137"
+TOOL = {"name": "get_bike", "description": "Get a bike.", "inputSchema": {"type": "object"}}
+
+
+def write_json(tmp_path, payload, name="surface.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def file_error(path) -> str:
+    with pytest.raises(SurfaceError) as info:
+        load_file(path)
+    message = str(info.value)
+    assert "\n" not in message
+    assert str(path) not in message
+    return message
+
+
+def test_load_file_bare_tools_list_result(tmp_path):
+    surface = load_file(write_json(tmp_path, {"tools": [TOOL]}))
+    assert surface.server_name is None
+    assert [t.name for t in surface.tools] == ["get_bike"]
+    assert surface.tools[0].input_schema == {"type": "object"}
+
+
+def test_load_file_saved_surface(tmp_path):
+    payload = {
+        "server_name": "bikeshop",
+        "server_version": "1.2",
+        "protocol_version": "2025-06-18",
+        "tools": [TOOL],
+    }
+    surface = load_file(write_json(tmp_path, payload))
+    assert (surface.server_name, surface.server_version, surface.protocol_version) == (
+        "bikeshop",
+        "1.2",
+        "2025-06-18",
+    )
+
+
+def test_load_file_json_rpc_response(tmp_path):
+    payload = {"jsonrpc": "2.0", "id": 3, "result": {"tools": [TOOL]}}
+    surface = load_file(write_json(tmp_path, payload))
+    assert [t.name for t in surface.tools] == ["get_bike"]
+
+
+def test_load_file_accepts_a_str_path(tmp_path):
+    path = write_json(tmp_path, {"tools": []})
+    assert load_file(str(path)).tools == []
+
+
+def test_load_file_missing(tmp_path):
+    message = file_error(tmp_path / "nope.json")
+    assert "--file" in message
+    assert "find" in message.lower()
+
+
+def test_load_file_directory(tmp_path):
+    message = file_error(tmp_path)
+    assert "directory" in message
+
+
+def test_load_file_not_json(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text(f"{{ {MARKER}", encoding="utf-8")
+    message = file_error(path)
+    assert "JSON" in message
+    assert MARKER not in message
+
+
+def test_load_file_not_utf8(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_bytes(b'{"tools": [], "x": "\xff\xfe"}')
+    assert "UTF-8" in file_error(path)
+
+
+def test_load_file_top_level_not_an_object(tmp_path):
+    message = file_error(write_json(tmp_path, [TOOL, MARKER]))
+    assert "object" in message
+    assert MARKER not in message
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"result": {}}, {"result": [1]}, {"result": {"other": MARKER}}, {"jsonrpc": "2.0"}],
+)
+def test_load_file_without_tools(tmp_path, payload):
+    message = file_error(write_json(tmp_path, payload))
+    assert "tools" in message
+    assert MARKER not in message
+
+
+def test_load_file_tools_not_a_list(tmp_path):
+    message = file_error(write_json(tmp_path, {"tools": MARKER}))
+    assert "tools" in message
+    assert MARKER not in message
+
+
+@pytest.mark.parametrize(
+    ("bad", "location"),
+    [
+        ({"name": MARKER, "description": MARKER}, "tools[1].inputSchema"),
+        ({"inputSchema": {"type": MARKER}}, "tools[1].name"),
+    ],
+)
+def test_load_file_tool_missing_a_field(tmp_path, bad, location):
+    message = file_error(write_json(tmp_path, {"tools": [TOOL, bad]}))
+    assert location in message
+    assert MARKER not in message
+
+
+def test_load_file_wrong_type_is_named_without_its_value(tmp_path):
+    bad = {"name": "x", "inputSchema": MARKER}
+    message = file_error(write_json(tmp_path, {"tools": [bad]}))
+    assert "tools[0].inputSchema" in message
+    assert MARKER not in message
