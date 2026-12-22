@@ -11,6 +11,18 @@ from mcp import Client, StdioServerParameters
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
 TIMEOUT_SECONDS = 30
 
+TICKET_FIELDS = {
+    "customer_name",
+    "customer_phone",
+    "bike_type",
+    "problem",
+    "priority",
+    "due_date",
+    "assignee",
+}
+
+MAX_DESCRIPTION_LENGTH = 20
+
 EXPECTED_TOOLS = {
     "get_tickets",
     "list_tickets",
@@ -55,9 +67,7 @@ def test_tools_list_is_exactly_the_nine_tools():
 
 def test_delete_ticket_has_no_confirmation_of_any_kind():
     tools = list_tools()
-    props = tools["delete_ticket"].input_schema.get("properties", {})
-    for name in props:
-        assert not any(word in name for word in ("confirm", "token", "dry_run"))
+    assert set(tools["delete_ticket"].input_schema["properties"]) == {"ticket_id"}
     assert not any("confirm" in name for name in tools)
 
     async def scenario(client):
@@ -87,18 +97,28 @@ def test_get_tickets_and_list_tickets_are_identical_but_for_the_name():
     assert tools["get_tickets"].input_schema == tools["list_tickets"].input_schema
 
 
-def test_post_tickets_has_seven_required_parameters():
+def test_post_tickets_has_exactly_seven_required_parameters():
     schema = list_tools()["post_tickets"].input_schema
-    assert set(schema["required"]) == {
-        "customer_name",
-        "customer_phone",
-        "bike_type",
-        "problem",
-        "priority",
-        "due_date",
-        "assignee",
-    }
+    assert set(schema["properties"]) == TICKET_FIELDS
+    assert set(schema["required"]) == TICKET_FIELDS
+    assert set(schema["properties"]) == set(schema["required"])
     assert len(schema["required"]) == 7
+
+
+def test_put_ticket_by_id_takes_exactly_the_id_the_ticket_fields_and_status():
+    schema = list_tools()["put_ticket_by_id"].input_schema
+    assert set(schema["properties"]) == {"ticket_id", "status"} | TICKET_FIELDS
+
+
+def test_post_ticket_comments_takes_exactly_ticket_id_and_comment():
+    schema = list_tools()["post_ticket_comments"].input_schema
+    assert set(schema["properties"]) == {"ticket_id", "comment"}
+
+
+def test_every_description_is_terse():
+    for name, tool in list_tools().items():
+        assert tool.description, name
+        assert len(tool.description) <= MAX_DESCRIPTION_LENGTH, name
 
 
 def test_status_filter_returns_only_open_seed_tickets():
