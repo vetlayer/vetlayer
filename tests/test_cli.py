@@ -295,12 +295,23 @@ def test_lint_never_echoes_the_command(command, forced_styling):
     if forced_styling:
         env.pop("NO_COLOR")
         env["FORCE_COLOR"] = "1"
-    result = lint(command, env=env)
+    for extra in ([], ["--json"]):
+        result = lint(command, *extra, env=env)
+        assert result.returncode == 2
+        if extra:
+            assert result.stdout == ""
+        output = result.stdout + result.stderr
+        assert MARKER not in output
+        assert "VETLAYER_TEST_SETTING" not in output
+        assert "Traceback" not in output
+
+
+def test_lint_missing_command_in_json_mode_is_a_one_line_error():
+    result = lint("vetlayer-no-such-command-xyz", "--json")
     assert result.returncode == 2
-    output = result.stdout + result.stderr
-    assert MARKER not in output
-    assert "VETLAYER_TEST_SETTING" not in output
-    assert "Traceback" not in output
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert "Traceback" not in result.stderr
 
 
 @pytest.mark.parametrize("value", ["0", "-1"])
