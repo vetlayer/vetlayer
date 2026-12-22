@@ -299,12 +299,38 @@ def test_tools_list_failure_after_handshake_is_not_a_handshake_failure(
         assert text not in message
 
 
+def test_rpc_error_text_is_cut_to_one_line_of_200_characters(tmp_path):
+    command = command_for(write_paging_server(tmp_path, pages=1, fault="rpc-error-long"))
+    message = raises_surface_error(command)
+    assert "-32603" in message
+    assert "a" * 200 in message
+    assert "a" * 201 not in message
+    assert "LATE-MARKER" not in message
+    assert "SECOND-LINE-MARKER" not in message
+
+
+def test_invalid_result_names_at_most_three_locations(tmp_path):
+    command = command_for(write_paging_server(tmp_path, pages=1, fault="many-invalid"))
+    message = raises_surface_error(command)
+    assert message.count("tools[") == 3
+    assert message.count("; ") == 2 + message.count("; check")
+    for marker in (
+        "BAD-TITLE-MARKER",
+        "BAD-DESCRIPTION-MARKER",
+        "BAD-OUTPUT-MARKER",
+        "BAD-ANNOTATIONS-MARKER",
+    ):
+        assert marker not in message
+
+
 def write_paging_server(directory: Path, pages: int | None, fault: str | None = None) -> Path:
     """A hand-written JSON-RPC server: two tools per page, `pages` pages (None: endless).
 
     `fault` makes tools/list misbehave after a successful handshake: "rpc-error" answers
     with a two-line JSON-RPC error, "no-schema" returns a tool without inputSchema, and
-    "bad-description" returns a tool whose description is not a string.
+    "bad-description" returns a tool whose description is not a string, "rpc-error-long"
+    answers with a first line over 200 characters plus a second line, and "many-invalid"
+    returns one tool with more invalid fields than a message may name.
     """
     script = directory / "paging_server.py"
     script.write_text(
@@ -337,6 +363,20 @@ def write_paging_server(directory: Path, pages: int | None, fault: str | None = 
                             "code": -32603,
                             "message": "  listing exploded\\nSECOND-LINE-MARKER",
                         }})
+                        continue
+                    if FAULT == "rpc-error-long":
+                        reply(msg_id, error={{
+                            "code": -32603,
+                            "message": "a" * 220 + "LATE-MARKER\\nSECOND-LINE-MARKER",
+                        }})
+                        continue
+                    if FAULT == "many-invalid":
+                        reply(msg_id, {{"tools": [{{
+                            "title": ["BAD-TITLE-MARKER"],
+                            "description": ["BAD-DESCRIPTION-MARKER"],
+                            "outputSchema": "BAD-OUTPUT-MARKER",
+                            "annotations": "BAD-ANNOTATIONS-MARKER",
+                        }}]}})
                         continue
                     if FAULT == "no-schema":
                         reply(msg_id, {{"tools": [{{"name": "t0"}}]}})
