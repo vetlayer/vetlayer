@@ -382,3 +382,18 @@ def test_lint_json_escapes_a_hostile_tool_name(tmp_path):
     assert "\x1b" not in result.stdout
     assert "All rules passed" not in result.stdout.splitlines()
     assert json.loads(result.stdout)["findings"][0]["tool"] == HOSTILE_NAME
+
+
+def test_lint_json_output_is_ascii_for_bidi_and_line_separator_names(tmp_path):
+    name = "delete_\u202eticket\u2028x"
+    server = "bike\u202eshop"
+    schema = {"type": "object", "properties": {"ticket_id": {"type": "string"}}}
+    tool = {"name": name, "description": "Removes a ticket.", "inputSchema": schema}
+    path = tmp_path / "bidi.json"
+    path.write_text(json.dumps({"server_name": server, "tools": [tool]}))
+    result = lint_file(path, "--json")
+    assert result.returncode == 1, result.stderr
+    assert result.stdout.isascii()
+    document = json.loads(result.stdout)
+    assert document["server"] == server
+    assert document["findings"][0]["tool"] == name

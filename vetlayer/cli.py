@@ -102,7 +102,7 @@ def lint(
             "tools": len(surface.tools),
             "findings": [found.model_dump() for found in findings],
         }
-        typer.echo(json.dumps(document, indent=2))
+        typer.echo(json.dumps(document, indent=2, ensure_ascii=True))
         raise typer.Exit(exit_code(findings))
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
