@@ -10,7 +10,7 @@ import anyio
 import pytest
 from pydantic import ValidationError
 
-from vetlayer.surface import Surface, SurfaceError, load_stdio, read_stdio
+from vetlayer.surface import Surface, SurfaceError, _program_label, load_stdio, read_stdio
 
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
 
@@ -118,38 +118,108 @@ def test_empty_command(command):
     raises_surface_error(command, chained=False)
 
 
-ASSIGNMENT = "VETLAYER_TEST_SETTING=not-a-real-value-12345"
+SECRET = "not-a-real-value-12345"
+ASSIGNMENT = f"VETLAYER_TEST_SETTING={SECRET}"
+OPTION_MESSAGE = (
+    "The server command must start with the program to run, not an assignment or an option; "
+    "set variables in your environment first, then pass only the command."
+)
+URL_MESSAGE = (
+    "The server command looks like a URL; --stdio takes the command that starts a stdio server."
+)
+
+# (first word, message, fragments of the word that must not appear anywhere)
+REJECTED_FIRST_WORDS = [
+    (ASSIGNMENT, OPTION_MESSAGE, [SECRET, "VETLAYER_TEST_SETTING"]),
+    (f"VETLAYER_TEST_SETTING+={SECRET}", OPTION_MESSAGE, [SECRET, "VETLAYER_TEST_SETTING"]),
+    (f"--setting={SECRET}", OPTION_MESSAGE, [SECRET, "--setting", "setting"]),
+    ("-x", OPTION_MESSAGE, ["-x"]),
+    (
+        f"https://someone:{SECRET}@example.com/mcp",
+        URL_MESSAGE,
+        [SECRET, "someone", "example.com", "https"],
+    ),
+]
+REJECTED_IDS = ["assignment", "append-assignment", "long-option", "short-option", "url"]
 
 
-def assert_assignment_not_echoed(excinfo):
+def assert_word_not_echoed(excinfo, message, fragments):
     exc = excinfo.value
-    texts = [str(exc), repr(exc.__cause__), str(exc.__context__)]
+    texts = [str(exc), repr(exc.__cause__), str(exc.__context__), repr(exc.__context__)]
     for text in texts:
-        assert "not-a-real-value-12345" not in text
-        assert "VETLAYER_TEST_SETTING" not in text
-    assert "\n" not in str(exc)
-    assert "environment assignment" in str(exc)
+        for fragment in fragments:
+            assert fragment not in text
+    assert str(exc) == message
 
 
+@pytest.mark.parametrize(("word", "message", "fragments"), REJECTED_FIRST_WORDS, ids=REJECTED_IDS)
 @pytest.mark.parametrize("rest", [["vetlayer-no-such-command-xyz"], [sys.executable, "-c", "pass"]])
-def test_leading_environment_assignment_is_rejected_without_echo(rest):
+def test_unsafe_first_word_is_rejected_without_echo(word, message, fragments, rest):
     with pytest.raises(SurfaceError) as excinfo:
-        load_stdio(shlex.join([ASSIGNMENT, *rest]))
-    assert_assignment_not_echoed(excinfo)
+        load_stdio(shlex.join([word, *rest]))
+    assert_word_not_echoed(excinfo, message, fragments)
 
 
-def test_leading_environment_assignment_starts_nothing(tmp_path):
+@pytest.mark.parametrize(("word", "message", "fragments"), REJECTED_FIRST_WORDS, ids=REJECTED_IDS)
+def test_unsafe_first_word_starts_nothing(tmp_path, word, message, fragments):
     marker = tmp_path / "started"
     code = f"open({str(marker)!r}, 'w').close()"
     with pytest.raises(SurfaceError) as excinfo:
-        load_stdio(shlex.join([ASSIGNMENT, sys.executable, "-c", code]))
-    assert_assignment_not_echoed(excinfo)
+        load_stdio(shlex.join([word, sys.executable, "-c", code]))
+    assert_word_not_echoed(excinfo, message, fragments)
     assert not marker.exists()
 
 
-def test_equals_in_later_arguments_is_not_an_assignment():
-    message = raises_surface_error(shlex.join([sys.executable, "-c", "x=1"]))
-    assert "environment assignment" not in message
+@pytest.mark.parametrize(
+    "word",
+    [
+        f"vetlayer-no-such-cmd@{SECRET}",
+        "vetlayer-no-such?cmd",
+        "vetlayer-no-such&cmd",
+        "vetlayer:no-such-cmd",
+    ],
+)
+def test_first_word_outside_the_allowlist_is_not_echoed(word):
+    message = raises_surface_error(shlex.join([word, "--flag"]))
+    assert message.startswith("Could not find the server command;")
+    assert word not in message
+    assert SECRET not in message
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "python3",
+        "./bin/server",
+        "/usr/local/bin/my-server",
+        "C:\\tools\\server.exe",
+        "/opt/my tools/server",
+        "~/bin/my_server+1.2",
+    ],
+)
+def test_program_label_echoes_plain_names_and_paths(word):
+    assert _program_label(word) == f"`{word}`"
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        *(f"a{char}b" for char in "@?&=$;|<>'\"()"),
+        "a\nb",
+        "a\n",
+        "",
+        "C:",
+        "ab:c",
+        "a/b:c",
+        "x" * 201,
+    ],
+)
+def test_program_label_withholds_everything_else(word):
+    assert _program_label(word) == "the server command"
+
+
+def test_program_label_length_limit_is_inclusive():
+    assert _program_label("x" * 200) == f"`{'x' * 200}`"
 
 
 def test_command_not_found():
