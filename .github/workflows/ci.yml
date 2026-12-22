@@ -18,6 +18,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Placeholder until M1 adds the package
-        run: |
-          if [ -f pyproject.toml ]; then uv sync && uv run ruff check && uv run pytest; else echo "no package yet"; fi
+      - name: Sync, lint, test
+        run: uv sync && uv run ruff check && uv run pytest
