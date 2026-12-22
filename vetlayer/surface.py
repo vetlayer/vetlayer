@@ -11,7 +11,10 @@ from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 MAX_PAGES = 100
-_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_MAX_ECHOED_PROGRAM = 200
+# Program names and paths only: anything else (credentials in URLs, assignments, shell
+# syntax) is never echoed back.
+_ECHOABLE_PROGRAM = re.compile(r"(?:[A-Za-z]:)?[A-Za-z0-9_./\\~+ -]+")
 
 
 class Tool(BaseModel):
@@ -61,12 +64,16 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
         ) from exc
     if not argv:
         raise SurfaceError("The server command is empty; pass the command that starts the server.")
-    if _ENV_ASSIGNMENT.match(argv[0]):
-        # The word is deliberately not echoed: its value may be a credential.
+    # Rejected words are deliberately not echoed: they may carry a credential.
+    if "://" in argv[0]:
         raise SurfaceError(
-            "The server command starts with an environment assignment, which is not run "
-            "through a shell; set the variable in your environment first, then pass only "
-            "the command."
+            "The server command looks like a URL; --stdio takes the command that starts "
+            "a stdio server."
+        )
+    if "=" in argv[0] or argv[0].startswith("-"):
+        raise SurfaceError(
+            "The server command must start with the program to run, not an assignment or "
+            "an option; set variables in your environment first, then pass only the command."
         )
     program = argv[0]
 
@@ -81,8 +88,8 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
                 tools = await _list_tools(client)
     except TimeoutError as exc:
         raise SurfaceError(
-            f"No answer from `{program}` within {timeout_s:g}s; check that it speaks MCP "
-            "over stdio, or raise the timeout."
+            f"No answer from {_program_label(program)} within {timeout_s:g}s; check that it "
+            "speaks MCP over stdio, or raise the timeout."
         ) from exc
     except Exception as exc:
         if isinstance(exc, SurfaceError):
@@ -169,19 +176,32 @@ async def _list_all_tools(client: Client) -> list[dict[str, Any]]:
     )
 
 
+def _program_label(word: str, *, capitalize: bool = False) -> str:
+    """Name the program in backticks if it looks like a plain name or path, else describe it.
+
+    This is the only way a message may mention the first word of the command.
+    """
+    if len(word) <= _MAX_ECHOED_PROGRAM and _ECHOABLE_PROGRAM.fullmatch(word):
+        label = f"`{word}`"
+    else:
+        label = "the server command"
+    return label[0].upper() + label[1:] if capitalize else label
+
+
 def _describe_failure(exc: BaseException, program: str) -> SurfaceError:
     leaves = _leaf_exceptions(exc)
+    label = _program_label(program)
     if any(isinstance(leaf, FileNotFoundError) for leaf in leaves):
-        return SurfaceError(
-            f"Could not find `{program}`; check the spelling and that it is on PATH."
-        )
+        return SurfaceError(f"Could not find {label}; check the spelling and that it is on PATH.")
     if any(isinstance(leaf, PermissionError) for leaf in leaves):
-        return SurfaceError(f"`{program}` is not executable; check its permissions.")
+        return SurfaceError(
+            f"{_program_label(program, capitalize=True)} is not executable; check its permissions."
+        )
     if any(isinstance(leaf, OSError) for leaf in leaves):
-        return SurfaceError(f"Could not start `{program}`; check that the command runs by hand.")
+        return SurfaceError(f"Could not start {label}; check that the command runs by hand.")
     return SurfaceError(
-        f"`{program}` did not complete the MCP handshake; run it by hand and check that it "
-        "speaks MCP over stdio."
+        f"{_program_label(program, capitalize=True)} did not complete the MCP handshake; run "
+        "it by hand and check that it speaks MCP over stdio."
     )
 
 
