@@ -10,7 +10,14 @@ import anyio
 import pytest
 from pydantic import ValidationError
 
-from vetlayer.surface import Surface, SurfaceError, _program_label, load_stdio, read_stdio
+from vetlayer.surface import (
+    Surface,
+    SurfaceError,
+    _program_label,
+    load_stdio,
+    one_line,
+    read_stdio,
+)
 
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
 
@@ -309,6 +316,50 @@ def test_rpc_error_text_is_cut_to_one_line_of_200_characters(tmp_path):
     assert "SECOND-LINE-MARKER" not in message
 
 
+def test_rpc_error_text_has_no_control_characters(tmp_path):
+    command = command_for(write_paging_server(tmp_path, pages=1, fault="rpc-error-escape"))
+    message = raises_surface_error(command)
+    assert "-32603" in message
+    assert "exploded" in message
+    assert "\x1b" not in message
+    assert "\r" not in message
+    assert len(message.splitlines()) == 1
+    assert "SECOND-LINE-MARKER" not in message
+
+
+def test_one_line_keeps_only_the_first_line():
+    assert one_line("first\nsecond\r\nthird") == "first"
+    assert one_line("first\x0bsecond") == "first"
+
+
+@pytest.mark.parametrize("char", ["\x1b", "\t", "\x00", "\x7f"])
+def test_one_line_drops_unprintable_characters(char):
+    assert one_line(f"ab{char}cd") == "abcd"
+
+
+def test_one_line_drops_a_trailing_carriage_return():
+    assert one_line("abcd\r") == "abcd"
+
+
+def test_one_line_drops_the_escape_byte_of_a_sequence():
+    assert one_line("shop\x1b[2K") == "shop[2K"
+
+
+def test_one_line_keeps_non_ascii_letters():
+    assert one_line("vélo shop") == "vélo shop"
+
+
+def test_one_line_applies_the_limit_after_cleaning():
+    assert one_line("\x00" * 50 + "a" * 30, limit=20) == "a" * 20
+    assert one_line("a" * 300) == "a" * 200
+    assert one_line("a" * 200) == "a" * 200
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n", "\t\x00 \x1b", "\nsecond"])
+def test_one_line_can_be_empty(text):
+    assert one_line(text) == ""
+
+
 def test_invalid_result_names_at_most_three_locations(tmp_path):
     command = command_for(write_paging_server(tmp_path, pages=1, fault="many-invalid"))
     message = raises_surface_error(command)
@@ -330,7 +381,8 @@ def write_paging_server(directory: Path, pages: int | None, fault: str | None = 
     with a two-line JSON-RPC error, "no-schema" returns a tool without inputSchema, and
     "bad-description" returns a tool whose description is not a string, "rpc-error-long"
     answers with a first line over 200 characters plus a second line, and "many-invalid"
-    returns one tool with more invalid fields than a message may name.
+    returns one tool with more invalid fields than a message may name, and "rpc-error-escape"
+    answers with an escape sequence and a carriage return on the first line.
     """
     script = directory / "paging_server.py"
     script.write_text(
@@ -362,6 +414,12 @@ def write_paging_server(directory: Path, pages: int | None, fault: str | None = 
                         reply(msg_id, error={{
                             "code": -32603,
                             "message": "  listing exploded\\nSECOND-LINE-MARKER",
+                        }})
+                        continue
+                    if FAULT == "rpc-error-escape":
+                        reply(msg_id, error={{
+                            "code": -32603,
+                            "message": "listing\\x1b[2K exploded\\r\\nSECOND-LINE-MARKER",
                         }})
                         continue
                     if FAULT == "rpc-error-long":

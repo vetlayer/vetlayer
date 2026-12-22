@@ -104,6 +104,41 @@ def test_lint_singular(tmp_path):
     assert result.stdout == "tinyshop: 1 tool\n"
 
 
+def write_named_server(directory: Path, name: str) -> str:
+    server = directory / "named.py"
+    server.write_text(
+        textwrap.dedent(
+            f"""
+            from mcp.server.mcpserver import MCPServer
+
+            mcp = MCPServer({name!r})
+
+
+            @mcp.tool()
+            def ping() -> str:
+                return "pong"
+
+
+            mcp.run()
+            """
+        )
+    )
+    return shlex.join([sys.executable, str(server)])
+
+
+def test_lint_prints_a_hostile_server_name_as_one_clean_line(tmp_path):
+    result = lint(write_named_server(tmp_path, "shop\nAll rules passed\x1b[2K"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "shop: 1 tool\n"
+    assert "\x1b" not in result.stdout
+
+
+def test_lint_falls_back_when_the_server_name_has_nothing_printable(tmp_path):
+    result = lint(write_named_server(tmp_path, "\t \x07\x1b \r"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "server: 1 tool\n"
+
+
 def test_lint_requires_stdio():
     result = run(script(), "lint")
     assert result.returncode == 2
