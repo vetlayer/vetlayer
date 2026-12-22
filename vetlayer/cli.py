@@ -3,6 +3,7 @@
 import typer
 
 from vetlayer import __version__
+from vetlayer.rules import Finding, exit_code, run
 from vetlayer.surface import SurfaceError, load_file, load_stdio, one_line
 
 app = typer.Typer(
@@ -42,6 +43,17 @@ def _positive(value: float) -> float:
     return value
 
 
+# Rule messages are fixed text plus a few server words; the default cut would clip them.
+MESSAGE_LIMIT = 400
+
+
+def _finding_line(found: Finding) -> str:
+    """One output line per finding; server-supplied text is cut to its first printable line."""
+    tool = one_line(found.tool) if found.tool else ""
+    message = one_line(found.message, MESSAGE_LIMIT)
+    return "  ".join([found.rule, found.severity, tool or "-", message])
+
+
 @app.command()
 def lint(
     stdio: str | None = typer.Option(
@@ -61,7 +73,11 @@ def lint(
         help="Seconds to wait for the server before giving up (--stdio only).",
     ),
 ) -> None:
-    """Read a server's tool definitions and print how many tools it offers."""
+    """Grade a server's tool definitions against the design rules.
+
+    Prints the tool count and one line per finding. Exits 1 when a finding is critical,
+    2 when the server or file cannot be read, otherwise 0.
+    """
     if (stdio is None) == (file is None):
         raise typer.BadParameter("give exactly one of --stdio and --file.")
     try:
@@ -74,3 +90,9 @@ def lint(
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
     typer.echo(f"{name}: {count} {noun}")
+    findings = run(surface)
+    for found in findings:
+        typer.echo(_finding_line(found))
+    code = exit_code(findings)
+    if code:
+        raise typer.Exit(code)

@@ -13,6 +13,7 @@ from vetlayer.rules import (
     Finding,
     Rule,
     doc_url,
+    exit_code,
     rule_number,
     run,
     sort_findings,
@@ -130,3 +131,20 @@ def test_registry_is_well_formed():
     for rule in RULES:
         assert isinstance(rule, Rule)
         assert rule.severity in SEVERITY_ORDER
+
+
+def test_exit_code_is_zero_without_findings():
+    assert exit_code([]) == 0
+
+
+def test_exit_code_is_zero_for_info_only():
+    assert exit_code([finding(severity="info")]) == 0
+
+
+def test_exit_code_is_zero_for_warnings_only():
+    assert exit_code([finding(severity="warning"), finding(severity="info")]) == 0
+
+
+def test_exit_code_is_one_when_any_finding_is_critical():
+    found = [finding(severity="warning"), finding(severity="critical"), finding(severity="info")]
+    assert exit_code(found) == 1

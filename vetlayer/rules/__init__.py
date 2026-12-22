@@ -21,6 +21,7 @@ __all__ = [
     "Rule",
     "Severity",
     "doc_url",
+    "exit_code",
     "rule_number",
     "run",
     "sort_findings",
@@ -55,3 +56,8 @@ def run(surface: Surface, rules: Sequence[Rule] | None = None) -> list[Finding]:
     for rule in RULES if rules is None else rules:
         found.extend(rule.check(surface))
     return sort_findings(found)
+
+
+def exit_code(findings: Sequence[Finding]) -> int:
+    """Process exit code for a lint run: 1 when any finding is critical, otherwise 0."""
+    return 1 if any(f.severity == "critical" for f in findings) else 0

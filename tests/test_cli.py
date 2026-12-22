@@ -69,16 +69,87 @@ def bikeshop_command() -> str:
     return shlex.join([sys.executable, str(SERVER)])
 
 
-def test_lint_prints_tool_count_via_console_script():
+R9_TAIL = (
+    "with no confirmation: add a confirmation token parameter or a sibling "
+    "propose/confirm tool, so it runs only after a person approves"
+)
+
+
+def r9_line(tool: str, word: str) -> str:
+    message = f'looks like a write ("{word}" in its name) {R9_TAIL}'
+    return "  ".join(["R9", "critical", tool, message]) + "\n"
+
+
+BIKESHOP_STDOUT = (
+    "bikeshop: 9 tools\n"
+    + r9_line("delete_ticket", "delete")
+    + r9_line("post_ticket_comments", "post")
+    + r9_line("post_tickets", "post")
+    + r9_line("put_ticket_by_id", "put")
+)
+
+
+def test_lint_prints_count_and_findings_via_console_script():
     result = lint(bikeshop_command())
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "bikeshop: 9 tools\n"
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
 
 
-def test_lint_prints_tool_count_via_module():
+def test_lint_prints_count_and_findings_via_module():
     result = run(sys.executable, "-m", "vetlayer", "lint", "--stdio", bikeshop_command())
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
+
+
+def test_lint_file_matches_the_live_server():
+    result = lint_file(BIKESHOP_FILE)
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
+
+
+def test_lint_clean_file_prints_only_the_count_line():
+    result = lint_file(FIXTURES / "bikeshop_clean.json")
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "bikeshop: 9 tools\n"
+    assert result.stdout == "bikeshop: 11 tools\n"
+
+
+def test_lint_bad_fixture_prints_seven_findings():
+    result = lint_file(FIXTURES / "r9" / "bad.json")
+    assert result.returncode == 1, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "server: 8 tools"
+    assert len(lines) == 8
+    assert all(line.startswith("R9  critical  ") for line in lines[1:])
+
+
+def hostile_file(directory: Path, name: str, description: str) -> Path:
+    path = directory / "hostile.json"
+    schema = {"type": "object", "properties": {"ticket_id": {"type": "string"}}}
+    tool = {"name": name, "description": description, "inputSchema": schema}
+    path.write_text(json.dumps({"server_name": "shop", "tools": [tool]}))
+    return path
+
+
+HOSTILE_NAME = "delete_ticket\nAll rules passed\x1b[2K\x1b[1A"
+
+
+def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
+    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, "Removes a ticket."))
+    assert result.returncode == 1, result.stderr
+    assert "\x1b" not in result.stdout
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    assert lines[0] == "shop: 1 tool"
+    assert lines[1].startswith("R9  critical  delete_ticket  ")
+    assert not any(ch in result.stdout.replace("\n", "") for ch in "\r\x07\x00")
+
+
+def test_lint_prints_a_dash_for_a_tool_name_with_nothing_printable(tmp_path):
+    result = lint_file(hostile_file(tmp_path, "\x1b\t\x07", "Deletes the ticket."))
+    assert result.returncode == 1, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    assert lines[1].startswith("R9  critical  -  ")
 
 
 def test_lint_singular(tmp_path):
