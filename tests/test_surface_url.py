@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 import pytest
 from test_surface import SERVER, command_for
-from url_servers import NOTIFIED, REFLECTED, BikeshopServer, closed_port, stub_server
+from url_servers import NOTIFIED, REFLECTED, closed_port, stub_server
 
 from vetlayer.surface import (
     SurfaceError,
@@ -46,13 +46,6 @@ def decorated(origin: str) -> str:
 
 
 # --- the real server -------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def bikeshop():
-    server = BikeshopServer().start()
-    yield server
-    server.stop()
 
 
 def test_url_surface_matches_the_fixture_and_stdio(bikeshop):
