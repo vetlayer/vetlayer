@@ -3,7 +3,7 @@
   "tools": [
     {
       "name": "six_required",
-      "description": "Takes exactly six required parameters. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: six_required().",
+      "description": "Takes exactly six required parameters and reports them back as a single summary line. Use this when you want to see the limit of what is allowed. Example: six_required(p1=\"a\", p2=\"b\", p3=\"c\", p4=\"d\", p5=\"e\", p6=\"f\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -44,7 +44,7 @@
     },
     {
       "name": "eight_params_six_required",
-      "description": "Takes eight parameters. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: eight_params_six_required().",
+      "description": "Accepts eight parameters of which only the first six are needed, so a caller can leave the last two out. Use this for a typical lookup with optional extras. Example: eight_params_six_required(p1=\"a\", p2=\"b\", p3=\"c\", p4=\"d\", p5=\"e\", p6=\"f\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -93,7 +93,7 @@
     },
     {
       "name": "declared_object",
-      "description": "Takes an object with declared properties. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: declared_object().",
+      "description": "Takes one address object whose street and city fields are declared, so a caller knows exactly which keys to send. Use this when you hold a customer's postal address. Example: declared_object(address={\"street\": \"1 Mill Lane\", \"city\": \"Exampleton\"}).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -117,7 +117,7 @@
     },
     {
       "name": "typed_map",
-      "description": "Takes a typed map. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: typed_map().",
+      "description": "Takes a map of label names to label values, every value a string, to describe a bike for the workshop board. Use this when you need to tag a bike with free labels. Example: typed_map(labels={\"colour\": \"green\"}).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -136,7 +136,7 @@
     },
     {
       "name": "string_list",
-      "description": "Takes an array of strings. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: string_list().",
+      "description": "Takes a list of tag strings and returns the repair jobs that carry every one of them. Use this when you want to narrow the job board by tag. Example: string_list(tags=[\"brakes\", \"urgent\"]).",
       "inputSchema": {
         "type": "object",
         "properties": {

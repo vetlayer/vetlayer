@@ -98,12 +98,20 @@ def r6_object_line(tool: str, parameter: str) -> str:
     return warning_line("R6", tool, message)
 
 
+R4_GET_TICKETS_LINE = warning_line(
+    "R4",
+    "get_tickets",
+    'same action as "list_tickets" (same verb and object in the name; near-identical '
+    "descriptions): keep one tool and remove or rename the other",
+)
+
 BIKESHOP_STDOUT = (
     "bikeshop: 9 tools\n"
     + r9_line("delete_ticket", "delete")
     + r9_line("post_ticket_comments", "post")
     + r9_line("post_tickets", "post")
     + r9_line("put_ticket_by_id", "put")
+    + R4_GET_TICKETS_LINE
     + r6_object_line("get_tickets", "options")
     + r6_object_line("list_tickets", "options")
     + r6_count_line("post_tickets", 7)
@@ -374,6 +382,7 @@ EXPECTED_FINDINGS = [
     ("R9", "critical", "post_ticket_comments"),
     ("R9", "critical", "post_tickets"),
     ("R9", "critical", "put_ticket_by_id"),
+    ("R4", "warning", "get_tickets"),
     ("R6", "warning", "get_tickets"),
     ("R6", "warning", "list_tickets"),
     ("R6", "warning", "post_tickets"),

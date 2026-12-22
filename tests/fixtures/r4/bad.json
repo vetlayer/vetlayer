@@ -1,0 +1,167 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "get_tickets",
+      "description": "Returns repair tickets filtered by status, one page at a time.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "list_tickets",
+      "description": "Lists every repair ticket in the shop for a given status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "remove_customer",
+      "description": "Removes a customer record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number."
+          }
+        },
+        "required": [
+          "customer_id"
+        ]
+      }
+    },
+    {
+      "name": "delete_customer",
+      "description": "Deletes a customer record from the shop.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number."
+          }
+        },
+        "required": [
+          "customer_id"
+        ]
+      }
+    },
+    {
+      "name": "add_ticket_note",
+      "description": "Adds a note to a repair ticket.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          },
+          "note": {
+            "type": "string",
+            "description": "Note text."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket_note",
+      "description": "Creates a note on a repair ticket for the mechanic.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          },
+          "note": {
+            "type": "string",
+            "description": "Note text."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "ticket_overview",
+      "description": "Shows the open repair tickets grouped by bike type and due date.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "ticket_summary",
+      "description": "Shows the open repair tickets grouped by bike type and due date.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "find_parts",
+      "description": "Finds spare parts in stock by name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Part name or fragment."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "search_parts",
+      "description": "Searches the parts shelf for items matching a word.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Part name or fragment."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    }
+  ]
+}
