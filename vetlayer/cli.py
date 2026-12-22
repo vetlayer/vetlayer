@@ -1,6 +1,8 @@
 """Command line entry point."""
 
 import json
+from enum import StrEnum
+from typing import Annotated
 
 import typer
 
@@ -37,6 +39,13 @@ def main(
     ),
 ) -> None:
     """Vetlayer vets the MCP server your customers' AI agents use."""
+
+
+class FailOn(StrEnum):
+    """Severities that can turn the exit code to 1; `info` never can."""
+
+    critical = "critical"
+    warning = "warning"
 
 
 def _positive(value: float) -> float:
@@ -79,11 +88,20 @@ def lint(
         "--json",
         help="Print one JSON document (server, tools, findings) instead of text.",
     ),
+    fail_on: Annotated[
+        FailOn,
+        typer.Option(
+            "--fail-on",
+            case_sensitive=True,
+            help="Lowest severity that makes the exit code 1.",
+        ),
+    ] = FailOn.critical,
 ) -> None:
     """Grade a server's tool definitions against the design rules.
 
-    Prints the tool count and one line per finding. Exits 1 when a finding is critical,
-    2 when the server or file cannot be read, otherwise 0.
+    Prints the tool count and one line per finding. Exits 1 when a finding is critical
+    (with --fail-on warning, when a finding is critical or a warning), 2 when the server
+    or file cannot be read, otherwise 0.
     """
     if (stdio is None) == (file is None):
         raise typer.BadParameter("give exactly one of --stdio and --file.")
@@ -103,11 +121,11 @@ def lint(
             "findings": [found.model_dump() for found in findings],
         }
         typer.echo(json.dumps(document, indent=2, ensure_ascii=True))
-        raise typer.Exit(exit_code(findings))
+        raise typer.Exit(exit_code(findings, fail_on.value))
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
     typer.echo(f"{name}: {count} {noun}")
     for found in findings:
         typer.echo(_finding_line(found))
-    raise typer.Exit(exit_code(findings))
+    raise typer.Exit(exit_code(findings, fail_on.value))
