@@ -3,7 +3,7 @@
 import typer
 
 from vetlayer import __version__
-from vetlayer.surface import SurfaceError, load_stdio, one_line
+from vetlayer.surface import SurfaceError, load_file, load_stdio, one_line
 
 app = typer.Typer(
     name="vetlayer",
@@ -44,21 +44,28 @@ def _positive(value: float) -> float:
 
 @app.command()
 def lint(
-    stdio: str = typer.Option(
-        ...,
+    stdio: str | None = typer.Option(
+        None,
         "--stdio",
         help="Command that starts the MCP server over stdio.",
+    ),
+    file: str | None = typer.Option(
+        None,
+        "--file",
+        help="Saved tools/list JSON file to read instead of starting a server.",
     ),
     timeout: float = typer.Option(
         30.0,
         "--timeout",
         callback=_positive,
-        help="Seconds to wait for the server before giving up.",
+        help="Seconds to wait for the server before giving up (--stdio only).",
     ),
 ) -> None:
-    """Connect to a server and print how many tools it offers."""
+    """Read a server's tool definitions and print how many tools it offers."""
+    if (stdio is None) == (file is None):
+        raise typer.BadParameter("give exactly one of --stdio and --file.")
     try:
-        surface = load_stdio(stdio, timeout_s=timeout)
+        surface = load_stdio(stdio, timeout_s=timeout) if stdio is not None else load_file(file)
     except SurfaceError as exc:
         # Only the message is printed: the chained cause may hold text it leaves out.
         typer.echo(f"vetlayer: {exc}", err=True)

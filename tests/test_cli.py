@@ -1,3 +1,4 @@
+import json
 import os
 import shlex
 import subprocess
@@ -139,12 +140,63 @@ def test_lint_falls_back_when_the_server_name_has_nothing_printable(tmp_path):
     assert result.stdout == "server: 1 tool\n"
 
 
-def test_lint_requires_stdio():
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+BIKESHOP_FILE = FIXTURES / "bikeshop.json"
+
+
+def lint_file(path: Path | str, *extra: str):
+    return run(script(), "lint", "--file", str(path), *extra)
+
+
+def test_lint_requires_a_source():
     result = run(script(), "lint")
     assert result.returncode == 2
-    output = result.stdout + result.stderr
-    assert "Usage" in output or "Missing option" in output
-    assert "Traceback" not in output
+    assert result.stdout == ""
+    assert "Usage" in result.stderr
+    assert "--stdio" in result.stderr
+    assert "--file" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_lint_rejects_both_sources():
+    result = run(script(), "lint", "--stdio", bikeshop_command(), "--file", str(BIKESHOP_FILE))
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Usage" in result.stderr
+    assert "--stdio" in result.stderr
+    assert "--file" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_lint_file_prints_the_count_line_first():
+    result = lint_file(FIXTURES / "r9" / "bad.json")
+    assert result.stdout.splitlines()[0] == "server: 8 tools"
+
+
+FILE_ERRORS = ["missing", "directory", "invalid_json", "no_input_schema"]
+
+
+def bad_file(kind: str, directory: Path) -> Path:
+    path = directory / "bad.json"
+    if kind == "missing":
+        return directory / "nope.json"
+    if kind == "directory":
+        return directory
+    if kind == "invalid_json":
+        path.write_text(f'{{"tools": [{MARKER}')
+    else:
+        path.write_text(json.dumps({"tools": [{"name": "ping", "description": MARKER}]}))
+    return path
+
+
+@pytest.mark.parametrize("kind", FILE_ERRORS)
+def test_lint_file_errors_are_one_line_errors(kind, tmp_path):
+    result = lint_file(bad_file(kind, tmp_path))
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert "Traceback" not in result.stderr
+    assert MARKER not in result.stdout + result.stderr
 
 
 def test_lint_missing_command_is_a_one_line_error():
