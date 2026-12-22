@@ -1,8 +1,16 @@
 import os
+import shlex
 import subprocess
 import sys
+import textwrap
+import time
 from importlib.metadata import version
 from pathlib import Path
+
+import pytest
+
+SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
+MARKER = "not-a-real-value-12345"
 
 
 def plain_env() -> dict[str, str]:
@@ -17,10 +25,20 @@ def plain_env() -> dict[str, str]:
     return env
 
 
-def run(*argv: str) -> subprocess.CompletedProcess[str]:
+def run(*argv: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        argv, capture_output=True, text=True, timeout=60, env=plain_env()
+        argv, capture_output=True, text=True, timeout=60, env=env or plain_env()
     )
+
+
+def script() -> str:
+    path = Path(sys.executable).parent / "vetlayer"
+    assert path.exists(), "console script from [project.scripts] is not installed"
+    return str(path)
+
+
+def lint(command: str, *extra: str, env: dict[str, str] | None = None):
+    return run(script(), "lint", "--stdio", command, *extra, env=env)
 
 
 def test_version_via_console_script():
@@ -44,3 +62,101 @@ def test_no_arguments_prints_usage_without_traceback():
     assert "Usage" in output
     assert "--version" in output
     assert "Traceback" not in output
+
+
+def bikeshop_command() -> str:
+    return shlex.join([sys.executable, str(SERVER)])
+
+
+def test_lint_prints_tool_count_via_console_script():
+    result = lint(bikeshop_command())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "bikeshop: 9 tools\n"
+
+
+def test_lint_prints_tool_count_via_module():
+    result = run(sys.executable, "-m", "vetlayer", "lint", "--stdio", bikeshop_command())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "bikeshop: 9 tools\n"
+
+
+def test_lint_singular(tmp_path):
+    server = tmp_path / "tiny.py"
+    server.write_text(
+        textwrap.dedent(
+            """
+            from mcp.server.mcpserver import MCPServer
+
+            mcp = MCPServer("tinyshop")
+
+
+            @mcp.tool()
+            def ping() -> str:
+                return "pong"
+
+
+            mcp.run()
+            """
+        )
+    )
+    result = lint(shlex.join([sys.executable, str(server)]))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "tinyshop: 1 tool\n"
+
+
+def test_lint_requires_stdio():
+    result = run(script(), "lint")
+    assert result.returncode == 2
+    output = result.stdout + result.stderr
+    assert "Usage" in output or "Missing option" in output
+    assert "Traceback" not in output
+
+
+def test_lint_missing_command_is_a_one_line_error():
+    result = lint("vetlayer-no-such-command-xyz")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert "Could not find" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+LEAKY_COMMANDS = [
+    f"VETLAYER_TEST_SETTING={MARKER} {shlex.quote(sys.executable)} -c pass",
+    f"--setting={MARKER} x",
+    f"https://someone:{MARKER}@example.com/mcp",
+    f"vetlayer-no-such-cmd@{MARKER}",
+]
+
+
+@pytest.mark.parametrize("forced_styling", [False, True])
+@pytest.mark.parametrize("command", LEAKY_COMMANDS)
+def test_lint_never_echoes_the_command(command, forced_styling):
+    env = plain_env()
+    if forced_styling:
+        env.pop("NO_COLOR")
+        env["FORCE_COLOR"] = "1"
+    result = lint(command, env=env)
+    assert result.returncode == 2
+    output = result.stdout + result.stderr
+    assert MARKER not in output
+    assert "VETLAYER_TEST_SETTING" not in output
+    assert "Traceback" not in output
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_lint_rejects_non_positive_timeout(value):
+    result = lint(bikeshop_command(), "--timeout", value)
+    assert result.returncode == 2
+    assert "Traceback" not in result.stdout + result.stderr
+    assert result.stdout == ""
+
+
+def test_lint_timeout_is_passed_through():
+    command = shlex.join([sys.executable, "-c", "import time; time.sleep(60)"])
+    started = time.monotonic()
+    result = lint(command, "--timeout", "2")
+    assert time.monotonic() - started < 15
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "No answer" in result.stderr
