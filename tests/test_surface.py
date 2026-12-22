@@ -605,3 +605,20 @@ def test_load_file_wrong_type_is_named_without_its_value(tmp_path):
     message = file_error(write_json(tmp_path, {"tools": [bad]}))
     assert "tools[0].inputSchema" in message
     assert MARKER not in message
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"tools": [], "x": ' + "1" * 5000 + "}",
+        "[" * 100_000 + "]" * 100_000,
+    ],
+    ids=["huge-integer", "deep-nesting"],
+)
+def test_load_file_unreadable_extremes_are_surface_errors(tmp_path, content):
+    path = tmp_path / "big.json"
+    path.write_text(content, encoding="utf-8")
+    message = file_error(path)
+    assert "too large or too deeply nested" in message
+    assert "111" not in message
+    assert "[[" not in message

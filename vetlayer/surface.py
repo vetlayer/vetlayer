@@ -149,6 +149,11 @@ def load_file(path: str | os.PathLike[str]) -> Surface:
         raise SurfaceError(
             "The file given to --file is not valid JSON; save a tools/list result as JSON."
         ) from exc
+    except (ValueError, RecursionError) as exc:
+        raise SurfaceError(
+            "The file given to --file is too large or too deeply nested to read; "
+            "save a plain tools/list result."
+        ) from exc
     except OSError as exc:
         raise SurfaceError(
             "Could not read the file given to --file; check its permissions and try again."
