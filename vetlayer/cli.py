@@ -1,5 +1,7 @@
 """Command line entry point."""
 
+import json
+
 import typer
 
 from vetlayer import __version__
@@ -72,6 +74,11 @@ def lint(
         callback=_positive,
         help="Seconds to wait for the server before giving up (--stdio only).",
     ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help="Print one JSON document (server, tools, findings) instead of text.",
+    ),
 ) -> None:
     """Grade a server's tool definitions against the design rules.
 
@@ -86,11 +93,24 @@ def lint(
         # Only the message is printed: the chained cause may hold text it leaves out.
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
+    findings = run(surface)
+    if as_json:
+        # ensure_ascii keeps control and non-ASCII characters escaped, so the raw output is
+        # safe to show in a terminal while the parsed values stay exact.
+        document = {
+            "server": surface.server_name,
+            "tools": len(surface.tools),
+            "findings": [found.model_dump() for found in findings],
+        }
+        typer.echo(json.dumps(document, indent=2))
+        raise typer.Exit(exit_code(findings))
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
     typer.echo(f"{name}: {count} {noun}")
-    findings = run(surface)
+    for found in findings:
+        typer.echo(_finding_line(found))
+    raise typer.Exit(exit_code(findings))
     for found in findings:
         typer.echo(_finding_line(found))
     code = exit_code(findings)

@@ -260,9 +260,10 @@ def bad_file(kind: str, directory: Path) -> Path:
     return path
 
 
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
 @pytest.mark.parametrize("kind", FILE_ERRORS)
-def test_lint_file_errors_are_one_line_errors(kind, tmp_path):
-    result = lint_file(bad_file(kind, tmp_path))
+def test_lint_file_errors_are_one_line_errors(kind, as_json, tmp_path):
+    result = lint_file(bad_file(kind, tmp_path), *(["--json"] if as_json else []))
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
@@ -323,3 +324,61 @@ def test_lint_timeout_is_passed_through():
     assert result.returncode == 2
     assert result.stdout == ""
     assert "No answer" in result.stderr
+
+
+FINDING_KEYS = ["rule", "severity", "tool", "message", "doc"]
+R9_TOOLS = ["delete_ticket", "post_ticket_comments", "post_tickets", "put_ticket_by_id"]
+
+
+def check_bikeshop_document(document: dict) -> None:
+    assert list(document) == ["server", "tools", "findings"]
+    assert document["server"] == "bikeshop"
+    assert document["tools"] == 9
+    findings = document["findings"]
+    assert [f["tool"] for f in findings] == R9_TOOLS
+    for f in findings:
+        assert list(f) == FINDING_KEYS
+        assert f["rule"] == "R9"
+        assert f["severity"] == "critical"
+        assert f["doc"] == "https://vetlayer.dev/rules#r9"
+
+
+def test_lint_json_on_the_bikeshop_file():
+    result = lint_file(BIKESHOP_FILE, "--json")
+    assert result.returncode == 1, result.stderr
+    check_bikeshop_document(json.loads(result.stdout))
+
+
+def test_lint_json_on_the_live_server_matches_the_file():
+    live = lint(bikeshop_command(), "--json")
+    assert live.returncode == 1, live.stderr
+    check_bikeshop_document(json.loads(live.stdout))
+    assert json.loads(live.stdout) == json.loads(lint_file(BIKESHOP_FILE, "--json").stdout)
+
+
+def test_lint_json_on_the_clean_file():
+    result = lint_file(FIXTURES / "bikeshop_clean.json", "--json")
+    assert result.returncode == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert document["findings"] == []
+    assert document["tools"] == 11
+
+
+def test_lint_json_server_is_null_without_a_name():
+    result = lint_file(FIXTURES / "r9" / "bad.json", "--json")
+    assert result.returncode == 1, result.stderr
+    assert json.loads(result.stdout)["server"] is None
+
+
+def test_lint_json_is_one_document_with_no_count_line():
+    result = lint_file(BIKESHOP_FILE, "--json")
+    assert result.stdout.startswith("{")
+    assert "bikeshop: 9 tools" not in result.stdout
+
+
+def test_lint_json_escapes_a_hostile_tool_name(tmp_path):
+    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, "Removes a ticket."), "--json")
+    assert result.returncode == 1, result.stderr
+    assert "\x1b" not in result.stdout
+    assert "All rules passed" not in result.stdout.splitlines()
+    assert json.loads(result.stdout)["findings"][0]["tool"] == HOSTILE_NAME
