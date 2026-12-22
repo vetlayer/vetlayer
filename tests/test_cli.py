@@ -554,9 +554,7 @@ def help_rows(option: str) -> tuple[list[str], str]:
     result = run(script(), "lint", "--help")
     assert result.returncode == 0, result.stderr
     rows = [
-        line
-        for line in result.stdout.splitlines()
-        if line.strip().lstrip("│| ").startswith(option)
+        line for line in result.stdout.splitlines() if line.strip().lstrip("│| ").startswith(option)
     ]
     assert rows, f"no {option} option row in the help:\n{result.stdout}"
     return rows, result.stdout
@@ -726,9 +724,21 @@ REFUSALS = [
     ),
     ("stdio-twice", ["--stdio", "{cmd}", "--stdio", "{cmd}"], "--stdio was given more than once"),
     ("file-twice", ["--file", "{file}", "--file", "{file}"], "--file was given more than once"),
-    ("unknown-option-with-value", [f"--no-such-option={STRAY}"], "No such option"),
-    ("abbreviated-option-with-value", [f"--ur={STRAY}"], "No such option"),
-    ("unknown-short-option", [f"-{STRAY}"], "No such option"),
+    ("unknown-option-with-value", [f"--{STRAY}=value"], EXTRA_MESSAGE),
+    ("abbreviated-option-with-value", [f"--ur-{STRAY}=value"], EXTRA_MESSAGE),
+    ("unknown-short-option", [f"-{STRAY}"], EXTRA_MESSAGE),
+    (
+        "option-shaped-header-tail",
+        ["--url", "{url}", "--header", "X-Key:", f"--{STRAY}"],
+        EXTRA_MESSAGE,
+    ),
+    ("option-shaped-stdio-tail", ["--stdio", "{python}", "{script}", f"--{STRAY}"], EXTRA_MESSAGE),
+    (
+        "option-shaped-tail-with-value",
+        ["--stdio", "{python}", "{script}", f"--{STRAY}=abc"],
+        EXTRA_MESSAGE,
+    ),
+    ("single-dash-tail", ["--url", "{url}", "--header", "X-Key:", f"-{STRAY}"], EXTRA_MESSAGE),
 ]
 
 
@@ -773,6 +783,7 @@ EXTRA_VARIANTS = [
     ["--url", "{url}", "--header", "Authorization:", "Bearer", STRAY],
     ["--url", "{url}", "--header", "Authorization:Bearer", STRAY],
     ["--stdio", "{python}", "-", STRAY],
+    ["--url", "{url}", "--header", "X-Key:", f"--{STRAY}"],
     ["--url", "{url}", "--header"],
     ["--url", "{url}", "--url", "{url}"],
 ]

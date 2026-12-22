@@ -72,9 +72,10 @@ def _finding_line(found: Finding) -> str:
     return "  ".join([found.rule, found.severity, tool or "-", message])
 
 
-# Click's own message for extra arguments quotes them, and they can be the tail of a header or a
-# server command the person forgot to quote. The command takes them in and refuses with fixed text.
-@app.command(context_settings={"allow_extra_args": True})
+# Click's own messages for extra arguments and unknown options quote them, and they can be the tail
+# of a header or a server command the person forgot to quote. The command takes both in and
+# refuses with fixed text.
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def lint(
     ctx: typer.Context,
     stdio: Annotated[
@@ -144,8 +145,8 @@ def lint(
     """
     if ctx.args:
         raise typer.BadParameter(
-            "unexpected extra arguments; if a --header or --stdio value has spaces, "
-            "put it in quotes."
+            "unexpected extra arguments or an unknown option; check the option names, "
+            "and if a --header or --stdio value has spaces, put it in quotes."
         )
     for name, values in (("--stdio", stdio), ("--file", file), ("--url", url)):
         if values and len(values) > 1:
