@@ -550,8 +550,13 @@ def test_lint_unreadable_file_exits_2_whatever_fail_on_says(tmp_path):
 def test_lint_help_names_fail_on_and_its_choices():
     result = run(script(), "lint", "--help")
     assert result.returncode == 0, result.stderr
-    rows = [line for line in result.stdout.splitlines() if line.startswith("│")]
-    row = next(line for line in rows if "--fail-on" in line)
+    rows = [
+        line
+        for line in result.stdout.splitlines()
+        if line.strip().lstrip("│| ").startswith("--fail-on")
+    ]
+    assert rows, f"no --fail-on option row in the help:\n{result.stdout}"
+    row = rows[0]
     assert "critical" in row
     assert "warning" in row
     assert "[default: critical]" in result.stdout
