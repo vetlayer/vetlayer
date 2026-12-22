@@ -330,11 +330,34 @@ def test_rpc_error_text_has_no_control_characters(tmp_path):
 def test_one_line_keeps_only_the_first_line():
     assert one_line("first\nsecond\r\nthird") == "first"
     assert one_line("first\x0bsecond") == "first"
+    assert one_line("a\u2028b") == "a"
+    assert one_line("a\u2029b") == "a"
+    assert one_line("a\x85b") == "a"
 
 
-@pytest.mark.parametrize("char", ["\x1b", "\t", "\x00", "\x7f"])
+@pytest.mark.parametrize(
+    "char",
+    [
+        "\x1b",
+        "\t",
+        "\x00",
+        "\x7f",
+        "\x9b",
+        "\u202e",
+        "\u2066",
+        "\u061c",
+        "\ufeff",
+        "\u200b",
+    ],
+)
 def test_one_line_drops_unprintable_characters(char):
     assert one_line(f"ab{char}cd") == "abcd"
+
+
+def test_one_line_removes_terminal_and_bidi_controls_from_server_text():
+    cleaned = one_line("shop\x9b2K\u202eevil")
+    assert "\x9b" not in cleaned
+    assert "\u202e" not in cleaned
 
 
 def test_one_line_drops_a_trailing_carriage_return():
