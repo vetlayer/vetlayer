@@ -111,8 +111,3 @@ def lint(
     for found in findings:
         typer.echo(_finding_line(found))
     raise typer.Exit(exit_code(findings))
-    for found in findings:
-        typer.echo(_finding_line(found))
-    code = exit_code(findings)
-    if code:
-        raise typer.Exit(code)
