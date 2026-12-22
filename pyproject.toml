@@ -7,7 +7,8 @@ license = "Apache-2.0"
 requires-python = ">=3.12"
 authors = [{ name = "Nick Wisehart" }]
 dependencies = [
-    "mcp==2.4.0",
+    "mcp>=2.4,<3",
+    "anyio>=4.9",
     "typer>=0.29.5",
     "pydantic>=2.14.4",
     "httpx>=0.29.0",

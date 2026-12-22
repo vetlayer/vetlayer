@@ -1,0 +1,64 @@
+"""Checks on the repository's own packaging and CI files."""
+
+import ast
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _pyproject() -> dict:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
+def _requirements() -> dict[str, str]:
+    """Map normalized dependency name to the remainder of its requirement string."""
+    out: dict[str, str] = {}
+    for dep in _pyproject()["project"]["dependencies"]:
+        m = re.match(r"^([A-Za-z0-9._-]+)\s*(.*)$", dep)
+        assert m, dep
+        out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2).replace(" ", "")
+    return out
+
+
+def test_anyio_is_declared():
+    assert "anyio" in _requirements()
+
+
+def test_third_party_imports_are_declared():
+    declared = set(_requirements())
+    imported: set[str] = set()
+    for path in (ROOT / "vetlayer").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                imported.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                imported.add(node.module.split(".")[0])
+    third_party = {m for m in imported if m not in sys.stdlib_module_names and m != "vetlayer"}
+    assert third_party, "no third-party imports found; the walk is broken"
+    assert {m.replace("_", "-") for m in third_party} <= declared
+
+
+def test_mcp_range_is_open_below_three():
+    assert _requirements()["mcp"] == ">=2.4,<3"
+
+
+def test_lock_resolves_mcp_to_2_4_0():
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    versions = [p["version"] for p in lock["package"] if p["name"] == "mcp"]
+    assert versions == ["2.4.0"]
+
+
+def test_workflow_actions_are_pinned_to_commit_shas():
+    pinned = re.compile(r"^[\w.-]+/[\w.-]+@[0-9a-f]{40} # v[0-9.]+$")
+    uses_lines = []
+    for wf in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+        for line in wf.read_text().splitlines():
+            m = re.match(r"^\s*-?\s*uses:\s*(.*\S)\s*$", line)
+            if m:
+                uses_lines.append((wf.name, m.group(1)))
+    assert uses_lines, "no uses: lines found"
+    for name, ref in uses_lines:
+        assert pinned.match(ref), f"{name}: {ref}"
