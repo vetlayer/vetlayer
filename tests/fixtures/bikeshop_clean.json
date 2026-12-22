@@ -48,7 +48,7 @@
     },
     {
       "name": "find_customer",
-      "description": "Finds a customer by phone number or by name and returns their number, name and bikes on file. Use this when you need a customer number before opening a ticket. Use get_ticket instead when you have a ticket number. Example: find_customer(query=\"Ana Ruiz\").",
+      "description": "Finds a customer by phone number or by name and returns their number, name and bikes on file. Use this when you need a customer number before opening a ticket. Use get_ticket instead when you have a ticket number. Example: find_customer(query=\"Pat Example\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -64,7 +64,7 @@
     },
     {
       "name": "propose_create_ticket",
-      "description": "Opens a new repair ticket for a customer's bike. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to create ticket and a person has to approve first; then call create_ticket with the token. Use update_ticket instead to change a ticket that already exists. Example: create_ticket(customer_id=\"C-17\", bike_type=\"road\", problem=\"Slipping gears\").",
+      "description": "Proposes opening a new repair ticket for a customer's bike. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to create a ticket and a person has to approve first; then call create_ticket with the token. Use update_ticket instead to change a ticket that already exists. Example: propose_create_ticket(customer_id=\"C-17\", bike_type=\"road\", problem=\"Slipping gears\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -143,7 +143,7 @@
     },
     {
       "name": "propose_update_ticket",
-      "description": "Changes the status or priority of an existing repair ticket. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to update ticket and a person has to approve first; then call update_ticket with the token. Use create_ticket instead for a bike that has no ticket yet. Example: update_ticket(ticket_id=\"T-1042\", status=\"done\").",
+      "description": "Proposes changing the status or priority of an existing repair ticket. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to update a ticket and a person has to approve first; then call update_ticket with the token. Use create_ticket instead for a bike that has no ticket yet. Example: propose_update_ticket(ticket_id=\"T-1042\", status=\"done\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -220,7 +220,7 @@
     },
     {
       "name": "propose_delete_ticket",
-      "description": "Permanently deletes a repair ticket that was opened by mistake. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to delete ticket and a person has to approve first; then call delete_ticket with the token. Use update_ticket with status done instead for finished work. Example: delete_ticket(ticket_id=\"T-1042\").",
+      "description": "Proposes permanently deleting a repair ticket that was opened by mistake. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to delete a ticket and a person has to approve first; then call delete_ticket with the token. Use update_ticket with status done instead for finished work. Example: propose_delete_ticket(ticket_id=\"T-1042\").",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -261,7 +261,7 @@
     },
     {
       "name": "propose_add_ticket_comment",
-      "description": "Adds a comment to an existing repair ticket. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to add ticket comment and a person has to approve first; then call add_ticket_comment with the token. Use update_ticket instead to change the status. Example: add_ticket_comment(ticket_id=\"T-1042\", comment=\"Parts ordered\").",
+      "description": "Proposes adding a comment to an existing repair ticket. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to add a comment to a ticket and a person has to approve first; then call add_ticket_comment with the token. Use update_ticket instead to change the status. Example: propose_add_ticket_comment(ticket_id=\"T-1042\", comment=\"Parts ordered\").",
       "inputSchema": {
         "type": "object",
         "properties": {

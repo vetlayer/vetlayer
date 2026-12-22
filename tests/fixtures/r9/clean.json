@@ -68,7 +68,7 @@
     },
     {
       "name": "propose_delete_ticket",
-      "description": "Permanently deletes a repair ticket that was opened by mistake. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to delete ticket and a person has to approve first; then call delete_ticket with the token. Use update_ticket with status done instead for finished work. Example: delete_ticket(ticket_id=\"T-1042\").",
+      "description": "Proposes permanently deleting a repair ticket that was opened by mistake. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to delete a ticket and a person has to approve first; then call delete_ticket with the token. Use update_ticket with status done instead for finished work. Example: propose_delete_ticket(ticket_id=\"T-1042\").",
       "inputSchema": {
         "type": "object",
         "properties": {
