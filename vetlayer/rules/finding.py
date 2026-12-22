@@ -21,7 +21,7 @@ class Finding(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    rule: str = Field(pattern=r"^R\d+$")
+    rule: str = Field(pattern=r"^R[0-9]+$")
     severity: Severity
     tool: str | None = None
     message: str

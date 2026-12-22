@@ -40,7 +40,7 @@ def test_finding_rejects_unknown_severity():
         finding(severity="fatal")
 
 
-@pytest.mark.parametrize("rule_id", ["X1", "R", "R9a", ""])
+@pytest.mark.parametrize("rule_id", ["X1", "R", "R9a", "", "R9\n", "R\u0669"])
 def test_finding_rejects_malformed_rule_id(rule_id):
     with pytest.raises(ValidationError):
         finding(rule=rule_id)
