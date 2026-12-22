@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import subprocess
 import sys
 import textwrap
 import time
@@ -622,3 +623,60 @@ def test_load_file_unreadable_extremes_are_surface_errors(tmp_path, content):
     assert "too large or too deeply nested" in message
     assert "111" not in message
     assert "[[" not in message
+
+
+STDIO_NOTIFYING_SERVER = """
+import json
+import sys
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method, msg_id = message.get("method"), message.get("id")
+    if msg_id is None:
+        continue
+    out = []
+    if method == "initialize":
+        result = {
+            "protocolVersion": message["params"]["protocolVersion"],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "notifier", "version": "1"},
+        }
+    elif method == "tools/list":
+        out.append(
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/message",
+                "params": {"level": "marker-\\x1b[2K-marker", "data": "x"},
+            }
+        )
+        result = {"tools": [{"name": "t0", "inputSchema": {"type": "object"}}]}
+    else:
+        out.append({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "no"}})
+        result = None
+    if result is not None:
+        out.append({"jsonrpc": "2.0", "id": msg_id, "result": result})
+    for item in out:
+        sys.stdout.write(json.dumps(item) + "\\n")
+    sys.stdout.flush()
+"""
+
+STDIO_LOGGING_SCRIPT = """
+import sys
+from vetlayer.surface import load_stdio
+print([tool.name for tool in load_stdio(sys.argv[1], timeout_s=20).tools])
+"""
+
+
+def test_nothing_reaches_stderr_when_a_stdio_server_sends_a_bad_notification(tmp_path):
+    # A subprocess, because pytest's own log handlers would hide the logging module's
+    # last-resort stderr output. The stub writes nothing to its own stderr.
+    script = tmp_path / "notifier.py"
+    script.write_text(STDIO_NOTIFYING_SERVER)
+    done = subprocess.run(
+        [sys.executable, "-c", STDIO_LOGGING_SCRIPT, command_for(script)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.stderr == ""
+    assert done.stdout == "['t0']\n"

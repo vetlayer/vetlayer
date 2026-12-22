@@ -103,7 +103,7 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
 
     params = StdioServerParameters(command=program, args=argv[1:], env=dict(os.environ))
     try:
-        with anyio.fail_after(timeout_s):
+        with _quiet_logging(), anyio.fail_after(timeout_s):
             # "auto" probes server/discover and falls back to initialize when the server
             # rejects it, so it reaches both current and older servers.
             async with Client(params, mode="auto") as client:
