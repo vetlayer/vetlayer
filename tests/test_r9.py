@@ -31,7 +31,7 @@ def test_rule_metadata_and_registration():
     assert RULE.id == "R9"
     assert RULE.title == "Every write proposes, then confirms, then executes"
     assert RULE.severity == "critical"
-    assert RULES == (RULE,)
+    assert RULE in RULES
 
 
 def test_bikeshop_flags_the_four_unconfirmed_writes():
@@ -70,7 +70,7 @@ def test_clean_fixture_has_no_findings():
 
 def test_run_sorts_findings_by_tool():
     result = run(load_file(FIXTURES / "bikeshop.json"))
-    assert [f.tool for f in result] == [
+    assert [f.tool for f in result if f.rule == "R9"] == [
         "delete_ticket",
         "post_ticket_comments",
         "post_tickets",

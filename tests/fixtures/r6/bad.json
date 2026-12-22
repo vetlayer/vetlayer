@@ -1,0 +1,149 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "register_bike",
+      "description": "Registers a bike.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_1": {
+            "type": "string"
+          },
+          "field_2": {
+            "type": "string"
+          },
+          "field_3": {
+            "type": "string"
+          },
+          "field_4": {
+            "type": "string"
+          },
+          "field_5": {
+            "type": "string"
+          },
+          "field_6": {
+            "type": "string"
+          },
+          "field_7": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field_1",
+          "field_2",
+          "field_3",
+          "field_4",
+          "field_5",
+          "field_6",
+          "field_7"
+        ]
+      }
+    },
+    {
+      "name": "tune_bike",
+      "description": "Tunes a bike.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bike_id": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "bike_id"
+        ]
+      }
+    },
+    {
+      "name": "adjust_bike",
+      "description": "Adjusts a bike.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bike_id": {
+            "type": "string"
+          },
+          "extras": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "bike_id"
+        ]
+      }
+    },
+    {
+      "name": "order_parts",
+      "description": "Orders parts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part_1": {
+            "type": "string"
+          },
+          "part_2": {
+            "type": "string"
+          },
+          "part_3": {
+            "type": "string"
+          },
+          "part_4": {
+            "type": "string"
+          },
+          "part_5": {
+            "type": "string"
+          },
+          "part_6": {
+            "type": "string"
+          },
+          "part_7": {
+            "type": "string"
+          },
+          "part_8": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "part_1",
+          "part_2",
+          "part_3",
+          "part_4",
+          "part_5",
+          "part_6",
+          "part_7",
+          "part_8"
+        ]
+      }
+    },
+    {
+      "name": "schedule_visit",
+      "description": "Schedules a visit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "object"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "customer"
+        ]
+      }
+    }
+  ]
+}

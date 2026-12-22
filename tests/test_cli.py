@@ -27,9 +27,7 @@ def plain_env() -> dict[str, str]:
 
 
 def run(*argv: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv, capture_output=True, text=True, timeout=60, env=env or plain_env()
-    )
+    return subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env or plain_env())
 
 
 def script() -> str:
@@ -80,12 +78,36 @@ def r9_line(tool: str, word: str) -> str:
     return "  ".join(["R9", "critical", tool, message]) + "\n"
 
 
+def warning_line(rule: str, tool: str, message: str) -> str:
+    return "  ".join([rule, "warning", tool, message]) + "\n"
+
+
+def r6_count_line(tool: str, count: int) -> str:
+    message = (
+        f"has {count} required parameters; past six, agents guess: "
+        "make some optional with defaults, or split the tool by task"
+    )
+    return warning_line("R6", tool, message)
+
+
+def r6_object_line(tool: str, parameter: str) -> str:
+    message = (
+        f'parameter "{parameter}" is a free-form object with no schema: '
+        "replace it with a few typed parameters"
+    )
+    return warning_line("R6", tool, message)
+
+
 BIKESHOP_STDOUT = (
     "bikeshop: 9 tools\n"
     + r9_line("delete_ticket", "delete")
     + r9_line("post_ticket_comments", "post")
     + r9_line("post_tickets", "post")
     + r9_line("put_ticket_by_id", "put")
+    + r6_object_line("get_tickets", "options")
+    + r6_object_line("list_tickets", "options")
+    + r6_count_line("post_tickets", 7)
+    + r6_count_line("put_ticket_by_id", 9)
 )
 
 
@@ -347,7 +369,16 @@ def test_lint_timeout_is_passed_through():
 
 
 FINDING_KEYS = ["rule", "severity", "tool", "message", "doc"]
-R9_TOOLS = ["delete_ticket", "post_ticket_comments", "post_tickets", "put_ticket_by_id"]
+EXPECTED_FINDINGS = [
+    ("R9", "critical", "delete_ticket"),
+    ("R9", "critical", "post_ticket_comments"),
+    ("R9", "critical", "post_tickets"),
+    ("R9", "critical", "put_ticket_by_id"),
+    ("R6", "warning", "get_tickets"),
+    ("R6", "warning", "list_tickets"),
+    ("R6", "warning", "post_tickets"),
+    ("R6", "warning", "put_ticket_by_id"),
+]
 
 
 def check_bikeshop_document(document: dict) -> None:
@@ -355,12 +386,10 @@ def check_bikeshop_document(document: dict) -> None:
     assert document["server"] == "bikeshop"
     assert document["tools"] == 9
     findings = document["findings"]
-    assert [f["tool"] for f in findings] == R9_TOOLS
+    assert [(f["rule"], f["severity"], f["tool"]) for f in findings] == EXPECTED_FINDINGS
     for f in findings:
         assert list(f) == FINDING_KEYS
-        assert f["rule"] == "R9"
-        assert f["severity"] == "critical"
-        assert f["doc"] == "https://vetlayer.dev/rules#r9"
+        assert f["doc"] == f"https://vetlayer.dev/rules#{f['rule'].lower()}"
 
 
 def test_lint_json_on_the_bikeshop_file():

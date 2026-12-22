@@ -1,0 +1,157 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "six_required",
+      "description": "Takes exactly six required parameters. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: six_required().",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "p1": {
+            "type": "string",
+            "description": "The p1 value."
+          },
+          "p2": {
+            "type": "string",
+            "description": "The p2 value."
+          },
+          "p3": {
+            "type": "string",
+            "description": "The p3 value."
+          },
+          "p4": {
+            "type": "string",
+            "description": "The p4 value."
+          },
+          "p5": {
+            "type": "string",
+            "description": "The p5 value."
+          },
+          "p6": {
+            "type": "string",
+            "description": "The p6 value."
+          }
+        },
+        "required": [
+          "p1",
+          "p2",
+          "p3",
+          "p4",
+          "p5",
+          "p6"
+        ]
+      }
+    },
+    {
+      "name": "eight_params_six_required",
+      "description": "Takes eight parameters. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: eight_params_six_required().",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "p1": {
+            "type": "string",
+            "description": "The p1 value."
+          },
+          "p2": {
+            "type": "string",
+            "description": "The p2 value."
+          },
+          "p3": {
+            "type": "string",
+            "description": "The p3 value."
+          },
+          "p4": {
+            "type": "string",
+            "description": "The p4 value."
+          },
+          "p5": {
+            "type": "string",
+            "description": "The p5 value."
+          },
+          "p6": {
+            "type": "string",
+            "description": "The p6 value."
+          },
+          "p7": {
+            "type": "string",
+            "description": "The p7 value."
+          },
+          "p8": {
+            "type": "string",
+            "description": "The p8 value."
+          }
+        },
+        "required": [
+          "p1",
+          "p2",
+          "p3",
+          "p4",
+          "p5",
+          "p6"
+        ]
+      }
+    },
+    {
+      "name": "declared_object",
+      "description": "Takes an object with declared properties. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: declared_object().",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "object",
+            "properties": {
+              "street": {
+                "type": "string"
+              },
+              "city": {
+                "type": "string"
+              }
+            },
+            "description": "The address value."
+          }
+        },
+        "required": [
+          "address"
+        ]
+      }
+    },
+    {
+      "name": "typed_map",
+      "description": "Takes a typed map. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: typed_map().",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The labels value."
+          }
+        },
+        "required": [
+          "labels"
+        ]
+      }
+    },
+    {
+      "name": "string_list",
+      "description": "Takes an array of strings. It reads shop data only and changes nothing. Use this when you need to inspect the shop. Use the search tools instead for free text lookups. Example: string_list().",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags value."
+          }
+        },
+        "required": [
+          "tags"
+        ]
+      }
+    }
+  ]
+}
