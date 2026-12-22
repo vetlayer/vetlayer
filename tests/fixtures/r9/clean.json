@@ -139,6 +139,52 @@
           "approval_token"
         ]
       }
+    },
+    {
+      "name": "confirm_order",
+      "description": "Creates a parts order with the supplier for a repair ticket, and the order cannot be recalled once it is placed. Use this when a repair needs a part that is not in stock. Use search_tickets instead to find the ticket first. Example: confirm_order(ticket_id=\"T-1042\", part_number=\"BB-7\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "part_number": {
+            "type": "string",
+            "description": "Supplier part number, for example BB-7."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "part_number"
+        ]
+      }
+    },
+    {
+      "name": "pay_invoice",
+      "description": "Pays a customer invoice at the till once the customer has agreed to the total. Use this when a person has approved the amount and confirm is true. Use approve_estimate instead to record agreement to a price before work starts. Example: pay_invoice(invoice_id=\"I-77\", confirm=true, idempotency_key=\"pay-I-77-1\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Invoice number, for example I-77."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "True only after a person agreed to the total."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Caller-chosen key that makes a repeated call pay the invoice only once."
+          }
+        },
+        "required": [
+          "invoice_id",
+          "confirm"
+        ]
+      }
     }
   ]
 }

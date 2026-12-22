@@ -6,6 +6,7 @@ import pytest
 
 from vetlayer.rules import RULES, run
 from vetlayer.rules.r9 import RULE
+from vetlayer.rules.words import is_confirmation_parameter, is_protocol_tool
 from vetlayer.surface import Surface, Tool, load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -96,13 +97,24 @@ def clean_bikeshop() -> Surface:
     return load_file(FIXTURES / "bikeshop_clean.json")
 
 
-def without(surf: Surface, *, drop_token_from=(), drop_tools=()) -> Surface:
+def without(
+    surf: Surface, *, drop_token_from=(), drop_tools=(), drop_property=("confirm_token", ())
+) -> Surface:
+    """Copy of `surf` minus some tools and minus one property from some tools.
+
+    `drop_token_from` names the tools that lose `confirm_token`; `drop_property` is a
+    `(property, tool names)` pair for any other property.
+    """
+    dropped, drop_from = drop_property
     tools = []
     for t in surf.tools:
         if t.name in drop_tools:
             continue
-        if t.name in drop_token_from:
-            props = {k: v for k, v in t.input_schema["properties"].items() if k != "confirm_token"}
+        if t.name in drop_token_from or t.name in drop_from:
+            gone = {"confirm_token"} if t.name in drop_token_from else set()
+            if t.name in drop_from:
+                gone.add(dropped)
+            props = {k: v for k, v in t.input_schema["properties"].items() if k not in gone}
             t = t.model_copy(update={"input_schema": {**t.input_schema, "properties": props}})
         tools.append(t)
     return Surface(tools=tools)
@@ -208,3 +220,48 @@ def test_non_dict_properties_count_as_no_parameters():
 
 def test_duplicate_names_are_each_reported():
     assert flagged(surface(tool("delete_x"), tool("delete_x"))) == ["delete_x", "delete_x"]
+
+
+# The rule's accepted judgement calls, each chosen for precision over recall.
+def r9_clean() -> Surface:
+    return load_file(FIXTURES / "r9" / "clean.json")
+
+
+def test_judgement_confirm_order_is_not_flagged():
+    surf = r9_clean()
+    by_name = {t.name: t for t in surf.tools}
+    assert "confirm_order" in by_name
+    properties = by_name["confirm_order"].input_schema["properties"]
+    assert not any(is_confirmation_parameter(name) for name in properties)
+    assert "confirm_order" not in flagged(surf)
+
+
+def test_judgement_boolean_confirm_parameter_counts():
+    surf = r9_clean()
+    by_name = {t.name: t for t in surf.tools}
+    assert by_name["pay_invoice"].input_schema["properties"]["confirm"]["type"] == "boolean"
+    assert "pay_invoice" not in flagged(surf)
+    assert flagged(without(surf, drop_property=("confirm", {"pay_invoice"}))) == ["pay_invoice"]
+
+
+def test_judgement_one_general_confirm_tool_clears_every_write():
+    stripped = []
+    for t in r9_clean().tools:
+        if is_protocol_tool(t.name):
+            continue
+        props = {
+            k: v
+            for k, v in t.input_schema["properties"].items()
+            if not is_confirmation_parameter(k)
+        }
+        stripped.append(
+            t.model_copy(update={"input_schema": {**t.input_schema, "properties": props}})
+        )
+    assert flagged(Surface(tools=stripped)) == [
+        "cancel_ticket",
+        "delete_ticket",
+        "approve_estimate",
+        "send_estimate",
+        "pay_invoice",
+    ]
+    assert flagged(Surface(tools=[*stripped, tool("confirm")])) == []
