@@ -58,6 +58,12 @@ def run(surface: Surface, rules: Sequence[Rule] | None = None) -> list[Finding]:
     return sort_findings(found)
 
 
-def exit_code(findings: Sequence[Finding]) -> int:
-    """Process exit code for a lint run: 1 when any finding is critical, otherwise 0."""
-    return 1 if any(f.severity == "critical" for f in findings) else 0
+def exit_code(findings: Sequence[Finding], fail_on: str = "critical") -> int:
+    """Process exit code for a lint run: 1 when a finding is at or above `fail_on`, else 0.
+
+    Raises ValueError for a threshold that is not a severity.
+    """
+    if fail_on not in SEVERITY_ORDER:
+        raise ValueError(f"unknown severity: {fail_on!r}")
+    limit = SEVERITY_ORDER.index(fail_on)
+    return 1 if any(SEVERITY_ORDER.index(f.severity) <= limit for f in findings) else 0

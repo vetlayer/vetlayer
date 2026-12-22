@@ -137,18 +137,30 @@ def test_registry_holds_exactly_r4_r6_r9_in_order():
     assert [rule.id for rule in RULES] == ["R4", "R6", "R9"]
 
 
-def test_exit_code_is_zero_without_findings():
-    assert exit_code([]) == 0
+EXIT_CODE_ROWS = [
+    pytest.param([], "critical", 0, id="none-critical"),
+    pytest.param([], "warning", 0, id="none-warning"),
+    pytest.param(["info"], "critical", 0, id="info-critical"),
+    pytest.param(["info"], "warning", 0, id="info-warning"),
+    pytest.param(["warning"], None, 0, id="warning-omitted"),
+    pytest.param(["warning"], "critical", 0, id="warning-critical"),
+    pytest.param(["warning"], "warning", 1, id="warning-warning"),
+    pytest.param(["critical"], None, 1, id="critical-omitted"),
+    pytest.param(["critical"], "critical", 1, id="critical-critical"),
+    pytest.param(["critical"], "warning", 1, id="critical-warning"),
+    pytest.param(["warning", "critical", "info"], "critical", 1, id="mixed-critical"),
+    pytest.param(["warning", "critical", "info"], "warning", 1, id="mixed-warning"),
+    pytest.param(["info"], "info", 1, id="info-info"),
+]
 
 
-def test_exit_code_is_zero_for_info_only():
-    assert exit_code([finding(severity="info")]) == 0
+@pytest.mark.parametrize(("severities", "fail_on", "expected"), EXIT_CODE_ROWS)
+def test_exit_code(severities, fail_on, expected):
+    found = [finding(severity=severity) for severity in severities]
+    args = () if fail_on is None else (fail_on,)
+    assert exit_code(found, *args) == expected
 
 
-def test_exit_code_is_zero_for_warnings_only():
-    assert exit_code([finding(severity="warning"), finding(severity="info")]) == 0
-
-
-def test_exit_code_is_one_when_any_finding_is_critical():
-    found = [finding(severity="warning"), finding(severity="critical"), finding(severity="info")]
-    assert exit_code(found) == 1
+def test_exit_code_rejects_an_unknown_threshold():
+    with pytest.raises(ValueError):
+        exit_code([finding()], "error")
