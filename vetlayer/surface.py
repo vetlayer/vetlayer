@@ -50,6 +50,16 @@ class SurfaceError(Exception):
     """The surface could not be read. The message is one line saying what to do next."""
 
 
+def one_line(text: str, limit: int = 200) -> str:
+    """Make server-supplied text safe to print: first line, printable characters, cut to `limit`.
+
+    The result may be empty.
+    """
+    lines = text.splitlines()
+    first = lines[0] if lines else ""
+    return "".join(ch for ch in first if ch.isprintable()).strip()[:limit]
+
+
 async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
     """Start `command` as an MCP server over stdio and return its tool surface.
 
@@ -128,7 +138,7 @@ async def _list_tools(client: Client) -> list[Tool]:
                 raise _invalid_result(exc, ("tools", index)) from exc
         return tools
     except MCPError as exc:
-        message = " ".join(exc.message.strip().splitlines()[:1])[:200].strip()
+        message = one_line(exc.message)
         raise SurfaceError(
             f"The server completed the handshake but tools/list failed "
             f"(error {exc.code}: {message}); check the server's tools/list handler."

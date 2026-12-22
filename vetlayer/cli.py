@@ -3,7 +3,7 @@
 import typer
 
 from vetlayer import __version__
-from vetlayer.surface import SurfaceError, load_stdio
+from vetlayer.surface import SurfaceError, load_stdio, one_line
 
 app = typer.Typer(
     name="vetlayer",
@@ -65,4 +65,5 @@ def lint(
         raise typer.Exit(2) from None
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
-    typer.echo(f"{surface.server_name or 'server'}: {count} {noun}")
+    name = one_line(surface.server_name or "") or "server"
+    typer.echo(f"{name}: {count} {noun}")
