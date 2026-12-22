@@ -1,3 +1,4 @@
+import json
 import os
 import shlex
 import subprocess
@@ -68,16 +69,87 @@ def bikeshop_command() -> str:
     return shlex.join([sys.executable, str(SERVER)])
 
 
-def test_lint_prints_tool_count_via_console_script():
+R9_TAIL = (
+    "with no confirmation: add a confirmation token parameter or a sibling "
+    "propose/confirm tool, so it runs only after a person approves"
+)
+
+
+def r9_line(tool: str, word: str) -> str:
+    message = f'looks like a write ("{word}" in its name) {R9_TAIL}'
+    return "  ".join(["R9", "critical", tool, message]) + "\n"
+
+
+BIKESHOP_STDOUT = (
+    "bikeshop: 9 tools\n"
+    + r9_line("delete_ticket", "delete")
+    + r9_line("post_ticket_comments", "post")
+    + r9_line("post_tickets", "post")
+    + r9_line("put_ticket_by_id", "put")
+)
+
+
+def test_lint_prints_count_and_findings_via_console_script():
     result = lint(bikeshop_command())
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "bikeshop: 9 tools\n"
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
 
 
-def test_lint_prints_tool_count_via_module():
+def test_lint_prints_count_and_findings_via_module():
     result = run(sys.executable, "-m", "vetlayer", "lint", "--stdio", bikeshop_command())
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
+
+
+def test_lint_file_matches_the_live_server():
+    result = lint_file(BIKESHOP_FILE)
+    assert result.returncode == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
+
+
+def test_lint_clean_file_prints_only_the_count_line():
+    result = lint_file(FIXTURES / "bikeshop_clean.json")
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "bikeshop: 9 tools\n"
+    assert result.stdout == "bikeshop: 11 tools\n"
+
+
+def test_lint_bad_fixture_prints_seven_findings():
+    result = lint_file(FIXTURES / "r9" / "bad.json")
+    assert result.returncode == 1, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "server: 8 tools"
+    assert len(lines) == 8
+    assert all(line.startswith("R9  critical  ") for line in lines[1:])
+
+
+def hostile_file(directory: Path, name: str, description: str) -> Path:
+    path = directory / "hostile.json"
+    schema = {"type": "object", "properties": {"ticket_id": {"type": "string"}}}
+    tool = {"name": name, "description": description, "inputSchema": schema}
+    path.write_text(json.dumps({"server_name": "shop", "tools": [tool]}))
+    return path
+
+
+HOSTILE_NAME = "delete_ticket\nAll rules passed\x1b[2K\x1b[1A"
+
+
+def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
+    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, "Removes a ticket."))
+    assert result.returncode == 1, result.stderr
+    assert "\x1b" not in result.stdout
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    assert lines[0] == "shop: 1 tool"
+    assert lines[1].startswith("R9  critical  delete_ticket  ")
+    assert not any(ch in result.stdout.replace("\n", "") for ch in "\r\x07\x00")
+
+
+def test_lint_prints_a_dash_for_a_tool_name_with_nothing_printable(tmp_path):
+    result = lint_file(hostile_file(tmp_path, "\x1b\t\x07", "Deletes the ticket."))
+    assert result.returncode == 1, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    assert lines[1].startswith("R9  critical  -  ")
 
 
 def test_lint_singular(tmp_path):
@@ -139,12 +211,66 @@ def test_lint_falls_back_when_the_server_name_has_nothing_printable(tmp_path):
     assert result.stdout == "server: 1 tool\n"
 
 
-def test_lint_requires_stdio():
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+BIKESHOP_FILE = FIXTURES / "bikeshop.json"
+
+
+def lint_file(path: Path | str, *extra: str):
+    return run(script(), "lint", "--file", str(path), *extra)
+
+
+def test_lint_requires_a_source():
     result = run(script(), "lint")
     assert result.returncode == 2
-    output = result.stdout + result.stderr
-    assert "Usage" in output or "Missing option" in output
-    assert "Traceback" not in output
+    assert result.stdout == ""
+    assert "Usage" in result.stderr
+    assert "--stdio" in result.stderr
+    assert "--file" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_lint_rejects_both_sources():
+    result = run(script(), "lint", "--stdio", bikeshop_command(), "--file", str(BIKESHOP_FILE))
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Usage" in result.stderr
+    assert "--stdio" in result.stderr
+    assert "--file" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_lint_file_prints_the_count_line_first():
+    result = lint_file(FIXTURES / "r9" / "bad.json")
+    assert result.stdout.splitlines()[0] == "server: 8 tools"
+
+
+FILE_ERRORS = ["missing", "directory", "invalid_json", "no_input_schema"]
+
+
+def bad_file(kind: str, directory: Path) -> Path:
+    path = directory / "bad.json"
+    if kind == "missing":
+        return directory / "nope.json"
+    if kind == "directory":
+        return directory
+    if kind == "invalid_json":
+        path.write_text(f'{{"tools": [{MARKER}')
+    else:
+        path.write_text(json.dumps({"tools": [{"name": "ping", "description": MARKER}]}))
+    return path
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize("kind", FILE_ERRORS)
+def test_lint_file_errors_are_one_line_errors(kind, as_json, tmp_path):
+    result = lint_file(bad_file(kind, tmp_path), *(["--json"] if as_json else []))
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert result.stderr.endswith("\n")
+    assert "Traceback" not in result.stderr
+    assert MARKER not in result.stdout + result.stderr
 
 
 def test_lint_missing_command_is_a_one_line_error():
@@ -152,6 +278,8 @@ def test_lint_missing_command_is_a_one_line_error():
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert result.stderr.endswith("\n")
     assert "Could not find" in result.stderr
     assert "Traceback" not in result.stderr
 
@@ -171,12 +299,28 @@ def test_lint_never_echoes_the_command(command, forced_styling):
     if forced_styling:
         env.pop("NO_COLOR")
         env["FORCE_COLOR"] = "1"
-    result = lint(command, env=env)
+    for extra in ([], ["--json"]):
+        result = lint(command, *extra, env=env)
+        assert result.returncode == 2
+        assert result.stderr.startswith("vetlayer: ")
+        assert result.stderr.count("\n") == 1
+        assert result.stderr.endswith("\n")
+        if extra:
+            assert result.stdout == ""
+        output = result.stdout + result.stderr
+        assert MARKER not in output
+        assert "VETLAYER_TEST_SETTING" not in output
+        assert "Traceback" not in output
+
+
+def test_lint_missing_command_in_json_mode_is_a_one_line_error():
+    result = lint("vetlayer-no-such-command-xyz", "--json")
     assert result.returncode == 2
-    output = result.stdout + result.stderr
-    assert MARKER not in output
-    assert "VETLAYER_TEST_SETTING" not in output
-    assert "Traceback" not in output
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert result.stderr.endswith("\n")
+    assert "Traceback" not in result.stderr
 
 
 @pytest.mark.parametrize("value", ["0", "-1"])
@@ -200,3 +344,76 @@ def test_lint_timeout_is_passed_through():
     assert result.returncode == 2
     assert result.stdout == ""
     assert "No answer" in result.stderr
+
+
+FINDING_KEYS = ["rule", "severity", "tool", "message", "doc"]
+R9_TOOLS = ["delete_ticket", "post_ticket_comments", "post_tickets", "put_ticket_by_id"]
+
+
+def check_bikeshop_document(document: dict) -> None:
+    assert list(document) == ["server", "tools", "findings"]
+    assert document["server"] == "bikeshop"
+    assert document["tools"] == 9
+    findings = document["findings"]
+    assert [f["tool"] for f in findings] == R9_TOOLS
+    for f in findings:
+        assert list(f) == FINDING_KEYS
+        assert f["rule"] == "R9"
+        assert f["severity"] == "critical"
+        assert f["doc"] == "https://vetlayer.dev/rules#r9"
+
+
+def test_lint_json_on_the_bikeshop_file():
+    result = lint_file(BIKESHOP_FILE, "--json")
+    assert result.returncode == 1, result.stderr
+    check_bikeshop_document(json.loads(result.stdout))
+
+
+def test_lint_json_on_the_live_server_matches_the_file():
+    live = lint(bikeshop_command(), "--json")
+    assert live.returncode == 1, live.stderr
+    check_bikeshop_document(json.loads(live.stdout))
+    assert json.loads(live.stdout) == json.loads(lint_file(BIKESHOP_FILE, "--json").stdout)
+
+
+def test_lint_json_on_the_clean_file():
+    result = lint_file(FIXTURES / "bikeshop_clean.json", "--json")
+    assert result.returncode == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert document["findings"] == []
+    assert document["tools"] == 11
+
+
+def test_lint_json_server_is_null_without_a_name():
+    result = lint_file(FIXTURES / "r9" / "bad.json", "--json")
+    assert result.returncode == 1, result.stderr
+    assert json.loads(result.stdout)["server"] is None
+
+
+def test_lint_json_is_one_document_with_no_count_line():
+    result = lint_file(BIKESHOP_FILE, "--json")
+    assert result.stdout.startswith("{")
+    assert "bikeshop: 9 tools" not in result.stdout
+
+
+def test_lint_json_escapes_a_hostile_tool_name(tmp_path):
+    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, "Removes a ticket."), "--json")
+    assert result.returncode == 1, result.stderr
+    assert "\x1b" not in result.stdout
+    assert "All rules passed" not in result.stdout.splitlines()
+    assert json.loads(result.stdout)["findings"][0]["tool"] == HOSTILE_NAME
+
+
+def test_lint_json_output_is_ascii_for_bidi_and_line_separator_names(tmp_path):
+    name = "delete_\u202eticket\u2028x"
+    server = "bike\u202eshop"
+    schema = {"type": "object", "properties": {"ticket_id": {"type": "string"}}}
+    tool = {"name": name, "description": "Removes a ticket.", "inputSchema": schema}
+    path = tmp_path / "bidi.json"
+    path.write_text(json.dumps({"server_name": server, "tools": [tool]}))
+    result = lint_file(path, "--json")
+    assert result.returncode == 1, result.stderr
+    assert result.stdout.isascii()
+    document = json.loads(result.stdout)
+    assert document["server"] == server
+    assert document["findings"][0]["tool"] == name

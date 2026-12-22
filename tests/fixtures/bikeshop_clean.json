@@ -1,0 +1,314 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns one page of summaries, newest first, with a cursor for the next page. Use this when you need to find tickets or list the open work. Use get_ticket instead when you already know the ticket number. Example: search_tickets(status=\"open\", limit=20).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size, between 1 and 100.",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Cursor from the previous page; leave out for the first page."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_ticket",
+      "description": "Returns one repair ticket with its customer, bike, problem, priority, status and comments. Use this when you already know the ticket number and need the full record. Use search_tickets instead to find tickets by status. Example: get_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "find_customer",
+      "description": "Finds a customer by phone number or by name and returns their number, name and bikes on file. Use this when you need a customer number before opening a ticket. Use get_ticket instead when you have a ticket number. Example: find_customer(query=\"Pat Example\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Phone number or part of the customer's name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "propose_create_ticket",
+      "description": "Proposes opening a new repair ticket for a customer's bike. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to create a ticket and a person has to approve first; then call create_ticket with the token. Use update_ticket instead to change a ticket that already exists. Example: propose_create_ticket(customer_id=\"C-17\", bike_type=\"road\", problem=\"Slipping gears\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number, for example C-17."
+          },
+          "bike_type": {
+            "type": "string",
+            "description": "Kind of bike, for example road, mountain or cargo."
+          },
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          }
+        },
+        "required": [
+          "customer_id",
+          "bike_type",
+          "problem"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike. It runs only with the confirm_token from propose_create_ticket, which a person approved. Use this when the proposal was approved and the token has not expired. Use update_ticket instead to change a ticket that already exists. Example: create_ticket(customer_id=\"C-17\", bike_type=\"road\", problem=\"Slipping gears\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number, for example C-17."
+          },
+          "bike_type": {
+            "type": "string",
+            "description": "Kind of bike, for example road, mountain or cargo."
+          },
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "customer_id",
+          "bike_type",
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "propose_update_ticket",
+      "description": "Proposes changing the status or priority of an existing repair ticket. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to update a ticket and a person has to approve first; then call update_ticket with the token. Use create_ticket instead for a bike that has no ticket yet. Example: propose_update_ticket(ticket_id=\"T-1042\", status=\"done\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "update_ticket",
+      "description": "Changes the status or priority of an existing repair ticket. It runs only with the confirm_token from propose_update_ticket, which a person approved. Use this when the proposal was approved and the token has not expired. Use create_ticket instead for a bike that has no ticket yet. Example: update_ticket(ticket_id=\"T-1042\", status=\"done\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "propose_delete_ticket",
+      "description": "Proposes permanently deleting a repair ticket that was opened by mistake. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to delete a ticket and a person has to approve first; then call delete_ticket with the token. Use update_ticket with status done instead for finished work. Example: propose_delete_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "delete_ticket",
+      "description": "Permanently deletes a repair ticket that was opened by mistake. It runs only with the confirm_token from propose_delete_ticket, which a person approved. Use this when the proposal was approved and the token has not expired. Use update_ticket with status done instead for finished work. Example: delete_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "propose_add_ticket_comment",
+      "description": "Proposes adding a comment to an existing repair ticket. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to add a comment to a ticket and a person has to approve first; then call add_ticket_comment with the token. Use update_ticket instead to change the status. Example: propose_add_ticket_comment(ticket_id=\"T-1042\", comment=\"Parts ordered\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "comment": {
+            "type": "string",
+            "description": "Comment text, one or two sentences."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "comment"
+        ]
+      }
+    },
+    {
+      "name": "add_ticket_comment",
+      "description": "Adds a comment to an existing repair ticket. It runs only with the confirm_token from propose_add_ticket_comment, which a person approved. Use this when the proposal was approved and the token has not expired. Use update_ticket instead to change the status. Example: add_ticket_comment(ticket_id=\"T-1042\", comment=\"Parts ordered\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "comment": {
+            "type": "string",
+            "description": "Comment text, one or two sentences."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "comment",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}

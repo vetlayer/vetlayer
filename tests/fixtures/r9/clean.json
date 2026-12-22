@@ -1,0 +1,144 @@
+{
+  "tools": [
+    {
+      "name": "get_post",
+      "description": "Returns one post from the shop's news board, with its title, body and publication date. Use this when you already know the post number. Use search_posts instead to look for posts by keyword. Example: get_post(post_id=\"P-3\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post number, for example P-3."
+          }
+        },
+        "required": [
+          "post_id"
+        ]
+      }
+    },
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns one page of summaries. Use this when you need to find tickets. Use update_ticket to change a ticket, and never delete one from here; this tool only reads. Example: search_tickets(status=\"open\", limit=20).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size, between 1 and 100.",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Cursor from the previous page; leave out for the first page."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "cancel_ticket",
+      "description": "Cancels an open repair ticket when the customer withdraws the job. It runs only with a confirm_token from a person's approval. Use this when the customer no longer wants the repair. Use delete_ticket instead for a ticket opened by mistake. Example: cancel_ticket(ticket_id=\"T-1042\", confirm_token=\"tok-1\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "propose_delete_ticket",
+      "description": "Proposes permanently deleting a repair ticket that was opened by mistake. This tool changes nothing: it returns a human-readable proposal and a single-use confirm_token that expires in minutes. Use this when you are about to delete a ticket and a person has to approve first; then call delete_ticket with the token. Use update_ticket with status done instead for finished work. Example: propose_delete_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "delete_ticket",
+      "description": "Permanently deletes a repair ticket that was opened by mistake, after propose_delete_ticket showed the proposal to a person. Use this when that proposal was approved. Use update_ticket with status done instead for finished work. Example: delete_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "approve_estimate",
+      "description": "Approves a price estimate so the repair can start, once the customer has agreed. Use this when a person has said yes to the quoted price and confirmed is true. Use send_estimate instead to deliver an estimate for approval. Example: approve_estimate(estimate_id=\"E-9\", confirmed=true).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number, for example E-9."
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "True only after a person agreed to the price."
+          }
+        },
+        "required": [
+          "estimate_id",
+          "confirmed"
+        ]
+      }
+    },
+    {
+      "name": "send_estimate",
+      "description": "Emails a price estimate to the customer for approval. It needs the approval_token issued once a person has reviewed the message. Use this when the quote is ready to go out. Use approve_estimate instead to record the customer's yes. Example: send_estimate(estimate_id=\"E-9\", approval_token=\"tok-2\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number, for example E-9."
+          },
+          "approval_token": {
+            "type": "string",
+            "description": "Token issued after a person reviewed the message."
+          }
+        },
+        "required": [
+          "estimate_id",
+          "approval_token"
+        ]
+      }
+    }
+  ]
+}

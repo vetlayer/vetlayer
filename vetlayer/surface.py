@@ -1,5 +1,6 @@
 """Connect to an MCP server, list its tools and normalize them into models."""
 
+import json
 import os
 import re
 import shlex
@@ -122,6 +123,63 @@ def load_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
     return anyio.run(_read_stdio_kw, command, timeout_s)
 
 
+def load_file(path: str | os.PathLike[str]) -> Surface:
+    """Read a saved tool surface from a JSON file.
+
+    Accepts a bare `tools/list` result, a saved surface (the same plus server_name,
+    server_version and protocol_version), or a full JSON-RPC response whose `result` holds
+    the tools. Messages never include the path or any of the file's content.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError as exc:
+        raise SurfaceError(
+            "Could not find the file given to --file; check the path and try again."
+        ) from exc
+    except IsADirectoryError as exc:
+        raise SurfaceError(
+            "The path given to --file is a directory; pass a JSON file holding a tools/list result."
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise SurfaceError(
+            "The file given to --file is not UTF-8 text; save the tools/list result as UTF-8 JSON."
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise SurfaceError(
+            "The file given to --file is not valid JSON; save a tools/list result as JSON."
+        ) from exc
+    except (ValueError, RecursionError) as exc:
+        raise SurfaceError(
+            "The file given to --file is too large or too deeply nested to read; "
+            "save a plain tools/list result."
+        ) from exc
+    except OSError as exc:
+        raise SurfaceError(
+            "Could not read the file given to --file; check its permissions and try again."
+        ) from exc
+
+    if not isinstance(data, dict):
+        raise SurfaceError(
+            "The file given to --file must hold a JSON object with a `tools` list, "
+            "such as a tools/list result."
+        )
+    if "tools" not in data and isinstance(data.get("result"), dict):
+        data = data["result"]
+    if "tools" not in data:
+        raise SurfaceError(
+            "The file given to --file has no `tools` list; save a tools/list result "
+            '(`{"tools": [...]}`) and try again.'
+        )
+    try:
+        return Surface.model_validate(data)
+    except ValidationError as exc:
+        raise SurfaceError(
+            f"The file given to --file is not a valid tools/list result ({_locations(exc, ())}); "
+            "check its tool definitions."
+        ) from exc
+
+
 async def _read_stdio_kw(command: str, timeout_s: float) -> Surface:
     return await read_stdio(command, timeout_s=timeout_s)
 
@@ -149,15 +207,20 @@ async def _list_tools(client: Client) -> list[Tool]:
 
 def _invalid_result(exc: ValidationError, prefix: tuple[str | int, ...]) -> SurfaceError:
     """Name where a tools/list result is invalid, never what it contained."""
+    return SurfaceError(
+        "The server completed the handshake but its tools/list result is not valid "
+        f"({_locations(exc, prefix)}); check the server's tool definitions."
+    )
+
+
+def _locations(exc: ValidationError, prefix: tuple[str | int, ...]) -> str:
+    """Up to three `location: error type` pairs from a validation failure, without values."""
     locations: list[str] = []
     for error in exc.errors(include_input=False, include_url=False):
         location = f"{_format_loc(prefix + tuple(error['loc']))}: {error['type']}"
         if location not in locations:
             locations.append(location)
-    return SurfaceError(
-        "The server completed the handshake but its tools/list result is not valid "
-        f"({'; '.join(locations[:3])}); check the server's tool definitions."
-    )
+    return "; ".join(locations[:3])
 
 
 def _format_loc(loc: tuple[str | int, ...]) -> str:
