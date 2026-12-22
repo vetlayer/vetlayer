@@ -267,6 +267,8 @@ def test_lint_file_errors_are_one_line_errors(kind, as_json, tmp_path):
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert result.stderr.endswith("\n")
     assert "Traceback" not in result.stderr
     assert MARKER not in result.stdout + result.stderr
 
@@ -276,6 +278,8 @@ def test_lint_missing_command_is_a_one_line_error():
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert result.stderr.endswith("\n")
     assert "Could not find" in result.stderr
     assert "Traceback" not in result.stderr
 
@@ -298,6 +302,9 @@ def test_lint_never_echoes_the_command(command, forced_styling):
     for extra in ([], ["--json"]):
         result = lint(command, *extra, env=env)
         assert result.returncode == 2
+        assert result.stderr.startswith("vetlayer: ")
+        assert result.stderr.count("\n") == 1
+        assert result.stderr.endswith("\n")
         if extra:
             assert result.stdout == ""
         output = result.stdout + result.stderr
@@ -311,6 +318,8 @@ def test_lint_missing_command_in_json_mode_is_a_one_line_error():
     assert result.returncode == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert result.stderr.endswith("\n")
     assert "Traceback" not in result.stderr
 
 
