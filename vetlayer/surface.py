@@ -92,7 +92,7 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
     if "://" in argv[0]:
         raise SurfaceError(
             "The server command looks like a URL; --stdio takes the command that starts "
-            "a stdio server."
+            "a stdio server. To read a server over HTTP, use --url."
         )
     if "=" in argv[0] or argv[0].startswith("-"):
         raise SurfaceError(

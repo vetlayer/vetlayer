@@ -135,7 +135,8 @@ OPTION_MESSAGE = (
     "set variables in your environment first, then pass only the command."
 )
 URL_MESSAGE = (
-    "The server command looks like a URL; --stdio takes the command that starts a stdio server."
+    "The server command looks like a URL; --stdio takes the command that starts a stdio server. "
+    "To read a server over HTTP, use --url."
 )
 
 # (first word, message, fragments of the word that must not appear anywhere)
