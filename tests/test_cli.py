@@ -455,3 +455,91 @@ def test_lint_json_output_is_ascii_for_bidi_and_line_separator_names(tmp_path):
     document = json.loads(result.stdout)
     assert document["server"] == server
     assert document["findings"][0]["tool"] == name
+
+
+def warnings_only_file(directory: Path) -> Path:
+    """One read tool with seven required parameters: a single R6 warning, nothing else."""
+    properties = {
+        f"field_{n}": {"type": "string", "description": f"Free text for part {n} of the search."}
+        for n in range(7)
+    }
+    description = (
+        "Searches the support tickets of the shop and returns the matching tickets with their "
+        "status. Use this when a customer asks about an earlier request. "
+        'Example: search_tickets(field_0="brakes", field_1="open").'
+    )
+    tool = {
+        "name": "search_tickets",
+        "description": description,
+        "inputSchema": {"type": "object", "properties": properties, "required": list(properties)},
+    }
+    path = directory / "warnings_only.json"
+    path.write_text(json.dumps({"server_name": "shop", "tools": [tool]}))
+    return path
+
+
+def test_warnings_only_surface_has_only_warnings(tmp_path):
+    result = lint_file(warnings_only_file(tmp_path), "--json")
+    assert result.returncode == 0, result.stderr
+    severities = {f["severity"] for f in json.loads(result.stdout)["findings"]}
+    assert severities == {"warning"}
+
+
+FAIL_ON_ROWS = [
+    pytest.param("clean", [], 0, id="clean-default"),
+    pytest.param("clean", ["--fail-on", "critical"], 0, id="clean-critical"),
+    pytest.param("clean", ["--fail-on", "warning"], 0, id="clean-warning"),
+    pytest.param("warnings", [], 0, id="warnings-default"),
+    pytest.param("warnings", ["--fail-on", "critical"], 0, id="warnings-critical"),
+    pytest.param("warnings", ["--fail-on", "warning"], 1, id="warnings-warning"),
+    pytest.param("warnings", ["--json"], 0, id="warnings-json-default"),
+    pytest.param("warnings", ["--json", "--fail-on", "warning"], 1, id="warnings-json-warning"),
+    pytest.param("bikeshop", [], 1, id="bikeshop-default"),
+    pytest.param("bikeshop", ["--fail-on", "critical"], 1, id="bikeshop-critical"),
+    pytest.param("bikeshop", ["--fail-on", "warning"], 1, id="bikeshop-warning"),
+]
+
+
+@pytest.mark.parametrize(("surface", "extra", "expected"), FAIL_ON_ROWS)
+def test_lint_fail_on_changes_only_the_exit_code(surface, extra, expected, tmp_path):
+    paths = {
+        "clean": FIXTURES / "bikeshop_clean.json",
+        "warnings": warnings_only_file(tmp_path),
+        "bikeshop": BIKESHOP_FILE,
+    }
+    path = paths[surface]
+    result = lint_file(path, *extra)
+    assert result.returncode == expected, result.stderr
+    assert result.stderr == ""
+    if "--fail-on" in extra:
+        without = [arg for arg in extra if arg == "--json"]
+        assert result.stdout == lint_file(path, *without).stdout
+
+
+@pytest.mark.parametrize("value", ["info", "error", "Warning", ""])
+def test_lint_fail_on_rejects_other_values(value, tmp_path):
+    marker = tmp_path / "started"
+    command = shlex.join([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
+    result = lint(command, "--fail-on", value)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "Usage" in result.stderr
+    assert "--fail-on" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not marker.exists()
+
+
+def test_lint_unreadable_file_exits_2_whatever_fail_on_says(tmp_path):
+    result = lint_file(tmp_path / "nope.json", "--fail-on", "warning")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+
+
+def test_lint_help_names_fail_on_and_its_choices():
+    result = run(script(), "lint", "--help")
+    assert result.returncode == 0, result.stderr
+    assert "--fail-on" in result.stdout
+    assert "critical" in result.stdout
+    assert "warning" in result.stdout
