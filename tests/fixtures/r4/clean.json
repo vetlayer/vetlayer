@@ -1,0 +1,133 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "get_ticket",
+      "description": "Returns one repair ticket with its status, bike type and notes. Use this when you already know the ticket number. Use search_tickets instead to look for tickets by status. Example: get_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns one page of summaries. Use this when you need to find tickets without a number. Use get_ticket to read a single one. Example: search_tickets(status=\"open\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "count_tickets",
+      "description": "Counts the repair tickets in a given status without listing them. Use this when you only need a total for the shop board. Use search_tickets to see the tickets. Example: count_tickets(status=\"done\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "propose_create_ticket",
+      "description": "Proposes a new repair ticket and returns a confirm_token once a person approves it; nothing is created yet. Nothing changes until then. Use this before create_ticket. Example: propose_create_ticket(problem=\"Flat front tyre\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "Short description of the repair, for example Flat front tyre."
+          }
+        },
+        "required": [
+          "problem"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Creates a repair ticket for a customer's bike. It runs only with a confirm_token from a person's approval. Use this when the customer drops off a bike. Example: create_ticket(problem=\"Flat front tyre\", confirm_token=\"tok-1\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "Short description of the repair, for example Flat front tyre."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          }
+        },
+        "required": [
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "propose_delete_ticket",
+      "description": "Proposes removing a repair ticket and returns a confirm_token once a person approves it; nothing is removed yet. Nothing changes until then. Use this before delete_ticket. Example: propose_delete_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "delete_ticket",
+      "description": "Deletes a repair ticket opened by mistake. It runs only with a confirm_token from a person's approval. Use this when a ticket was opened by mistake. Example: delete_ticket(ticket_id=\"T-1042\", confirm_token=\"tok-1\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}

@@ -62,6 +62,30 @@ GENERIC_CONFIRM_OBJECTS = frozenset(
     }
 )
 
+# Verbs that name the same action. A verb in no group is its own group.
+VERB_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset(
+        {
+            "get",
+            "list",
+            "fetch",
+            "retrieve",
+            "read",
+            "show",
+            "view",
+            "search",
+            "find",
+            "query",
+            "lookup",
+        }
+    ),
+    frozenset({"create", "add", "post"}),
+    frozenset({"update", "put", "patch", "set"}),
+    frozenset({"delete", "remove"}),
+)
+# Descriptions whose token sets overlap at least this much (Jaccard) are near-duplicates.
+DESCRIPTION_DUPLICATE_THRESHOLD = 0.9
+
 _CHUNK = re.compile(r"[^\W_]+")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
@@ -116,3 +140,33 @@ def is_confirmation_parameter(param_name: str) -> bool:
         and parts[-1] == "token"
         and all(part in TOKEN_QUALIFIER_WORDS for part in parts[:-1])
     )
+
+
+def verb_group(verb: str) -> frozenset[str]:
+    """The group of verbs naming the same action as `verb`, or a singleton."""
+    for group in VERB_GROUPS:
+        if verb in group:
+            return group
+    return frozenset({verb})
+
+
+def verb_and_object(name: str) -> tuple[str, tuple[str, ...]] | None:
+    """Split a tool name into its verb and its sorted object tokens.
+
+    The first token in READ_WORDS or WRITE_WORDS is the verb and every other token is
+    the object. Tokens are not stemmed: `ticket` and `tickets` differ on purpose, since
+    a one-record and a many-record tool are a legitimate pair. None without a verb.
+    """
+    parts = tokens(name)
+    for index, token in enumerate(parts):
+        if token in READ_WORDS or token in WRITE_WORDS:
+            return token, tuple(sorted(parts[:index] + parts[index + 1 :]))
+    return None
+
+
+def description_similarity(a: str, b: str) -> float:
+    """Jaccard similarity of the token sets of two descriptions; 0.0 when either is empty."""
+    left, right = set(tokens(a)), set(tokens(b))
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)

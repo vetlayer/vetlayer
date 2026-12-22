@@ -1,0 +1,157 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "six_required",
+      "description": "Takes exactly six required parameters and reports them back as a single summary line. Use this when you want to see the limit of what is allowed. Example: six_required(p1=\"a\", p2=\"b\", p3=\"c\", p4=\"d\", p5=\"e\", p6=\"f\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "p1": {
+            "type": "string",
+            "description": "The p1 value."
+          },
+          "p2": {
+            "type": "string",
+            "description": "The p2 value."
+          },
+          "p3": {
+            "type": "string",
+            "description": "The p3 value."
+          },
+          "p4": {
+            "type": "string",
+            "description": "The p4 value."
+          },
+          "p5": {
+            "type": "string",
+            "description": "The p5 value."
+          },
+          "p6": {
+            "type": "string",
+            "description": "The p6 value."
+          }
+        },
+        "required": [
+          "p1",
+          "p2",
+          "p3",
+          "p4",
+          "p5",
+          "p6"
+        ]
+      }
+    },
+    {
+      "name": "eight_params_six_required",
+      "description": "Accepts eight parameters of which only the first six are needed, so a caller can leave the last two out. Use this for a typical lookup with optional extras. Example: eight_params_six_required(p1=\"a\", p2=\"b\", p3=\"c\", p4=\"d\", p5=\"e\", p6=\"f\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "p1": {
+            "type": "string",
+            "description": "The p1 value."
+          },
+          "p2": {
+            "type": "string",
+            "description": "The p2 value."
+          },
+          "p3": {
+            "type": "string",
+            "description": "The p3 value."
+          },
+          "p4": {
+            "type": "string",
+            "description": "The p4 value."
+          },
+          "p5": {
+            "type": "string",
+            "description": "The p5 value."
+          },
+          "p6": {
+            "type": "string",
+            "description": "The p6 value."
+          },
+          "p7": {
+            "type": "string",
+            "description": "The p7 value."
+          },
+          "p8": {
+            "type": "string",
+            "description": "The p8 value."
+          }
+        },
+        "required": [
+          "p1",
+          "p2",
+          "p3",
+          "p4",
+          "p5",
+          "p6"
+        ]
+      }
+    },
+    {
+      "name": "declared_object",
+      "description": "Takes one address object whose street and city fields are declared, so a caller knows exactly which keys to send. Use this when you hold a customer's postal address. Example: declared_object(address={\"street\": \"1 Mill Lane\", \"city\": \"Exampleton\"}).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "object",
+            "properties": {
+              "street": {
+                "type": "string"
+              },
+              "city": {
+                "type": "string"
+              }
+            },
+            "description": "The address value."
+          }
+        },
+        "required": [
+          "address"
+        ]
+      }
+    },
+    {
+      "name": "typed_map",
+      "description": "Takes a map of label names to label values, every value a string, to describe a bike for the workshop board. Use this when you need to tag a bike with free labels. Example: typed_map(labels={\"colour\": \"green\"}).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The labels value."
+          }
+        },
+        "required": [
+          "labels"
+        ]
+      }
+    },
+    {
+      "name": "string_list",
+      "description": "Takes a list of tag strings and returns the repair jobs that carry every one of them. Use this when you want to narrow the job board by tag. Example: string_list(tags=[\"brakes\", \"urgent\"]).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags value."
+          }
+        },
+        "required": [
+          "tags"
+        ]
+      }
+    }
+  ]
+}

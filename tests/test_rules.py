@@ -133,6 +133,10 @@ def test_registry_is_well_formed():
         assert rule.severity in SEVERITY_ORDER
 
 
+def test_registry_holds_exactly_r4_r6_r9_in_order():
+    assert [rule.id for rule in RULES] == ["R4", "R6", "R9"]
+
+
 def test_exit_code_is_zero_without_findings():
     assert exit_code([]) == 0
 
