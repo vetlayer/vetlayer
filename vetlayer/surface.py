@@ -1,6 +1,7 @@
 """Connect to an MCP server, list its tools and normalize them into models."""
 
 import os
+import re
 import shlex
 from typing import Any
 
@@ -9,6 +10,7 @@ from mcp import Client, StdioServerParameters
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_PAGES = 100
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 class Tool(BaseModel):
@@ -58,6 +60,13 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
         ) from exc
     if not argv:
         raise SurfaceError("The server command is empty; pass the command that starts the server.")
+    if _ENV_ASSIGNMENT.match(argv[0]):
+        # The word is deliberately not echoed: its value may be a credential.
+        raise SurfaceError(
+            "The server command starts with an environment assignment, which is not run "
+            "through a shell; set the variable in your environment first, then pass only "
+            "the command."
+        )
     program = argv[0]
 
     params = StdioServerParameters(command=program, args=argv[1:], env=dict(os.environ))
