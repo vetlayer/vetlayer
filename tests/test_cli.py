@@ -150,6 +150,11 @@ def test_lint_rejects_non_positive_timeout(value):
     assert result.returncode == 2
     assert "Traceback" not in result.stdout + result.stderr
     assert result.stdout == ""
+    # Only the option's own validation produces a usage error; a timeout that is let
+    # through would instead report that the server gave no answer.
+    assert "Usage" in result.stderr or "Invalid value" in result.stderr
+    assert "--timeout" in result.stderr
+    assert "No answer" not in result.stderr
 
 
 def test_lint_timeout_is_passed_through():
