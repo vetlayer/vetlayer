@@ -1,11 +1,26 @@
+import os
 import subprocess
 import sys
 from importlib.metadata import version
 from pathlib import Path
 
 
+def plain_env() -> dict[str, str]:
+    """Environment that keeps typer/rich from styling output, whatever the host sets."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS")
+    }
+    env["NO_COLOR"] = "1"
+    env["TERM"] = "dumb"
+    return env
+
+
 def run(*argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    return subprocess.run(
+        argv, capture_output=True, text=True, timeout=60, env=plain_env()
+    )
 
 
 def test_version_via_console_script():
