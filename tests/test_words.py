@@ -4,14 +4,19 @@ import pytest
 
 from vetlayer.rules.words import (
     CONFIRM_PARAM_WORDS,
+    DESCRIPTION_DUPLICATE_THRESHOLD,
     GENERIC_CONFIRM_OBJECTS,
     PROTOCOL_WORDS,
     READ_WORDS,
     TOKEN_QUALIFIER_WORDS,
+    VERB_GROUPS,
     WRITE_WORDS,
+    description_similarity,
     is_confirmation_parameter,
     is_protocol_tool,
     tokens,
+    verb_and_object,
+    verb_group,
     write_indicator,
 )
 
@@ -193,3 +198,78 @@ def test_confirmation_parameters(param):
 )
 def test_non_confirmation_parameters(param):
     assert is_confirmation_parameter(param) is False
+
+
+def test_verb_groups_are_disjoint_and_within_the_verb_lists():
+    seen: set[str] = set()
+    for group in VERB_GROUPS:
+        assert isinstance(group, frozenset)
+        assert len(group) >= 2
+        assert group <= READ_WORDS | WRITE_WORDS
+        assert not group & seen
+        seen |= group
+
+
+def test_verb_groups_are_the_documented_four():
+    assert set(VERB_GROUPS) == {
+        frozenset(
+            {"get", "list", "fetch", "retrieve", "read", "show", "view", "search", "find"}
+            | {"query", "lookup"}
+        ),
+        frozenset({"create", "add", "post"}),
+        frozenset({"update", "put", "patch", "set"}),
+        frozenset({"delete", "remove"}),
+    }
+
+
+def test_verb_group_returns_the_group_or_a_singleton():
+    assert "list" in verb_group("get")
+    assert verb_group("add") == frozenset({"create", "add", "post"})
+    assert verb_group("count") == frozenset({"count"})
+    assert verb_group("send") == frozenset({"send"})
+    assert verb_group("zzz") == frozenset({"zzz"})
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("get_tickets", ("get", ("tickets",))),
+        ("get_ticket_by_id", ("get", ("by", "id", "ticket"))),
+        ("tickets.delete", ("delete", ("tickets",))),
+        ("getTicketById", ("get", ("by", "id", "ticket"))),
+        ("ticket_list_all", ("list", ("all", "ticket"))),
+        ("get_list", ("get", ("list",))),
+        ("delete", ("delete", ())),
+        ("ticket_overview", None),
+        ("", None),
+        ("___", None),
+    ],
+)
+def test_verb_and_object(name, expected):
+    assert verb_and_object(name) == expected
+
+
+def test_verb_and_object_does_not_stem():
+    assert verb_and_object("get_ticket") != verb_and_object("list_tickets")
+    assert verb_and_object("get_ticket")[1] == ("ticket",)
+
+
+def test_description_threshold():
+    assert DESCRIPTION_DUPLICATE_THRESHOLD == 0.9
+
+
+def test_description_similarity():
+    assert description_similarity("Get the tickets.", "get the TICKETS") == 1.0
+    assert description_similarity("alpha beta", "gamma delta") == 0.0
+    assert description_similarity("", "alpha") == 0.0
+    assert description_similarity("alpha", "") == 0.0
+    assert description_similarity("", "") == 0.0
+    assert description_similarity("!!!", "alpha") == 0.0
+    assert description_similarity("a b c d", "a b c e") == pytest.approx(3 / 5)
+    assert description_similarity("a b c d", "a b") == pytest.approx(0.5)
+    assert description_similarity("a a a b", "a b") == 1.0
+
+
+def test_description_similarity_is_symmetric():
+    a, b = "list open tickets by status", "list tickets for a customer"
+    assert description_similarity(a, b) == description_similarity(b, a)
