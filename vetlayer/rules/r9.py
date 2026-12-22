@@ -1,0 +1,70 @@
+"""R9: every write proposes, then confirms, then executes."""
+
+from collections import Counter
+from typing import Any
+
+from vetlayer.rules.finding import Finding, Severity, doc_url
+from vetlayer.rules.words import (
+    GENERIC_CONFIRM_OBJECTS,
+    PROTOCOL_WORDS,
+    is_confirmation_parameter,
+    is_protocol_tool,
+    tokens,
+    write_indicator,
+)
+from vetlayer.surface import Surface, Tool
+
+
+class WritesNeedConfirmation:
+    """Flag a tool that looks like a write but has no confirmation of any kind."""
+
+    id = "R9"
+    title = "Every write proposes, then confirms, then executes"
+    severity: Severity = "critical"
+
+    def check(self, surface: Surface) -> list[Finding]:
+        findings: list[Finding] = []
+        for index, tool in enumerate(surface.tools):
+            indicator = write_indicator(tool.name, tool.description)
+            if indicator is None:
+                continue
+            if _has_confirmation_parameter(tool) or _has_sibling_confirm(surface, index):
+                continue
+            word, where = indicator
+            findings.append(
+                Finding(
+                    rule=self.id,
+                    severity=self.severity,
+                    tool=tool.name,
+                    message=(
+                        f'looks like a write ("{word}" in its {where}) with no confirmation: '
+                        "add a confirmation token parameter or a sibling propose/confirm tool, "
+                        "so it runs only after a person approves"
+                    ),
+                    doc=doc_url(self.id),
+                )
+            )
+        return findings
+
+
+def _has_confirmation_parameter(tool: Tool) -> bool:
+    properties: Any = tool.input_schema.get("properties")
+    if not isinstance(properties, dict):
+        return False
+    return any(isinstance(key, str) and is_confirmation_parameter(key) for key in properties)
+
+
+def _has_sibling_confirm(surface: Surface, index: int) -> bool:
+    write_tokens = Counter(tokens(surface.tools[index].name))
+    for other_index, other in enumerate(surface.tools):
+        if other_index == index or not is_protocol_tool(other.name):
+            continue
+        remaining = [t for t in tokens(other.name) if t not in PROTOCOL_WORDS]
+        if Counter(remaining) == write_tokens or all(
+            t in GENERIC_CONFIRM_OBJECTS for t in remaining
+        ):
+            return True
+    return False
+
+
+RULE = WritesNeedConfirmation()

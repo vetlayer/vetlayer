@@ -1,0 +1,210 @@
+"""R9: every write proposes, then confirms, then executes."""
+
+from pathlib import Path
+
+import pytest
+
+from vetlayer.rules import RULES, run
+from vetlayer.rules.r9 import RULE
+from vetlayer.surface import Surface, Tool, load_file
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+MARKER = "SECRET-MARKER-4471"
+
+
+def flagged(surface) -> list[str]:
+    return [f.tool for f in RULE.check(surface)]
+
+
+def tool(name, description="", properties=None, **schema):
+    schema_dict = {"type": "object", **schema}
+    if properties is not None:
+        schema_dict["properties"] = properties
+    return Tool(name=name, description=description, inputSchema=schema_dict)
+
+
+def surface(*tools):
+    return Surface(tools=list(tools))
+
+
+def test_rule_metadata_and_registration():
+    assert RULE.id == "R9"
+    assert RULE.title == "Every write proposes, then confirms, then executes"
+    assert RULE.severity == "critical"
+    assert RULES == (RULE,)
+
+
+def test_bikeshop_flags_the_four_unconfirmed_writes():
+    findings = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert [f.tool for f in findings] == [
+        "post_tickets",
+        "put_ticket_by_id",
+        "delete_ticket",
+        "post_ticket_comments",
+    ]
+    for f in findings:
+        assert f.rule == "R9"
+        assert f.severity == "critical"
+        assert f.doc == "https://vetlayer.dev/rules#r9"
+
+
+def test_clean_bikeshop_has_no_findings():
+    assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []
+
+
+def test_bad_fixture_flags_exactly_the_seven():
+    assert flagged(load_file(FIXTURES / "r9" / "bad.json")) == [
+        "delete_ticket",
+        "sendEstimate",
+        "tickets.cancel",
+        "ticket_tool",
+        "pay_invoice",
+        "set_ticket_priority",
+        "remove_customer",
+    ]
+
+
+def test_clean_fixture_has_no_findings():
+    assert RULE.check(load_file(FIXTURES / "r9" / "clean.json")) == []
+
+
+def test_run_sorts_findings_by_tool():
+    result = run(load_file(FIXTURES / "bikeshop.json"))
+    assert [f.tool for f in result] == [
+        "delete_ticket",
+        "post_ticket_comments",
+        "post_tickets",
+        "put_ticket_by_id",
+    ]
+
+
+def test_write_with_only_a_confirmation_parameter_is_clean():
+    assert (
+        flagged(surface(tool("delete_x", properties={"confirm_token": {"type": "string"}}))) == []
+    )
+
+
+def test_write_with_only_a_sibling_is_clean():
+    assert flagged(surface(tool("delete_x"), tool("propose_delete_x"))) == []
+
+
+def test_write_with_neither_is_flagged():
+    assert flagged(surface(tool("delete_x"))) == ["delete_x"]
+
+
+def clean_bikeshop() -> Surface:
+    return load_file(FIXTURES / "bikeshop_clean.json")
+
+
+def without(surf: Surface, *, drop_token_from=(), drop_tools=()) -> Surface:
+    tools = []
+    for t in surf.tools:
+        if t.name in drop_tools:
+            continue
+        if t.name in drop_token_from:
+            props = {k: v for k, v in t.input_schema["properties"].items() if k != "confirm_token"}
+            t = t.model_copy(update={"input_schema": {**t.input_schema, "properties": props}})
+        tools.append(t)
+    return Surface(tools=tools)
+
+
+def test_removing_the_token_keeps_a_write_with_a_sibling_clean():
+    assert flagged(without(clean_bikeshop(), drop_token_from={"delete_ticket"})) == []
+
+
+def test_removing_the_sibling_keeps_a_write_with_a_token_clean():
+    assert flagged(without(clean_bikeshop(), drop_tools={"propose_delete_ticket"})) == []
+
+
+def test_removing_token_and_sibling_flags_exactly_that_write():
+    surf = without(
+        clean_bikeshop(),
+        drop_token_from={"delete_ticket"},
+        drop_tools={"propose_delete_ticket"},
+    )
+    assert flagged(surf) == ["delete_ticket"]
+
+
+@pytest.mark.parametrize("confirmer", ["confirm", "confirm_action", "confirm_pending_write"])
+def test_generic_confirmers_serve_every_write(confirmer):
+    surf = surface(tool("delete_x"), tool("send_y"), tool("pay_z"), tool(confirmer))
+    assert flagged(surf) == []
+
+
+def test_confirm_email_address_is_not_a_confirmer():
+    surf = surface(tool("delete_x"), tool("send_y"), tool("confirm_email_address"))
+    assert flagged(surf) == ["delete_x", "send_y"]
+
+
+@pytest.mark.parametrize(
+    "sibling", ["propose_delete_ticket", "delete_ticket_confirm", "confirmDeleteTicket"]
+)
+def test_sibling_forms(sibling):
+    assert flagged(surface(tool("delete_ticket"), tool(sibling))) == []
+
+
+def test_sibling_for_another_object_does_not_count():
+    assert flagged(surface(tool("delete_ticket"), tool("propose_delete_customer"))) == [
+        "delete_ticket"
+    ]
+
+
+def test_a_tool_is_never_its_own_sibling():
+    # A protocol tool is not a write, and a write is not a protocol tool.
+    assert flagged(surface(tool("confirm_delete_ticket"))) == []
+    assert flagged(surface(tool("delete_ticket"))) == ["delete_ticket"]
+
+
+def test_message_is_one_short_line_of_fixed_text():
+    t = tool(
+        "delete_x",
+        f"Deletes things. {MARKER}",
+        {f"{MARKER}_param": {"type": "string", "description": MARKER}},
+    )
+    [finding] = RULE.check(surface(t))
+    assert "\n" not in finding.message
+    assert len(finding.message) <= 200
+    assert MARKER not in finding.message
+    assert '"delete" in its name' in finding.message
+
+
+def test_message_for_a_description_match():
+    [finding] = RULE.check(surface(tool("ticket_tool", "Creates a ticket.")))
+    assert '"create" in its description' in finding.message
+
+
+def test_tool_name_is_reported_exactly():
+    [finding] = RULE.check(surface(tool("sendEstimate")))
+    assert finding.tool == "sendEstimate"
+
+
+def test_findings_are_in_surface_order():
+    assert flagged(surface(tool("send_b"), tool("delete_a"))) == ["send_b", "delete_a"]
+
+
+@pytest.mark.parametrize(
+    "surf",
+    [
+        Surface(tools=[]),
+        surface(tool("delete_x"), tool("delete_x")),
+        surface(tool("")),
+        surface(tool("", "Creates a thing.")),
+        surface(Tool(name="delete_x", inputSchema={})),
+        surface(Tool(name="delete_x", inputSchema={"properties": ["confirm"]})),
+        surface(Tool(name="delete_x", inputSchema={"properties": None})),
+        surface(Tool(name="delete_x", inputSchema={"properties": "confirm"})),
+        surface(Tool(name="delete_x", inputSchema={"properties": {1: {}, None: {}}})),
+        surface(tool("löschen_ticket"), tool("удалить"), tool("删除_delete")),
+    ],
+)
+def test_odd_surfaces_do_not_raise(surf):
+    assert isinstance(RULE.check(surf), list)
+
+
+def test_non_dict_properties_count_as_no_parameters():
+    surf = surface(Tool(name="delete_x", inputSchema={"properties": ["confirm_token"]}))
+    assert flagged(surf) == ["delete_x"]
+
+
+def test_duplicate_names_are_each_reported():
+    assert flagged(surface(tool("delete_x"), tool("delete_x"))) == ["delete_x", "delete_x"]

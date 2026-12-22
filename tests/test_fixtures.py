@@ -9,11 +9,28 @@ import shlex
 import sys
 from pathlib import Path
 
+import pytest
+
 from vetlayer.surface import load_file, load_stdio
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "examples" / "bikeshop" / "server.py"
 BIKESHOP_JSON = ROOT / "tests" / "fixtures" / "bikeshop.json"
+CLEAN_JSON = ROOT / "tests" / "fixtures" / "bikeshop_clean.json"
+CLEAN_TOOLS = [
+    "search_tickets",
+    "get_ticket",
+    "find_customer",
+    "propose_create_ticket",
+    "create_ticket",
+    "propose_update_ticket",
+    "update_ticket",
+    "propose_delete_ticket",
+    "delete_ticket",
+    "propose_add_ticket_comment",
+    "add_ticket_comment",
+]
+CLEAN_WRITES = ["create_ticket", "update_ticket", "delete_ticket", "add_ticket_comment"]
 
 BIKESHOP_TOOLS = [
     "get_tickets",
@@ -60,6 +77,42 @@ def test_fixture_loads_as_the_bikeshop_surface():
     assert [tool.name for tool in surface.tools] == BIKESHOP_TOOLS
     live = load_stdio(shlex.join([sys.executable, str(SERVER)]))
     assert [tool.name for tool in surface.tools] == [tool.name for tool in live.tools]
+
+
+def clean_tools():
+    return {tool.name: tool for tool in load_file(CLEAN_JSON).tools}
+
+
+def test_clean_fixture_has_exactly_the_eleven_tools():
+    assert list(clean_tools()) == CLEAN_TOOLS
+    assert load_file(CLEAN_JSON).server_name == "bikeshop"
+
+
+@pytest.mark.parametrize("name", CLEAN_WRITES)
+def test_clean_writes_take_a_required_token_and_have_a_propose_sibling(name):
+    tools = clean_tools()
+    schema = tools[name].input_schema
+    assert "confirm_token" in schema["properties"]
+    assert "confirm_token" in schema["required"]
+    assert f"propose_{name}" in tools
+
+
+def test_clean_descriptions_have_at_least_25_words():
+    for name, tool in clean_tools().items():
+        assert len(tool.description.split()) >= 25, name
+
+
+def test_clean_tools_have_at_most_six_required_parameters():
+    for name, tool in clean_tools().items():
+        assert len(tool.input_schema.get("required", [])) <= 6, name
+
+
+def test_clean_properties_are_typed_described_and_never_objects():
+    for name, tool in clean_tools().items():
+        for key, prop in tool.input_schema["properties"].items():
+            assert "type" in prop, (name, key)
+            assert prop.get("description"), (name, key)
+            assert prop["type"] != "object", (name, key)
 
 
 if __name__ == "__main__":

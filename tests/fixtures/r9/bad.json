@@ -1,0 +1,152 @@
+{
+  "tools": [
+    {
+      "name": "delete_ticket",
+      "description": "Deletes a repair ticket by number.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "sendEstimate",
+      "description": "Emails a price estimate to the customer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "tickets.cancel",
+      "description": "Cancels a repair ticket.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "ticket_tool",
+      "description": "Creates or updates a repair ticket depending on the arguments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "Problem text."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "pay_invoice",
+      "description": "Settles the invoice for a finished repair.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Invoice number."
+          },
+          "page_token": {
+            "type": "string",
+            "description": "Paging cursor."
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Credential for the shop's billing system."
+          }
+        },
+        "required": [
+          "invoice_id"
+        ]
+      }
+    },
+    {
+      "name": "set_ticket_priority",
+      "description": "Sets how urgent a ticket is.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "idempotency_token": {
+            "type": "string",
+            "description": "Retry key."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "priority"
+        ]
+      }
+    },
+    {
+      "name": "confirm_email_address",
+      "description": "Confirms that a customer's email address is valid.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Address to check."
+          }
+        },
+        "required": [
+          "email"
+        ]
+      }
+    },
+    {
+      "name": "remove_customer",
+      "description": "Removes a customer record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number."
+          }
+        },
+        "required": [
+          "customer_id"
+        ]
+      }
+    }
+  ]
+}
