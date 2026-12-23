@@ -25,11 +25,17 @@ REFLECTED = "reflected-by-the-server"
 NOTIFIED = "notified-by-the-server"
 
 
-def closed_port() -> int:
-    """A loopback port nothing listens on."""
+# A read that is not about the timeout gets this much, so a slow machine never decides its outcome.
+GENEROUS_TIMEOUT_S = 30
+
+
+@contextmanager
+def closed_port() -> Iterator[int]:
+    """A loopback port nothing listens on. The port stays bound, and so unavailable to
+    anything else, until the block ends."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        yield sock.getsockname()[1]
 
 
 class _QuietServer(ThreadingHTTPServer):
@@ -97,7 +103,7 @@ class Stub:
                 elif mode == "bad-json":
                     self._send(200, b"{not json", "application/json")
                 elif mode == "hang":
-                    stub._release.wait(30)
+                    stub._release.wait()
                 else:
                     self._rpc(body)
 

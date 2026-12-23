@@ -9,7 +9,7 @@ from contextlib import ExitStack
 
 import pytest
 from test_surface import SERVER, command_for
-from url_servers import NOTIFIED, REFLECTED, closed_port, stub_server
+from url_servers import GENEROUS_TIMEOUT_S, NOTIFIED, REFLECTED, closed_port, stub_server
 
 from vetlayer.surface import (
     SurfaceError,
@@ -123,10 +123,16 @@ FAILURES = [
 ]
 
 
+# Only the mode whose subject is the timeout gets a short one; the stub never answers it, so a
+# longer wait could not change the outcome. The page limit takes 100 round trips to reach, so
+# that mode gets more than the rest.
+TIMEOUT_S = {"hang": 1, "endless": 4 * GENEROUS_TIMEOUT_S}
+
+
 def failing_call(mode: str, stack: ExitStack):
     """Start whatever `mode` needs; return (url to pass, the origin a message may name)."""
     if mode == "refused":
-        origin = f"http://127.0.0.1:{closed_port()}"
+        origin = f"http://127.0.0.1:{stack.enter_context(closed_port())}"
     elif mode == "tls":
         origin = f"https://127.0.0.1:{stack.enter_context(stub_server('html')).port}"
     else:
@@ -139,7 +145,11 @@ def test_every_failure_is_one_clean_line(mode, fragments):
     with ExitStack() as stack:
         url, origin = failing_call(mode, stack)
         with pytest.raises(SurfaceError) as excinfo:
-            load_url(url, headers=HEADERS, timeout_s=1)
+            load_url(
+                url,
+                headers=HEADERS,
+                timeout_s=TIMEOUT_S.get(mode, GENEROUS_TIMEOUT_S),
+            )
     exc = excinfo.value
     message = str(exc)
     assert type(exc) is SurfaceError
@@ -170,7 +180,7 @@ LOGGING_SCRIPT = """
 import sys
 from vetlayer.surface import SurfaceError, load_url
 try:
-    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=5)
+    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=30)
 except SurfaceError:
     print("failed")
 else:
@@ -322,7 +332,7 @@ def test_bad_urls_are_rejected_without_echo(url):
 def test_good_urls_get_past_validation(url):
     # Nothing listens on port 1, so these fail at connect, never at validation.
     with pytest.raises(SurfaceError) as excinfo:
-        load_url(url, timeout_s=2)
+        load_url(url, timeout_s=GENEROUS_TIMEOUT_S)
     assert str(excinfo.value) != URL_MESSAGE
 
 

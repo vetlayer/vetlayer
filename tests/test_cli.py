@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
-from url_servers import closed_port, stub_server
+from url_servers import GENEROUS_TIMEOUT_S, closed_port, stub_server
 
 from vetlayer.cli import app
 
@@ -805,21 +805,24 @@ def test_lint_never_echoes_stray_words_under_forced_styling(arguments, recording
 
 def read_failure_origin(mode: str, stack: ExitStack) -> str:
     if mode == "refused":
-        return f"http://127.0.0.1:{closed_port()}"
+        return f"http://127.0.0.1:{stack.enter_context(closed_port())}"
     return stack.enter_context(stub_server(mode)).origin
 
 
 READ_FAILURES = ["401", "404", "redirect", "html", "refused", "hang"]
 
+# Only the mode whose subject is the timeout gets a short one; the stub never answers it.
+SHORT_TIMEOUT_S = {"hang": 1}
 
-def failure_arguments(origin: str, *extra: str) -> list[str]:
+
+def failure_arguments(origin: str, *extra: str, timeout_s: int = GENEROUS_TIMEOUT_S) -> list[str]:
     return [
         "--url",
         decorated(origin),
         "--header",
         f"{HEADER_NAME}: {VALUE_MARKER}",
         "--timeout",
-        "1",
+        str(timeout_s),
         *extra,
     ]
 
@@ -841,7 +844,14 @@ def check_one_clean_line(stdout: str, stderr: str) -> None:
 def test_lint_url_read_failures_are_one_clean_line(mode, as_json):
     with ExitStack() as stack:
         origin = read_failure_origin(mode, stack)
-        result = invoke("lint", *failure_arguments(origin, *(["--json"] if as_json else [])))
+        result = invoke(
+            "lint",
+            *failure_arguments(
+                origin,
+                *(["--json"] if as_json else []),
+                timeout_s=SHORT_TIMEOUT_S.get(mode, GENEROUS_TIMEOUT_S),
+            ),
+        )
     assert result.exit_code == 2
     check_one_clean_line(result.stdout, result.stderr)
 
@@ -902,7 +912,7 @@ def test_lint_url_sends_each_repeated_header_and_prints_neither(bikeshop):
     assert HEADER_NAME not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("extra", [["--fail-on", "warning"], ["--timeout", "5"]])
+@pytest.mark.parametrize("extra", [["--fail-on", "warning"], ["--timeout", "30"]])
 def test_lint_url_accepts_fail_on_and_timeout(extra, bikeshop):
     result = invoke("lint", "--url", bikeshop.url, *extra)
     assert result.exit_code == 1, result.stderr
