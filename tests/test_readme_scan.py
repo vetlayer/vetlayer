@@ -57,7 +57,8 @@ def test_it_gives_the_command_and_points_to_the_starting_list():
     text = section()
     assert "vetlayer scan --servers servers.yaml --out scan-out" in text
     assert "`servers.yaml`" in text
-    for name in ("report.json", "write_indicators.json", "summary.csv"):
+    assert "vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists" in text
+    for name in ("report.json", "write_indicators.json", "tools-list.json", "summary.csv"):
         assert re.search(rf"`[^`]*{re.escape(name)}`", text), name
 
 
@@ -83,8 +84,10 @@ def test_it_says_what_a_scan_sends_and_stores():
         "session, the same requests `vetlayer lint --url` makes. It calls no tool."
     ) in text
     assert (
-        "It stores the server's name and version, its tool names and the findings, which "
-        "quote parameter names; no descriptions and no schemas."
+        "Without `--save-tool-lists` it stores the server's name and version, its tool names "
+        "and the findings, which quote parameter names; no descriptions and no schemas. "
+        "With it, each answering server's tool list is also saved as served, with descriptions, "
+        "schemas and annotations."
     ) in text
 
 
@@ -112,6 +115,43 @@ def test_what_it_says_is_stored_is_all_a_scan_stores(tmp_path):
     report = json.loads(next(tmp_path.rglob("report.json")).read_text())
     assert (report["server"], report["server_version"]) == ("stub", "1")
     assert [t["name"] for t in report["tools"]] == ["delete_thing"]
+
+
+def test_what_it_says_the_flag_saves_is_what_the_flag_saves(tmp_path):
+    from functools import partial
+
+    import anyio
+    from url_servers import stub_server
+
+    description = "descriptionmark-4481"
+    tool = {
+        "name": "delete_thing",
+        "description": description,
+        "inputSchema": {"type": "object"},
+        "annotations": {"destructiveHint": True},
+    }
+    with stub_server("tools") as stub:
+        stub.tools = [tool]
+        entry = scan.Entry(1, "Bike shop", f"{stub.origin}/mcp")
+        anyio.run(
+            partial(
+                scan.scan_servers, [entry], tmp_path, environ={}, pause_s=0, save_tool_lists=True
+            )
+        )
+    saved = json.loads(next(tmp_path.rglob("tools-list.json")).read_text())
+    assert saved["server_name"] == "stub"
+    assert saved["tools"][0]["description"] == description
+    assert saved["tools"][0]["annotations"] == {"destructiveHint": True}
+    assert "inputSchema" in saved["tools"][0]
+
+
+def test_it_describes_the_saved_tool_lists():
+    text = " ".join(section().split())
+    assert (
+        "`<host>/tools-list.json`, only with `--save-tool-lists`: the server's name, version and "
+        "tool list as served, with descriptions, schemas and annotations, in the shape "
+        "`vetlayer lint --file` reads. Nothing from the request is in it."
+    ) in text
 
 
 def test_it_says_which_marks_count_as_a_write_indicator():
@@ -166,9 +206,10 @@ def test_its_example_file_loads_and_uses_invented_hosts(tmp_path):
     assert all(entry.url.split("/")[2].endswith(".example") for entry in entries)
 
 
-def test_the_help_mentions_both_options():
+def test_the_help_mentions_the_options():
     result = invoke("scan", "--help")
-    assert "--servers" in result.stdout and "--out" in result.stdout
+    for option in ("--servers", "--out", "--save-tool-lists"):
+        assert option in result.stdout
 
 
 def test_it_says_why_the_file_never_holds_a_key():

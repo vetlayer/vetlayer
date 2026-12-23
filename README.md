@@ -36,6 +36,12 @@ How the reports were made, how to reproduce them, and what a lint report cannot 
 vetlayer scan --servers servers.yaml --out scan-out
 ```
 
+To keep each tool list as served, so that rules can be rerun later without contacting any server, add `--save-tool-lists`:
+
+```
+vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists
+```
+
 The servers file lists each server with a `name` and a `url`. An entry may also have `header_env`, the name of an environment variable whose value is sent to that server as `Authorization: Bearer <value>`. The file never holds a key: the format has no place for one, and a URL with userinfo or a query is refused.
 
 ```yaml
@@ -51,6 +57,7 @@ The output directory gets:
 
 - `<host>/report.json` for each server whose status is `ok`. It is the same JSON that `vetlayer lint --format json` prints. The directory is named after the host, with the port, and with the path when two entries share a host; the `directory` column of `summary.csv` gives it.
 - `<host>/write_indicators.json`, which says for each R9 and R11 finding whether an annotation, a verb in the tool's name or the first word of its description marked the tool as a write.
+- `<host>/tools-list.json`, only with `--save-tool-lists`: the server's name, version and tool list as served, with descriptions, schemas and annotations, in the shape `vetlayer lint --file` reads. Nothing from the request is in it.
 - `summary.csv`, with one row per server, with a `message` for every status other than `ok`.
 
 The columns of `summary.csv`, in order: `server`, `url`, `status`, `tools`, `critical`, `warning`, `info`, `worst_rule`, `linted_at`, `tools_with_hints`, `r9_annotation`, `r9_words`, `r11_annotation`, `r11_words`, `directory`, `message`.
@@ -63,7 +70,7 @@ Each row has one status:
 - `compressed`: the server sent a compressed reply although the request asked for none; vetlayer reads uncompressed replies only.
 - `error`: anything else, for example another HTTP status, a redirect to a different address, or a reply that is not a valid tool list.
 
-A scan opens an MCP session with each server, reads its tool list and closes the session, the same requests `vetlayer lint --url` makes. It calls no tool. It stores the server's name and version, its tool names and the findings, which quote parameter names; no descriptions and no schemas.
+A scan opens an MCP session with each server, reads its tool list and closes the session, the same requests `vetlayer lint --url` makes. It calls no tool. Without `--save-tool-lists` it stores the server's name and version, its tool names and the findings, which quote parameter names; no descriptions and no schemas. With it, each answering server's tool list is also saved as served, with descriptions, schemas and annotations.
 
 A scan runs four servers at a time, gives each attempt 15 seconds (closing the session can add up to 5 more), and sends a `vetlayer-scan/<version>` user agent. A server that cannot be connected to is tried once more after a 2 second pause; a server that does not answer in time is not tried again. It reads at most 2000 tools and 16 MiB in all from a server.
 
