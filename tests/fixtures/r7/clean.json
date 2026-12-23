@@ -1,0 +1,174 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns summaries newest first. Use this when browsing the work queue; use find_customer instead to look someone up by name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Status filter: open, in_progress, done",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "sort": {
+            "type": "string",
+            "description": "Sort direction (asc, desc)",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "description": "Scope (open/closed/all).",
+            "const": "all"
+          },
+          "since": {
+            "type": "string",
+            "description": "Date as mm/dd/yyyy"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size: 10, 25 or 50",
+            "minimum": 10,
+            "maximum": 50
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "find_customer",
+      "description": "Finds a customer by phone number or name and returns their number and bikes on file. Use this when a person asks about someone and not about one ticket.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Phone number or part of the customer's name."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Kind of bike, for example road, mountain or cargo."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "show_estimate",
+      "description": "Returns one repair estimate with its lines and total. Use this when a customer asks what a repair will cost before any work starts on the bike.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number as printed on the quote, for example E-12."
+          },
+          "format": {
+            "type": "string",
+            "description": "Output format, json/csv",
+            "enum": [
+              "json",
+              "csv"
+            ]
+          }
+        },
+        "required": [
+          "estimate_id"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike and returns the ticket number. Use this when a customer drops off a bike and a person approved the intake.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority: low, normal, high",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Comment text, one or two sentences."
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tags, one of: rush, warranty",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "cancel_ticket",
+      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved cancelling it and no work has started yet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Reason: lost, duplicate, other",
+            "enum": [
+              "lost",
+              "duplicate",
+              "other",
+              null
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}

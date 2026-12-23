@@ -93,6 +93,7 @@ def _list_tickets(status: str) -> str:
 
 STATUS_FIELD = Field(default="", description="Status filter: open, in_progress, done")
 OPTIONS_FIELD = Field(default_factory=dict, description="Options.")
+STATUS_REQUIRED_FIELD = Field(description="Status: open, in_progress, done")
 
 
 @mcp.tool(description="Get tickets.")
@@ -148,7 +149,7 @@ def put_ticket_by_id(
     priority: str,
     due_date: str,
     assignee: str,
-    status: str,
+    status: str = STATUS_REQUIRED_FIELD,
 ) -> str:
     ticket = _ticket(ticket_id)
     ticket.update(

@@ -14,6 +14,7 @@ from vetlayer.rules.words import (
     description_similarity,
     is_confirmation_parameter,
     is_protocol_tool,
+    lists_allowed_values,
     tokens,
     verb_and_object,
     verb_group,
@@ -273,3 +274,76 @@ def test_description_similarity():
 def test_description_similarity_is_symmetric():
     a, b = "list open tickets by status", "list tickets for a customer"
     assert description_similarity(a, b) == description_similarity(b, a)
+
+
+LISTING_TRUE = [
+    "Status filter: open, in_progress, done",
+    "open, closed, pending",
+    "The status (open, closed)",
+    "Sort direction: asc, desc.",
+    "Format: json, csv or xml",
+    "Format: json, csv, or xml.",
+    "Priority: 'low', 'normal', 'high'",
+    'Priority: "low", "normal"',
+    "Priority: `low`, `high`",
+    "Must be one of the supported formats",
+    "ONE OF: asc, desc",
+    "One of: asc, desc",
+    "Sort order, asc/desc",
+    "Scope (open/closed/all).",
+    "State: open, in_progress, done (default open)",
+    "  open, closed",
+    "Mode [fast, slow]",
+    "Mode: fast and slow",
+    "Mode: fast or slow.",
+    "Kinds: road, mountain; default road",
+    "Pick: a-b, c_d, 7",
+    "Order: asc/desc, default asc",
+    "Order: asc/desc; default asc",
+    "State [open/closed]",
+    "Rating: low/medium/high.\nDefault medium.",
+]
+LISTING_FALSE = [
+    "",
+    "Ticket number as printed on the repair tag, for example T-1042.",
+    "Customer number, for example C-17.",
+    "Kind of bike, for example road, mountain or cargo.",
+    "Comment text, one or two sentences.",
+    "What the customer reports, in a sentence.",
+    "Cursor from the previous page; leave out for the first page.",
+    "Phone number or part of the customer's name.",
+    "Short description of the repair, for example Flat front tyre.",
+    "Examples: road, mountain",
+    "Bike kinds such as: road, mountain",
+    "Bike kinds, e.g.: road, mountain",
+    "Date as mm/dd/yyyy",
+    "Date as dd/mm/yy or hh/mm/ss",
+    "Content type, text/plain by default",
+    "Content type: application/json",
+    "Path under /var/log/shop",
+    "Callback address, https://shop.example/hooks/ticket",
+    "Ratio 1/2",
+    "Name and/or phone",
+    "Either/or",
+    "Workflow state of the ticket.",
+    "Phone number, including the area code",
+    "Tags for the ticket",
+    "Only one value",
+    "Mode: fast",
+    "Mode: fast, a-very-long-value-with-more-than-24-characters",
+    "Mode: fast, slow at times",
+    "Versions 1.2, 1.3",
+    "Mode: fast. slow, medium",
+    "Versions: see the examples. Mode: fast, slow",
+    "See open/closed.txt for details",
+    "one off",
+    "Mode: 'fast\", slow",
+]
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [(d, True) for d in LISTING_TRUE] + [(d, False) for d in LISTING_FALSE],
+)
+def test_lists_allowed_values(description, expected):
+    assert lists_allowed_values(description) is expected

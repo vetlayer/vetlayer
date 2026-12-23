@@ -61,6 +61,7 @@ def hostile_surface() -> Surface:
         "status": {"type": "string", "description": text, "enum": [MARKER, "b"]},
         "free": {"type": "object", "description": text},
         "token": {"type": "string", "description": MARKER, "default": MARKER},
+        "mode": {"type": "string", "description": f"one of {MARKER}, {MARKER}"},
     }
     names = ["get_things", "list_things", "delete_thing", "create_thing", "propose_thing"]
     names += [f"tool_{n}" for n in range(30)]

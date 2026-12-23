@@ -173,3 +173,62 @@ def description_similarity(a: str, b: str) -> float:
     if not left or not right:
         return 0.0
     return len(left & right) / len(left | right)
+
+
+_VALUE_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{0,23}"
+_VALUE = rf"(?:'{_VALUE_CORE}'|\"{_VALUE_CORE}\"|`{_VALUE_CORE}`|{_VALUE_CORE})"
+_ONE_OF = re.compile(r"\bone\s+of\b", re.IGNORECASE)
+# Two or more values separated by commas; the last separator may be "or" or "and".
+_COMMA_LIST = re.compile(
+    rf"\s*(?:{_VALUE}(?:\s*,\s*{_VALUE})+(?:,?\s+(?:or|and)\s+{_VALUE})?"
+    rf"|{_VALUE},?\s+(?:or|and)\s+{_VALUE})"
+    r"(?:\s*[)\];(]|\s*\.(?=\s|\Z)|\s*\Z)"
+)
+_EXAMPLE_MARKERS = ("example", "e.g", "such as")
+_EXAMPLE_WINDOW = 20
+_SLASH_LIST = re.compile(
+    rf"(?:(?<=\s)|(?<=[(\[:])|(?<![\s\S])){_VALUE}(?:/{_VALUE})+(?=[\s,;)\]]|\.(?=\s|\Z)|\Z)"
+)
+MEDIA_TYPE_FAMILIES = frozenset(
+    {"application", "text", "image", "audio", "video", "multipart", "font", "model", "message"}
+)
+_FORMAT_LETTERS = re.compile(r"([dmyhs])\1*", re.IGNORECASE)
+_NOT_A_CHOICE = frozenset({"and/or", "either/or"})
+
+
+def lists_allowed_values(description: str) -> bool:
+    """True when a parameter description spells out the values the parameter accepts.
+
+    Three forms count: the words "one of"; a comma list such as `open, closed or done`
+    that starts the description or follows `:`, `(` or `[` and ends the description or
+    sits before `.`, `)`, `]`, `;` or `(`; and a slash list such as `asc/desc`. A comma
+    list within 20 characters after "example", "e.g" or "such as" gives examples and
+    does not count. Slash runs that are dates, numbers, `and/or` or media types do not count.
+    """
+    return bool(
+        _ONE_OF.search(description) or _has_comma_list(description) or _has_slash_list(description)
+    )
+
+
+def _has_comma_list(description: str) -> bool:
+    for start in [0] + [i + 1 for i, ch in enumerate(description) if ch in ":(["]:
+        if not _COMMA_LIST.match(description, start):
+            continue
+        before = description[max(0, start - 1 - _EXAMPLE_WINDOW) : max(0, start - 1)].lower()
+        if not any(marker in before for marker in _EXAMPLE_MARKERS):
+            return True
+    return False
+
+
+def _has_slash_list(description: str) -> bool:
+    for found in _SLASH_LIST.finditer(description):
+        parts = found.group(0).strip("'\"`").split("/")
+        parts = [part.strip("'\"`") for part in parts]
+        if all(part.isdigit() for part in parts):
+            continue
+        if all(_FORMAT_LETTERS.fullmatch(part) for part in parts):
+            continue
+        if "/".join(parts).lower() in _NOT_A_CHOICE or parts[0].lower() in MEDIA_TYPE_FAMILIES:
+            continue
+        return True
+    return False

@@ -116,6 +116,14 @@ R5_TAIL = (
 )
 
 
+def r7_line(tool: str, parameter: str) -> str:
+    message = (
+        f'parameter "{parameter}" lists its allowed values in the description but has no '
+        "enum: add an enum, so an agent cannot pass a value the server will reject"
+    )
+    return warning_line("R7", tool, message)
+
+
 def r5_line(tool: str) -> str:
     message = (
         "description is thin (only 2 of the 20 words wanted; "
@@ -147,13 +155,16 @@ BIKESHOP_STDOUT = (
     + R4_GET_TICKETS_LINE
     + r5_line("get_tickets")
     + r6_object_line("get_tickets", "options")
+    + r7_line("get_tickets", "status")
     + r5_line("list_tickets")
     + r6_object_line("list_tickets", "options")
+    + r7_line("list_tickets", "status")
     + r5_line("post_ticket_comments")
     + r5_line("post_tickets")
     + r6_count_line("post_tickets", 7)
     + r5_line("put_ticket_by_id")
     + r6_count_line("put_ticket_by_id", 9)
+    + r7_line("put_ticket_by_id", "status")
 )
 
 
@@ -435,13 +446,16 @@ EXPECTED_FINDINGS = [
     ("R4", "warning", "get_tickets"),
     ("R5", "warning", "get_tickets"),
     ("R6", "warning", "get_tickets"),
+    ("R7", "warning", "get_tickets"),
     ("R5", "warning", "list_tickets"),
     ("R6", "warning", "list_tickets"),
+    ("R7", "warning", "list_tickets"),
     ("R5", "warning", "post_ticket_comments"),
     ("R5", "warning", "post_tickets"),
     ("R6", "warning", "post_tickets"),
     ("R5", "warning", "put_ticket_by_id"),
     ("R6", "warning", "put_ticket_by_id"),
+    ("R7", "warning", "put_ticket_by_id"),
 ]
 
 

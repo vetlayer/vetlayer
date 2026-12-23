@@ -110,6 +110,15 @@ def test_put_ticket_by_id_takes_exactly_the_id_the_ticket_fields_and_status():
     assert set(schema["properties"]) == {"ticket_id", "status"} | TICKET_FIELDS
 
 
+def test_put_ticket_by_id_status_is_a_required_free_string_listing_its_values():
+    schema = list_tools()["put_ticket_by_id"].input_schema
+    status = schema["properties"]["status"]
+    assert "status" in schema["required"]
+    assert status["type"] == "string"
+    assert "enum" not in status
+    assert "open, in_progress, done" in status["description"]
+
+
 def test_post_ticket_comments_takes_exactly_ticket_id_and_comment():
     schema = list_tools()["post_ticket_comments"].input_schema
     assert set(schema["properties"]) == {"ticket_id", "comment"}
