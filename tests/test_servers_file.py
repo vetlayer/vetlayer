@@ -56,6 +56,11 @@ def test_the_comment_describes_the_file_and_the_command():
     assert "tools/list" in text and "never a tool call" in text
 
 
+def test_the_comment_says_the_format_has_no_place_for_a_key():
+    text = " ".join(comment_text().split())
+    assert "the format has no place for one: a URL with userinfo or a query is refused" in text
+
+
 def test_the_comment_gives_the_registry_steps():
     text = comment_text()
     assert "scripts/registry_to_servers.py registry-*.json > registry-servers.yaml" in text

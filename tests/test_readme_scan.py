@@ -74,3 +74,11 @@ def test_its_example_file_loads_and_uses_invented_hosts(tmp_path):
 def test_the_help_mentions_both_options():
     result = invoke("scan", "--help")
     assert "--servers" in result.stdout and "--out" in result.stdout
+
+
+def test_it_says_why_the_file_never_holds_a_key():
+    text = " ".join(section().split())
+    assert (
+        "The file never holds a key: the format has no place for one, and a URL with userinfo "
+        "or a query is refused."
+    ) in text

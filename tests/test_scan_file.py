@@ -19,6 +19,10 @@ def write(tmp_path: Path, text: str) -> Path:
     return path
 
 
+def two(first: str, second: str) -> str:
+    return f"servers:\n  - {{name: a, url: '{first}'}}\n  - {{name: b, url: '{second}'}}\n"
+
+
 def refused(tmp_path: Path, text: str) -> str:
     with pytest.raises(ScanFileError) as caught:
         load_servers(write(tmp_path, text))
@@ -188,6 +192,59 @@ def test_duplicate_urls_are_a_file_error_naming_both_entries(tmp_path):
     message = refused(tmp_path, text)
     assert "1" in message and "3" in message
     assert "a.example" not in message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://user:{MARKER}@a.example/mcp",
+        f"https://{MARKER}@a.example/mcp",
+        "https://:@a.example/mcp",
+        f"https://a.example/mcp?api_key={MARKER}",
+        "https://a.example/mcp?",
+        f"https://a.example/mcp#{MARKER}",
+        "https://a.example/mcp#",
+        f"https://a.example?{MARKER}",
+    ],
+)
+def test_a_url_here_cannot_carry_userinfo_a_query_or_a_fragment(tmp_path, url):
+    good = "  - {name: ok, url: 'https://ok.example/mcp'}\n"
+    message = refused(tmp_path, f"servers:\n{good}  - {{name: b, url: '{url}'}}\n")
+    assert message == "Entry 2: a URL here has no userinfo, query or fragment."
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "HTTPS://A.Example:443/mcp",
+        "https://a.example:443/mcp",
+        "https://A.EXAMPLE/mcp",
+        "HTTPS://a.example/mcp",
+    ],
+)
+def test_duplicates_are_found_after_normalising_scheme_host_and_default_port(tmp_path, second):
+    text = two("https://a.example/mcp", second)
+    message = refused(tmp_path, text)
+    assert "Entries 1 and 2" in message
+
+
+def test_default_http_port_and_an_empty_path_also_match(tmp_path):
+    text = "servers:\n  - {name: a, url: 'http://a.example'}\n  - {name: b, url: 'HTTP://A.example:80/'}\n"
+    assert "Entries 1 and 2" in refused(tmp_path, text)
+
+
+@pytest.mark.parametrize(
+    "second",
+    ["https://a.example/MCP", "https://a.example:8443/mcp", "http://a.example/mcp"],
+)
+def test_urls_that_differ_in_path_case_port_or_scheme_are_not_duplicates(tmp_path, second):
+    text = two("https://a.example/mcp", second)
+    assert [entry.url for entry in load_servers(write(tmp_path, text))][1] == second
+
+
+def test_the_url_is_kept_as_written(tmp_path):
+    text = "servers:\n  - {name: a, url: 'HTTPS://A.Example:443/mcp'}\n"
+    assert load_servers(write(tmp_path, text))[0].url == "HTTPS://A.Example:443/mcp"
 
 
 def test_messages_never_echo_names_urls_or_values(tmp_path):

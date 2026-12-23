@@ -135,6 +135,8 @@ def _entry(number: int, raw: object) -> Entry:
         raise ScanFileError(
             f"Entry {number}: `url` must start with http:// or https:// and name a host."
         ) from None
+    if "@" in urlsplit(url).netloc or "?" in url or "#" in url:
+        raise ScanFileError(f"Entry {number}: a URL here has no userinfo, query or fragment.")
     if "header_env" in raw and (
         not isinstance(header_env, str) or not _ENV_NAME.fullmatch(header_env)
     ):
@@ -145,15 +147,26 @@ def _entry(number: int, raw: object) -> Entry:
     return Entry(number, name, url, header_env)
 
 
+def server_key(url: str) -> tuple[str, str, int | None, str]:
+    """What identifies a URL: scheme and host in lower case, the port unless it is the default."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port
+    if port == {"http": 80, "https": 443}[scheme]:
+        port = None
+    return scheme, (parts.hostname or "").lower(), port, parts.path or "/"
+
+
 def _refuse_duplicate_urls(entries: Sequence[Entry]) -> None:
-    first: dict[str, int] = {}
+    first: dict[tuple[str, str, int | None, str], int] = {}
     for entry in entries:
-        if entry.url in first:
+        key = server_key(entry.url)
+        if key in first:
             raise ScanFileError(
-                f"Entries {first[entry.url]} and {entry.index} have the same `url`; "
+                f"Entries {first[key]} and {entry.index} have the same `url`; "
                 "list each server once."
             )
-        first[entry.url] = entry.index
+        first[key] = entry.index
 
 
 # --- directory names ----------------------------------------------------------------------------

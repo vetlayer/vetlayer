@@ -36,7 +36,7 @@ How the reports were made, how to reproduce them, and what a lint report cannot 
 vetlayer scan --servers servers.yaml --out scan-out
 ```
 
-The servers file lists each server with a `name` and a `url`. An entry may also have `header_env`, the name of an environment variable whose value is sent to that server as `Authorization: Bearer <value>`. The file never holds a key.
+The servers file lists each server with a `name` and a `url`. An entry may also have `header_env`, the name of an environment variable whose value is sent to that server as `Authorization: Bearer <value>`. The file never holds a key: the format has no place for one, and a URL with userinfo or a query is refused.
 
 ```yaml
 servers:

@@ -129,7 +129,7 @@ def test_a_skipped_remote_is_counted_and_a_kept_one_is_not(tmp_path, capsys):
 
 
 def test_a_url_with_a_host_and_port_or_path_is_kept(tmp_path, capsys):
-    urls = ["https://a.example:8443/mcp", "http://b.example/mcp/", "https://c.example"]
+    urls = ["https://a.example:8443/mcp", "https://b.example/mcp/", "https://c.example"]
     entries = written(capsys, tmp_path, [server("a/many", [remote(u) for u in urls])])
     assert [e.url for e in entries] == urls
 
@@ -164,9 +164,120 @@ def test_a_repeated_url_inside_one_server_is_written_once(tmp_path, capsys):
 
 
 def test_urls_that_differ_in_text_are_distinct(tmp_path, capsys):
-    urls = ["https://a.example/mcp", "https://A.example/mcp", "https://a.example/mcp/"]
+    urls = ["https://a.example/mcp", "https://a.example/MCP", "https://a.example/mcp/x"]
     entries = written(capsys, tmp_path, [server("a/x", [remote(u) for u in urls])])
     assert [e.url for e in entries] == urls
+
+
+@pytest.mark.parametrize(
+    "again",
+    ["HTTPS://A.Example:443/mcp", "https://a.example:443/mcp", "https://A.EXAMPLE/mcp"],
+)
+def test_a_url_the_scan_loader_calls_a_duplicate_is_written_once(again, tmp_path, capsys):
+    remotes = [remote("https://a.example/mcp"), remote(again)]
+    code, out, err = convert(capsys, page(tmp_path, [server("a/x", remotes)]))
+    assert code == 0
+    assert err == "1 pages, 1 entries written, 1 remotes skipped\n"
+    target = tmp_path / "out.yaml"
+    target.write_text(out)
+    assert [e.url for e in scan.load_servers(target)] == ["https://a.example/mcp"]
+
+
+# --- remotes that are not public https endpoints ----------------------------------------------
+
+NOT_PUBLIC = [
+    "http://a.example/mcp",
+    "HTTP://a.example/mcp",
+    "https://a.example/mcp?key=1",
+    "https://a.example/mcp?",
+    "https://a.example/mcp#top",
+    "https://a.example/mcp#",
+    "http://127.0.0.1:8080/mcp",
+    "https://127.0.0.1/mcp",
+    "https://127.255.255.254/mcp",
+    "https://localhost/mcp",
+    "https://LOCALHOST:8443/mcp",
+    "https://localhost./mcp",
+    "https://tools.localhost/mcp",
+    "https://printer.local/mcp",
+    "https://db.internal/mcp",
+    "https://nas.lan/mcp",
+    "https://router.home.arpa/mcp",
+    "https://Router.Home.ARPA./mcp",
+    "https://intranet/mcp",
+    "https://10.1.2.3/mcp",
+    "https://172.16.0.1/mcp",
+    "https://172.31.255.1/mcp",
+    "https://192.168.1.1/mcp",
+    "https://100.64.0.1/mcp",
+    "https://169.254.169.254/latest/meta-data",
+    "https://0.0.0.0/mcp",
+    "https://224.0.0.1/mcp",
+    "https://240.0.0.1/mcp",
+    "https://255.255.255.255/mcp",
+    "https://198.51.100.7/mcp",
+    "https://[::1]/mcp",
+    "https://[::]/mcp",
+    "https://[fe80::1]/mcp",
+    "https://[fc00::1]/mcp",
+    "https://[fd12:3456::1]/mcp",
+    "https://[ff02::1]/mcp",
+    "https://[::ffff:127.0.0.1]/mcp",
+    "https://[::ffff:7f00:1]/mcp",
+    "https://[::ffff:10.0.0.1]/mcp",
+    "https://[::ffff:169.254.169.254]/mcp",
+    "https://[2001:db8::1]/mcp",
+    "https://2130706433/mcp",
+    "https://0x7f000001/mcp",
+    "https://0X7F000001/mcp",
+    "https://017700000001/mcp",
+    "https://127.1/mcp",
+    "https://127.0.1/mcp",
+    "https://0177.0.0.1/mcp",
+    "https://0x7f.0.0.1/mcp",
+    "https://0x7f.0x0.0x0.0x1/mcp",
+    "https://10.1/mcp",
+    "https://167772161/mcp",
+    "https://127.0.0.1./mcp",
+    "https://1.2.3/mcp",
+    "https://1.2.3.4.5/mcp",
+    "https://999.1.1.1/mcp",
+    "https://08.8.8.8/mcp",
+    "https://dead.beef/mcp",
+]
+
+PUBLIC = [
+    "https://a.example/mcp",
+    "HTTPS://A.Example:8443/mcp",
+    "https://mcp.a.example",
+    "https://localhost.example/mcp",
+    "https://mylocal.example/mcp",
+    "https://internal.example/mcp",
+    "https://lan.example/mcp",
+    "https://home.arpa.example/mcp",
+    "https://1.2.3.4/mcp",
+    "https://[2606:4700::1]/mcp",
+    "https://xn--bcher-kva.example/mcp",
+]
+
+
+@pytest.mark.parametrize("url", NOT_PUBLIC)
+def test_a_private_local_or_plain_http_remote_is_skipped_and_counted(url, tmp_path, capsys):
+    entries = [server("a/x", [remote(url)])]
+    code, out, err = convert(capsys, page(tmp_path, entries))
+    assert code == 0
+    assert err == "1 pages, 0 entries written, 1 remotes skipped\n"
+    assert yaml.safe_load(out)["servers"] == []
+
+
+@pytest.mark.parametrize("url", PUBLIC)
+def test_a_public_https_remote_is_kept(url, tmp_path, capsys):
+    assert [e.url for e in written(capsys, tmp_path, [server("a/x", [remote(url)])])] == [url]
+
+
+def test_the_docstring_says_the_scan_command_itself_is_not_restricted():
+    text = " ".join(script.__doc__.split())
+    assert "`vetlayer scan` itself" in text and "internal servers" in text
 
 
 def test_several_remotes_of_one_server_are_numbered_from_the_second(tmp_path, capsys):

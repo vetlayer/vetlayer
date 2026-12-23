@@ -7,7 +7,8 @@
 #   `url`         the server's streamable HTTP endpoint.
 #   `header_env`  optional. The NAME of an environment variable, not a key. Its value is sent
 #                 as `Authorization: Bearer <value>` to that server only. Never write a key
-#                 into this file; the format has no place for one.
+#                 into this file; the format has no place for one: a URL with userinfo or a
+#                 query is refused.
 # An entry whose variable is not set is tried without credentials, and is recorded as
 # auth_required if the server refuses.
 #
