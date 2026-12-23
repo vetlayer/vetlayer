@@ -54,13 +54,15 @@ class Stub:
 
     `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
     "html", "bad-json", "hang", or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
-    "endless", "notify"). Error bodies, reason phrases and JSON-RPC error text all reflect the
-    request's headers and target.
+    "endless", "notify"), or "tools": a server that answers every tools/list with the one page
+    of tool definitions in `tools` (wire-shaped dicts). Error bodies, reason phrases and
+    JSON-RPC error text all reflect the request's headers and target.
     """
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
         self.requests: list[tuple[str, str, list[tuple[str, str]]]] = []
+        self.tools: list[dict] = []
         self._release = threading.Event()
         stub = self
 
@@ -143,7 +145,9 @@ class Stub:
                 if stub.mode == "notify":
                     self._notify_then_reply(msg_id)
                     return
-                if stub.mode == "invalid-result":
+                if stub.mode == "tools":
+                    result = {"tools": stub.tools}
+                elif stub.mode == "invalid-result":
                     result = {"tools": [{"name": "t0", "description": self._reflection()}]}
                 else:
                     page = int((message.get("params") or {}).get("cursor") or 0)

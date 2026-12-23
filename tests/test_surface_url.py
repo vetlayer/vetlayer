@@ -436,3 +436,50 @@ def test_read_url_applies_the_same_header_rules(pair):
         load_url("http://127.0.0.1:1/mcp", headers=[pair])
     assert BAD not in str(excinfo.value)
     assert pair[0] not in str(excinfo.value) or pair[0] == ""
+
+
+# --- the kind of a failure ---------------------------------------------------------------
+
+
+def test_a_surface_error_is_an_error_unless_told_otherwise():
+    assert SurfaceError("x").kind == "error"
+    assert SurfaceError("x", kind="auth").kind == "auth"
+    assert str(SurfaceError("x", kind="auth")) == "x"
+
+
+@pytest.mark.parametrize(
+    ("mode", "kind"),
+    [
+        ("401", "auth"),
+        ("403", "auth"),
+        ("404", "error"),
+        ("500", "error"),
+        ("redirect", "error"),
+        ("html", "error"),
+        ("bad-json", "error"),
+        ("rpc-error", "error"),
+        ("invalid-result", "error"),
+    ],
+)
+def test_url_failures_carry_their_kind(mode, kind):
+    with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == kind
+
+
+def test_a_refused_connection_is_unreachable():
+    with closed_port() as port, pytest.raises(SurfaceError) as caught:
+        load_url(f"http://127.0.0.1:{port}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "unreachable"
+
+
+def test_a_silent_server_is_unreachable():
+    with stub_server("hang") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=0.3)
+    assert caught.value.kind == "unreachable"
+
+
+def test_a_malformed_url_is_an_error():
+    with pytest.raises(SurfaceError) as caught:
+        load_url("ftp://127.0.0.1/mcp")
+    assert caught.value.kind == "error"

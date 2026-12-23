@@ -7,7 +7,7 @@ import re
 import shlex
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import anyio
@@ -61,7 +61,15 @@ class Surface(BaseModel):
 
 
 class SurfaceError(Exception):
-    """The surface could not be read. The message is one line saying what to do next."""
+    """The surface could not be read. The message is one line saying what to do next.
+
+    `kind` is "auth" when the server refused the credentials (HTTP 401 or 403), "unreachable"
+    when no connection was made or no answer came in time, and "error" for everything else.
+    """
+
+    def __init__(self, message: str, kind: Literal["auth", "unreachable", "error"] = "error"):
+        super().__init__(message)
+        self.kind = kind
 
 
 def one_line(text: str, limit: int = 200) -> str:
@@ -158,13 +166,14 @@ async def read_url(
     except TimeoutError:
         raise SurfaceError(
             f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
-            "streamable HTTP, or raise the timeout."
+            "streamable HTTP, or raise the timeout.",
+            kind="unreachable",
         ) from None
     except Exception as exc:
         # A SurfaceError is already clean text; its cause chain is not, so it is not kept.
         for leaf in _leaf_exceptions(exc):
             if isinstance(leaf, SurfaceError):
-                raise SurfaceError(str(leaf)) from None
+                raise SurfaceError(str(leaf), kind=leaf.kind) from None
         raise _describe_url_failure(exc, label, tap.status) from None
 
 
@@ -445,11 +454,13 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
     if any(isinstance(leaf, httpx2.TimeoutException) for leaf in leaves):
         return SurfaceError(
             f"No answer from {label}; check that it speaks MCP over streamable HTTP, "
-            "or raise the timeout."
+            "or raise the timeout.",
+            kind="unreachable",
         )
     if any(isinstance(leaf, httpx2.ConnectError) for leaf in leaves):
         return SurfaceError(
-            f"Could not connect to {label}; check the URL and that the server is reachable."
+            f"Could not connect to {label}; check the URL and that the server is reachable.",
+            kind="unreachable",
         )
     if any(isinstance(leaf, MCPError) for leaf in leaves) and status is not None:
         if 300 <= status < 400:
@@ -460,7 +471,8 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
         if status in (401, 403):
             return SurfaceError(
                 f"{_start(label)} refused the request (HTTP {status}); pass credentials "
-                'with --header "Name: value".'
+                'with --header "Name: value".',
+                kind="auth",
             )
         if status >= 400:
             return SurfaceError(
