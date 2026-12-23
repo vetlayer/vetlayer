@@ -648,6 +648,140 @@ def test_lint_fail_on_changes_only_the_exit_code(surface, extra, expected, tmp_p
         assert result.stdout == invoke("lint", "--file", str(path), *without).stdout
 
 
+R5_INFO = (
+    'description has no "when to use" language (use, when, for, instead, before, after, only): '
+    "say when to reach for the tool and what to use instead in near cases"
+)
+R5_INFO_LINE = f"R5  info  search_tickets  {R5_INFO}\n"
+INFO_COUNT_LINE = "shop: 1 tool\n"
+INFO_SUMMARY = "1 tool, 1 finding (1 info)"
+LONG_NO_WHEN = (
+    "Searches the support tickets of the shop and returns the matching tickets together "
+    "with their status, their customer and the bike they concern, newest first"
+)
+
+
+def tool_entry(name: str, description: str) -> dict:
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "Words to search for."}},
+            "required": ["query"],
+        },
+    }
+
+
+def write_surface(directory: Path, filename: str, *tools: dict) -> Path:
+    path = directory / filename
+    path.write_text(json.dumps({"server_name": "shop", "tools": list(tools)}))
+    return path
+
+
+def info_only_file(directory: Path) -> Path:
+    """One read tool whose long description has no when-language: a single R5 info finding."""
+    return write_surface(directory, "info_only.json", tool_entry("search_tickets", LONG_NO_WHEN))
+
+
+def test_info_only_surface_has_exactly_one_r5_info_finding(tmp_path):
+    assert len(LONG_NO_WHEN.split()) >= 20
+    result = lint_file(info_only_file(tmp_path), "--json")
+    assert result.exit_code == 0, result.stderr
+    findings = json.loads(result.stdout)["findings"]
+    assert [(f["rule"], f["severity"]) for f in findings] == [("R5", "info")]
+
+
+INFO_FORMATS = ["text", "json", "markdown", "html"]
+
+
+@pytest.mark.parametrize("fmt", INFO_FORMATS)
+@pytest.mark.parametrize("fail_on", [None, "critical", "warning"])
+def test_info_never_changes_the_exit_code(fmt, fail_on, tmp_path):
+    path = info_only_file(tmp_path)
+    result = lint_file(path, "--format", fmt, *(["--fail-on", fail_on] if fail_on else []))
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout == lint_file(path, "--format", fmt).stdout
+
+
+def test_info_in_text(tmp_path):
+    result = lint_file(info_only_file(tmp_path))
+    assert result.stdout == INFO_COUNT_LINE + R5_INFO_LINE
+
+
+def test_info_in_json(tmp_path):
+    document = json.loads(lint_file(info_only_file(tmp_path), "--format", "json").stdout)
+    [finding] = document["findings"]
+    assert finding["severity"] == "info"
+    assert finding["message"] == R5_INFO
+    assert document["summary"] == {
+        "tools": 1,
+        "findings": 1,
+        "critical": 0,
+        "warning": 0,
+        "info": 1,
+    }
+    [entry] = document["tools"]
+    assert entry["findings"] == [finding]
+
+
+def test_info_in_markdown(tmp_path):
+    lines = lint_file(info_only_file(tmp_path), "--format", "markdown").stdout.splitlines()
+    assert INFO_SUMMARY in lines
+    rows = [line for line in lines if line.startswith("| [R5]")]
+    assert len(rows) == 2  # the finding, then the rule's own row in the rules table
+    finding_row = next(row for row in rows if "search\\_tickets" in row)
+    cells = [cell.strip() for cell in finding_row.strip("|").split("|")]
+    assert cells[1] == "info"
+    assert cells[2] == "search\\_tickets"  # Markdown escapes the underscore
+    assert f"- R5 (info): {R5_INFO}" in lines
+    assert lines[lines.index("### search\\_tickets") + 2].startswith("- R5 (info):")
+
+
+def test_info_in_html(tmp_path):
+    page = lint_file(info_only_file(tmp_path), "--format", "html").stdout
+    assert f"<p>{INFO_SUMMARY}</p>" in page
+    assert '<td class="sev-info">info</td><td>search_tickets</td>' in page
+
+
+def ordering_tools() -> dict[str, dict]:
+    return {
+        "empty": tool_entry("drop_empty", ""),
+        "short": tool_entry("find_short", "Finds it."),
+        "long": tool_entry("search_long", LONG_NO_WHEN),
+    }
+
+
+def r5_lines(output: str) -> list[str]:
+    return [line for line in output.splitlines() if line.startswith("R5  ")]
+
+
+def test_r5_lines_print_critical_then_warning_then_info(tmp_path):
+    tools = ordering_tools()
+    path = write_surface(tmp_path, "all.json", tools["long"], tools["short"], tools["empty"])
+    result = lint_file(path)
+    assert result.exit_code == 1, result.stderr
+    assert [line.split("  ")[1:3] for line in r5_lines(result.stdout)] == [
+        ["critical", "drop_empty"],
+        ["warning", "find_short"],
+        ["info", "search_long"],
+    ]
+
+
+@pytest.mark.parametrize(("extra", "expected"), [([], 0), (["--fail-on", "warning"], 1)])
+def test_info_line_is_printed_whatever_the_exit_code(extra, expected, tmp_path):
+    tools = ordering_tools()
+    path = write_surface(tmp_path, "no_critical.json", tools["long"], tools["short"])
+    result = lint_file(path, *extra)
+    assert result.exit_code == expected, result.stderr
+    assert [line.split("  ")[1:3] for line in r5_lines(result.stdout)] == [
+        ["warning", "find_short"],
+        ["info", "search_long"],
+    ]
+    assert f"R5  info  search_long  {R5_INFO}" in result.stdout.splitlines()
+
+
 @pytest.mark.parametrize("value", ["info", "error", "Warning", ""])
 def test_lint_fail_on_rejects_other_values(value, tmp_path):
     marker = tmp_path / "started"
