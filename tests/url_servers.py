@@ -31,11 +31,13 @@ GENEROUS_TIMEOUT_S = 30
 
 @contextmanager
 def closed_port() -> Iterator[int]:
-    """A loopback port nothing listens on. The port stays bound, and so unavailable to
-    anything else, until the block ends."""
+    """A loopback port that was free a moment ago. The socket is closed before the port is
+    yielded, so nothing listens on it and a connection to it is refused at once. Another
+    process could claim the port in the meantime; the window is small."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        yield sock.getsockname()[1]
+        port = sock.getsockname()[1]
+    yield port
 
 
 class _QuietServer(ThreadingHTTPServer):
