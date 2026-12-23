@@ -61,7 +61,10 @@ AUTH_MESSAGE_KEY_REFUSED = (
 )
 _STATUS_OF_KIND = {"auth": "auth_required", "unreachable": "unreachable", "error": "error"}
 _HINT_KEYS = ("readOnlyHint", "destructiveHint")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+UNSENDABLE_MESSAGE = (
+    "The value of this entry's header_env variable cannot be sent as an HTTP header."
+)
+_SENDABLE = re.compile(r"[\x20-\x7e]+")
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENTRY_KEYS = ("name", "url", "header_env")
@@ -270,15 +273,16 @@ def _user_agent() -> str:
 
 
 def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
-    """The User-Agent, and a bearer token when `header_env` names a variable that is set."""
+    """The User-Agent, and a bearer token when `header_env` names a variable that is set.
+
+    The value is stripped of surrounding whitespace; a value that is empty then counts as unset.
+    A value that is not printable ASCII cannot be sent, and is refused before any request.
+    """
     headers = [("User-Agent", _user_agent())]
-    value = environ.get(entry.header_env, "") if entry.header_env else ""
+    value = (environ.get(entry.header_env, "") if entry.header_env else "").strip()
     if value:
-        if _CONTROL.search(value):
-            raise SurfaceError(
-                "The environment variable named by header_env holds text that cannot be "
-                "sent as a header."
-            )
+        if not _SENDABLE.fullmatch(value):
+            raise SurfaceError(UNSENDABLE_MESSAGE)
         headers.append(("Authorization", f"Bearer {value}"))
     return headers
 

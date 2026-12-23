@@ -146,18 +146,78 @@ def test_a_header_value_is_never_written_when_a_server_answers(shops, tmp_path):
     assert rows(tmp_path)[0]["status"] == "ok"
 
 
-def test_a_header_value_with_a_line_break_is_not_sent_and_not_echoed(tmp_path):
+UNSENDABLE_MESSAGE = (
+    "The value of this entry's header_env variable cannot be sent as an HTTP header."
+)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"{TOKEN_MARK}\nX-Other: 1",
+        f"{TOKEN_MARK}\r\nX-Other: 1",
+        f"{TOKEN_MARK}\x00",
+        f"{TOKEN_MARK}\x7f",
+        f"{TOKEN_MARK}\tinner",
+        f"{TOKEN_MARK}\x1b[2K",
+        f"{TOKEN_MARK} \u00e9",
+        f"caf\u00e9{TOKEN_MARK}",
+        f"{TOKEN_MARK}\u4e2d",
+        f"to\x85{TOKEN_MARK}",
+        f"to\x9b{TOKEN_MARK}",
+        f"{TOKEN_MARK}\u2028x",
+        f"{TOKEN_MARK}\u202ex",
+        f"{TOKEN_MARK}\u200bx",
+    ],
+)
+def test_a_header_value_that_cannot_be_sent_makes_no_request_and_is_not_echoed(value, tmp_path):
     with stub_server("401") as stub:
         go(
             entries_for(f"{stub.origin}/mcp", header_env="TOKEN_VAR"),
             tmp_path,
-            environ={"TOKEN_VAR": f"{TOKEN_MARK}\nX-Other: 1"},
+            environ={"TOKEN_VAR": value},
         )
         assert stub.requests == []
     assert TOKEN_MARK not in tree_text(tmp_path)
-    row = rows(tmp_path)[0]
+    [row] = rows(tmp_path)
     assert row["status"] == "error"
-    assert "\n" not in row["message"]
+    assert row["message"] == UNSENDABLE_MESSAGE
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"{TOKEN_MARK}\n",
+        f"{TOKEN_MARK} ",
+        f"  {TOKEN_MARK}",
+        f"\t{TOKEN_MARK}\r\n",
+        f" {TOKEN_MARK}\n\n",
+    ],
+)
+def test_whitespace_around_a_header_value_is_stripped_before_it_is_sent(value, tmp_path):
+    with stub_server("401") as stub:
+        go(
+            entries_for(f"{stub.origin}/mcp", header_env="TOKEN_VAR"),
+            tmp_path,
+            environ={"TOKEN_VAR": value},
+        )
+        sent = [dict(headers).get("Authorization") for _, _, headers in stub.requests]
+    assert sent and set(sent) == {f"Bearer {TOKEN_MARK}"}
+    assert TOKEN_MARK not in tree_text(tmp_path)
+    assert rows(tmp_path)[0]["message"] == REFUSED_KEY_MESSAGE
+
+
+@pytest.mark.parametrize("value", ["", " ", "\n", " \t\r\n "])
+def test_a_header_value_that_is_empty_after_stripping_counts_as_unset(value, tmp_path):
+    with stub_server("401") as stub:
+        go(
+            entries_for(f"{stub.origin}/mcp", header_env="TOKEN_VAR"),
+            tmp_path,
+            environ={"TOKEN_VAR": value},
+        )
+        sent = [dict(headers) for _, _, headers in stub.requests]
+    assert sent and all("Authorization" not in headers for headers in sent)
+    assert rows(tmp_path)[0]["message"] == NO_HEADER_MESSAGE
 
 
 def test_the_exception_text_of_an_unexpected_failure_is_not_recorded(monkeypatch, tmp_path):
