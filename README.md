@@ -53,7 +53,7 @@ The output directory gets:
 - `<host>/write_indicators.json`, which says for each R9 and R11 finding whether an annotation or which verb in the tool name marked the tool as a write.
 - `summary.csv`, with one row per server and a `message` for any server that did not answer.
 
-The columns of `summary.csv`, in order: `server`, `url`, `status`, `tools`, `critical`, `warning`, `info`, `worst_rule`, `linted_at`, `tools_with_hints`, `r9_annotation`, `r9_words`, `r11_annotation`, `r11_words`, `message`.
+The columns of `summary.csv`, in order: `server`, `url`, `status`, `tools`, `critical`, `warning`, `info`, `worst_rule`, `linted_at`, `tools_with_hints`, `r9_annotation`, `r9_words`, `r11_annotation`, `r11_words`, `directory`, `message`.
 
 Each row has one status:
 

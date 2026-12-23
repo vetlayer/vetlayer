@@ -34,7 +34,7 @@ AGENT = f"vetlayer-scan/{__version__} (+https://vetlayer.dev)"
 HEADER = [
     "server", "url", "status", "tools", "critical", "warning", "info", "worst_rule",
     "linted_at", "tools_with_hints", "r9_annotation", "r9_words", "r11_annotation",
-    "r11_words", "message",
+    "r11_words", "directory", "message",
 ]  # fmt: skip
 
 
@@ -347,6 +347,7 @@ def test_an_ok_row_holds_every_column(tmp_path):
         "r9_words": "delete:2;update:1",
         "r11_annotation": "2",
         "r11_words": "create:1;delete:2;update:1",
+        "directory": f"127.0.0.1_{stub.port}",
         "message": "",
     }
     assert summary["tools"] == 9
@@ -485,11 +486,31 @@ def test_a_blocked_server_directory_is_an_output_error(tmp_path):
         ("+1", "'+1"),
         ("-1", "'-1"),
         ("@sum", "'@sum"),
-        ("\tx", "'\tx"),
-        ("\rx", "' x"),
+        ("\tx", "x"),
+        ("\t=1", "'=1"),
+        ("\rx", "x"),
+        ("\r=1", "'=1"),
         ("line one\nline two", "line one line two"),
         ("a\r\nb", "a b"),
-        ("\n=x", " =x"),
+        ("\n=x", "'=x"),
+        ("\n=1+1", "'=1+1"),
+        ("\x0b=1", "'=1"),
+        ("\x0c=1", "'=1"),
+        ("\u2028=1", "'=1"),
+        ("\u2029-1", "'-1"),
+        ("\x85@a", "'@a"),
+        ("\xa0=1", "'=1"),
+        ("  =1  ", "'=1"),
+        ("a\x00b", "a b"),
+        ("\x00=1", "'=1"),
+        ("\u202e=evil", "'=evil"),
+        ("name\u202etxt.exe", "name txt.exe"),
+        ("a\u200bb", "a b"),
+        ("\ufeff=1", "'=1"),
+        ("\x1b[2Jx", "[2Jx"),
+        ("\x00\x01\x1f", ""),
+        ("\u2028\u2029\u200b", ""),
+        ("a \n\n  b", "a b"),
         ("plain", "plain"),
         ("", ""),
         ("a=b", "a=b"),
@@ -497,6 +518,61 @@ def test_a_blocked_server_directory_is_an_output_error(tmp_path):
 )
 def test_a_spreadsheet_cell_is_neutralised(text, written):
     assert cell(text) == written
+
+
+def test_a_cell_never_holds_a_control_format_or_separator_character():
+    import unicodedata
+
+    for code in range(0x110000):
+        char = chr(code)
+        if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
+            assert char not in cell(f"a{char}b{char}"), hex(code)
+
+
+def test_the_header_only_summary_without_a_newline_does_not_merge_with_the_next_row(tmp_path):
+    (tmp_path / "summary.csv").write_text(",".join(HEADER), encoding="utf-8")
+    with closed_port() as port:
+        go(entries_for(f"http://127.0.0.1:{port}/a"), tmp_path)
+    [row] = rows(tmp_path)
+    assert row["server"] == "Server 1" and row["status"] == "unreachable"
+    assert (tmp_path / "summary.csv").read_text().splitlines()[0] == ",".join(HEADER)
+
+
+def test_a_torn_last_row_does_not_swallow_the_next_one(tmp_path):
+    (tmp_path / "summary.csv").write_text(
+        ",".join(HEADER) + "\nold,https://x.example/m,ok,3", "utf-8"
+    )
+    with closed_port() as port:
+        go(entries_for(f"http://127.0.0.1:{port}/a"), tmp_path)
+    first, second = rows(tmp_path)
+    assert first["server"] == "old"
+    assert second["server"] == "Server 1" and second["status"] == "unreachable"
+
+
+def test_a_summary_that_ends_with_a_newline_gains_no_blank_line(tmp_path):
+    (tmp_path / "summary.csv").write_text(",".join(HEADER) + "\n", encoding="utf-8")
+    with closed_port() as port:
+        go(entries_for(f"http://127.0.0.1:{port}/a"), tmp_path)
+    assert "\n\n" not in (tmp_path / "summary.csv").read_text()
+
+
+def test_the_directory_column_joins_a_row_to_its_files(tmp_path):
+    with stub_server("tools") as ok, closed_port() as port:
+        ok.tools = [tool_dict("list_things")]
+        entries = entries_for(f"{ok.origin}/mcp", f"http://127.0.0.1:{port}/mcp")
+        go(entries, tmp_path)
+    by_status = {r["status"]: r for r in rows(tmp_path)}
+    assert (tmp_path / by_status["ok"]["directory"] / "report.json").is_file()
+    assert by_status["unreachable"]["directory"] == ""
+
+
+def test_the_directory_column_is_the_name_that_told_two_entries_apart(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("list_things")]
+        go(entries_for(f"{stub.origin}/a", f"{stub.origin}/b"), tmp_path)
+    names = sorted(r["directory"] for r in rows(tmp_path))
+    assert names == [f"127.0.0.1_{stub.port}_a", f"127.0.0.1_{stub.port}_b"]
+    assert all((tmp_path / name / "report.json").is_file() for name in names)
 
 
 def test_names_that_start_like_formulas_are_written_with_a_quote(monkeypatch, tmp_path):

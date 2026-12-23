@@ -9,6 +9,7 @@ servers.
 import csv
 import json
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,6 +48,7 @@ CSV_COLUMNS = (
     "r9_words",
     "r11_annotation",
     "r11_words",
+    "directory",
     "message",
 )
 UNEXPECTED_MESSAGE = "Unexpected failure while linting this server."
@@ -390,14 +392,17 @@ async def _lint_entry(
 
 
 def cell(text: str) -> str:
-    """Text for a spreadsheet cell: no formula start, one line.
+    """Text for a spreadsheet cell: one clean line, and no formula start.
 
-    A leading `=`, `+`, `-`, `@`, tab or carriage return gets a `'` in front, and each line
-    break becomes a space.
+    Control, format and line or paragraph separator characters become spaces, runs of
+    whitespace collapse to one space and both ends are stripped; only then does a leading
+    `=`, `+`, `-` or `@` get a `'` in front.
     """
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        text = "'" + text
-    return " ".join(text.splitlines()) if text.splitlines() else text
+    spaced = "".join(
+        " " if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") else char for char in text
+    )
+    clean = " ".join(spaced.split())
+    return "'" + clean if clean[:1] in ("=", "+", "-", "@") else clean
 
 
 def prepare_output(out_dir: Path) -> None:
@@ -413,6 +418,7 @@ def prepare_output(out_dir: Path) -> None:
                     "The summary.csv in the output directory has different columns; "
                     "use a new --out directory or move that file away."
                 )
+            _end_with_newline(summary)
             return
         with open(summary, "w", encoding="utf-8", newline="") as handle:
             csv.writer(handle, lineterminator="\n").writerow(CSV_COLUMNS)
@@ -420,6 +426,14 @@ def prepare_output(out_dir: Path) -> None:
         raise ScanOutputError(
             "Could not create or read the output directory; check the --out path."
         ) from None
+
+
+def _end_with_newline(path: Path) -> None:
+    """Make the file end a line, so an appended row never joins the last one."""
+    with open(path, "rb+") as handle:
+        handle.seek(-1, 2)
+        if handle.read(1) != b"\n":
+            handle.write(b"\n")
 
 
 def _write_failure() -> ScanOutputError:
@@ -441,7 +455,7 @@ def _store(outcome: Outcome, directory: Path) -> None:
         raise _write_failure() from None
 
 
-def _row(entry: Entry, outcome: Outcome, linted_at: str) -> dict[str, str]:
+def _row(entry: Entry, outcome: Outcome, linted_at: str, directory: str) -> dict[str, str]:
     row = dict.fromkeys(CSV_COLUMNS, "")
     row.update(outcome.columns or {})
     row.update(
@@ -449,6 +463,7 @@ def _row(entry: Entry, outcome: Outcome, linted_at: str) -> dict[str, str]:
         url=cell(entry.url),
         status=outcome.status,
         linted_at=linted_at,
+        directory=directory if outcome.status == "ok" else "",
         message=outcome.message,
     )
     return row
@@ -498,7 +513,7 @@ async def scan_servers(
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         async with writer:
             _store(outcome, out_dir / directory)
-            row = _row(entry, outcome, linted_at)
+            row = _row(entry, outcome, linted_at, directory)
             _append(out_dir, row)
             result = Result(entry, outcome.status, row)
             results.append(result)
