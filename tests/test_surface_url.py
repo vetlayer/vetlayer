@@ -109,6 +109,8 @@ UNLABELLED = {"rpc-error", "invalid-result", "endless"}
 FAILURES = [
     ("401", ["HTTP 401", '--header "Name: value"']),
     ("403", ["HTTP 403", '--header "Name: value"']),
+    ("list-401", ["HTTP 401", '--header "Name: value"']),
+    ("list-403", ["HTTP 403", '--header "Name: value"']),
     ("404", ["HTTP 404", "MCP endpoint"]),
     ("500", ["HTTP 500", "MCP endpoint"]),
     ("redirect", ["redirected", "different address"]),
@@ -452,6 +454,8 @@ def test_a_surface_error_is_an_error_unless_told_otherwise():
     [
         ("401", "auth"),
         ("403", "auth"),
+        ("list-401", "auth"),
+        ("list-403", "auth"),
         ("404", "error"),
         ("500", "error"),
         ("redirect", "error"),
@@ -465,6 +469,29 @@ def test_url_failures_carry_their_kind(mode, kind):
     with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
     assert caught.value.kind == kind
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refusal_after_the_handshake_says_the_same_as_one_during_it(status):
+    messages = []
+    for mode in (str(status), f"list-{status}"):
+        with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
+            load_url(stub.origin, timeout_s=GENEROUS_TIMEOUT_S)
+        messages.append(str(caught.value).replace(stub.origin, ""))
+    assert messages[0] == messages[1]
+
+
+def test_a_refused_tools_list_follows_an_answered_handshake():
+    with stub_server("list-401") as stub, pytest.raises(SurfaceError):
+        load_url(stub.origin, timeout_s=GENEROUS_TIMEOUT_S)
+    assert "initialize" in stub.methods and "tools/list" in stub.methods
+
+
+def test_a_json_rpc_error_at_http_200_is_an_error():
+    with stub_server("rpc-error") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(stub.origin, timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "error"
+    assert "tools/list failed" in str(caught.value)
 
 
 def test_a_refused_connection_is_unreachable():

@@ -401,7 +401,7 @@ REFUSED_KEY_MESSAGE = (
 )
 
 
-@pytest.mark.parametrize("mode", ["401", "403"])
+@pytest.mark.parametrize("mode", ["401", "403", "list-401", "list-403"])
 @pytest.mark.parametrize(
     ("header_env", "environ", "expected"),
     [
