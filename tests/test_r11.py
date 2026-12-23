@@ -24,6 +24,9 @@ ACCEPTED = [
     "clientToken",
     "dedupe_key",
     "dedup_id",
+    "idempotence_key",
+    "ClientRequestToken",
+    "requestid",
 ]
 
 
@@ -77,6 +80,22 @@ ROWS = [
         [tool("delete_ticket", "", {"confirm_token": text(), "request_id": text()})],
         [],
         id="confirmation-and-key",
+    ),
+    pytest.param(
+        [
+            tool(
+                "delete_ticket",
+                "",
+                {
+                    "options": {
+                        "type": "object",
+                        "properties": {"idempotency_key": text(), "request_id": text()},
+                    }
+                },
+            )
+        ],
+        [("delete_ticket", "warning", message("delete"))],
+        id="nested-key-is-not-a-top-level-key",
     ),
     pytest.param(
         [tool("delete_ticket", "", ["request_id"])],
