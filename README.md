@@ -10,7 +10,7 @@ Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `op
 
 ## Three real reports
 
-`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered; lint only calls `initialize` and `tools/list`, so no tool was invoked and nothing was written. These are the reports as the tool printed them; nothing was edited.
+`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys). These are the reports as the tool printed them; nothing was edited.
 
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |

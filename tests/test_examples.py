@@ -17,9 +17,12 @@ URLS = [
 ]
 ENV_NAMES = ["GITHUB_MCP_TOKEN", "LINEAR_API_KEY", "STRIPE_MCP_KEY"]
 JUDGMENT_WORDS = ["bad", "poor", "sloppy", "bloated", "fails"]
-KEY_SENTENCE = (
-    "Each run used a key with the narrowest scope the vendor's dashboard offered; "
-    "lint only calls `initialize` and `tools/list`, so no tool was invoked and nothing was written."
+KEY_SENTENCE = "Each run used a key with the narrowest scope the vendor's dashboard offered."
+LINT_SENTENCE = (
+    "A lint run connects, asks for the tool list and disconnects. It never calls a tool."
+)
+POINTER_SENTENCE = (
+    "The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys)."
 )
 READ_ONLY_KEY_CLAIMS = [r"read-only key", r"key was read-only", r"keys were read-only"]
 
@@ -289,9 +292,29 @@ README_TEXT = {"top": ROOT / "README.md", "examples": EXAMPLES / "README.md"}
 @pytest.mark.parametrize("which", README_TEXT)
 def test_key_wording_is_the_scope_statement_and_makes_no_read_only_claim(which):
     text = _read(README_TEXT[which])
-    assert KEY_SENTENCE in text
+    assert KEY_SENTENCE + " " + LINT_SENTENCE in text
     for claim in READ_ONLY_KEY_CLAIMS:
         assert not re.search(claim, text, re.I), claim
+
+
+def test_the_top_readme_points_at_the_request_sequence_and_the_anchor_exists():
+    assert POINTER_SENTENCE in _read(ROOT / "README.md")
+    headings = re.findall(r"^#+ (.*)$", _read(EXAMPLES / "README.md"), re.M)
+    anchors = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
+    assert "the-keys" in anchors
+
+
+def test_the_examples_page_lists_the_request_sequence_after_the_two_sentences():
+    text = _read(EXAMPLES / "README.md")
+    assert LINT_SENTENCE + " In detail, the handshake is a `server/discover` probe" in text
+
+
+def test_no_published_text_says_lint_only_calls_some_methods():
+    paths = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "servers.yaml"]
+    paths += [p for top in ("docs", "vetlayer") for p in (ROOT / top).rglob("*") if p.is_file()]
+    for path in paths:
+        if path.suffix in (".py", ".md", ".yaml", ".json", ".txt", ""):
+            assert "only calls" not in path.read_text(encoding="utf-8"), path
 
 
 def _tool_names(report: Report) -> set[str]:
