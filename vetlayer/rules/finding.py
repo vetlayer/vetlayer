@@ -30,7 +30,11 @@ class Finding(BaseModel):
 
 @runtime_checkable
 class Rule(Protocol):
-    """A check over a tool surface."""
+    """A check over a tool surface.
+
+    `severity` is the most severe level the rule can report; each Finding carries the
+    level that applies to it, which may be lower.
+    """
 
     id: str
     title: str

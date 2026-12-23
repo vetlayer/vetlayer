@@ -1,0 +1,378 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns one page of summaries, newest first. Use this when you need to find tickets or list the open work. Use get_ticket instead when you already know the ticket number. Example: search_tickets(status=\"open\", limit=20).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size, between 1 and 100.",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_ticket",
+      "description": "Returns one repair ticket with its customer, bike, problem, priority, status and comments. Use this when you already know the ticket number and need the full record. Use search_tickets instead to browse by status. Example: get_ticket(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "find_customer",
+      "description": "Finds a customer by phone number or by name and returns their number, name and bikes on file. Use this when you need a customer number before opening a ticket. Use get_ticket instead when you have a ticket number. Example: find_customer(query=\"Pat Example\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Phone number or part of the customer's name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "search_orders",
+      "description": "Searches parts orders by supplier and age and returns one page of summaries, oldest first. Use this when you need to chase late deliveries or review what was ordered. Use get_estimate instead when the question is about a price quote. Example: search_orders(supplier=\"Spoke Works\", older_than_days=7).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supplier": {
+            "type": "string",
+            "description": "Name of the parts supplier."
+          },
+          "older_than_days": {
+            "type": "integer",
+            "description": "Only orders placed more than this many days ago.",
+            "minimum": 0
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "find_part",
+      "description": "Finds a spare part by name or part number and returns its price, bin location and compatible bike types. Use this when a mechanic asks whether a part exists or what it costs. Use check_stock instead when only the quantity on the shelf matters. Example: find_part(query=\"11-speed chain\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Part name or part number, in full or in part."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "check_stock",
+      "description": "Returns how many units of one part are on the shelf and how many are already reserved for open tickets. Use this when you must promise a repair date and need to know a part is in the shop. Use find_part instead to look up a price. Example: check_stock(part_number=\"CH-1101\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part_number": {
+            "type": "string",
+            "description": "Part number as printed on the bin label, for example CH-1101."
+          }
+        },
+        "required": [
+          "part_number"
+        ]
+      }
+    },
+    {
+      "name": "list_pickup_slots",
+      "description": "Lists the free pickup slots for a day, each with a start time and the number of bikes the workshop can still hand over. Use this when a customer asks when they can collect a bike. Use schedule_pickup instead to book one of the slots. Example: list_pickup_slots(day=\"2026-05-04\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "Calendar day in the form YYYY-MM-DD."
+          }
+        },
+        "required": [
+          "day"
+        ]
+      }
+    },
+    {
+      "name": "get_estimate",
+      "description": "Returns the price estimate attached to a ticket, with each labor and parts line and the total. Use this when a customer asks what a repair will cost before agreeing. Use send_estimate instead to deliver the estimate to the customer. Example: get_estimate(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike and returns the ticket number. Use this when a customer drops off a bike and a person approved the intake. Use update_ticket instead to change a ticket that already exists. Example: create_ticket(customer_id=\"C-17\", problem=\"Slipping gears\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number, for example C-17."
+          },
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "customer_id",
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "update_ticket",
+      "description": "Changes the problem text, priority or status of an existing repair ticket and returns the updated record. Use this when the work on a bike has moved on or the customer changed the request. Use add_ticket_comment instead to leave a note. Example: update_ticket(ticket_id=\"T-1042\", status=\"done\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "add_ticket_comment",
+      "description": "Appends a comment to a repair ticket without changing anything else on it, and returns the comment number. Use this when a mechanic wants to record what was found or done. Use update_ticket instead to change status or priority. Example: add_ticket_comment(ticket_id=\"T-1042\", text=\"Replaced the cable\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "text": {
+            "type": "string",
+            "description": "The comment, in plain text."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "text",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "create_order",
+      "description": "Places a parts order with a supplier for the listed part numbers and returns the order number. Use this when stock is low or a repair needs a part the shop does not hold. Use cancel_order instead to withdraw an order. Example: create_order(supplier=\"Spoke Works\", part_number=\"CH-1101\", quantity=4).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supplier": {
+            "type": "string",
+            "description": "Name of the parts supplier."
+          },
+          "part_number": {
+            "type": "string",
+            "description": "Part number as printed on the bin label, for example CH-1101."
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Number of units to order.",
+            "minimum": 1
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "supplier",
+          "part_number",
+          "quantity",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a parts order that has not shipped yet and returns its final status. Use this when a repair was called off or the part arrived by another route. Use create_order instead to place a new order. Example: cancel_order(order_id=\"O-88\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Parts order number, for example O-88."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "order_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "send_estimate",
+      "description": "Sends the price estimate of a ticket to the customer by text message and returns the delivery status. Use this when the estimate is final and a person approved sending it. Use get_estimate instead to read the figures first. Example: send_estimate(ticket_id=\"T-1042\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "schedule_pickup",
+      "description": "Books a pickup slot for a finished bike and returns the booking number. Use this when a customer chose a time to collect the bike. Use list_pickup_slots instead to see which times are free. Example: schedule_pickup(ticket_id=\"T-1042\", day=\"2026-05-04\", start=\"16:30\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "day": {
+            "type": "string",
+            "description": "Calendar day in the form YYYY-MM-DD."
+          },
+          "start": {
+            "type": "string",
+            "description": "Start time of the slot in the form HH:MM."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "day",
+          "start",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}
