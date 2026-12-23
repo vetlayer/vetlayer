@@ -6,6 +6,7 @@ from vetlayer.rules.words import (
     CONFIRM_PARAM_WORDS,
     DESCRIPTION_DUPLICATE_THRESHOLD,
     GENERIC_CONFIRM_OBJECTS,
+    HTTP_VERBS,
     IDEMPOTENCY_SEQUENCES,
     IDEMPOTENCY_WORDS,
     PROTOCOL_WORDS,
@@ -18,6 +19,7 @@ from vetlayer.rules.words import (
     is_idempotency_parameter,
     is_protocol_tool,
     lists_allowed_values,
+    mirrors_endpoint,
     read_indicator,
     tokens,
     verb_and_object,
@@ -466,3 +468,52 @@ def test_idempotency_vocabulary():
 )
 def test_is_idempotency_parameter(param, expected):
     assert is_idempotency_parameter(param) is expected
+
+
+def test_http_verbs_are_exactly_these_six():
+    assert HTTP_VERBS == {"get", "post", "put", "patch", "delete", "list"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "get_tickets",
+        "getTickets",
+        "list-tickets",
+        "put_ticket_by_id",
+        "deleteTicketById",
+        "post_ticket",
+        "patch_customer",
+        "DELETE_PART",
+        "get_part_by_id",
+        "list.parts",
+        "get_by",
+    ],
+)
+def test_mirrors_endpoint_true(name):
+    assert mirrors_endpoint(name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "post_ticket_comments",
+        "search_tickets",
+        "get",
+        "get_ticket_by_name",
+        "ticket_get",
+        "get_ticket_by_id_v2",
+        "get_ticket_by",
+        "get_by_id",
+        "find_ticket",
+        "cancel_ticket",
+        "propose_get_ticket",
+        "get_ticket_by_id_and_status",
+        "list_open_tickets",
+        "getTicketCommentsById",
+        "",
+        "tickets",
+    ],
+)
+def test_mirrors_endpoint_false(name):
+    assert mirrors_endpoint(name) is False

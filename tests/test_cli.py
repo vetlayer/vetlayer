@@ -84,6 +84,15 @@ def r9_line(tool: str, word: str) -> str:
     return "  ".join(["R9", "critical", tool, message]) + "\n"
 
 
+def r1_line(matches: int, total: int) -> str:
+    message = (
+        f"{matches} of {total} tools are named like REST endpoints (verb_noun or "
+        "verb_noun_by_id): design tools around the tasks an agent carries out, "
+        "not one per endpoint"
+    )
+    return "  ".join(["R1", "critical", "-", message]) + "\n"
+
+
 def warning_line(rule: str, tool: str, message: str) -> str:
     return "  ".join([rule, "warning", tool, message]) + "\n"
 
@@ -150,9 +159,10 @@ PING_DESCRIPTION = (
     "liveness check before any real call. Example: ping()."
 )
 
-# Warnings sort by tool (unnamed first), then rule number.
+# Findings sort by severity, then tool (unnamed first), then rule number.
 BIKESHOP_STDOUT = (
     "bikeshop: 9 tools\n"
+    + r1_line(8, 9)
     + r9_line("delete_ticket", "delete")
     + r9_line("post_ticket_comments", "post")
     + r9_line("post_tickets", "post")
@@ -454,6 +464,7 @@ def test_lint_timeout_is_passed_through():
 
 FINDING_KEYS = ["rule", "severity", "tool", "message", "doc"]
 EXPECTED_FINDINGS = [
+    ("R1", "critical", None),
     ("R9", "critical", "delete_ticket"),
     ("R9", "critical", "post_ticket_comments"),
     ("R9", "critical", "post_tickets"),

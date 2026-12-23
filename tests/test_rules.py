@@ -135,6 +135,7 @@ def test_registry_is_well_formed():
 
 def test_registry_holds_exactly_these_rules_in_order():
     assert [rule.id for rule in RULES] == [
+        "R1",
         "R2",
         "R3",
         "R4",

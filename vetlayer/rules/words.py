@@ -91,6 +91,8 @@ VERB_GROUPS: tuple[frozenset[str], ...] = (
     frozenset({"update", "put", "patch", "set"}),
     frozenset({"delete", "remove"}),
 )
+# Verbs an HTTP API names its endpoints with.
+HTTP_VERBS = frozenset({"get", "post", "put", "patch", "delete", "list"})
 # Descriptions whose token sets overlap at least this much (Jaccard) are near-duplicates.
 DESCRIPTION_DUPLICATE_THRESHOLD = 0.9
 
@@ -107,6 +109,19 @@ def tokens(text: str) -> list[str]:
     for chunk in _CHUNK.findall(text):
         result.extend(part.lower() for part in _CAMEL_BOUNDARY.split(chunk) if part)
     return result
+
+
+def mirrors_endpoint(name: str) -> bool:
+    """True when a tool name reads as one REST endpoint: `verb_noun` or `verb_noun_by_id`.
+
+    The verb is a member of HTTP_VERBS and the noun is a single token, so `get_tickets`,
+    `listTickets` and `delete-ticket-by-id` mirror an endpoint and `post_ticket_comments`
+    does not.
+    """
+    parts = tokens(name)
+    if len(parts) == 4 and parts[2:] == ["by", "id"]:
+        parts = parts[:2]
+    return len(parts) == 2 and parts[0] in HTTP_VERBS
 
 
 def is_protocol_tool(name: str) -> bool:

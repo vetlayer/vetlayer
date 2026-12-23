@@ -1,0 +1,174 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "get_ticket",
+      "description": "Returns one repair ticket with its status, notes and the bike it belongs to. Use this when a person already has the ticket number from the repair tag.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      }
+    },
+    {
+      "name": "list_customers",
+      "description": "Lists the customers whose names start with the given letters, with their phone numbers. Use this when a person wants to browse the customer book.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "First letters of the customer's name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by free text and returns summaries newest first. Use this when browsing the work queue or looking for a ticket by its problem.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words from the problem or the bike."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "find_part",
+      "description": "Finds a spare part by name and returns its part number, price and shelf. Use this when a mechanic describes a part but does not know its number.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Part of the part's name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "delete_part",
+      "description": "Removes a spare part from the catalogue and returns the parts left on its shelf. Use this when a person approved dropping a part the shop no longer stocks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part_id": {
+            "type": "string",
+            "description": "Part number as printed on the shelf label, for example P-88."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "part_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "put_estimate",
+      "description": "Replaces the lines of a repair estimate and returns the new total. Use this when a person approved the revised quote and the customer has not yet accepted it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number as printed on the quote, for example E-12."
+          },
+          "lines": {
+            "type": "string",
+            "description": "The new estimate lines, one per line of text."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "estimate_id",
+          "lines",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike and returns the ticket number. Use this when a customer drops off a bike and a person approved the intake.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "cancel_ticket",
+      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved cancelling it and no work has started yet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}

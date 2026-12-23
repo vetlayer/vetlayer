@@ -72,6 +72,7 @@ def test_run_on_bikeshop_orders_criticals_then_warnings():
     others = ("R5", "R7", "R11")
     found = [f for f in run(load_file(FIXTURES / "bikeshop.json")) if f.rule not in others]
     assert [(f.rule, f.tool) for f in found] == [
+        ("R1", None),
         ("R9", "delete_ticket"),
         ("R9", "post_ticket_comments"),
         ("R9", "post_tickets"),
