@@ -14,9 +14,10 @@
 #
 # A scan opens an MCP session with each server, reads its tool list and closes the session, the
 # same requests `vetlayer lint --url` makes. It calls no tool. Limits: four servers at a time; a
-# scan gives each attempt 15 seconds (closing the session can add up to 5 more); at most two
-# retries of a server that cannot be reached; at most 2000 tools and 16 MiB in all from a server;
-# and a user agent of vetlayer-scan/<version>.
+# scan gives each attempt 15 seconds (closing the session can add up to 5 more); a server that
+# cannot be connected to is tried once more after a 2 second pause, and a server that does not
+# answer in time is not tried again; at most 2000 tools and 16 MiB in all from a server; and a
+# user agent of vetlayer-scan/<version>.
 #
 # The official MCP registry lists public servers. To scan them, save its export by hand
 # (one file per page; follow metadata.nextCursor with &cursor=... until there is none):

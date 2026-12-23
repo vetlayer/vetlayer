@@ -8,6 +8,7 @@ import asyncio
 import importlib.util
 import json
 import socket
+import struct
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -53,7 +54,9 @@ class Stub:
     """A stdlib HTTP server in a thread. `requests` logs every request it received.
 
     `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
-    "html", "bad-json", "hang", or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
+    "html", "bad-json", "hang", "reset" (accept the request, then reset the connection without
+    answering), "close" (accept the request, then close the connection cleanly without answering),
+    or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
     "endless", "notify"), or "tools": a server that answers every tools/list with the one page
     of tool definitions in `tools` (wire-shaped dicts). Error bodies, reason phrases and
     JSON-RPC error text all reflect the request's headers and target.
@@ -141,6 +144,12 @@ class Stub:
                     self._send(200, b"{not json", "application/json")
                 elif mode == "hang":
                     stub._release.wait()
+                elif mode in ("reset", "close"):
+                    if mode == "reset":
+                        linger = struct.pack("ii", 1, 0)
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                    self.close_connection = True
+                    self.connection.close()
                 else:
                     self._rpc(body)
 

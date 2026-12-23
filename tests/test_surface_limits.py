@@ -201,7 +201,7 @@ def test_an_endless_slow_stream_is_still_ended_by_the_timeout(stack):
     stub = raw_stub(stack, lambda msg_id: b"", framing="drip", content_type="text/event-stream")
     with pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=0.3)
-    assert caught.value.kind == "unreachable"
+    assert caught.value.kind == "timeout"
 
 
 @pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "GZIP", " gzip ", "gzip, identity"])
@@ -210,7 +210,7 @@ def test_a_compressed_reply_is_refused_and_none_is_asked_for(stack, encoding):
     stub.content_encoding = encoding
     with pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
-    assert caught.value.kind == "error"
+    assert caught.value.kind == "compressed"
     assert "compressed" in str(caught.value)
     asked = [dict(headers).get("Accept-Encoding") for _, _, headers in stub.requests]
     assert asked and set(asked) == {"identity"}

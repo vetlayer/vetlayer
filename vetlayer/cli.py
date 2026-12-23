@@ -230,7 +230,7 @@ def _report(fmt: Format, surface: Surface, findings: list[Finding]) -> str:
     return "\n".join(lines) + "\n"
 
 
-STATUSES = ("ok", "auth_required", "unreachable", "error")
+STATUSES = ("ok", "auth_required", "unreachable", "compressed", "error")
 
 
 def _result_line(result: Result) -> str:

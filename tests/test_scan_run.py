@@ -4,6 +4,7 @@ Every server is on 127.0.0.1 or replaced by a function; nothing here leaves the 
 """
 
 import csv
+import gzip
 import json
 import time
 from datetime import UTC, datetime
@@ -685,7 +686,7 @@ def test_the_clock_is_read_when_a_servers_result_is_complete(monkeypatch, tmp_pa
 
 
 def test_the_constants_are_the_documented_ones():
-    assert (CONCURRENCY, MAX_RETRIES, scan_module.TIMEOUT_S) == (4, 2, 15.0)
+    assert (CONCURRENCY, MAX_RETRIES, scan_module.TIMEOUT_S) == (4, 1, 15.0)
 
 
 def test_never_more_than_four_servers_are_in_flight(monkeypatch, tmp_path):
@@ -705,30 +706,38 @@ def test_never_more_than_four_servers_are_in_flight(monkeypatch, tmp_path):
     assert len(rows(tmp_path)) == 12
 
 
-def test_an_unreachable_server_is_tried_three_times_then_recorded(monkeypatch, tmp_path):
+def test_an_unreachable_server_is_tried_twice_then_recorded(monkeypatch, tmp_path):
     async def behaviour(url, call):
         raise SurfaceError("Could not connect.", kind="unreachable")
 
     calls = fake_read_url(monkeypatch, behaviour)
     go(entries_for("https://a.example/mcp"), tmp_path)
-    assert len(calls) == 3
+    assert len(calls) == 2
     assert rows(tmp_path)[0]["status"] == "unreachable"
 
 
-def test_a_server_that_fails_twice_then_answers_is_ok(monkeypatch, tmp_path):
+def test_a_server_that_fails_once_then_answers_is_ok(monkeypatch, tmp_path):
     async def behaviour(url, call):
-        if call <= 2:
+        if call <= 1:
             raise SurfaceError("Could not connect.", kind="unreachable")
         return one_tool_surface()
 
     calls = fake_read_url(monkeypatch, behaviour)
     go(entries_for("https://a.example/mcp"), tmp_path)
-    assert len(calls) == 3
+    assert len(calls) == 2
     [row] = rows(tmp_path)
     assert row["status"] == "ok" and row["message"] == ""
 
 
-@pytest.mark.parametrize(("kind", "status"), [("auth", "auth_required"), ("error", "error")])
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("auth", "auth_required"),
+        ("timeout", "unreachable"),
+        ("compressed", "compressed"),
+        ("error", "error"),
+    ],
+)
 def test_only_an_unreachable_server_is_retried(kind, status, monkeypatch, tmp_path):
     async def behaviour(url, call):
         raise SurfaceError("Refused.", kind=kind)
@@ -739,7 +748,32 @@ def test_only_an_unreachable_server_is_retried(kind, status, monkeypatch, tmp_pa
     assert rows(tmp_path)[0]["status"] == status
 
 
-def test_a_401_costs_one_session_attempt_not_three(tmp_path):
+def test_a_compressed_reply_is_its_own_status_with_one_attempt_and_no_directory(tmp_path):
+    with stub_server("raw") as stub:
+        stub.raw_body = lambda msg_id: gzip.compress(b"{}")
+        stub.content_encoding = "gzip"
+        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        initializes = stub.methods.count("initialize")
+    assert initializes == 1
+    assert results[0].status == "compressed"
+    [row] = rows(tmp_path)
+    assert row["status"] == "compressed"
+    assert row["message"].endswith("vetlayer reads uncompressed replies only.")
+    assert row["directory"] == ""
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_reset_connection_is_tried_twice_and_recorded_unreachable(tmp_path):
+    with stub_server("reset") as stub:
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        posts = len(stub.requests)
+    assert posts == 2
+    [row] = rows(tmp_path)
+    assert row["status"] == "unreachable"
+    assert row["message"].startswith("The connection to")
+
+
+def test_a_401_costs_one_session_attempt_not_two(tmp_path):
     from vetlayer.surface import load_url
 
     with stub_server("401") as single:
@@ -751,36 +785,49 @@ def test_a_401_costs_one_session_attempt_not_three(tmp_path):
         assert len(stub.requests) == one_attempt
 
 
-def test_a_refused_probe_then_a_silent_initialize_is_retried_and_recorded_unreachable(tmp_path):
+def test_a_refused_probe_then_a_silent_initialize_is_not_retried_and_recorded_unreachable(
+    tmp_path,
+):
     with stub_server("tools") as stub:
         stub.discover_status = 401
         stub.initialize_mode = "hang"
         results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.3)
-        assert stub.methods.count("initialize") == MAX_RETRIES + 1 == 3
+        assert stub.methods.count("initialize") == 1
     assert results[0].status == "unreachable"
     [row] = rows(tmp_path)
     assert row["status"] == "unreachable"
     assert row["message"].startswith("No answer from")
 
 
-def test_the_pause_between_attempts_is_taken_and_none_follows_the_last(monkeypatch, tmp_path):
+def test_one_pause_separates_the_two_attempts_and_none_follows_the_last(monkeypatch, tmp_path):
     async def behaviour(url, call):
         raise SurfaceError("Could not connect.", kind="unreachable")
 
     fake_read_url(monkeypatch, behaviour)
     started = time.monotonic()
-    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.05)
+    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.15)
     elapsed = time.monotonic() - started
-    assert 0.1 <= elapsed < 0.1 + 0.14
+    assert 0.15 <= elapsed < 0.3
 
 
-def test_each_attempt_has_its_own_timeout_and_a_silent_server_is_unreachable(tmp_path):
+def test_a_silent_server_gets_one_timeout_and_is_recorded_unreachable(tmp_path):
     with stub_server("hang") as stub:
         started = time.monotonic()
         results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.05)
     assert time.monotonic() - started < 10
     assert results[0].status == "unreachable"
     assert rows(tmp_path)[0]["message"].startswith("No answer from")
+
+
+def test_a_timeout_is_tried_once_and_recorded_unreachable(monkeypatch, tmp_path):
+    async def behaviour(url, call):
+        raise SurfaceError("No answer.", kind="timeout")
+
+    calls = fake_read_url(monkeypatch, behaviour)
+    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=5)
+    assert len(calls) == 1
+    [row] = rows(tmp_path)
+    assert row["status"] == "unreachable" and row["message"] == "No answer."
 
 
 def test_the_timeout_reaches_every_attempt(monkeypatch, tmp_path):
@@ -792,7 +839,7 @@ def test_the_timeout_reaches_every_attempt(monkeypatch, tmp_path):
 
     monkeypatch.setattr(scan_module, "read_url", fake)
     go(entries_for("https://a.example/mcp"), tmp_path, timeout_s=1.25)
-    assert seen == [1.25, 1.25, 1.25]
+    assert seen == [1.25, 1.25]
 
 
 def test_without_a_timeout_argument_every_attempt_gets_the_documented_one(monkeypatch, tmp_path):
@@ -805,12 +852,12 @@ def test_without_a_timeout_argument_every_attempt_gets_the_documented_one(monkey
     monkeypatch.setattr(scan_module, "read_url", fake)
     entries = entries_for("https://a.example/mcp")
     anyio.run(partial(scan_servers, entries, tmp_path, environ={}, pause_s=0, clock=CLOCK))
-    assert seen == [scan_module.TIMEOUT_S] * 3 == [15.0] * 3
+    assert seen == [scan_module.TIMEOUT_S] * 2 == [15.0] * 2
 
 
 def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, tmp_path):
     async def behaviour(url, call):
-        if call <= 2:
+        if call <= 1:
             raise SurfaceError("Could not connect.", kind="unreachable")
         return one_tool_surface()
 
@@ -820,7 +867,7 @@ def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, t
         tmp_path,
         environ={"TOKEN_VAR": "t"},
     )
-    assert len(calls) == 3
+    assert len(calls) == 2
     for _, headers in calls:
         assert ("User-Agent", AGENT) in headers
         assert ("Authorization", "Bearer t") in headers

@@ -27,9 +27,10 @@ from vetlayer.report_json import report_json
 from vetlayer.rules import WriteFlag, finding_sort_key, r9, r11, run
 from vetlayer.surface import Surface, SurfaceError, _check_url, read_url
 
-# Servers in flight at once, tries per server beyond the first, and the wait for one try.
+# Servers in flight at once, tries per server beyond the first (made only after a failure to
+# connect, never after a timeout), the wait for one try, and the pause before a retry.
 CONCURRENCY = 4
-MAX_RETRIES = 2
+MAX_RETRIES = 1
 TIMEOUT_S = 15.0
 RETRY_PAUSE_S = 2.0
 
@@ -59,7 +60,13 @@ AUTH_MESSAGE_NO_KEY = (
 AUTH_MESSAGE_KEY_REFUSED = (
     "The server refused the key from this entry's header_env variable (HTTP 401 or 403)."
 )
-_STATUS_OF_KIND = {"auth": "auth_required", "unreachable": "unreachable", "error": "error"}
+_STATUS_OF_KIND = {
+    "auth": "auth_required",
+    "unreachable": "unreachable",
+    "timeout": "unreachable",
+    "compressed": "compressed",
+    "error": "error",
+}
 _HINT_KEYS = ("readOnlyHint", "destructiveHint")
 UNSENDABLE_MESSAGE = (
     "The value of this entry's header_env variable cannot be sent as an HTTP header."
@@ -290,7 +297,10 @@ def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
 async def _read(
     entry: Entry, environ: Mapping[str, str], timeout_s: float, max_retries: int, pause_s: float
 ) -> Surface:
-    """Read the surface, trying again only after a server that could not be reached."""
+    """Read the surface, trying again after a failure to connect, at most `max_retries` times.
+
+    A server that did not answer in time is not tried again, nor is any other failure.
+    """
     headers = _headers(entry, environ)
     for attempt in range(max_retries + 1):
         try:

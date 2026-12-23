@@ -65,11 +65,18 @@ class Surface(BaseModel):
 class SurfaceError(Exception):
     """The surface could not be read. The message is one line saying what to do next.
 
-    `kind` is "auth" when the server refused the credentials (HTTP 401 or 403), "unreachable"
-    when no connection was made or no answer came in time, and "error" for everything else.
+    `kind` is "auth" when the server refused the credentials (HTTP 401 or 403); "unreachable"
+    when the connection failed (name lookup, refusal, TLS) or was reset or closed before an
+    answer came; "timeout" when no answer came in time, including a connect that took too long;
+    "compressed" when the server sent a compressed reply although none was asked for; and
+    "error" for everything else.
     """
 
-    def __init__(self, message: str, kind: Literal["auth", "unreachable", "error"] = "error"):
+    def __init__(
+        self,
+        message: str,
+        kind: Literal["auth", "unreachable", "timeout", "compressed", "error"] = "error",
+    ):
         super().__init__(message)
         self.kind = kind
 
@@ -175,7 +182,7 @@ async def read_url(
         raise tap.failure(label) or SurfaceError(
             f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
             "streamable HTTP, or raise the timeout.",
-            kind="unreachable",
+            kind="timeout",
         ) from None
     except Exception as exc:
         failure = tap.failure(label)
@@ -517,7 +524,8 @@ class _ResponseGuard:
         if self.compressed:
             return SurfaceError(
                 f"{_start(label)} sent a compressed reply although vetlayer asks for none; "
-                "vetlayer reads uncompressed replies only."
+                "vetlayer reads uncompressed replies only.",
+                kind="compressed",
             )
         return None
 
@@ -559,11 +567,21 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
         return SurfaceError(
             f"No answer from {label}; check that it speaks MCP over streamable HTTP, "
             "or raise the timeout.",
-            kind="unreachable",
+            kind="timeout",
         )
     if any(isinstance(leaf, httpx2.ConnectError) for leaf in leaves):
         return SurfaceError(
             f"Could not connect to {label}; check the URL and that the server is reachable.",
+            kind="unreachable",
+        )
+    if any(
+        isinstance(leaf, httpx2.RemoteProtocolError)
+        or (isinstance(leaf, httpx2.NetworkError) and not isinstance(leaf, httpx2.ConnectError))
+        for leaf in leaves
+    ):
+        return SurfaceError(
+            f"The connection to {label} closed before an answer came; "
+            "check that the server is up and try again.",
             kind="unreachable",
         )
     if any(isinstance(leaf, MCPError) for leaf in leaves) and status is not None:

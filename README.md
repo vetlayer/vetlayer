@@ -60,11 +60,12 @@ Each row has one status:
 - `ok`: the tool list was read and the report written.
 - `auth_required`: the server answered HTTP 401 or 403.
 - `unreachable`: no connection, or no answer in time.
+- `compressed`: the server sent a compressed reply although the request asked for none; vetlayer reads uncompressed replies only.
 - `error`: anything else, for example another HTTP status, a redirect to a different address, or a reply that is not a valid tool list.
 
 A scan opens an MCP session with each server, reads its tool list and closes the session, the same requests `vetlayer lint --url` makes. It calls no tool. It stores the server's name and version, its tool names and the findings, which quote parameter names; no descriptions and no schemas.
 
-A scan runs four servers at a time, gives each attempt 15 seconds (closing the session can add up to 5 more), makes at most two retries of a server that cannot be reached, and sends a `vetlayer-scan/<version>` user agent. It reads at most 2000 tools and 16 MiB in all from a server.
+A scan runs four servers at a time, gives each attempt 15 seconds (closing the session can add up to 5 more), and sends a `vetlayer-scan/<version>` user agent. A server that cannot be connected to is tried once more after a 2 second pause; a server that does not answer in time is not tried again. It reads at most 2000 tools and 16 MiB in all from a server.
 
 `servers.yaml` in this repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry.
 

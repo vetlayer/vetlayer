@@ -33,7 +33,7 @@ def test_it_lists_exactly_the_columns_of_the_csv_header():
     assert tuple(re.findall(r"`([a-z0-9_]+)`", line.split(":", 1)[1])) == scan.CSV_COLUMNS
 
 
-def test_it_names_the_four_statuses_one_per_line():
+def test_it_names_every_status_one_per_line():
     lines = section().splitlines()
     for status in STATUSES:
         assert [x for x in lines if x.startswith(f"- `{status}`")], status
@@ -44,7 +44,12 @@ def test_it_states_the_limits_the_module_enforces():
     assert f"{NUMBER_WORDS[scan.CONCURRENCY]} servers at a time" in text
     assert f"gives each attempt {scan.TIMEOUT_S:g} seconds" in text
     assert f"closing the session can add up to {_close_grace()} more" in text
-    assert f"at most {NUMBER_WORDS[scan.MAX_RETRIES]} retries" in text
+    assert scan.MAX_RETRIES == 1
+    assert (
+        f"a server that cannot be connected to is tried once more after a "
+        f"{scan.RETRY_PAUSE_S:g} second pause"
+    ) in text.lower()
+    assert "a server that does not answer in time is not tried again" in text.lower()
     assert "vetlayer-scan/<version>" in text
 
 
@@ -133,6 +138,10 @@ STATUS_MEANINGS = {
     "ok": "the tool list was read and the report written.",
     "auth_required": "the server answered HTTP 401 or 403.",
     "unreachable": "no connection, or no answer in time.",
+    "compressed": (
+        "the server sent a compressed reply although the request asked for none; "
+        "vetlayer reads uncompressed replies only."
+    ),
     "error": (
         "anything else, for example another HTTP status, a redirect to a different address, "
         "or a reply that is not a valid tool list."

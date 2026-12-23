@@ -16,6 +16,7 @@ from vetlayer.surface import (
     SurfaceError,
     _describe_url_failure,
     _quiet_logging,
+    _ResponseGuard,
     _url_label,
     load_file,
     load_stdio,
@@ -169,13 +170,13 @@ def test_every_failure_is_one_clean_line(mode, fragments):
     assert exc.__cause__ is None and exc.__suppress_context__
 
 
-def test_a_timeout_of_the_http_library_is_unreachable():
+def test_a_timeout_of_the_http_library_is_a_timeout():
     # The client's own read timeout is never shorter than the read's overall one, so only a
     # direct call reaches this branch.
     request = httpx2.Request("POST", "https://a.example/mcp")
     group = ExceptionGroup("failed", [httpx2.ReadTimeout("slow", request=request)])
     exc = _describe_url_failure(group, "https://a.example", None)
-    assert exc.kind == "unreachable"
+    assert exc.kind == "timeout"
     assert str(exc) == (
         "No answer from https://a.example; check that it speaks MCP over streamable HTTP, "
         "or raise the timeout."
@@ -514,10 +515,34 @@ def test_a_refused_connection_is_unreachable():
     assert caught.value.kind == "unreachable"
 
 
-def test_a_silent_server_is_unreachable():
+def test_a_silent_server_is_a_timeout():
     with stub_server("hang") as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=0.3)
+    assert caught.value.kind == "timeout"
+
+
+@pytest.mark.parametrize("mode", ["reset", "close"])
+def test_a_connection_closed_before_an_answer_is_unreachable(mode):
+    with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
     assert caught.value.kind == "unreachable"
+    assert str(caught.value) == (
+        f"The connection to {stub.origin} closed before an answer came; "
+        "check that the server is up and try again."
+    )
+
+
+def test_a_connect_timeout_is_a_timeout_not_unreachable():
+    request = httpx2.Request("POST", "https://a.example/mcp")
+    group = ExceptionGroup("failed", [httpx2.ConnectTimeout("slow", request=request)])
+    assert _describe_url_failure(group, "https://a.example", None).kind == "timeout"
+
+
+def test_a_compressed_reply_is_kind_compressed():
+    guard = _ResponseGuard(1024)
+    guard.compressed = True
+    failure = guard.failure("https://a.example")
+    assert failure is not None and failure.kind == "compressed"
 
 
 def test_a_malformed_url_is_an_error():
@@ -539,7 +564,7 @@ def test_a_refused_probe_then_a_silent_initialize_is_a_timeout_not_auth():
     with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=0.3)
     assert "server/discover" in stub.methods and "initialize" in stub.methods
-    assert caught.value.kind == "unreachable"
+    assert caught.value.kind == "timeout"
     assert str(caught.value).startswith("No answer from")
     assert "401" not in str(caught.value)
 
@@ -585,4 +610,4 @@ def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
         stub.get_status = stub.delete_status = 401
         stub.hang_list = True
         load_url(f"{stub.origin}/mcp", timeout_s=0.5)
-    assert caught.value.kind == "unreachable"
+    assert caught.value.kind == "timeout"
