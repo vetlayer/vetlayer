@@ -470,10 +470,9 @@ class _ResponseGuard:
     """Watches every HTTP exchange of one read.
 
     It remembers the status code of the answer to the last POST sent, as an integer, and none
-    while that POST is unanswered; asks for
-    uncompressed replies and refuses any other; and ends the read once the bodies of all
-    its responses together pass `max_bytes`, by a declared length that exceeds what is left up
-    front or by counting what arrives.
+    while that POST is unanswered; asks for uncompressed replies and refuses any other; and
+    ends the read once the bodies of all its responses together pass `max_bytes`, by a declared
+    length that exceeds what is left up front or by counting what arrives.
     """
 
     def __init__(self, max_bytes: int) -> None:
