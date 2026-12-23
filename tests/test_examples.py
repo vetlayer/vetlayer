@@ -250,5 +250,7 @@ def test_examples_readme_names_every_registered_rule():
     from vetlayer.rules import RULES
 
     text = _read(EXAMPLES / "README.md")
+    listed = re.search(r"static rules: ([^\n]*?)\.(?:\s|$)", text)
+    assert listed, "no 'static rules:' sentence"
     for rule in RULES:
-        assert re.search(rf"\b{rule.id}\b", text), rule.id
+        assert re.search(rf"\b{rule.id}\b", listed.group(1)), rule.id
