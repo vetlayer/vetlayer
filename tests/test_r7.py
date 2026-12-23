@@ -76,9 +76,7 @@ ROWS = [
         [],
         id="string-one-of-consts",
     ),
-    pytest.param(
-        one("status", {"const": "open", "description": LISTING}), [], id="untyped-const"
-    ),
+    pytest.param(one("status", {"const": "open", "description": LISTING}), [], id="untyped-const"),
     pytest.param(
         one("status", {"anyOf": [{"type": "string"}, {"type": "integer"}], "description": LISTING}),
         [],
@@ -95,9 +93,7 @@ ROWS = [
         [],
         id="any-of-mixed",
     ),
-    pytest.param(
-        one("status", param(["string", "integer"])), [], id="type-list-string-integer"
-    ),
+    pytest.param(one("status", param(["string", "integer"])), [], id="type-list-string-integer"),
     pytest.param(one("status", param(["string", "object"])), [], id="type-list-string-object"),
     pytest.param(
         one("status", {"anyOf": [{"type": ["string", "null"]}], "description": LISTING}),

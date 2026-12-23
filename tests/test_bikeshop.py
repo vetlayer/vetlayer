@@ -169,9 +169,7 @@ def test_created_ticket_round_trips():
     assert created["problem"] == "Squeaky brakes"
 
 
-@pytest.mark.parametrize(
-    "tool", ["get_ticket_by_id", "delete_ticket", "get_customer_by_id"]
-)
+@pytest.mark.parametrize("tool", ["get_ticket_by_id", "delete_ticket", "get_customer_by_id"])
 def test_unknown_id_is_an_error_result(tool):
     async def scenario(client):
         return await client.call_tool(tool, {_id_name(tool): 9999})
