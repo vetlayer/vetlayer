@@ -45,6 +45,9 @@ ROWS = [
     pytest.param([("t", "")], [("t", "critical", EMPTY)], id="empty"),
     pytest.param([("t", " \n\t ")], [("t", "critical", EMPTY)], id="whitespace"),
     pytest.param([("t", "... !!! -- ?")], [("t", "critical", EMPTY)], id="punctuation"),
+    pytest.param(
+        [("t", " ".join(["--"] * 25))], [("t", "critical", EMPTY)], id="punctuation-25-words"
+    ),
     pytest.param([("t", "Registers")], [("t", "warning", thin(short(1), NO_WHEN))], id="one-word"),
     pytest.param([("t", words(19, "use"))], [("t", "warning", thin(short(19)))], id="19-with-when"),
     pytest.param([("t", words(20, "use"))], [], id="20-with-when"),

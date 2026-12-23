@@ -1,5 +1,6 @@
 """R1: tools are tasks, not endpoints."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -101,7 +102,9 @@ ROWS = [
         named("", "get_x", "get_y", "list_z"), (3, 4), id="empty-names-do-not-dilute-or-count"
     ),
     pytest.param(
-        named("get_tickets", "plan_repair", "book_slot", "weigh_options"), None, id="0-of-4-silent"
+        named("find_ticket_by_problem", "plan_repair", "book_slot", "weigh_options"),
+        None,
+        id="0-of-4-silent",
     ),
     pytest.param(
         named("get_ticket", "get_ticket", "get_ticket", "find_ticket_by_problem", "search_parts"),
@@ -171,3 +174,17 @@ def test_bikeshop_mirrors_endpoints_in_eight_of_nine_tools():
     assert "post_ticket_comments" not in mirrored
     (found,) = RULE.check(shop)
     assert found.message == message(8, 9)
+
+
+def test_row_ids_state_the_real_counts():
+    checked = 0
+    for row in ROWS:
+        found = re.match(r"^(\d+)-of-(\d+)-", row.id)
+        if not found:
+            continue
+        tools = row.values[0]
+        matches, total = int(found.group(1)), int(found.group(2))
+        assert sum(1 for t in tools if mirrors_endpoint(t.name)) == matches, row.id
+        assert len(tools) == total, row.id
+        checked += 1
+    assert checked

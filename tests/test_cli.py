@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -743,6 +744,8 @@ def test_info_in_html(tmp_path):
     page = lint_file(info_only_file(tmp_path), "--format", "html").stdout
     assert f"<p>{INFO_SUMMARY}</p>" in page
     assert '<td class="sev-info">info</td><td>search_tickets</td>' in page
+    item = f'<li>R5 (<span class="sev-info">info</span>): {html.escape(R5_INFO, quote=True)}</li>'
+    assert item in page.splitlines()
 
 
 def ordering_tools() -> dict[str, dict]:
