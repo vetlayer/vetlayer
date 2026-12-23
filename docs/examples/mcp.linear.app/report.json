@@ -1,0 +1,4216 @@
+{
+  "server": "linear-agent",
+  "server_version": "0.1.0",
+  "tools": [
+    {
+      "name": "ListIssueLabels",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListIssueLabels",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateIssueLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateIssueLabel",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateIssueLabel",
+          "message": "description is thin (only 16 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateIssueLabel",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateIssueLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateIssueLabel",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateIssueLabel",
+          "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateIssueLabel",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteIssueLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteIssueLabel",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteIssueLabel",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteIssueLabel",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "MergeIssueLabels",
+      "findings": []
+    },
+    {
+      "name": "RetireIssueLabel",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "RetireIssueLabel",
+          "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "RetireIssueLabel",
+          "message": "same action as \"RetireProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "RetireIssueLabel",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "RestoreIssueLabel",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "RestoreIssueLabel",
+          "message": "same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "RestoreIssueLabel",
+          "message": "same action as \"RestoreProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "RestoreIssueLabel",
+          "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListProjectLabels",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListProjectLabels",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateProjectLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProjectLabel",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateProjectLabel",
+          "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProjectLabel",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateProjectLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateProjectLabel",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateProjectLabel",
+          "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateProjectLabel",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteProjectLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteProjectLabel",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteProjectLabel",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteProjectLabel",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "MergeProjectLabels",
+      "findings": []
+    },
+    {
+      "name": "RetireProjectLabel",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "RetireProjectLabel",
+          "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "RetireProjectLabel",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "RestoreProjectLabel",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "RestoreProjectLabel",
+          "message": "same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "RestoreProjectLabel",
+          "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListInitiativeLabels",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListInitiativeLabels",
+          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateInitiativeLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateInitiativeLabel",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateInitiativeLabel",
+          "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateInitiativeLabel",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateInitiativeLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateInitiativeLabel",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateInitiativeLabel",
+          "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateInitiativeLabel",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteInitiativeLabel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteInitiativeLabel",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteInitiativeLabel",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteInitiativeLabel",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "MergeInitiativeLabels",
+      "findings": []
+    },
+    {
+      "name": "RetireInitiativeLabel",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "RetireInitiativeLabel",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "RestoreInitiativeLabel",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "RestoreInitiativeLabel",
+          "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateUserSkill",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateUserSkill",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateUserSkill",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateUserSkill",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateUserSkill",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateUserSkill",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteUserSkill",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteUserSkill",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteUserSkill",
+          "message": "description is thin (only 18 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteUserSkill",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ListEligibleTeamsForSkillSharing",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ListEligibleTeamsForSkillSharing",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListUserSkills",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListUserSkills",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "GetWorkspaceUsageCreditBalance",
+      "findings": []
+    },
+    {
+      "name": "GetWorkspaceUsageSpend",
+      "findings": []
+    },
+    {
+      "name": "ListWorkspaceUsageSessions",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ListWorkspaceUsageSessions",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListTeams",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListTeams",
+          "message": "description is thin (only 19 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListTeamMembers",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListTeamMembers",
+          "message": "description is thin (only 14 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateTeam",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateTeam",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateTeam",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "CreateTeam",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpdateTeam",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateTeam",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateTeam",
+          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateTeam",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "AddTeamMember",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "AddTeamMember",
+          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "AddTeamMember",
+          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "AddTeamMember",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "BulkAddTeamMember",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "BulkAddTeamMember",
+          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "BulkAddTeamMember",
+          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateTeamMemberRole",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateTeamMemberRole",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateTeamMemberRole",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "RemoveTeamMember",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RemoveTeamMember",
+          "message": "looks like a write (\"remove\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RemoveTeamMember",
+          "message": "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "RemoveTeamMember",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "SuggestIssueProperties",
+      "findings": []
+    },
+    {
+      "name": "UpdateIssue",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateIssue",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateIssue",
+          "message": "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateIssue",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "BulkUpdateIssue",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "BulkUpdateIssue",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "BulkUpdateIssue",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateAttachment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateAttachment",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateAttachment",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateAttachment",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteAttachment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteAttachment",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteAttachment",
+          "message": "description is thin (only 19 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteAttachment",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteIssue",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteIssue",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteIssue",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteIssue",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "RestoreIssue",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "RestoreIssue",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateAttachmentFromUpload",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateAttachmentFromUpload",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateAttachmentFromUpload",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "QueryIssueActivity",
+      "findings": []
+    },
+    {
+      "name": "CreateIssue",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateIssue",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateIssue",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ListIssueTemplates",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "ListIssueTemplates",
+          "message": "same action as \"ListDocumentTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "ListIssueTemplates",
+          "message": "same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ListIssueTemplates",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateIssueTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateIssueTemplate",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateIssueTemplate",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "CreateIssueTemplate",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpdateIssueTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateIssueTemplate",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateIssueTemplate",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "UpdateIssueTemplate",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListUsers",
+      "findings": []
+    },
+    {
+      "name": "GetCurrentUser",
+      "findings": []
+    },
+    {
+      "name": "SearchEntities",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "SearchEntities",
+          "message": "same action as \"RetrieveEntities\" (same verb and object in the name): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        }
+      ]
+    },
+    {
+      "name": "RetrieveEntities",
+      "findings": []
+    },
+    {
+      "name": "DescribeEntityTypes",
+      "findings": []
+    },
+    {
+      "name": "CheckTriageResponsibility",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CheckTriageResponsibility",
+          "message": "description is thin (only 16 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "SearchDocumentation",
+      "findings": []
+    },
+    {
+      "name": "ViewImage",
+      "findings": []
+    },
+    {
+      "name": "ExtractImages",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ExtractImages",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListCycles",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListCycles",
+          "message": "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpdateCycle",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateCycle",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateCycle",
+          "message": "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateCycle",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdatePullRequestReviewFinding",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdatePullRequestReviewFinding",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdatePullRequestReviewFinding",
+          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdatePullRequestReviewFinding",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "RerunPullRequestReview",
+      "findings": []
+    },
+    {
+      "name": "ListDocumentTemplates",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "ListDocumentTemplates",
+          "message": "same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ListDocumentTemplates",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateDocumentTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateDocumentTemplate",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateDocumentTemplate",
+          "message": "description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateDocumentTemplate",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateDocumentTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateDocumentTemplate",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateDocumentTemplate",
+          "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateDocumentTemplate",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteDocumentTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteDocumentTemplate",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteDocumentTemplate",
+          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteDocumentTemplate",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ListProjectTemplates",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ListProjectTemplates",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateProjectTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProjectTemplate",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateProjectTemplate",
+          "message": "description is thin (only 16 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProjectTemplate",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateProjectTemplate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateProjectTemplate",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateProjectTemplate",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "UpdateProjectTemplate",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListInboxNotifications",
+      "findings": []
+    },
+    {
+      "name": "UpdateInboxNotification",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateInboxNotification",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateInboxNotification",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "SetReminder",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "SetReminder",
+          "message": "looks like a write (\"set\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "SetReminder",
+          "message": "looks like a write (\"set\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "SuggestProjectProperties",
+      "findings": []
+    },
+    {
+      "name": "CreateProject",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProject",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateProject",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProject",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "CreateProjectSlackChannel",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProjectSlackChannel",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProjectSlackChannel",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateProject",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateProject",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateProject",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateProject",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteProject",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteProject",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteProject",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteProject",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "RestoreProject",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "RestoreProject",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "CreateProjectMilestone",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProjectMilestone",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateProjectMilestone",
+          "message": "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProjectMilestone",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateProjectMilestone",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateProjectMilestone",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateProjectMilestone",
+          "message": "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateProjectMilestone",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteProjectMilestone",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteProjectMilestone",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteProjectMilestone",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteProjectMilestone",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "QueryProjectActivity",
+      "findings": []
+    },
+    {
+      "name": "ListProjects",
+      "findings": [
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "ListProjects",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "ListProjects",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "AggregateProjects",
+      "findings": [
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "AggregateProjects",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        }
+      ]
+    },
+    {
+      "name": "ListProjectViews",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "ListProjectViews",
+          "message": "same action as \"ListIssueViews\" (near-identical descriptions): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        }
+      ]
+    },
+    {
+      "name": "CreateProjectView",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProjectView",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateProjectView",
+          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "CreateProjectView",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProjectView",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateProjectView",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateProjectView",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateProjectView",
+          "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "UpdateProjectView",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateProjectView",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteProjectView",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteProjectView",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteProjectView",
+          "message": "description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteProjectView",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ListProjectUpdates",
+      "findings": []
+    },
+    {
+      "name": "CreateProjectUpdate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateProjectUpdate",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateProjectUpdate",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "GetProjectUpdateDraft",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "GetProjectUpdateDraft",
+          "message": "description is thin (only 11 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpsertProjectUpdateDraft",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpsertProjectUpdateDraft",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpsertProjectUpdateDraft",
+          "message": "description is thin (only 18 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpsertProjectUpdateDraft",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteProjectUpdateDraft",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteProjectUpdateDraft",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteProjectUpdateDraft",
+          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteProjectUpdateDraft",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateProjectUpdate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateProjectUpdate",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateProjectUpdate",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteProjectUpdate",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteProjectUpdate",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteProjectUpdate",
+          "message": "description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteProjectUpdate",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ListReviewCriteria",
+      "findings": []
+    },
+    {
+      "name": "SaveReviewCriterion",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "SaveReviewCriterion",
+          "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "SaveReviewCriterion",
+          "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteReviewCriterion",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteReviewCriterion",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteReviewCriterion",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "GetRiskAssessment",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "GetRiskAssessment",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpdateRiskAssessment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateRiskAssessment",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateRiskAssessment",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ListAutomations",
+      "findings": []
+    },
+    {
+      "name": "CreateAutomation",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateAutomation",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "CreateAutomation",
+          "message": "parameter \"conditionPrompt\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateAutomation",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "CreateAutomation",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListAutomationRepositories",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ListAutomationRepositories",
+          "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpdateAutomation",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateAutomation",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateAutomation",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "UpdateAutomation",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "EditAutomation",
+      "findings": [
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "EditAutomation",
+          "message": "parameter \"conditionPrompt\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        }
+      ]
+    },
+    {
+      "name": "DeleteAutomation",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteAutomation",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteAutomation",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteAutomation",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "RunAutomation",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "RunAutomation",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "PostComment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "PostComment",
+          "message": "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "PostComment",
+          "message": "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "EditComment",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "EditComment",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "DeleteComment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteComment",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteComment",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteComment",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ResolveComment",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ResolveComment",
+          "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListDocuments",
+      "findings": []
+    },
+    {
+      "name": "SuggestDocumentProperties",
+      "findings": []
+    },
+    {
+      "name": "CreateDocument",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateDocument",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateDocument",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateDocument",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateDocument",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateDocument",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateDocument",
+          "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateDocument",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteDocument",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteDocument",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteDocument",
+          "message": "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteDocument",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "RestoreDocument",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "RestoreDocument",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ShareDocument",
+      "findings": []
+    },
+    {
+      "name": "PinDocument",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "PinDocument",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListTeamResources",
+      "findings": []
+    },
+    {
+      "name": "CreateTeamResource",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateTeamResource",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateTeamResource",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "CreateTeamResource",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "UpdateTeamResource",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateTeamResource",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateTeamResource",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "UpdateTeamResource",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "DeleteTeamResource",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteTeamResource",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteTeamResource",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "DeleteTeamResource",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListWorkspaceResources",
+      "findings": []
+    },
+    {
+      "name": "CreateWorkspaceResource",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateWorkspaceResource",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateWorkspaceResource",
+          "message": "description is thin (only 16 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateWorkspaceResource",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateWorkspaceResource",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateWorkspaceResource",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateWorkspaceResource",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "UpdateWorkspaceResource",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "DeleteWorkspaceResource",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteWorkspaceResource",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteWorkspaceResource",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "DeleteWorkspaceResource",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ListIssues",
+      "findings": [
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "ListIssues",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        }
+      ]
+    },
+    {
+      "name": "ListIssueViews",
+      "findings": []
+    },
+    {
+      "name": "CreateIssueView",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateIssueView",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "CreateIssueView",
+          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "CreateIssueView",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateIssueView",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "UpdateIssueView",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "UpdateIssueView",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "UpdateIssueView",
+          "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R6",
+          "severity": "warning",
+          "tool": "UpdateIssueView",
+          "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "UpdateIssueView",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "DeleteIssueView",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "DeleteIssueView",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "DeleteIssueView",
+          "message": "description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "DeleteIssueView",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "SuggestIconProperties",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "SuggestIconProperties",
+          "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "ReadFile",
+      "findings": []
+    },
+    {
+      "name": "PrepareFileUpload",
+      "findings": []
+    },
+    {
+      "name": "CreateFile",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "CreateFile",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "CreateFile",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "SubmitToolFeedback",
+      "findings": []
+    },
+    {
+      "name": "ReadSkillGuide",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ReadSkillGuide",
+          "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "rule": "R3",
+      "severity": "critical",
+      "tool": null,
+      "message": "139 tools, over the budget of 25: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
+      "doc": "https://vetlayer.dev/rules#r3"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "AddTeamMember",
+      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "BulkAddTeamMember",
+      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "BulkUpdateIssue",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateAttachmentFromUpload",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateAutomation",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateDocument",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateDocumentTemplate",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateFile",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateInitiativeLabel",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateIssue",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateIssueLabel",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateIssueTemplate",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateIssueView",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProject",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProjectLabel",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProjectMilestone",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProjectSlackChannel",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProjectTemplate",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProjectUpdate",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateProjectView",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateTeam",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateTeamResource",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateUserSkill",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "CreateWorkspaceResource",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteAttachment",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteAutomation",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteComment",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteDocument",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteDocumentTemplate",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteInitiativeLabel",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteIssue",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteIssueLabel",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteIssueView",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteProject",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteProjectLabel",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteProjectMilestone",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteProjectUpdate",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteProjectUpdateDraft",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteProjectView",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteReviewCriterion",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteTeamResource",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteUserSkill",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "DeleteWorkspaceResource",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "PostComment",
+      "message": "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RemoveTeamMember",
+      "message": "looks like a write (\"remove\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "SaveReviewCriterion",
+      "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "SetReminder",
+      "message": "looks like a write (\"set\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateAttachment",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateAutomation",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateCycle",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateDocument",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateDocumentTemplate",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateInboxNotification",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateInitiativeLabel",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateIssue",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateIssueLabel",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateIssueTemplate",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateIssueView",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateProject",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateProjectLabel",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateProjectMilestone",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateProjectTemplate",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateProjectUpdate",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateProjectView",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdatePullRequestReviewFinding",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateRiskAssessment",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateTeam",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateTeamMemberRole",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateTeamResource",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateUserSkill",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpdateWorkspaceResource",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "UpsertProjectUpdateDraft",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "AddTeamMember",
+      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "AggregateProjects",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "BulkAddTeamMember",
+      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "BulkUpdateIssue",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CheckTriageResponsibility",
+      "message": "description is thin (only 16 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateAttachmentFromUpload",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "CreateAutomation",
+      "message": "parameter \"conditionPrompt\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateAutomation",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateDocument",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateDocument",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateDocumentTemplate",
+      "message": "description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateDocumentTemplate",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateFile",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateInitiativeLabel",
+      "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateInitiativeLabel",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateIssue",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateIssueLabel",
+      "message": "description is thin (only 16 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateIssueLabel",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateIssueTemplate",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateIssueView",
+      "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "CreateIssueView",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateIssueView",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateProject",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProject",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateProjectLabel",
+      "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProjectLabel",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateProjectMilestone",
+      "message": "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProjectMilestone",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProjectSlackChannel",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateProjectTemplate",
+      "message": "description is thin (only 16 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProjectTemplate",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProjectUpdate",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateProjectView",
+      "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "CreateProjectView",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateProjectView",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateTeam",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateTeamResource",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateUserSkill",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "CreateWorkspaceResource",
+      "message": "description is thin (only 16 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "CreateWorkspaceResource",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteAttachment",
+      "message": "description is thin (only 19 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteAttachment",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteAutomation",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteAutomation",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteComment",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteComment",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteDocument",
+      "message": "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteDocument",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteDocumentTemplate",
+      "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteDocumentTemplate",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteInitiativeLabel",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteInitiativeLabel",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteIssue",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteIssue",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteIssueLabel",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteIssueLabel",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteIssueView",
+      "message": "description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteIssueView",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteProject",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteProject",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteProjectLabel",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteProjectLabel",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteProjectMilestone",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteProjectMilestone",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteProjectUpdate",
+      "message": "description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteProjectUpdate",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteProjectUpdateDraft",
+      "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteProjectUpdateDraft",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteProjectView",
+      "message": "description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteProjectView",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteReviewCriterion",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteTeamResource",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "DeleteUserSkill",
+      "message": "description is thin (only 18 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteUserSkill",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "DeleteWorkspaceResource",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "EditAutomation",
+      "message": "parameter \"conditionPrompt\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "EditComment",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "GetProjectUpdateDraft",
+      "message": "description is thin (only 11 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListAutomationRepositories",
+      "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListCycles",
+      "message": "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "ListDocumentTemplates",
+      "message": "same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListInitiativeLabels",
+      "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListIssueLabels",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "ListIssueTemplates",
+      "message": "same action as \"ListDocumentTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "ListIssueTemplates",
+      "message": "same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "ListIssues",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListProjectLabels",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "ListProjectViews",
+      "message": "same action as \"ListIssueViews\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "ListProjects",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListTeamMembers",
+      "message": "description is thin (only 14 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListTeams",
+      "message": "description is thin (only 19 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ListUserSkills",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "PostComment",
+      "message": "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ReadSkillGuide",
+      "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RemoveTeamMember",
+      "message": "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ResolveComment",
+      "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "RestoreDocument",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "RestoreInitiativeLabel",
+      "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "RestoreIssue",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "RestoreIssueLabel",
+      "message": "same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "RestoreIssueLabel",
+      "message": "same action as \"RestoreProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "RestoreIssueLabel",
+      "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "RestoreProject",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "RestoreProjectLabel",
+      "message": "same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "RestoreProjectLabel",
+      "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "RetireIssueLabel",
+      "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "RetireIssueLabel",
+      "message": "same action as \"RetireProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "RetireProjectLabel",
+      "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "SaveReviewCriterion",
+      "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "SearchEntities",
+      "message": "same action as \"RetrieveEntities\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "SetReminder",
+      "message": "looks like a write (\"set\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "SuggestIconProperties",
+      "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateAttachment",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateAttachment",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateAutomation",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateCycle",
+      "message": "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateCycle",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateDocument",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateDocument",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateDocumentTemplate",
+      "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateDocumentTemplate",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateInboxNotification",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateInitiativeLabel",
+      "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateInitiativeLabel",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateIssue",
+      "message": "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateIssue",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateIssueLabel",
+      "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateIssueLabel",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateIssueTemplate",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateIssueView",
+      "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "UpdateIssueView",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateIssueView",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateProject",
+      "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateProject",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateProjectLabel",
+      "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateProjectLabel",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateProjectMilestone",
+      "message": "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateProjectMilestone",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateProjectTemplate",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateProjectUpdate",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateProjectView",
+      "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "UpdateProjectView",
+      "message": "parameter \"filter\" is a free-form object with no schema: replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateProjectView",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdatePullRequestReviewFinding",
+      "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdatePullRequestReviewFinding",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateRiskAssessment",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpdateTeam",
+      "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateTeam",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateTeamMemberRole",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateTeamResource",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateUserSkill",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpdateWorkspaceResource",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "UpsertProjectUpdateDraft",
+      "message": "description is thin (only 18 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "UpsertProjectUpdateDraft",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "AddTeamMember",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "CreateAutomation",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "CreateIssueTemplate",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "CreateTeam",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "CreateTeamResource",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "DeleteTeamResource",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "DeleteWorkspaceResource",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ExtractImages",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "GetRiskAssessment",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ListDocumentTemplates",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ListEligibleTeamsForSkillSharing",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ListIssueTemplates",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ListProjectTemplates",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ListProjects",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "ListWorkspaceUsageSessions",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "PinDocument",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "RemoveTeamMember",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "RetireInitiativeLabel",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "RetireIssueLabel",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "RetireProjectLabel",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "RunAutomation",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "UpdateAutomation",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "UpdateIssueTemplate",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "UpdateProjectTemplate",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "UpdateTeamResource",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "UpdateWorkspaceResource",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    }
+  ],
+  "summary": {
+    "tools": 139,
+    "findings": 253,
+    "critical": 73,
+    "warning": 154,
+    "info": 26
+  }
+}

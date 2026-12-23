@@ -1,0 +1,1143 @@
+{
+  "server": "github-mcp-server",
+  "server_version": "github-mcp-server/remote-3895c8836caac851e7bfc784da19a268f136a71a",
+  "tools": [
+    {
+      "name": "add_comment_to_pending_review",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "add_comment_to_pending_review",
+          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "add_comment_to_pending_review",
+          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "add_comment_to_pending_review",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "add_issue_comment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "add_issue_comment",
+          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "add_issue_comment",
+          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "add_reply_to_pull_request_comment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "add_reply_to_pull_request_comment",
+          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "add_reply_to_pull_request_comment",
+          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "add_reply_to_pull_request_comment",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "create_branch",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "create_branch",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "create_branch",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "create_branch",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "create_or_update_file",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "create_or_update_file",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "create_or_update_file",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "create_pull_request",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "create_pull_request",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "create_pull_request",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "create_pull_request",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "create_repository",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "create_repository",
+          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "create_repository",
+          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "create_repository",
+          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "delete_file",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "delete_file",
+          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "delete_file",
+          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "delete_file",
+          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "fork_repository",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "fork_repository",
+          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_commit",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_commit",
+          "message": "description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_file_contents",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_file_contents",
+          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_label",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_label",
+          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_latest_release",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_latest_release",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_me",
+      "findings": []
+    },
+    {
+      "name": "get_release_by_tag",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_release_by_tag",
+          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_tag",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_tag",
+          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_team_members",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_team_members",
+          "message": "description is thin (only 17 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "get_teams",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "get_teams",
+          "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "issue_read",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "issue_read",
+          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "issue_write",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "issue_write",
+          "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "issue_write",
+          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "issue_write",
+          "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "list_branches",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "list_branches",
+          "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "list_commits",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "list_commits",
+          "message": "same action as \"search_commits\" (same verb and object in the name): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "list_commits",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "list_issue_fields",
+      "findings": []
+    },
+    {
+      "name": "list_issue_types",
+      "findings": []
+    },
+    {
+      "name": "list_issues",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "list_issues",
+          "message": "same action as \"search_issues\" (same verb and object in the name): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        }
+      ]
+    },
+    {
+      "name": "list_pull_requests",
+      "findings": [
+        {
+          "rule": "R4",
+          "severity": "warning",
+          "tool": "list_pull_requests",
+          "message": "same action as \"search_pull_requests\" (same verb and object in the name): keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4"
+        }
+      ]
+    },
+    {
+      "name": "list_releases",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "list_releases",
+          "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "list_repository_collaborators",
+      "findings": []
+    },
+    {
+      "name": "list_tags",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "list_tags",
+          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "merge_pull_request",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "merge_pull_request",
+          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "pull_request_read",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "pull_request_read",
+          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "pull_request_review_write",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "pull_request_review_write",
+          "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "pull_request_review_write",
+          "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "push_files",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "push_files",
+          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "request_copilot_review",
+      "findings": []
+    },
+    {
+      "name": "run_secret_scanning",
+      "findings": []
+    },
+    {
+      "name": "search_code",
+      "findings": []
+    },
+    {
+      "name": "search_commits",
+      "findings": []
+    },
+    {
+      "name": "search_issues",
+      "findings": []
+    },
+    {
+      "name": "search_pull_requests",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "search_pull_requests",
+          "message": "description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "search_repositories",
+      "findings": []
+    },
+    {
+      "name": "search_users",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "search_users",
+          "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "sub_issue_write",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "sub_issue_write",
+          "message": "looks like a write (\"add\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "sub_issue_write",
+          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "sub_issue_write",
+          "message": "looks like a write (\"add\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "ui_get",
+      "findings": [
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "ui_get",
+          "message": "description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "update_issue_comment",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "update_issue_comment",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "update_issue_comment",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
+          "rule": "R5",
+          "severity": "info",
+          "tool": "update_issue_comment",
+          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+          "doc": "https://vetlayer.dev/rules#r5"
+        }
+      ]
+    },
+    {
+      "name": "update_issue_status",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "update_issue_status",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "update_issue_status",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "update_pull_request",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "update_pull_request",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "update_pull_request",
+          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "update_pull_request",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    },
+    {
+      "name": "update_pull_request_branch",
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "update_pull_request_branch",
+          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R5",
+          "severity": "warning",
+          "tool": "update_pull_request_branch",
+          "message": "description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "update_pull_request_branch",
+          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "rule": "R3",
+      "severity": "critical",
+      "tool": null,
+      "message": "47 tools, over the budget of 25: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
+      "doc": "https://vetlayer.dev/rules#r3"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "add_comment_to_pending_review",
+      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "add_issue_comment",
+      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "add_reply_to_pull_request_comment",
+      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "create_branch",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "create_or_update_file",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "create_pull_request",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "create_repository",
+      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "delete_file",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "issue_write",
+      "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "pull_request_review_write",
+      "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "sub_issue_write",
+      "message": "looks like a write (\"add\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "update_issue_comment",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "update_issue_status",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "update_pull_request",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "update_pull_request_branch",
+      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "add_comment_to_pending_review",
+      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "add_issue_comment",
+      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "add_reply_to_pull_request_comment",
+      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "create_branch",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "create_branch",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "create_or_update_file",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "create_pull_request",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "create_pull_request",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "create_repository",
+      "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "create_repository",
+      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "delete_file",
+      "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "delete_file",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "fork_repository",
+      "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_commit",
+      "message": "description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_file_contents",
+      "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_label",
+      "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_latest_release",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_release_by_tag",
+      "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_tag",
+      "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_team_members",
+      "message": "description is thin (only 17 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_teams",
+      "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "issue_read",
+      "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "issue_write",
+      "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "issue_write",
+      "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "list_branches",
+      "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "list_commits",
+      "message": "same action as \"search_commits\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "list_issues",
+      "message": "same action as \"search_issues\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "list_pull_requests",
+      "message": "same action as \"search_pull_requests\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "list_releases",
+      "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "list_tags",
+      "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "merge_pull_request",
+      "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "pull_request_read",
+      "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "pull_request_review_write",
+      "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "push_files",
+      "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "search_pull_requests",
+      "message": "description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "search_users",
+      "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "sub_issue_write",
+      "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "sub_issue_write",
+      "message": "looks like a write (\"add\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "ui_get",
+      "message": "description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "update_issue_comment",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "update_issue_status",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "update_pull_request",
+      "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "update_pull_request",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "update_pull_request_branch",
+      "message": "description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "update_pull_request_branch",
+      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "add_comment_to_pending_review",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "add_reply_to_pull_request_comment",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "list_commits",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R5",
+      "severity": "info",
+      "tool": "update_issue_comment",
+      "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+      "doc": "https://vetlayer.dev/rules#r5"
+    }
+  ],
+  "summary": {
+    "tools": 47,
+    "findings": 65,
+    "critical": 16,
+    "warning": 45,
+    "info": 4
+  }
+}
