@@ -4,14 +4,16 @@ Regenerate the golden file with `uv run python tests/test_render.py`.
 """
 
 import copy
+import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
 
-from vetlayer.render import MESSAGE_LIMIT, to_html, to_markdown
-from vetlayer.rules import RULES, Finding, doc_url, r4, r6, r9, run
+import vetlayer.render as render
+from vetlayer.render import MESSAGE_LIMIT, Report, Summary, ToolReport, build_report
+from vetlayer.rules import RULES, SEVERITY_ORDER, Finding, doc_url, r4, r6, r9, run
 from vetlayer.surface import Surface, Tool, load_file, one_line
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,6 +66,20 @@ def finding(tool_name: str | None, message: str = "msg", rule: str = "R4", sever
 
 def surface(*names: str, name: str | None = "shop", version: str | None = "1.0") -> Surface:
     return Surface(server_name=name, server_version=version, tools=[tool(n) for n in names])
+
+
+def to_markdown(surf: Surface, findings, rules=None) -> str:
+    """The renderers take a Report; most tests here start from a surface and findings."""
+    return render.to_markdown(build_report(surf, findings), rules)
+
+
+def to_html(surf: Surface, findings, rules=None) -> str:
+    return render.to_html(build_report(surf, findings), rules)
+
+
+def dump(report: Report) -> str:
+    """The JSON the CLI prints."""
+    return json.dumps(report.model_dump(), indent=2, ensure_ascii=True) + "\n"
 
 
 def golden_text() -> str:
@@ -268,6 +284,188 @@ def test_inputs_are_not_mutated_and_output_is_deterministic(fmt):
     assert fmt(surf, findings) == first
     assert surf == before[0]
     assert findings == before[1]
+
+
+# ---------------------------------------------------------------- the report model
+
+
+def test_model_field_order_is_the_json_order():
+    assert list(ToolReport.model_fields) == ["name", "findings"]
+    assert list(Summary.model_fields) == ["tools", "findings", "critical", "warning", "info"]
+    assert list(Report.model_fields) == [
+        "server", "server_version", "tools", "findings", "summary",
+    ]  # fmt: skip
+
+
+def test_a_tiny_report_in_json():
+    surf = surface("a", "b")
+    report = build_report(surf, [finding(None, "g", "R9", "critical"), finding("b", "mb")])
+    document = json.loads(dump(report))
+    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    assert document["server"] == "shop" and document["server_version"] == "1.0"
+    assert [list(t) for t in document["tools"]] == [["name", "findings"]] * 2
+    assert [t["name"] for t in document["tools"]] == ["a", "b"]
+    assert document["tools"][0]["findings"] == []
+    assert document["tools"][1]["findings"] == [document["findings"][1]]
+    assert list(document["findings"][0]) == ["rule", "severity", "tool", "message", "doc"]
+    assert document["summary"] == {
+        "tools": 2, "findings": 2, "critical": 1, "warning": 1, "info": 0,
+    }  # fmt: skip
+    assert list(document["summary"]) == list(Summary.model_fields)
+
+
+def test_models_are_frozen():
+    report = build_report(surface("a"), [])
+    with pytest.raises(Exception, match="frozen"):
+        report.server = "other"  # type: ignore[misc]
+    with pytest.raises(Exception, match="frozen"):
+        report.summary.tools = 5  # type: ignore[misc]
+    with pytest.raises(Exception, match="frozen"):
+        report.tools[0].name = "x"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("where", ["report", "tool", "finding", "summary"])
+def test_an_unknown_extra_key_is_refused(where):
+    document = json.loads(dump(build_report(surface("a"), [finding("a")])))
+    target = {
+        "report": document,
+        "tool": document["tools"][0],
+        "finding": document["findings"][0],
+        "summary": document["summary"],
+    }[where]
+    target["extra"] = 1
+    with pytest.raises(ValueError, match="extra"):
+        Report.model_validate_json(json.dumps(document))
+
+
+@pytest.mark.parametrize("version", ["1.0", None])
+@pytest.mark.parametrize("name", ["shop", None])
+def test_server_and_version_are_present_and_may_be_null(name, version):
+    report = build_report(surface("a", name=name, version=version), [])
+    document = json.loads(dump(report))
+    assert document["server"] == name and "server" in document
+    assert document["server_version"] == version and "server_version" in document
+    assert Report.model_validate_json(dump(report)) == report
+
+
+def test_empty_server_strings_stay_empty_not_null():
+    report = build_report(surface("a", name="", version=""), [])
+    assert report.server == "" and report.server_version == ""
+    assert Report.model_validate_json(dump(report)) == report
+
+
+def test_server_name_is_exact_and_uncut():
+    long = "n" * 500 + "\x1b\n x"
+    report = build_report(surface("a", name=long, version=long), [])
+    assert report.server == long and report.server_version == long
+
+
+def tool_names(report: Report) -> list[str]:
+    return [t.name for t in report.tools]
+
+
+@pytest.mark.parametrize(
+    ("names", "findings", "tools", "unknown_only"),
+    [
+        ([], [], [], []),
+        (["a", "b"], [], [("a", 0), ("b", 0)], []),
+        (["b", "a"], [finding("a", "1"), finding("b", "2")], [("b", 1), ("a", 1)], []),
+        (["a", "a", "b"], [finding("a", "1"), finding("a", "2")], [("a", 2), ("b", 0)], []),
+        (["a"], [finding(None, "g")], [("a", 0)], ["g"]),
+        (["a"], [finding("ghost", "x"), finding("a", "y")], [("a", 1)], ["x"]),
+        (["a"], [finding("", "e")], [("a", 0)], ["e"]),
+    ],
+    ids=["empty", "none", "surface-order", "duplicates", "null-tool", "unknown-tool", "empty-name"],
+)
+def test_build_report_groups_by_tool(names, findings, tools, unknown_only):
+    surf = surface(*names)
+    report = build_report(surf, findings)
+    assert [(t.name, len(t.findings)) for t in report.tools] == tools
+    assert report.findings == findings
+    in_tools = [f for t in report.tools for f in t.findings]
+    assert [f.message for f in report.findings if f not in in_tools] == unknown_only
+    assert report.summary.tools == len(names)  # duplicates counted
+    assert report.summary.findings == len(findings)
+
+
+def test_tool_findings_keep_the_given_order():
+    f = [finding("a", "3"), finding("b", "x"), finding("a", "1"), finding("a", "2")]
+    report = build_report(surface("a", "b"), f)
+    assert [x.message for x in report.tools[0].findings] == ["3", "1", "2"]
+
+
+@pytest.mark.parametrize(
+    "severities",
+    [[], ["critical"], ["info", "info"], ["warning", "critical", "info", "warning", "warning"]],
+)
+def test_summary_counts_each_severity(severities):
+    f = [finding("a", str(i), severity=s) for i, s in enumerate(severities)]
+    summary = build_report(surface("a"), f).summary
+    assert summary.findings == len(severities)
+    for sev in SEVERITY_ORDER:
+        assert getattr(summary, sev) == severities.count(sev)
+    assert summary.critical + summary.warning + summary.info == summary.findings
+
+
+def test_summary_of_an_empty_server():
+    report = build_report(surface(), [])
+    assert report.summary == Summary(tools=0, findings=0, critical=0, warning=0, info=0)
+    assert report.tools == [] and report.findings == []
+
+
+def test_build_report_does_not_mutate_its_inputs():
+    surf = load_file(BIKESHOP_JSON)
+    findings = run(surf)
+    before = (surf.model_copy(deep=True), copy.deepcopy(findings))
+    report = build_report(surf, findings)
+    assert report == build_report(surf, findings)
+    assert surf == before[0] and findings == before[1]
+    snapshot = report.model_copy(deep=True)
+    render.to_html(report)
+    render.to_markdown(report)
+    assert report == snapshot
+
+
+# Names the stored JSON of a hostile server may carry.
+ROUND_TRIP_NAMES = [
+    "plain",
+    "esc\x1b[2K",
+    "bidi\u202eflip",
+    "sep\u2028x",
+    "quo\"te's",
+    "</script><script>alert(1)</script>",
+    "multi\nline",
+    "caf\u00e9 \U0001f600",
+    "",
+    *HOSTILE,
+]
+
+
+@pytest.mark.parametrize("name", ROUND_TRIP_NAMES)
+def test_json_round_trip_gives_an_equal_report_and_the_same_pages(name):
+    surf = surface(name, "other", name=name, version=name)
+    report = build_report(surf, [finding(name, name), finding(None, name), finding("gh" + name)])
+    text = dump(report)
+    text.encode("ascii")
+    back = Report.model_validate_json(text)
+    assert back == report
+    assert render.to_html(back) == render.to_html(report)
+    assert render.to_markdown(back) == render.to_markdown(report)
+    assert dump(back) == text
+
+
+def test_lone_surrogates_are_replaced_so_the_json_can_be_read_back():
+    bad = "a\ud800b\udc00"
+    report = build_report(surface(bad, name=bad, version=bad), [finding(bad, bad)])
+    back = Report.model_validate_json(dump(report))
+    assert back == report
+    assert report.server == "a\ufffdb\ufffd" == report.tools[0].name
+    assert report.findings[0].tool == report.tools[0].name
+    assert report.tools[0].findings == report.findings
+    assert render.to_html(back) == render.to_html(report)
+    # a valid pair spelled as two escapes is one character
+    pair = build_report(surface("\ud83d\ude00"), [])
+    assert pair.tools[0].name == "\U0001f600"
 
 
 # ---------------------------------------------------------------- html safety

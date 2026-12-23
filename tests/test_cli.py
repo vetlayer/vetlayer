@@ -403,9 +403,9 @@ EXPECTED_FINDINGS = [
 
 
 def check_bikeshop_document(document: dict) -> None:
-    assert list(document) == ["server", "tools", "findings"]
+    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
     assert document["server"] == "bikeshop"
-    assert document["tools"] == 9
+    assert document["summary"]["tools"] == 9
     findings = document["findings"]
     assert [(f["rule"], f["severity"], f["tool"]) for f in findings] == EXPECTED_FINDINGS
     for f in findings:
@@ -423,7 +423,9 @@ def test_lint_json_on_the_live_server_matches_the_file():
     live = lint(bikeshop_command(), "--json")
     assert live.returncode == 1, live.stderr
     check_bikeshop_document(json.loads(live.stdout))
-    assert json.loads(live.stdout) == json.loads(lint_file(BIKESHOP_FILE, "--json").stdout)
+    # the live server reports an empty version string; the saved file has none (null)
+    saved = json.loads(lint_file(BIKESHOP_FILE, "--json").stdout)
+    assert json.loads(live.stdout) | {"server_version": None} == saved | {"server_version": None}
 
 
 def test_lint_json_on_the_clean_file():
@@ -431,7 +433,7 @@ def test_lint_json_on_the_clean_file():
     assert result.returncode == 0, result.stderr
     document = json.loads(result.stdout)
     assert document["findings"] == []
-    assert document["tools"] == 11
+    assert document["summary"]["tools"] == 11
 
 
 def test_lint_json_server_is_null_without_a_name():
@@ -881,7 +883,9 @@ def test_lint_url_json_matches_the_file_document_through_the_console_script(bike
     assert live.returncode == 1, live.stderr
     assert live.stderr == ""
     check_bikeshop_document(json.loads(live.stdout))
-    assert json.loads(live.stdout) == json.loads(saved.stdout)
+    # the live server reports an empty version string; the saved file has none (null)
+    document = json.loads(saved.stdout)
+    assert json.loads(live.stdout) | {"server_version": None} == document | {"server_version": None}
 
 
 def values_sent(requests, name: str) -> list[list[str]]:
