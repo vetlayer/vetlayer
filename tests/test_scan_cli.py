@@ -1,0 +1,252 @@
+"""`vetlayer scan`: arguments, output lines, exit codes and one real process."""
+
+import csv
+import json
+from pathlib import Path
+
+import pytest
+from test_cli import invoke, plain_env, run, script
+from url_servers import REFLECTED, closed_port, stub_server
+
+import vetlayer.scan as scan_module
+
+TOKEN_MARK = "valuemark-6631"
+
+
+def servers_file(tmp_path: Path, *entries: tuple[str, str] | tuple[str, str, str]) -> Path:
+    lines = ["servers:" if entries else "servers: []"]
+    for entry in entries:
+        lines += [f"  - name: {json.dumps(entry[0])}", f"    url: {json.dumps(entry[1])}"]
+        if len(entry) == 3:
+            lines.append(f"    header_env: {entry[2]}")
+    path = tmp_path / "servers.yaml"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def scan(tmp_path: Path, *entries, env: dict[str, str] | None = None, out: str = "out"):
+    return invoke(
+        "scan", "--servers", str(servers_file(tmp_path, *entries)), "--out", str(tmp_path / out)
+    )
+
+
+def tool(name):
+    return {"name": name, "description": "", "inputSchema": {"type": "object"}}
+
+
+# --- usage ----------------------------------------------------------
+
+
+def test_scan_is_listed_in_the_help():
+    result = invoke("--help")
+    assert result.exit_code == 0
+    assert "scan" in result.stdout
+
+
+def test_scan_help_names_both_options():
+    result = invoke("scan", "--help")
+    assert result.exit_code == 0
+    assert "--servers" in result.stdout and "--out" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["--servers", "x.yaml"],
+        ["--out", "out"],
+        ["--servers", "x.yaml", "--out", "out", "extra"],
+        ["--servers", "x.yaml", "--out", "out", "--unknown", "1"],
+        ["--servers", "x.yaml", "--out", "out", "--timeout", "3"],
+    ],
+)
+def test_wrong_usage_is_a_usage_error_that_echoes_nothing(args):
+    result = invoke("scan", *args)
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "extra" not in result.stderr.replace("extra arguments", "")
+    assert "--unknown" not in result.stderr
+
+
+# --- the file and the directory -------------------------------------
+
+
+def test_a_bad_file_is_one_line_exit_2_and_no_request(tmp_path):
+    with stub_server("401") as stub:
+        path = tmp_path / "servers.yaml"
+        path.write_text(
+            f"servers:\n  - name: a\n    url: {stub.origin}/mcp\n"
+            f"  - name: {TOKEN_MARK}\n    url: {TOKEN_MARK}\n",
+            encoding="utf-8",
+        )
+        result = invoke("scan", "--servers", str(path), "--out", str(tmp_path / "out"))
+        assert stub.requests == []
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("vetlayer: ")
+    assert result.stderr.count("\n") == 1
+    assert "Entry 2" in result.stderr and "`url`" in result.stderr
+    assert TOKEN_MARK not in result.stderr
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_missing_file_is_exit_2_without_the_path(tmp_path):
+    result = invoke(
+        "scan", "--servers", str(tmp_path / "nowhere-4412.yaml"), "--out", str(tmp_path)
+    )
+    assert result.exit_code == 2
+    assert result.stderr.startswith("vetlayer: ")
+    assert "nowhere-4412" not in result.stderr
+
+
+def test_an_out_path_that_cannot_be_made_is_exit_2_without_the_path(tmp_path):
+    blocker = tmp_path / "blocker-7710"
+    blocker.write_text("x")
+    path = servers_file(tmp_path)
+    result = invoke("scan", "--servers", str(path), "--out", str(blocker / "inside"))
+    assert result.exit_code == 2
+    assert result.stderr.startswith("vetlayer: ")
+    assert "blocker-7710" not in result.stderr
+    assert result.stdout == ""
+
+
+def test_a_summary_with_another_header_is_exit_2(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "summary.csv").write_text("a,b\n")
+    result = invoke("scan", "--servers", str(servers_file(tmp_path)), "--out", str(out))
+    assert result.exit_code == 2
+    assert "summary.csv" in result.stderr
+    assert str(tmp_path) not in result.stderr
+
+
+def test_an_empty_list_prints_only_the_total(tmp_path):
+    result = invoke("scan", "--servers", str(servers_file(tmp_path)), "--out", str(tmp_path / "o"))
+    assert result.exit_code == 0
+    assert result.stdout == "0 servers: 0 ok, 0 auth_required, 0 unreachable, 0 error\n"
+    assert result.stderr == ""
+    with open(tmp_path / "o" / "summary.csv", newline="") as handle:
+        assert list(csv.reader(handle)) == [list(scan_module.CSV_COLUMNS)]
+
+
+# --- a scan ---------------------------------------------------------
+
+
+def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path):
+    with stub_server("tools") as good, stub_server("401") as locked, stub_server("500") as broken:
+        good.tools = [tool("delete_ticket"), tool("list_tickets")]
+        with closed_port() as port:
+            result = scan(
+                tmp_path,
+                ("Good shop", f"{good.origin}/mcp"),
+                ("Locked shop", f"{locked.origin}/mcp"),
+                ("Gone shop", f"http://127.0.0.1:{port}/mcp"),
+                ("Broken shop", f"{broken.origin}/mcp"),
+            )
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    assert len(lines) == 5
+    by_status = {line.split("  ")[0]: line for line in lines[:4]}
+    assert set(by_status) == {"ok", "auth_required", "unreachable", "error"}
+    assert by_status["ok"].startswith("ok  Good shop  2 tools, ")
+    assert by_status["ok"].endswith(" info")
+    assert "critical" in by_status["ok"] and "warning" in by_status["ok"]
+    assert by_status["auth_required"] == "auth_required  Locked shop"
+    assert by_status["unreachable"] == "unreachable  Gone shop"
+    assert by_status["error"] == "error  Broken shop"
+    assert lines[4] == "4 servers: 1 ok, 1 auth_required, 1 unreachable, 1 error"
+
+
+def test_the_ok_line_agrees_with_the_report(tmp_path):
+    with stub_server("tools") as good:
+        good.tools = [tool("delete_ticket"), tool("list_tickets")]
+        result = scan(tmp_path, ("Good shop", f"{good.origin}/mcp"))
+        directory = tmp_path / "out" / f"127.0.0.1_{good.port}"
+    summary = json.loads((directory / "report.json").read_text())["summary"]
+    expected = (
+        f"ok  Good shop  {summary['tools']} tools, {summary['critical']} critical, "
+        f"{summary['warning']} warning, {summary['info']} info"
+    )
+    assert result.stdout.splitlines()[0] == expected
+
+
+def test_names_are_made_printable_before_they_are_shown(tmp_path):
+    with stub_server("401") as locked:
+        result = scan(tmp_path, ("first line\nsecond \x1b[31mline", f"{locked.origin}/mcp"))
+    assert "\x1b" not in result.stdout
+    assert result.stdout.splitlines()[0] == "auth_required  first line"
+
+
+def test_a_header_value_reaches_neither_the_screen_nor_the_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCAN_TEST_TOKEN", TOKEN_MARK)
+    with stub_server("401") as locked:
+        result = scan(tmp_path, ("Locked", f"{locked.origin}/mcp", "SCAN_TEST_TOKEN"))
+        sent = [dict(h).get("Authorization") for _, _, h in locked.requests]
+    assert sent and set(sent) == {f"Bearer {TOKEN_MARK}"}
+    assert result.exit_code == 0
+    assert TOKEN_MARK not in result.stdout + result.stderr
+    assert REFLECTED not in result.stdout + result.stderr
+    for path in (tmp_path / "out").rglob("*"):
+        if path.is_file():
+            assert TOKEN_MARK not in path.read_text()
+
+
+def test_an_unexpected_failure_is_recorded_without_text_or_traceback(tmp_path, monkeypatch):
+    def boom(surface):
+        raise RuntimeError(f"leaky {TOKEN_MARK}")
+
+    monkeypatch.setattr(scan_module, "_lint_surface", boom)
+    with stub_server("tools") as good:
+        good.tools = [tool("list_tickets")]
+        result = scan(tmp_path, ("A", f"{good.origin}/mcp"), ("B", f"{good.origin}/other"))
+    assert result.exit_code == 0
+    assert result.stderr == ""
+    assert "Traceback" not in result.stdout
+    assert TOKEN_MARK not in result.stdout
+    assert (
+        result.stdout.splitlines()[-1] == "2 servers: 0 ok, 0 auth_required, 0 unreachable, 2 error"
+    )
+    with open(tmp_path / "out" / "summary.csv", newline="") as handle:
+        messages = {row["message"] for row in csv.DictReader(handle)}
+    assert messages == {scan_module.UNEXPECTED_MESSAGE}
+
+
+def test_a_second_scan_into_the_same_directory_appends(tmp_path):
+    with stub_server("401") as locked:
+        entries = [("Locked", f"{locked.origin}/mcp")]
+        scan(tmp_path, *entries)
+        second = scan(tmp_path, *entries)
+    assert second.exit_code == 0
+    text = (tmp_path / "out" / "summary.csv").read_text()
+    assert text.count("server,url,status") == 1
+    assert len(text.splitlines()) == 3
+
+
+# --- a real process -------------------------------------------------
+
+
+def test_the_console_script_scans_a_loopback_server(tmp_path):
+    with stub_server("tools") as good:
+        good.tools = [tool("delete_ticket"), tool("list_tickets")]
+        path = servers_file(tmp_path, ("Good shop", f"{good.origin}/mcp"))
+        result = run(
+            script(),
+            "scan",
+            "--servers",
+            str(path),
+            "--out",
+            str(tmp_path / "out"),
+            env=plain_env(),
+        )
+        agents = {dict(h).get("User-Agent") for _, _, h in good.requests}
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout.splitlines()[0].startswith("ok  Good shop  2 tools, ")
+    assert (
+        result.stdout.splitlines()[-1] == "1 servers: 1 ok, 0 auth_required, 0 unreachable, 0 error"
+    )
+    directory = tmp_path / "out" / f"127.0.0.1_{good.port}"
+    assert json.loads((directory / "report.json").read_text())["summary"]["tools"] == 2
+    assert json.loads((directory / "write_indicators.json").read_text())["findings"]
+    assert len(agents) == 1 and agents.pop().startswith("vetlayer-scan/")

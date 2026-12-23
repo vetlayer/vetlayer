@@ -1,14 +1,19 @@
 """Command line entry point."""
 
-import json
+import os
+from collections import Counter
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 
+import anyio
 import typer
 
 from vetlayer import __version__
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
+from vetlayer.report_json import report_json
 from vetlayer.rules import Finding, exit_code, run
+from vetlayer.scan import Result, ScanFileError, ScanOutputError, load_servers, scan_servers
 from vetlayer.surface import (
     Surface,
     SurfaceError,
@@ -217,11 +222,66 @@ def _report(fmt: Format, surface: Surface, findings: list[Finding]) -> str:
             return to_markdown(report)
         if fmt is Format.html:
             return to_html(report)
-        # ensure_ascii keeps control and non-ASCII characters escaped, so the raw output is
-        # safe to show in a terminal while the parsed values stay exact.
-        return json.dumps(report.model_dump(), indent=2, ensure_ascii=True) + "\n"
+        return report_json(report)
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
     lines = [f"{name}: {count} {noun}", *(_finding_line(found) for found in findings)]
     return "\n".join(lines) + "\n"
+
+
+STATUSES = ("ok", "auth_required", "unreachable", "error")
+
+
+def _result_line(result: Result) -> str:
+    line = f"{result.status}  {one_line(result.entry.name) or '-'}"
+    if result.status == "ok":
+        row = result.row
+        counts = f"{row['tools']} tools, {row['critical']} critical, {row['warning']} warning"
+        line += f"  {counts}, {row['info']} info"
+    return line
+
+
+# Like `lint`, the command takes extra arguments and unknown options in and refuses them with
+# fixed text, because Click's own message would quote them.
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def scan(
+    ctx: typer.Context,
+    servers: Annotated[
+        str,
+        typer.Option(
+            "--servers",
+            metavar="PATH",
+            help="YAML file listing the servers: name, url and optionally header_env.",
+        ),
+    ],
+    out: Annotated[
+        str,
+        typer.Option("--out", metavar="DIR", help="Directory for the reports and summary.csv."),
+    ],
+) -> None:
+    """Lint every server of a YAML file over streamable HTTP and keep a summary.
+
+    Writes <DIR>/<host>/report.json for each server that answers, and one row per server
+    to <DIR>/summary.csv. `header_env` names an environment variable whose value is sent as
+    a bearer token to that server only. Exits 0 when the scan ran to the end, whatever the
+    servers answered, and 2 when the file or the output directory cannot be used.
+    """
+    if ctx.args:
+        raise typer.BadParameter("unexpected extra arguments or an unknown option.")
+    try:
+        entries = load_servers(servers)
+        results = anyio.run(
+            lambda: scan_servers(
+                entries,
+                Path(out),
+                environ=os.environ,
+                on_result=lambda result: typer.echo(_result_line(result)),
+            )
+        )
+    except (ScanFileError, ScanOutputError) as exc:
+        typer.echo(f"vetlayer: {exc}", err=True)
+        raise typer.Exit(2) from None
+    counts = Counter(result.status for result in results)
+    tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
+    typer.echo(f"{len(results)} servers: {tally}")
