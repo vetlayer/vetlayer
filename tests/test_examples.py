@@ -136,3 +136,119 @@ def test_readmes_have_no_judgment_words_or_em_dashes(readme):
     assert "\u2014" not in text
     for word in JUDGMENT_WORDS:
         assert not re.search(rf"\b{word}\b", text, re.I), word
+
+
+PARAGRAPH_STARTS = {
+    "api.githubcopilot.com": "**GitHub.**",
+    "mcp.linear.app": "**Linear.**",
+    "mcp.stripe.com": "**Stripe.**",
+}
+TABLE_HEADER = "| Server | Tools | Critical | Warning | Report |"
+BANNED_PHRASES = ["take no confirmation", "without a confirmation step", "two requests"]
+
+
+def _paragraph(host: str) -> str:
+    section = _section(_read(ROOT / "README.md"))
+    for block in re.split(r"\n\s*\n", section):
+        if block.startswith(PARAGRAPH_STARTS[host]):
+            return block
+    raise AssertionError(f"no paragraph starting {PARAGRAPH_STARTS[host]}")
+
+
+def _count(report: Report, rule: str, severity: str | None = None) -> int:
+    return sum(
+        f.rule == rule and (severity is None or f.severity == severity) for f in report.findings
+    )
+
+
+def _paragraph_numbers(host: str) -> list[int]:
+    text = re.sub(r"`[^`]*`", "", _paragraph(host))
+    text = re.sub(r"\]\([^)]*\)", "]", text)
+    return [int(n) for n in re.findall(r"\b\d+\b", text)]
+
+
+def _expected_numbers(host: str) -> list[int]:
+    from vetlayer.rules import r3, r5
+
+    r = _report(host)
+    tools = r.summary.tools
+    budget = r3.CRITICAL_OVER
+    if host == "api.githubcopilot.com":
+        return [tools, budget, _count(r, "R9"), _count(r, "R5", "warning"), r5.MIN_WORDS]
+    if host == "mcp.linear.app":
+        return [
+            tools,
+            budget,
+            _count(r, "R9"),
+            _count(r, "R5", "warning"),
+            r5.MIN_WORDS,
+            _count(r, "R6"),
+        ]
+    return [
+        tools,
+        budget,
+        r.summary.warning,
+        _count(r, "R6"),
+        _count(r, "R5", "warning"),
+        r5.MIN_WORDS,
+    ]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_paragraph_numbers_match_the_report(host):
+    assert _paragraph_numbers(host) == _expected_numbers(host)
+
+
+def test_paragraph_comparisons_hold():
+    from vetlayer.rules import r3
+
+    budget = r3.CRITICAL_OVER
+    assert _report("mcp.linear.app").summary.tools > 5 * budget
+    assert 1.8 * budget <= _report("api.githubcopilot.com").summary.tools < 2 * budget
+    assert _report("mcp.stripe.com").summary.tools <= budget
+
+
+def _tools_with(report: Report, rule: str) -> set[str | None]:
+    return {f.tool for f in report.findings if f.rule == rule}
+
+
+@pytest.mark.parametrize("host", ["api.githubcopilot.com", "mcp.linear.app"])
+def test_tools_without_confirmation_are_the_tools_without_idempotency_key(host):
+    r = _report(host)
+    assert _tools_with(r, "R9") == _tools_with(r, "R11")
+
+
+def test_stripe_critical_finding_and_free_form_parameters():
+    r = _report("mcp.stripe.com")
+    critical = [f for f in r.findings if f.severity == "critical"]
+    assert [(f.rule, f.tool) for f in critical] == [("R9", "send_stripe_feedback")]
+    r6 = [f for f in r.findings if f.rule == "R6"]
+    assert r6
+    assert all('parameter "parameters" is a free-form object' in f.message for f in r6)
+
+
+def test_readme_table_header_is_pinned():
+    section = _section(_read(ROOT / "README.md"))
+    header = next(line for line in section.splitlines() if line.startswith("| Server"))
+    assert header == TABLE_HEADER
+
+
+def test_prose_leads_with_the_definitions_sentence():
+    assert (
+        "Every finding below is about the tool definitions a server lists "
+        "(names, descriptions, parameters), not about what happens when a tool is called."
+    ) in _section(_read(ROOT / "README.md"))
+
+
+@pytest.mark.parametrize("phrase", BANNED_PHRASES)
+def test_prose_does_not_claim_runtime_behaviour(phrase):
+    for text in (_section(_read(ROOT / "README.md")), _read(EXAMPLES / "README.md")):
+        assert phrase not in text.lower()
+
+
+def test_examples_readme_names_every_registered_rule():
+    from vetlayer.rules import RULES
+
+    text = _read(EXAMPLES / "README.md")
+    for rule in RULES:
+        assert re.search(rf"\b{rule.id}\b", text), rule.id
