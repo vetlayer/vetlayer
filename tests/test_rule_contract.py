@@ -55,17 +55,65 @@ ODD_SURFACES = {
 
 
 def hostile_surface() -> Surface:
-    """Every free-text field carries the marker; no name does."""
+    """Every free-text field a rule could read carries the marker; no name does."""
     text = f"{MARKER} when to use, for example {MARKER}"
     properties = {
         "status": {"type": "string", "description": text, "enum": [MARKER, "b"]},
         "free": {"type": "object", "description": text},
         "token": {"type": "string", "description": MARKER, "default": MARKER},
         "mode": {"type": "string", "description": f"one of {MARKER}, {MARKER}"},
+        "nested": {
+            "type": "object",
+            "description": text,
+            "properties": {"inner": {"type": "string", "description": text, "default": MARKER}},
+        },
     }
     names = ["get_things", "list_things", "delete_thing", "create_thing", "propose_thing"]
     names += [f"tool_{n}" for n in range(30)]
-    return surface(*(tool(n, text, properties, ["status", "free", "token"]) for n in names))
+    tools = [
+        tool(n, text, properties, ["status", "free", "token"]).model_copy(
+            update={
+                "title": MARKER,
+                "annotations": {"title": MARKER},
+                "output_schema": {
+                    "type": "object",
+                    "description": MARKER,
+                    "properties": {"out": {"type": "string", "description": MARKER}},
+                },
+            }
+        )
+        for n in names
+    ]
+    return Surface(server_name=MARKER, server_version=MARKER, tools=tools)
+
+
+def bad_fixture(rule_id):
+    return lambda: load_file(FIXTURES / rule_id.lower() / "bad.json")
+
+
+# A surface on which the rule reports its most severe level. Rules that report a single level
+# use their bad fixture; R3 and R5 need a surface built to reach their top level.
+TOP_SEVERITY_SURFACES = {
+    "R3": lambda: surface(*(tool(f"tool_{n}") for n in range(26))),
+    "R4": bad_fixture("R4"),
+    "R5": lambda: surface(tool("get_thing", "")),
+    "R6": bad_fixture("R6"),
+    "R7": bad_fixture("R7"),
+    "R9": bad_fixture("R9"),
+    "R11": bad_fixture("R11"),
+}
+
+
+@pytest.mark.parametrize("rule", RULES, ids=lambda r: r.id)
+def test_severity_attribute_is_the_most_severe_finding(rule):
+    assert rule.id in TOP_SEVERITY_SURFACES, f"{rule.id} has no entry in TOP_SEVERITY_SURFACES"
+    findings = rule.check(TOP_SEVERITY_SURFACES[rule.id]())
+    assert findings
+    assert min(rank(found.severity) for found in findings) == rank(rule.severity)
+
+
+def test_top_severity_table_names_only_registered_rules():
+    assert set(TOP_SEVERITY_SURFACES) == {rule.id for rule in RULES}
 
 
 @pytest.mark.parametrize("rule", RULES, ids=lambda r: r.id)

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -204,14 +205,19 @@ def test_lint_clean_file_prints_only_the_count_line():
     assert result.stdout == "bikeshop: 11 tools\n"
 
 
+FINDING_LINE = re.compile(r"R\d+  (?:critical|warning|info)  \S+  \S.*")
+
+
 def test_lint_bad_fixture_prints_seven_findings():
     result = lint_file(FIXTURES / "r9" / "bad.json")
     assert result.returncode == 1, result.stderr
     lines = result.stdout.splitlines()
+    assert len(lines) == 22
     assert lines[0] == "server: 8 tools"
-    r9_lines = [line for line in lines[1:] if line.startswith("R9  ")]
-    assert len(r9_lines) == 7
-    assert all(line.startswith("R9  critical  ") for line in r9_lines)
+    assert all(line.startswith("R9  critical  ") for line in lines[1:8])
+    assert sum(1 for line in lines if line.startswith("R9  ")) == 7
+    for line in lines[1:]:
+        assert FINDING_LINE.fullmatch(line), line
 
 
 def hostile_file(directory: Path, name: str, description: str) -> Path:

@@ -32,6 +32,10 @@ def short(count):
 
 
 NO_WHEN = "nothing saying when to use it"
+# 19 whitespace-separated words, 37 tokens: short by words, long by tokens.
+HYPHENATED_19 = "use " + " ".join(f"left{n}-right{n}" for n in range(18))
+# 20 whitespace-separated words, 15 tokens: long by words, short by tokens.
+DASHES_20 = "use " + " ".join(f"part{n}" for n in range(14)) + " - - - - -"
 
 ROWS = [
     pytest.param([("t", "")], [("t", "critical", EMPTY)], id="empty"),
@@ -40,6 +44,10 @@ ROWS = [
     pytest.param([("t", "Registers")], [("t", "warning", thin(short(1), NO_WHEN))], id="one-word"),
     pytest.param([("t", words(19, "use"))], [("t", "warning", thin(short(19)))], id="19-with-when"),
     pytest.param([("t", words(20, "use"))], [], id="20-with-when"),
+    pytest.param(
+        [("t", HYPHENATED_19)], [("t", "warning", thin(short(19)))], id="19-words-37-tokens"
+    ),
+    pytest.param([("t", DASHES_20)], [], id="20-words-15-tokens"),
     pytest.param([("t", words(20))], [("t", "warning", thin(NO_WHEN))], id="20-without-when"),
     pytest.param(
         [("t", words(19))], [("t", "warning", thin(short(19), NO_WHEN))], id="19-without-when"
