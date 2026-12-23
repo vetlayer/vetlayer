@@ -1,0 +1,73 @@
+{
+  "servers": [
+    {
+      "server": {
+        "name": "example.bikeshop/mirror",
+        "title": "x",
+        "description": "Invented bike shop server.",
+        "version": "1.2.0",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.bikeshop.example/mcp"
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "status": "active",
+          "isLatest": true,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+      }
+    },
+    {
+      "server": {
+        "name": "example.bikeshop/parts",
+        "title": "x",
+        "description": "Invented bike shop server.",
+        "version": "1.2.0",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://parts.bikeshop.example/mcp"
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "status": "active",
+          "isLatest": true,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+      }
+    },
+    {
+      "server": {
+        "name": "example.bikeshop/templated",
+        "title": "x",
+        "description": "Invented bike shop server.",
+        "version": "1.2.0",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://{tenant}.bikeshop.example/mcp"
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "status": "active",
+          "isLatest": true,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "count": 3
+  }
+}

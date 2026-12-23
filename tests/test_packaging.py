@@ -31,8 +31,12 @@ def test_httpx2_is_declared_at_the_floor_mcp_requires():
     assert _requirements()["httpx2"] == ">=2.10"
 
 
+# Import names that differ from the name of the distribution that provides them.
+_DISTRIBUTION = {"yaml": "pyyaml"}
+
+
 def _imported_third_party() -> set[str]:
-    """Top-level third-party module names imported anywhere under vetlayer/."""
+    """Distribution names of the third-party modules imported anywhere under vetlayer/."""
     imported: set[str] = set()
     for path in (ROOT / "vetlayer").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
@@ -40,7 +44,11 @@ def _imported_third_party() -> set[str]:
                 imported.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 imported.add(node.module.split(".")[0])
-    third_party = {m for m in imported if m not in sys.stdlib_module_names and m != "vetlayer"}
+    third_party = {
+        _DISTRIBUTION.get(m, m)
+        for m in imported
+        if m not in sys.stdlib_module_names and m != "vetlayer"
+    }
     assert third_party, "no third-party imports found; the walk is broken"
     return third_party
 
@@ -76,3 +84,10 @@ def test_workflow_actions_are_pinned_to_commit_shas():
     assert uses_lines, "no uses: lines found"
     for name, ref in uses_lines:
         assert pinned.match(ref), f"{name}: {ref}"
+
+
+def test_the_wheel_ships_the_package_and_not_the_scripts():
+    wheel = _pyproject()["tool"]["hatch"]["build"]["targets"]["wheel"]
+    assert wheel["packages"] == ["vetlayer"]
+    assert "include" not in wheel and "force-include" not in wheel
+    assert "scripts" not in str(_pyproject()["tool"]["hatch"]["build"])

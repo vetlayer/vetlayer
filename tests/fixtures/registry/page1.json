@@ -1,0 +1,89 @@
+{
+  "servers": [
+    {
+      "server": {
+        "name": "example.bikeshop/workshop",
+        "title": "x",
+        "description": "Invented bike shop server.",
+        "version": "1.2.0",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.bikeshop.example/mcp"
+          },
+          {
+            "type": "sse",
+            "url": "https://mcp.bikeshop.example/sse"
+          },
+          {
+            "type": "streamable-http",
+            "url": "https://staff.bikeshop.example/mcp",
+            "headers": [
+              {
+                "name": "Authorization",
+                "description": "Staff key",
+                "isSecret": true
+              }
+            ]
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "status": "active",
+          "isLatest": true,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+      }
+    },
+    {
+      "server": {
+        "name": "example.bikeshop/retired",
+        "title": "x",
+        "description": "Invented bike shop server.",
+        "version": "1.2.0",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://old.bikeshop.example/mcp"
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "status": "deprecated",
+          "isLatest": true,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+      }
+    },
+    {
+      "server": {
+        "name": "example.bikeshop/previous",
+        "title": "x",
+        "description": "Invented bike shop server.",
+        "version": "1.2.0",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://v1.bikeshop.example/mcp"
+          }
+        ]
+      },
+      "_meta": {
+        "io.modelcontextprotocol.registry/official": {
+          "status": "active",
+          "isLatest": false,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "nextCursor": "page-two",
+    "count": 3
+  }
+}

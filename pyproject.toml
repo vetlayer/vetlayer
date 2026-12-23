@@ -12,6 +12,7 @@ dependencies = [
     "typer>=0.29.5",
     "pydantic>=2.14.4",
     "httpx2>=2.10",
+    "pyyaml>=6.0",
 ]
 
 [project.scripts]

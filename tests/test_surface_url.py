@@ -7,6 +7,7 @@ import subprocess
 import sys
 from contextlib import ExitStack
 
+import httpx2
 import pytest
 from test_surface import SERVER, command_for
 from url_servers import GENEROUS_TIMEOUT_S, NOTIFIED, REFLECTED, closed_port, stub_server
@@ -109,6 +110,8 @@ UNLABELLED = {"rpc-error", "invalid-result", "endless"}
 FAILURES = [
     ("401", ["HTTP 401", '--header "Name: value"']),
     ("403", ["HTTP 403", '--header "Name: value"']),
+    ("list-401", ["HTTP 401", '--header "Name: value"']),
+    ("list-403", ["HTTP 403", '--header "Name: value"']),
     ("404", ["HTTP 404", "MCP endpoint"]),
     ("500", ["HTTP 500", "MCP endpoint"]),
     ("redirect", ["redirected", "different address"]),
@@ -164,6 +167,19 @@ def test_every_failure_is_one_clean_line(mode, fragments):
         assert fragment in message
     # The CLI prints the message only; nothing the SDK or HTTP library said hangs off it.
     assert exc.__cause__ is None and exc.__suppress_context__
+
+
+def test_a_timeout_of_the_http_library_is_unreachable():
+    # The client's own read timeout is never shorter than the read's overall one, so only a
+    # direct call reaches this branch.
+    request = httpx2.Request("POST", "https://a.example/mcp")
+    group = ExceptionGroup("failed", [httpx2.ReadTimeout("slow", request=request)])
+    exc = _describe_url_failure(group, "https://a.example", None)
+    assert exc.kind == "unreachable"
+    assert str(exc) == (
+        "No answer from https://a.example; check that it speaks MCP over streamable HTTP, "
+        "or raise the timeout."
+    )
 
 
 def test_unknown_failures_are_a_handshake_failure_without_their_text():
@@ -436,3 +452,137 @@ def test_read_url_applies_the_same_header_rules(pair):
         load_url("http://127.0.0.1:1/mcp", headers=[pair])
     assert BAD not in str(excinfo.value)
     assert pair[0] not in str(excinfo.value) or pair[0] == ""
+
+
+# --- the kind of a failure ---------------------------------------------------------------
+
+
+def test_a_surface_error_is_an_error_unless_told_otherwise():
+    assert SurfaceError("x").kind == "error"
+    assert SurfaceError("x", kind="auth").kind == "auth"
+    assert str(SurfaceError("x", kind="auth")) == "x"
+
+
+@pytest.mark.parametrize(
+    ("mode", "kind"),
+    [
+        ("401", "auth"),
+        ("403", "auth"),
+        ("list-401", "auth"),
+        ("list-403", "auth"),
+        ("404", "error"),
+        ("500", "error"),
+        ("redirect", "error"),
+        ("html", "error"),
+        ("bad-json", "error"),
+        ("rpc-error", "error"),
+        ("invalid-result", "error"),
+    ],
+)
+def test_url_failures_carry_their_kind(mode, kind):
+    with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == kind
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refusal_after_the_handshake_says_the_same_as_one_during_it(status):
+    messages = []
+    for mode in (str(status), f"list-{status}"):
+        with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
+            load_url(stub.origin, timeout_s=GENEROUS_TIMEOUT_S)
+        messages.append(str(caught.value).replace(stub.origin, ""))
+    assert messages[0] == messages[1]
+
+
+def test_a_refused_tools_list_follows_an_answered_handshake():
+    with stub_server("list-401") as stub, pytest.raises(SurfaceError):
+        load_url(stub.origin, timeout_s=GENEROUS_TIMEOUT_S)
+    assert "initialize" in stub.methods and "tools/list" in stub.methods
+
+
+def test_a_json_rpc_error_at_http_200_is_an_error():
+    with stub_server("rpc-error") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(stub.origin, timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "error"
+    assert "tools/list failed" in str(caught.value)
+
+
+def test_a_refused_connection_is_unreachable():
+    with closed_port() as port, pytest.raises(SurfaceError) as caught:
+        load_url(f"http://127.0.0.1:{port}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "unreachable"
+
+
+def test_a_silent_server_is_unreachable():
+    with stub_server("hang") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=0.3)
+    assert caught.value.kind == "unreachable"
+
+
+def test_a_malformed_url_is_an_error():
+    with pytest.raises(SurfaceError) as caught:
+        load_url("ftp://127.0.0.1/mcp")
+    assert caught.value.kind == "error"
+
+
+# --- the status of the last POST sent decides `auth` ----------------------------------------
+
+
+def probed(stub, status=401, *, initialize="ok"):
+    stub.discover_status = status
+    stub.initialize_mode = initialize
+    return stub
+
+
+def test_a_refused_probe_then_a_silent_initialize_is_a_timeout_not_auth():
+    with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=0.3)
+    assert "server/discover" in stub.methods and "initialize" in stub.methods
+    assert caught.value.kind == "unreachable"
+    assert str(caught.value).startswith("No answer from")
+    assert "401" not in str(caught.value)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_probe_then_a_working_handshake_is_a_success(status):
+    with stub_server("tools") as stub:
+        stub.tools = [{"name": "t0", "inputSchema": {"type": "object"}}]
+        surface = load_url(f"{probed(stub, status).origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert [tool.name for tool in surface.tools] == ["t0"]
+
+
+def test_a_refused_probe_then_a_refused_initialize_is_auth():
+    with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{probed(stub, initialize='401').origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "auth"
+    assert "HTTP 401" in str(caught.value)
+
+
+def test_a_refused_probe_then_a_good_handshake_then_a_refused_tools_list_is_auth():
+    with stub_server("list-403") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{probed(stub).origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "auth"
+    assert "HTTP 403" in str(caught.value)
+
+
+@pytest.mark.parametrize("status", [401, 403, 405])
+def test_a_stream_or_close_answer_after_a_good_read_does_not_matter(status):
+    with stub_server("tools") as stub:
+        stub.tools = [{"name": "t0", "inputSchema": {"type": "object"}}]
+        stub.sessions = True
+        stub.get_status = stub.delete_status = status
+        surface = load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert [tool.name for tool in surface.tools] == ["t0"]
+    assert {"GET", "DELETE"} <= {method for method, _, _ in stub.requests}
+
+
+def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
+    # The GET and DELETE answers land after the tools/list POST went out; that POST is never
+    # answered.
+    with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
+        stub.sessions = True
+        stub.get_status = stub.delete_status = 401
+        stub.hang_list = True
+        load_url(f"{stub.origin}/mcp", timeout_s=0.5)
+    assert caught.value.kind == "unreachable"

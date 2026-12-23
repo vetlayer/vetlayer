@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from vetlayer.rules.finding import Finding, Severity, doc_url
+from vetlayer.rules.finding import Finding, Severity, WriteFlag, doc_url
 from vetlayer.rules.words import is_idempotency_parameter, write_indicator
 from vetlayer.surface import Surface, Tool
 
@@ -15,26 +15,29 @@ class WritesAreIdempotent:
     severity: Severity = "warning"
 
     def check(self, surface: Surface) -> list[Finding]:
-        findings: list[Finding] = []
+        return [flag.finding for flag in self.flags(surface)]
+
+    def flags(self, surface: Surface) -> list[WriteFlag]:
+        """The findings of `check`, in the same order, each with its write indicator."""
+        flags: list[WriteFlag] = []
         for tool in surface.tools:
             indicator = write_indicator(tool.name, tool.description, tool.annotations)
             if indicator is None or _has_idempotency_parameter(tool):
                 continue
             word, where = indicator
-            findings.append(
-                Finding(
-                    rule=self.id,
-                    severity=self.severity,
-                    tool=tool.name,
-                    message=(
-                        f'looks like a write ("{word}" in its {where}) with no idempotency key: '
-                        "add an idempotency key parameter, so a retried call does not repeat "
-                        "the write"
-                    ),
-                    doc=doc_url(self.id),
-                )
+            finding = Finding(
+                rule=self.id,
+                severity=self.severity,
+                tool=tool.name,
+                message=(
+                    f'looks like a write ("{word}" in its {where}) with no idempotency key: '
+                    "add an idempotency key parameter, so a retried call does not repeat "
+                    "the write"
+                ),
+                doc=doc_url(self.id),
             )
-        return findings
+            flags.append(WriteFlag(finding, word, where))
+        return flags
 
 
 def _has_idempotency_parameter(tool: Tool) -> bool:

@@ -234,3 +234,18 @@ def test_annotations_decide_first(name, annotations, expected):
 def test_idempotency_parameter_clears_a_destructive_annotated_tool():
     t = tool("order_tool", "", {"idempotency_key": text()}, annotations={"destructiveHint": True})
     assert found(t) == []
+
+
+def test_flags_pair_each_finding_with_the_indicator_of_its_own_tool():
+    shop = surface(
+        tool("create_order", "Makes an order."),
+        tool("create_order", "Different.", annotations={"destructiveHint": True}),
+        tool("list_orders", "Lists."),
+        tool("update_order", properties={"idempotency_key": {"type": "string"}}),
+    )
+    flags = RULE.flags(shop)
+    assert [flag.finding for flag in flags] == RULE.check(shop)
+    assert [(flag.word, flag.where) for flag in flags] == [
+        ("create", "name"),
+        ("destructiveHint", "annotations"),
+    ]

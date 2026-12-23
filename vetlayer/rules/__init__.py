@@ -9,6 +9,7 @@ from vetlayer.rules.finding import (
     Finding,
     Rule,
     Severity,
+    WriteFlag,
     doc_url,
 )
 from vetlayer.surface import Surface
@@ -20,8 +21,10 @@ __all__ = [
     "Finding",
     "Rule",
     "Severity",
+    "WriteFlag",
     "doc_url",
     "exit_code",
+    "finding_sort_key",
     "rule_number",
     "run",
     "sort_findings",
@@ -46,18 +49,20 @@ def rule_number(rule_id: str) -> int:
     return int(rule_id.lstrip("Rr"))
 
 
+def finding_sort_key(found: Finding) -> tuple[int, bool, str, int, str]:
+    """The key of `sort_findings`: severity, tool (unnamed first), rule number, message."""
+    return (
+        SEVERITY_ORDER.index(found.severity),
+        found.tool is not None,
+        found.tool or "",
+        rule_number(found.rule),
+        found.message,
+    )
+
+
 def sort_findings(findings: Sequence[Finding]) -> list[Finding]:
     """Order by severity, then tool (unnamed first), rule number, then message."""
-    return sorted(
-        findings,
-        key=lambda f: (
-            SEVERITY_ORDER.index(f.severity),
-            f.tool is not None,
-            f.tool or "",
-            rule_number(f.rule),
-            f.message,
-        ),
-    )
+    return sorted(findings, key=finding_sort_key)
 
 
 def run(surface: Surface, rules: Sequence[Rule] | None = None) -> list[Finding]:

@@ -416,3 +416,27 @@ def test_a_destructive_annotated_confirm_tool_still_confirms_its_sibling_write()
     confirmer = tool("confirm_create_refund", annotations={"destructiveHint": True})
     assert flagged(surface(tool("create_refund"), confirmer)) == ["confirm_create_refund"]
     assert flagged(surface(tool("create_refund"), tool("confirm_create_refund"))) == []
+
+
+def test_flags_pair_each_finding_with_the_indicator_of_its_own_tool():
+    from vetlayer.rules.words import write_indicator
+
+    shop = Surface(
+        tools=[
+            tool("create_order", "Makes an order."),
+            tool("cancel", "Cancels.", annotations={"destructiveHint": True}),
+            tool("create_order", "Different.", annotations={"destructiveHint": True}),
+            tool("list_orders", "Lists."),
+        ]
+    )
+    flags = RULE.flags(shop)
+    assert [flag.finding for flag in flags] == RULE.check(shop)
+    assert [(flag.word, flag.where) for flag in flags] == [
+        ("create", "name"),
+        ("destructiveHint", "annotations"),
+        ("destructiveHint", "annotations"),
+    ]
+    for flag, source in zip(flags, [shop.tools[0], shop.tools[1], shop.tools[2]], strict=True):
+        assert (flag.word, flag.where) == write_indicator(
+            source.name, source.description, source.annotations
+        )

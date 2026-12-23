@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import Any
 
-from vetlayer.rules.finding import Finding, Severity, doc_url
+from vetlayer.rules.finding import Finding, Severity, WriteFlag, doc_url
 from vetlayer.rules.words import (
     GENERIC_CONFIRM_OBJECTS,
     PROTOCOL_WORDS,
@@ -23,7 +23,11 @@ class WritesNeedConfirmation:
     severity: Severity = "critical"
 
     def check(self, surface: Surface) -> list[Finding]:
-        findings: list[Finding] = []
+        return [flag.finding for flag in self.flags(surface)]
+
+    def flags(self, surface: Surface) -> list[WriteFlag]:
+        """The findings of `check`, in the same order, each with its write indicator."""
+        flags: list[WriteFlag] = []
         for index, tool in enumerate(surface.tools):
             indicator = write_indicator(tool.name, tool.description, tool.annotations)
             if indicator is None:
@@ -31,20 +35,19 @@ class WritesNeedConfirmation:
             if _has_confirmation_parameter(tool) or _has_sibling_confirm(surface, index):
                 continue
             word, where = indicator
-            findings.append(
-                Finding(
-                    rule=self.id,
-                    severity=self.severity,
-                    tool=tool.name,
-                    message=(
-                        f'looks like a write ("{word}" in its {where}) with no confirmation: '
-                        "add a confirmation token parameter or a sibling propose/confirm tool, "
-                        "so it runs only after a person approves"
-                    ),
-                    doc=doc_url(self.id),
-                )
+            finding = Finding(
+                rule=self.id,
+                severity=self.severity,
+                tool=tool.name,
+                message=(
+                    f'looks like a write ("{word}" in its {where}) with no confirmation: '
+                    "add a confirmation token parameter or a sibling propose/confirm tool, "
+                    "so it runs only after a person approves"
+                ),
+                doc=doc_url(self.id),
             )
-        return findings
+            flags.append(WriteFlag(finding, word, where))
+        return flags
 
 
 def _has_confirmation_parameter(tool: Tool) -> bool:

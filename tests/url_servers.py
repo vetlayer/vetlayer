@@ -54,13 +54,38 @@ class Stub:
 
     `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
     "html", "bad-json", "hang", or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
-    "endless", "notify"). Error bodies, reason phrases and JSON-RPC error text all reflect the
-    request's headers and target.
+    "endless", "notify"), or "tools": a server that answers every tools/list with the one page
+    of tool definitions in `tools` (wire-shaped dicts). Error bodies, reason phrases and
+    JSON-RPC error text all reflect the request's headers and target.
+
+    "list-401" and "list-403" answer the handshake and refuse tools/list with that status.
+    "pages" answers tools/list with `page_size` tools and always a next cursor. "raw" answers
+    tools/list with `raw_body(msg_id)` framed as `framing` ("length", "chunked", "close",
+    "chunked-stall", "declared-stall" or "drip") under `content_type`, with a
+    `Content-Encoding` of `content_encoding` when that is set. `methods` logs the
+    JSON-RPC method of every request.
     """
 
     def __init__(self, mode: str) -> None:
         self.mode = mode
         self.requests: list[tuple[str, str, list[tuple[str, str]]]] = []
+        self.tools: list[dict] = []
+        self.methods: list[str] = []
+        self.page_size = 1
+        self.raw_body = lambda msg_id: b""
+        self.framing = "length"
+        self.content_type = "application/json"
+        self.declared_length = 0
+        self.content_encoding = ""
+        self.discover_status: int | None = None
+        self.initialize_mode = "ok"
+        self.get_status = 405
+        self.delete_status = 405
+        self.hang_list = False
+        self.sessions = False
+        self.sent_sizes: list[int] = []
+        self.page_pad = 0
+        self.page_count: int | None = None
         self._release = threading.Event()
         stub = self
 
@@ -78,15 +103,25 @@ class Stub:
                 headers = "; ".join(f"{k}={v}" for k, v in self.headers.items())
                 return f"{REFLECTED} {self.command} {self.path} {headers}"
 
-            def _send(self, status: int, body: bytes, content_type: str, reason: str | None = None):
+            def _send(
+                self,
+                status: int,
+                body: bytes,
+                content_type: str,
+                reason: str | None = None,
+                extra: tuple[tuple[str, str], ...] = (),
+            ):
+                stub.sent_sizes.append(len(body))
                 self.send_response(status, reason)
+                for name, value in extra:
+                    self.send_header(name, value)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _reply_json(self, payload: dict, status: int = 200) -> None:
-                self._send(status, json.dumps(payload).encode(), "application/json")
+            def _reply_json(self, payload: dict, status: int = 200, extra=()) -> None:
+                self._send(status, json.dumps(payload).encode(), "application/json", extra=extra)
 
             def _handle(self) -> None:
                 body = self._body()
@@ -110,14 +145,25 @@ class Stub:
                     self._rpc(body)
 
             def _rpc(self, body: bytes) -> None:
+                if self.command == "GET":
+                    self._send(stub.get_status, b"", "text/plain")
+                    return
                 if self.command != "POST":
-                    self._send(405, b"", "text/plain")
+                    self._send(stub.delete_status, b"", "text/plain")
                     return
                 message = json.loads(body)
                 method, msg_id = message.get("method"), message.get("id")
-                if msg_id is None:
+                stub.methods.append(str(method))
+                if method == "server/discover" and stub.discover_status is not None:
+                    self._send(stub.discover_status, b"", "text/plain")
+                elif msg_id is None:
                     self._send(202, b"", "text/plain")
+                elif method == "initialize" and stub.initialize_mode == "hang":
+                    stub._release.wait()
+                elif method == "initialize" and stub.initialize_mode != "ok":
+                    self._send(int(stub.initialize_mode), b"", "text/plain")
                 elif method == "initialize":
+                    session = (("Mcp-Session-Id", "stub-session"),) if stub.sessions else ()
                     self._reply_json(
                         {
                             "jsonrpc": "2.0",
@@ -127,7 +173,8 @@ class Stub:
                                 "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "stub", "version": "1"},
                             },
-                        }
+                        },
+                        extra=session,
                     )
                 elif method == "tools/list":
                     self._tools_list(msg_id, message)
@@ -135,7 +182,67 @@ class Stub:
                     error = {"code": -32601, "message": "Method not found"}
                     self._reply_json({"jsonrpc": "2.0", "id": msg_id, "error": error})
 
+            def _send_raw(self, msg_id) -> None:
+                body = stub.raw_body(msg_id)
+                framing = stub.framing
+                try:
+                    if framing == "length" and stub.content_encoding:
+                        self.send_response(200)
+                        self.send_header("Content-Type", stub.content_type)
+                        self.send_header("Content-Encoding", stub.content_encoding)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    elif framing == "length":
+                        self._send(200, body, stub.content_type)
+                    elif framing == "declared-stall":
+                        self.send_response(200)
+                        self.send_header("Content-Type", stub.content_type)
+                        self.send_header("Content-Length", str(stub.declared_length))
+                        self.end_headers()
+                        self.wfile.flush()
+                        stub._release.wait()
+                    elif framing == "close":
+                        self.send_response(200)
+                        self.send_header("Content-Type", stub.content_type)
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        self.close_connection = True
+                    else:
+                        self.send_response(200)
+                        self.send_header("Content-Type", stub.content_type)
+                        self.send_header("Transfer-Encoding", "chunked")
+                        self.end_headers()
+                        if framing == "drip":
+                            while not stub._release.wait(0.01):
+                                self._chunk(b": drip\n")
+                            return
+                        for start in range(0, len(body), 1024):
+                            self._chunk(body[start : start + 1024])
+                        if framing == "chunked-stall":
+                            self.wfile.flush()
+                            stub._release.wait()
+                        else:
+                            self.wfile.write(b"0\r\n\r\n")
+                except OSError:
+                    self.close_connection = True
+
+            def _chunk(self, data: bytes) -> None:
+                self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+                self.wfile.flush()
+
             def _tools_list(self, msg_id, message) -> None:
+                if stub.hang_list:
+                    stub._release.wait()
+                    return
+                if stub.mode in ("list-401", "list-403"):
+                    status = int(stub.mode[-3:])
+                    self._send(status, self._reflection().encode(), "text/plain")
+                    return
+                if stub.mode == "raw":
+                    self._send_raw(msg_id)
+                    return
                 if stub.mode == "rpc-error":
                     error = {"code": -32603, "message": self._reflection()}
                     self._reply_json({"jsonrpc": "2.0", "id": msg_id, "error": error})
@@ -143,7 +250,24 @@ class Stub:
                 if stub.mode == "notify":
                     self._notify_then_reply(msg_id)
                     return
-                if stub.mode == "invalid-result":
+                if stub.mode == "tools":
+                    result = {"tools": stub.tools}
+                elif stub.mode == "pages":
+                    page = int((message.get("params") or {}).get("cursor") or 0)
+                    result = {
+                        "tools": [
+                            {
+                                "name": f"t{page}_{n}",
+                                "description": "x" * stub.page_pad,
+                                "inputSchema": {"type": "object"},
+                            }
+                            for n in range(stub.page_size)
+                        ],
+                        "nextCursor": str(page + 1),
+                    }
+                    if stub.page_count is not None and page + 1 >= stub.page_count:
+                        del result["nextCursor"]
+                elif stub.mode == "invalid-result":
                     result = {"tools": [{"name": "t0", "description": self._reflection()}]}
                 else:
                     page = int((message.get("params") or {}).get("cursor") or 0)

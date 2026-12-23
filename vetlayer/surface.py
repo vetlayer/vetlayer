@@ -5,9 +5,9 @@ import logging
 import os
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import anyio
@@ -18,6 +18,8 @@ from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 MAX_PAGES = 100
+MAX_TOOLS = 2000
+MAX_READ_BYTES = 16 * 1024 * 1024
 _MAX_ECHOED_PROGRAM = 200
 # Program names and paths only: anything else (credentials in URLs, assignments, shell
 # syntax) is never echoed back.
@@ -61,7 +63,15 @@ class Surface(BaseModel):
 
 
 class SurfaceError(Exception):
-    """The surface could not be read. The message is one line saying what to do next."""
+    """The surface could not be read. The message is one line saying what to do next.
+
+    `kind` is "auth" when the server refused the credentials (HTTP 401 or 403), "unreachable"
+    when no connection was made or no answer came in time, and "error" for everything else.
+    """
+
+    def __init__(self, message: str, kind: Literal["auth", "unreachable", "error"] = "error"):
+        super().__init__(message)
+        self.kind = kind
 
 
 def one_line(text: str, limit: int = 200) -> str:
@@ -132,39 +142,49 @@ _URL_MESSAGE = "The URL given to --url must start with http:// or https:// and n
 
 
 async def read_url(
-    url: str, *, headers: Iterable[tuple[str, str]] = (), timeout_s: float = 30.0
+    url: str,
+    *,
+    headers: Iterable[tuple[str, str]] = (),
+    timeout_s: float = 30.0,
+    max_read_bytes: int = MAX_READ_BYTES,
 ) -> Surface:
     """Connect to an MCP server over streamable HTTP and return its tool surface.
 
-    `headers` are sent on every request; a repeated name is sent as given. Failures are
+    `headers` are sent on every request, except that replies are always requested uncompressed;
+    a repeated name is sent as given. All the HTTP response bodies of one read together may
+    not carry more than `max_read_bytes` bytes; the read stops as soon as they do. Failures are
     `SurfaceError`s whose messages name at most the origin of `url`, never its userinfo,
     path or query, a header, or any text the server or the HTTP library produced.
     """
     _check_url(url)
     pairs = [_check_header(name, value) for name, value in headers]
     label = _url_label(url)
-    tap = _StatusTap()
+    tap = _ResponseGuard(max_read_bytes)
     try:
         with _quiet_logging(), anyio.fail_after(timeout_s):
             async with (
                 httpx2.AsyncClient(
                     headers=pairs,
                     timeout=httpx2.Timeout(timeout_s),
-                    event_hooks={"response": [tap]},
+                    event_hooks={"request": [tap.on_request], "response": [tap.on_response]},
                 ) as http,
                 Client(streamable_http_client(url, http_client=http), mode="auto") as client,
             ):
                 return await _surface_of(client, quote_server=False)
     except TimeoutError:
-        raise SurfaceError(
+        raise tap.failure(label) or SurfaceError(
             f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
-            "streamable HTTP, or raise the timeout."
+            "streamable HTTP, or raise the timeout.",
+            kind="unreachable",
         ) from None
     except Exception as exc:
+        failure = tap.failure(label)
+        if failure is not None:
+            raise failure from None
         # A SurfaceError is already clean text; its cause chain is not, so it is not kept.
         for leaf in _leaf_exceptions(exc):
             if isinstance(leaf, SurfaceError):
-                raise SurfaceError(str(leaf)) from None
+                raise SurfaceError(str(leaf), kind=leaf.kind) from None
         raise _describe_url_failure(exc, label, tap.status) from None
 
 
@@ -321,12 +341,20 @@ def _format_loc(loc: tuple[str | int, ...]) -> str:
 
 
 async def _list_all_tools(client: Client) -> list[dict[str, Any]]:
-    """Follow `nextCursor` to the end, up to MAX_PAGES pages, as wire-shaped dicts."""
+    """Follow `nextCursor` to the end, up to MAX_PAGES pages and MAX_TOOLS tools, as dicts.
+
+    No page is requested once the running total has passed MAX_TOOLS.
+    """
     tools: list[dict[str, Any]] = []
     cursor: str | None = None
     for _ in range(MAX_PAGES):
         page = await client.list_tools(cursor=cursor, cache_mode="refresh")
         tools.extend(tool.model_dump(by_alias=True, exclude_none=True) for tool in page.tools)
+        if len(tools) > MAX_TOOLS:
+            raise SurfaceError(
+                f"The server listed more than {MAX_TOOLS} tools; vetlayer reads at most "
+                f"{MAX_TOOLS}."
+            )
         cursor = page.next_cursor
         if cursor is None:
             return tools
@@ -406,15 +434,100 @@ def _start(label: str) -> str:
     return label[0].upper() + label[1:] if label.startswith("the ") else label
 
 
-class _StatusTap:
-    """Remembers the status code of the last POST response, as an integer."""
+def _mib(size: int) -> str:
+    return f"{size / (1024 * 1024):g} MiB"
 
-    def __init__(self) -> None:
+
+class _CountedStream(httpx2.AsyncByteStream):
+    """A response body that ends the read with an error once the read passes the guard's limit."""
+
+    def __init__(self, stream: httpx2.AsyncByteStream, guard: "_ResponseGuard") -> None:
+        self._stream = stream
+        self._guard = guard
+
+    @property
+    def elapsed(self) -> Any:
+        return getattr(self._stream, "elapsed", None)
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        stream = self._stream.__aiter__()
+        try:
+            async for chunk in stream:
+                self._guard.received += len(chunk)
+                if self._guard.received > self._guard.max_bytes:
+                    self._guard.too_large = True
+                    raise httpx2.ReadError("The read is larger than the limit.")
+                yield chunk
+        finally:
+            if isinstance(stream, AsyncGenerator):
+                await stream.aclose()
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
+class _ResponseGuard:
+    """Watches every HTTP exchange of one read.
+
+    It remembers the status code of the answer to the last POST sent, as an integer, and none
+    while that POST is unanswered; asks for uncompressed replies and refuses any other; and
+    ends the read once the bodies of all its responses together pass `max_bytes`, by a declared
+    length that exceeds what is left up front or by counting what arrives.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
         self.status: int | None = None
+        self.received = 0
+        self.too_large = False
+        self.compressed = False
 
-    async def __call__(self, response: httpx2.Response) -> None:
+    async def on_request(self, request: httpx2.Request) -> None:
+        request.headers["Accept-Encoding"] = "identity"
+        if request.method == "POST":
+            self.status = None
+
+    async def on_response(self, response: httpx2.Response) -> None:
         if response.request.method == "POST":
             self.status = response.status_code
+        encoding = response.headers.get("content-encoding", "").strip().lower()
+        if encoding not in ("", "identity"):
+            self.compressed = True
+            raise httpx2.ReadError("The response is compressed.")
+        declared = response.headers.get("content-length", "").strip()
+        if (
+            declared.isascii()
+            and declared.isdigit()
+            and int(declared) > self.max_bytes - self.received
+        ):
+            self.too_large = True
+            raise httpx2.ReadError("The read is larger than the limit.")
+        response.stream = _CountedStream(response.stream, self)  # type: ignore[arg-type]
+
+    def failure(self, label: str) -> SurfaceError | None:
+        """The error this exchange calls for whatever else went wrong, or None."""
+        if self.status in (401, 403):
+            return _auth_error(label, self.status)
+        if self.too_large:
+            limit = _mib(self.max_bytes)
+            return SurfaceError(
+                f"{_start(label)} sent more than {limit} in all; vetlayer reads at most "
+                f"{limit} from a server."
+            )
+        if self.compressed:
+            return SurfaceError(
+                f"{_start(label)} sent a compressed reply although vetlayer asks for none; "
+                "vetlayer reads uncompressed replies only."
+            )
+        return None
+
+
+def _auth_error(label: str, status: int) -> SurfaceError:
+    return SurfaceError(
+        f"{_start(label)} refused the request (HTTP {status}); pass credentials "
+        'with --header "Name: value".',
+        kind="auth",
+    )
 
 
 @contextmanager
@@ -445,11 +558,13 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
     if any(isinstance(leaf, httpx2.TimeoutException) for leaf in leaves):
         return SurfaceError(
             f"No answer from {label}; check that it speaks MCP over streamable HTTP, "
-            "or raise the timeout."
+            "or raise the timeout.",
+            kind="unreachable",
         )
     if any(isinstance(leaf, httpx2.ConnectError) for leaf in leaves):
         return SurfaceError(
-            f"Could not connect to {label}; check the URL and that the server is reachable."
+            f"Could not connect to {label}; check the URL and that the server is reachable.",
+            kind="unreachable",
         )
     if any(isinstance(leaf, MCPError) for leaf in leaves) and status is not None:
         if 300 <= status < 400:
@@ -458,10 +573,7 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
                 "final URL to --url."
             )
         if status in (401, 403):
-            return SurfaceError(
-                f"{_start(label)} refused the request (HTTP {status}); pass credentials "
-                'with --header "Name: value".'
-            )
+            return _auth_error(label, status)
         if status >= 400:
             return SurfaceError(
                 f"{_start(label)} answered HTTP {status}; check that the URL is the "
