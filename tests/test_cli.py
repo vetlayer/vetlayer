@@ -5,11 +5,13 @@ import subprocess
 import sys
 import textwrap
 import time
+from contextlib import ExitStack
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
+from url_servers import GENEROUS_TIMEOUT_S, closed_port, stub_server
 
 from vetlayer.cli import app
 
@@ -547,19 +549,35 @@ def test_lint_unreadable_file_exits_2_whatever_fail_on_says(tmp_path):
     assert result.stderr.count("\n") == 1
 
 
-def test_lint_help_names_fail_on_and_its_choices():
+def help_rows(option: str) -> tuple[list[str], str]:
+    """The `lint --help` lines whose option column starts with `option`, and the whole text."""
     result = run(script(), "lint", "--help")
     assert result.returncode == 0, result.stderr
     rows = [
-        line
-        for line in result.stdout.splitlines()
-        if line.strip().lstrip("│| ").startswith("--fail-on")
+        line for line in result.stdout.splitlines() if line.strip().lstrip("│| ").startswith(option)
     ]
-    assert rows, f"no --fail-on option row in the help:\n{result.stdout}"
-    row = rows[0]
-    assert "critical" in row
-    assert "warning" in row
-    assert "[default: critical]" in result.stdout
+    assert rows, f"no {option} option row in the help:\n{result.stdout}"
+    return rows, result.stdout
+
+
+def test_lint_help_names_fail_on_and_its_choices():
+    rows, text = help_rows("--fail-on")
+    assert "critical" in rows[0]
+    assert "warning" in rows[0]
+    assert "[default: critical]" in text
+
+
+@pytest.mark.parametrize("option", ["--file", "--stdio", "--url", "--header"])
+def test_lint_help_has_a_row_for_each_source_option(option):
+    help_rows(option)
+
+
+def test_lint_help_describes_the_three_sources():
+    _, text = help_rows("--url")
+    flat = " ".join(text.replace("│", " ").split())
+    assert "--header is valid only with --url" in flat
+    assert "(--stdio only)" not in flat
+    assert "--timeout" in flat
 
 
 def test_lint_fail_on_warning_exits_1_through_the_console_script(tmp_path):
@@ -575,3 +593,336 @@ def test_lint_fail_on_invalid_value_exits_2_through_the_console_script(tmp_path)
     assert result.returncode == 2
     assert result.stdout == ""
     assert "--fail-on" in result.stderr
+
+
+# --- reading a server over streamable HTTP ----------------------------------------------------
+
+# Words that stand in for credentials. Each is put in an argument the person typed; none may
+# come back in anything the command prints.
+USERNAME = "usermark-7201"
+PASSWORD = "passmark-7202"
+PATH_MARKER = "pathmark-7203"
+QUERY_MARKER = "querymark-7204"
+VALUE_MARKER = "valuemark-7205"
+STRAY = "straymark-7206"
+STRAY_TOO = "straymark-7207"
+URL_MARKERS = [USERNAME, PASSWORD, PATH_MARKER, QUERY_MARKER, VALUE_MARKER]
+ALL_MARKERS = [*URL_MARKERS, STRAY, STRAY_TOO]
+HEADER_NAME = "X-Shop-Key"
+
+
+def decorated(origin: str) -> str:
+    """A URL for `origin` carrying a secret in its userinfo, path and query."""
+    scheme, rest = origin.split("://")
+    return f"{scheme}://{USERNAME}:{PASSWORD}@{rest}/{PATH_MARKER}/mcp?key={QUERY_MARKER}"
+
+
+def flat(text: str) -> str:
+    """Error boxes drawn by rich, reduced to their words."""
+    return " ".join(text.replace("│", " ").split())
+
+
+@pytest.fixture(scope="module")
+def recording_stub():
+    """A loopback server that answers 401 to everything and logs each request."""
+    with stub_server("401") as stub:
+        yield stub
+
+
+@pytest.fixture
+def marker_command(tmp_path):
+    """(command that creates a marker file if it runs, the marker file)."""
+    created = tmp_path / "command-ran"
+    script_file = tmp_path / "touch.py"
+    script_file.write_text(f"open({str(created)!r}, 'w').close()\n")
+    return shlex.join([sys.executable, str(script_file)]), created
+
+
+SOURCES_MESSAGE = "exactly one of --file, --stdio and --url"
+EXTRA_MESSAGE = "unexpected extra arguments"
+
+# (id, arguments, fragment expected on stderr). In an argument, {url} is the recording
+# server's endpoint, {cmd} a --stdio command that would create a file if it ran, {file} an
+# existing tools/list file and {python} and {script} the interpreter and a script of that kind.
+REFUSALS = [
+    ("no-source", [], SOURCES_MESSAGE),
+    ("file-stdio", ["--file", "{file}", "--stdio", "{cmd}"], SOURCES_MESSAGE),
+    ("file-url", ["--file", "{file}", "--url", "{url}/" + PATH_MARKER], SOURCES_MESSAGE),
+    ("stdio-url", ["--stdio", "{cmd}", "--url", "{url}/" + PATH_MARKER], SOURCES_MESSAGE),
+    (
+        "all-three",
+        ["--file", "{file}", "--stdio", "{cmd}", "--url", "{url}/" + PATH_MARKER],
+        SOURCES_MESSAGE,
+    ),
+    (
+        "header-with-file",
+        ["--file", "{file}", "--header", f"{HEADER_NAME}: {VALUE_MARKER}"],
+        "--header is valid only with --url",
+    ),
+    (
+        "header-with-stdio",
+        ["--stdio", "{cmd}", "--header", f"{HEADER_NAME}: {VALUE_MARKER}"],
+        "--header is valid only with --url",
+    ),
+    (
+        "header-without-colon",
+        ["--url", "{url}", "--header", f"Bearer {VALUE_MARKER}"],
+        "no colon",
+    ),
+    ("header-empty-name", ["--url", "{url}", "--header", f": {VALUE_MARKER}"], "name"),
+    (
+        "header-name-with-space",
+        ["--url", "{url}", "--header", f"Bad Name{VALUE_MARKER}: v"],
+        "name",
+    ),
+    (
+        "header-value-with-line-break",
+        ["--url", "{url}", "--header", f"{HEADER_NAME}: {VALUE_MARKER}\nInjected: x"],
+        "control characters",
+    ),
+    (
+        "header-dash-value",
+        ["--url", "{url}", "--header", f"-{VALUE_MARKER}"],
+        "no colon",
+    ),
+    ("url-without-scheme", ["--url", f"host.invalid/{PATH_MARKER}/mcp"], "http:// or https://"),
+    (
+        "url-ftp",
+        ["--url", f"ftp://{USERNAME}:{PASSWORD}@host.invalid/{PATH_MARKER}"],
+        "http:// or https://",
+    ),
+    ("url-empty-host", ["--url", f"http://{USERNAME}:{PASSWORD}@/{PATH_MARKER}"], "name a host"),
+    ("url-with-space", ["--url", "http://127.0.0.1:1/" + PATH_MARKER + " x"], "http://"),
+    (
+        "unquoted-header",
+        ["--url", "{url}", "--header", "Authorization:", "Bearer", STRAY],
+        EXTRA_MESSAGE,
+    ),
+    (
+        "unquoted-header-no-space",
+        ["--url", "{url}", "--header", "Authorization:Bearer", STRAY],
+        EXTRA_MESSAGE,
+    ),
+    (
+        "unquoted-header-equals-form",
+        ["--url={url}", "--header=Bearer", STRAY],
+        EXTRA_MESSAGE,
+    ),
+    ("unquoted-stdio", ["--stdio", "{python}", "{script}", STRAY], EXTRA_MESSAGE),
+    ("stray-after-double-dash", ["--url", "{url}", "--", STRAY, STRAY_TOO], EXTRA_MESSAGE),
+    (
+        "option-name-as-value",
+        ["--url", "--timeout", "5", STRAY],
+        EXTRA_MESSAGE,
+    ),
+    ("header-value-missing", ["--url", "{url}/" + PATH_MARKER, "--header"], "requires an argument"),
+    ("url-value-missing", ["--header", f"{HEADER_NAME}: {VALUE_MARKER}", "--url"], "requires"),
+    (
+        "url-twice",
+        ["--url", "{url}/" + PATH_MARKER, "--url", "{url}/" + QUERY_MARKER],
+        "--url was given more than once",
+    ),
+    ("stdio-twice", ["--stdio", "{cmd}", "--stdio", "{cmd}"], "--stdio was given more than once"),
+    ("file-twice", ["--file", "{file}", "--file", "{file}"], "--file was given more than once"),
+    ("unknown-option-with-value", [f"--{STRAY}=value"], EXTRA_MESSAGE),
+    ("abbreviated-option-with-value", [f"--ur-{STRAY}=value"], EXTRA_MESSAGE),
+    ("unknown-short-option", [f"-{STRAY}"], EXTRA_MESSAGE),
+    (
+        "option-shaped-header-tail",
+        ["--url", "{url}", "--header", "X-Key:", f"--{STRAY}"],
+        EXTRA_MESSAGE,
+    ),
+    ("option-shaped-stdio-tail", ["--stdio", "{python}", "{script}", f"--{STRAY}"], EXTRA_MESSAGE),
+    (
+        "option-shaped-tail-with-value",
+        ["--stdio", "{python}", "{script}", f"--{STRAY}=abc"],
+        EXTRA_MESSAGE,
+    ),
+    ("single-dash-tail", ["--url", "{url}", "--header", "X-Key:", f"-{STRAY}"], EXTRA_MESSAGE),
+]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "fragment"), [r[1:] for r in REFUSALS], ids=[r[0] for r in REFUSALS]
+)
+def test_lint_refusals_exit_2_with_fixed_text(
+    arguments, fragment, recording_stub, marker_command, tmp_path
+):
+    command, created = marker_command
+    values = {
+        "url": f"{recording_stub.origin}/mcp",
+        "cmd": command,
+        "file": str(BIKESHOP_FILE),
+        "python": sys.executable,
+        "script": str(tmp_path / "touch.py"),
+    }
+    recording_stub.requests.clear()
+    result = invoke("lint", *(a.format(**values) if "{" in a else a for a in arguments))
+    output = result.stdout + result.stderr
+    assert result.exit_code == 2, output
+    assert result.stdout == ""
+    assert fragment in flat(result.stderr)
+    assert "Traceback" not in output
+    for marker in ALL_MARKERS:
+        assert marker not in output
+    assert HEADER_NAME not in output
+    assert recording_stub.requests == []
+    assert not created.exists()
+
+
+def test_lint_without_a_source_names_all_three_options():
+    result = invoke("lint")
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    text = flat(result.stderr)
+    assert "Usage" in text
+    assert "--file" in text and "--stdio" in text and "--url" in text
+
+
+EXTRA_VARIANTS = [
+    ["--url", "{url}", "--header", "Authorization:", "Bearer", STRAY],
+    ["--url", "{url}", "--header", "Authorization:Bearer", STRAY],
+    ["--stdio", "{python}", "-", STRAY],
+    ["--url", "{url}", "--header", "X-Key:", f"--{STRAY}"],
+    ["--url", "{url}", "--header"],
+    ["--url", "{url}", "--url", "{url}"],
+]
+
+
+@pytest.mark.parametrize("arguments", EXTRA_VARIANTS)
+def test_lint_never_echoes_stray_words_under_forced_styling(arguments, recording_stub):
+    env = plain_env()
+    env.pop("NO_COLOR")
+    env["FORCE_COLOR"] = "1"
+    values = {"url": f"{recording_stub.origin}/{PATH_MARKER}", "python": sys.executable}
+    result = run(script(), "lint", *(a.format(**values) for a in arguments), env=env)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert STRAY not in result.stderr
+    assert PATH_MARKER not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def read_failure_origin(mode: str, stack: ExitStack) -> str:
+    if mode == "refused":
+        return f"http://127.0.0.1:{stack.enter_context(closed_port())}"
+    return stack.enter_context(stub_server(mode)).origin
+
+
+READ_FAILURES = ["401", "404", "redirect", "html", "refused", "hang"]
+
+# Only the mode whose subject is the timeout gets a short one; the stub never answers it.
+SHORT_TIMEOUT_S = {"hang": 1}
+
+
+def failure_arguments(origin: str, *extra: str, timeout_s: int = GENEROUS_TIMEOUT_S) -> list[str]:
+    return [
+        "--url",
+        decorated(origin),
+        "--header",
+        f"{HEADER_NAME}: {VALUE_MARKER}",
+        "--timeout",
+        str(timeout_s),
+        *extra,
+    ]
+
+
+def check_one_clean_line(stdout: str, stderr: str) -> None:
+    assert stdout == ""
+    assert stderr.startswith("vetlayer: ")
+    assert stderr.count("\n") == 1
+    assert stderr.endswith("\n")
+    for text in (stdout + stderr, (stdout + stderr).lower()):
+        for marker in URL_MARKERS:
+            assert marker not in text
+        assert HEADER_NAME.lower() not in text.lower()
+    assert "Traceback" not in stderr
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize("mode", READ_FAILURES)
+def test_lint_url_read_failures_are_one_clean_line(mode, as_json):
+    with ExitStack() as stack:
+        origin = read_failure_origin(mode, stack)
+        result = invoke(
+            "lint",
+            *failure_arguments(
+                origin,
+                *(["--json"] if as_json else []),
+                timeout_s=SHORT_TIMEOUT_S.get(mode, GENEROUS_TIMEOUT_S),
+            ),
+        )
+    assert result.exit_code == 2
+    check_one_clean_line(result.stdout, result.stderr)
+
+
+def test_lint_url_failure_never_echoes_under_forced_styling():
+    env = plain_env()
+    env.pop("NO_COLOR")
+    env["FORCE_COLOR"] = "1"
+    with stub_server("401") as stub:
+        for extra in ([], ["--json"]):
+            result = run(script(), "lint", *failure_arguments(stub.origin, *extra), env=env)
+            assert result.returncode == 2
+            check_one_clean_line(result.stdout, result.stderr)
+            assert "HTTP 401" in result.stderr
+
+
+def test_lint_url_prints_what_the_other_sources_print_through_the_console_script(bikeshop):
+    result = run(script(), "lint", "--url", bikeshop.url)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr == ""
+    assert result.stdout == BIKESHOP_STDOUT
+
+
+def test_lint_url_json_matches_the_file_document_through_the_console_script(bikeshop):
+    live = run(script(), "lint", "--url", bikeshop.url, "--json")
+    saved = lint_file(BIKESHOP_FILE, "--json")
+    assert live.returncode == 1, live.stderr
+    assert live.stderr == ""
+    check_bikeshop_document(json.loads(live.stdout))
+    assert json.loads(live.stdout) == json.loads(saved.stdout)
+
+
+def values_sent(requests, name: str) -> list[list[str]]:
+    """Per request, every value sent under header `name`, split on commas."""
+    return [
+        [v.strip() for k, line in req if k.lower() == name.lower() for v in line.split(",")]
+        for req in requests
+    ]
+
+
+def test_lint_url_sends_each_repeated_header_and_prints_neither(bikeshop):
+    bikeshop.app.requests.clear()
+    result = invoke(
+        "lint",
+        "--url",
+        bikeshop.url,
+        "--header",
+        f"{HEADER_NAME}: {VALUE_MARKER}-one",
+        "--header",
+        f"{HEADER_NAME}: {VALUE_MARKER}-two",
+    )
+    assert result.exit_code == 1, result.stderr
+    requests = list(bikeshop.app.requests)
+    assert len(requests) >= 2
+    for values in values_sent(requests, HEADER_NAME):
+        assert values == [f"{VALUE_MARKER}-one", f"{VALUE_MARKER}-two"]
+    assert VALUE_MARKER not in result.stdout + result.stderr
+    assert HEADER_NAME not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("extra", [["--fail-on", "warning"], ["--timeout", "30"]])
+def test_lint_url_accepts_fail_on_and_timeout(extra, bikeshop):
+    result = invoke("lint", "--url", bikeshop.url, *extra)
+    assert result.exit_code == 1, result.stderr
+    assert result.stdout == BIKESHOP_STDOUT
+
+
+def test_lint_url_timeout_applies_to_a_silent_server():
+    with stub_server("hang") as stub:
+        started = time.monotonic()
+        result = invoke("lint", "--url", f"{stub.origin}/mcp", "--timeout", "1")
+    assert time.monotonic() - started < 15
+    assert result.exit_code == 2
+    assert "No answer" in result.stderr

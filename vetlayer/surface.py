@@ -1,13 +1,19 @@
 """Connect to an MCP server, list its tools and normalize them into models."""
 
 import json
+import logging
 import os
 import re
 import shlex
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 import anyio
+import httpx2
 from mcp import Client, StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -16,6 +22,13 @@ _MAX_ECHOED_PROGRAM = 200
 # Program names and paths only: anything else (credentials in URLs, assignments, shell
 # syntax) is never echoed back.
 _ECHOABLE_PROGRAM = re.compile(r"(?:[A-Za-z]:)?[A-Za-z0-9_./\\~+ -]+")
+_MAX_ECHOED_HOST = 200
+# Ordinary hostnames, or the digits, colons and dots of a bracketed IPv6 literal. A host
+# outside this set is never echoed.
+_ECHOABLE_HOST = re.compile(r"[A-Za-z0-9.-]+")
+_ECHOABLE_IPV6 = re.compile(r"[0-9A-Fa-f:.]+")
+_HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+\-.^_`|~]+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class Tool(BaseModel):
@@ -79,7 +92,7 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
     if "://" in argv[0]:
         raise SurfaceError(
             "The server command looks like a URL; --stdio takes the command that starts "
-            "a stdio server."
+            "a stdio server. To read a server over HTTP, use --url."
         )
     if "=" in argv[0] or argv[0].startswith("-"):
         raise SurfaceError(
@@ -90,13 +103,11 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
 
     params = StdioServerParameters(command=program, args=argv[1:], env=dict(os.environ))
     try:
-        with anyio.fail_after(timeout_s):
+        with _quiet_logging(), anyio.fail_after(timeout_s):
             # "auto" probes server/discover and falls back to initialize when the server
             # rejects it, so it reaches both current and older servers.
             async with Client(params, mode="auto") as client:
-                server_info = client.server_info
-                protocol_version = client.protocol_version
-                tools = await _list_tools(client)
+                surface = await _surface_of(client)
     except TimeoutError as exc:
         raise SurfaceError(
             f"No answer from {_program_label(program)} within {timeout_s:g}s; check that it "
@@ -109,18 +120,74 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
             if isinstance(leaf, SurfaceError):
                 raise leaf from leaf.__cause__
         raise _describe_failure(exc, program) from exc
-
-    return Surface(
-        server_name=server_info.name if server_info else None,
-        server_version=server_info.version if server_info else None,
-        protocol_version=protocol_version,
-        tools=tools,
-    )
+    return surface
 
 
 def load_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
     """Synchronous wrapper around `read_stdio`."""
     return anyio.run(_read_stdio_kw, command, timeout_s)
+
+
+_URL_MESSAGE = "The URL given to --url must start with http:// or https:// and name a host."
+
+
+async def read_url(
+    url: str, *, headers: Iterable[tuple[str, str]] = (), timeout_s: float = 30.0
+) -> Surface:
+    """Connect to an MCP server over streamable HTTP and return its tool surface.
+
+    `headers` are sent on every request; a repeated name is sent as given. Failures are
+    `SurfaceError`s whose messages name at most the origin of `url`, never its userinfo,
+    path or query, a header, or any text the server or the HTTP library produced.
+    """
+    _check_url(url)
+    pairs = [_check_header(name, value) for name, value in headers]
+    label = _url_label(url)
+    tap = _StatusTap()
+    try:
+        with _quiet_logging(), anyio.fail_after(timeout_s):
+            async with (
+                httpx2.AsyncClient(
+                    headers=pairs,
+                    timeout=httpx2.Timeout(timeout_s),
+                    event_hooks={"response": [tap]},
+                ) as http,
+                Client(streamable_http_client(url, http_client=http), mode="auto") as client,
+            ):
+                return await _surface_of(client, quote_server=False)
+    except TimeoutError:
+        raise SurfaceError(
+            f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
+            "streamable HTTP, or raise the timeout."
+        ) from None
+    except Exception as exc:
+        # A SurfaceError is already clean text; its cause chain is not, so it is not kept.
+        for leaf in _leaf_exceptions(exc):
+            if isinstance(leaf, SurfaceError):
+                raise SurfaceError(str(leaf)) from None
+        raise _describe_url_failure(exc, label, tap.status) from None
+
+
+def load_url(
+    url: str, *, headers: Iterable[tuple[str, str]] = (), timeout_s: float = 30.0
+) -> Surface:
+    """Synchronous wrapper around `read_url`."""
+    return anyio.run(_read_url_kw, url, list(headers), timeout_s)
+
+
+def parse_header(text: str) -> tuple[str, str]:
+    """Split one `Name: value` string into a pair.
+
+    The name must be an HTTP token; the value is stripped of surrounding spaces and tabs and
+    may be empty. Messages never include the name or the value.
+    """
+    name, colon, value = text.partition(":")
+    if not colon:
+        raise SurfaceError(
+            'A --header must look like "Name: value"; the text given has no colon. '
+            "Check it and try again."
+        ) from None
+    return _check_header(name, value.strip(" \t"))
 
 
 def load_file(path: str | os.PathLike[str]) -> Surface:
@@ -184,7 +251,25 @@ async def _read_stdio_kw(command: str, timeout_s: float) -> Surface:
     return await read_stdio(command, timeout_s=timeout_s)
 
 
-async def _list_tools(client: Client) -> list[Tool]:
+async def _read_url_kw(url: str, headers: list[tuple[str, str]], timeout_s: float) -> Surface:
+    return await read_url(url, headers=headers, timeout_s=timeout_s)
+
+
+async def _surface_of(client: Client, *, quote_server: bool = True) -> Surface:
+    """The identity, negotiated protocol version and every tool of a connected client.
+
+    `quote_server` lets a tools/list error message carry the server's own text.
+    """
+    server_info = client.server_info
+    return Surface(
+        server_name=server_info.name if server_info else None,
+        server_version=server_info.version if server_info else None,
+        protocol_version=client.protocol_version,
+        tools=await _list_tools(client, quote_server=quote_server),
+    )
+
+
+async def _list_tools(client: Client, *, quote_server: bool = True) -> list[Tool]:
     """List and validate every tool; failures here happen after a successful handshake."""
     try:
         raw_tools = await _list_all_tools(client)
@@ -196,10 +281,12 @@ async def _list_tools(client: Client) -> list[Tool]:
                 raise _invalid_result(exc, ("tools", index)) from exc
         return tools
     except MCPError as exc:
-        message = one_line(exc.message)
+        detail = (
+            f"error {exc.code}: {one_line(exc.message)}" if quote_server else f"error {exc.code}"
+        )
         raise SurfaceError(
             f"The server completed the handshake but tools/list failed "
-            f"(error {exc.code}: {message}); check the server's tools/list handler."
+            f"({detail}); check the server's tools/list handler."
         ) from exc
     except ValidationError as exc:
         raise _invalid_result(exc, ()) from exc
@@ -259,6 +346,131 @@ def _program_label(word: str, *, capitalize: bool = False) -> str:
     else:
         label = "the server command"
     return label[0].upper() + label[1:] if capitalize else label
+
+
+def _check_url(url: str) -> None:
+    """Reject anything but an http(s) URL with a host, before any connection is made."""
+    try:
+        if any(ch.isspace() or not ch.isprintable() for ch in url):
+            raise ValueError
+        parts = urlsplit(url)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            raise ValueError
+        parts.port  # noqa: B018 - raises ValueError for a port that is not a number in range
+        httpx2.URL(url)
+    except (ValueError, httpx2.InvalidURL):
+        raise SurfaceError(_URL_MESSAGE) from None
+
+
+def _check_header(name: str, value: str) -> tuple[str, str]:
+    """Validate one header pair by the HTTP token and field-value rules."""
+    if not _HEADER_NAME.fullmatch(name):
+        raise SurfaceError(
+            "A --header name must be made of letters, digits and the characters "
+            "!#$%&'*+-.^_`|~ before the first colon; check it and try again."
+        ) from None
+    if _CONTROL.search(value):
+        raise SurfaceError(
+            "A --header value must not contain control characters such as a line break; "
+            "check it and try again."
+        ) from None
+    return name, value
+
+
+def _url_label(url: str, *, capitalize: bool = False) -> str:
+    """Name the server by scheme, host and port if the host is ordinary, else describe it.
+
+    Never userinfo, path, query or fragment. This is the only way a message may mention the
+    server URL.
+    """
+    label = "the server URL"
+    try:
+        parts = urlsplit(url)
+        scheme, host, port = parts.scheme.lower(), parts.hostname or "", parts.port
+    except ValueError:
+        scheme, host, port = "", "", None
+    if scheme in ("http", "https") and 0 < len(host) <= _MAX_ECHOED_HOST:
+        if _ECHOABLE_HOST.fullmatch(host):
+            shown = host
+        elif ":" in host and _ECHOABLE_IPV6.fullmatch(host):
+            shown = f"[{host}]"
+        else:
+            shown = ""
+        if shown:
+            label = f"{scheme}://{shown}" + (f":{port}" if port is not None else "")
+    return label[0].upper() + label[1:] if capitalize and label.startswith("the ") else label
+
+
+def _start(label: str) -> str:
+    """`label` ready to open a sentence."""
+    return label[0].upper() + label[1:] if label.startswith("the ") else label
+
+
+class _StatusTap:
+    """Remembers the status code of the last POST response, as an integer."""
+
+    def __init__(self) -> None:
+        self.status: int | None = None
+
+    async def __call__(self, response: httpx2.Response) -> None:
+        if response.request.method == "POST":
+            self.status = response.status_code
+
+
+@contextmanager
+def _quiet_logging() -> Iterator[None]:
+    """Keep every library's log records away from the last-resort stderr handler.
+
+    Records quote server-supplied text, redirect targets and response details. A null handler
+    on the root logger gives each propagating logger a handler, whatever its name, so the
+    last-resort handler never fires; handlers the application installed itself still see the
+    records, and the root logger's handler list is as it was afterwards.
+    """
+    root = logging.getLogger()
+    handler = logging.NullHandler()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+
+
+def _describe_url_failure(exc: BaseException, label: str, status: int | None) -> SurfaceError:
+    """Map a failed connection or handshake to fixed text, by exception type and status code.
+
+    The SDK reports an HTTP error as a JSON-RPC error whose code is a stand-in, so the status
+    comes from the response itself. No text from `exc` is used.
+    """
+    leaves = _leaf_exceptions(exc)
+    if any(isinstance(leaf, httpx2.TimeoutException) for leaf in leaves):
+        return SurfaceError(
+            f"No answer from {label}; check that it speaks MCP over streamable HTTP, "
+            "or raise the timeout."
+        )
+    if any(isinstance(leaf, httpx2.ConnectError) for leaf in leaves):
+        return SurfaceError(
+            f"Could not connect to {label}; check the URL and that the server is reachable."
+        )
+    if any(isinstance(leaf, MCPError) for leaf in leaves) and status is not None:
+        if 300 <= status < 400:
+            return SurfaceError(
+                f"{_start(label)} redirected to a different address; pass the server's "
+                "final URL to --url."
+            )
+        if status in (401, 403):
+            return SurfaceError(
+                f"{_start(label)} refused the request (HTTP {status}); pass credentials "
+                'with --header "Name: value".'
+            )
+        if status >= 400:
+            return SurfaceError(
+                f"{_start(label)} answered HTTP {status}; check that the URL is the "
+                "server's MCP endpoint."
+            )
+    return SurfaceError(
+        f"{_start(label)} did not complete the MCP handshake; check that the URL is a "
+        "streamable HTTP MCP endpoint."
+    )
 
 
 def _describe_failure(exc: BaseException, program: str) -> SurfaceError:

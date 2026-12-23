@@ -27,6 +27,10 @@ def test_anyio_is_declared():
     assert "anyio" in _requirements()
 
 
+def test_httpx2_is_declared_at_the_floor_mcp_requires():
+    assert _requirements()["httpx2"] == ">=2.10"
+
+
 def test_third_party_imports_are_declared():
     declared = set(_requirements())
     imported: set[str] = set()

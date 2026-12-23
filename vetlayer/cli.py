@@ -8,7 +8,14 @@ import typer
 
 from vetlayer import __version__
 from vetlayer.rules import Finding, exit_code, run
-from vetlayer.surface import SurfaceError, load_file, load_stdio, one_line
+from vetlayer.surface import (
+    SurfaceError,
+    load_file,
+    load_stdio,
+    load_url,
+    one_line,
+    parse_header,
+)
 
 app = typer.Typer(
     name="vetlayer",
@@ -65,23 +72,52 @@ def _finding_line(found: Finding) -> str:
     return "  ".join([found.rule, found.severity, tool or "-", message])
 
 
-@app.command()
+# Click's own messages for extra arguments and unknown options quote them, and they can be the tail
+# of a header or a server command the person forgot to quote. The command takes both in and
+# refuses with fixed text.
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def lint(
-    stdio: str | None = typer.Option(
-        None,
-        "--stdio",
-        help="Command that starts the MCP server over stdio.",
-    ),
-    file: str | None = typer.Option(
-        None,
-        "--file",
-        help="Saved tools/list JSON file to read instead of starting a server.",
-    ),
+    ctx: typer.Context,
+    stdio: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stdio",
+            metavar="COMMAND",
+            help="Command that starts the MCP server over stdio.",
+        ),
+    ] = None,
+    file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--file",
+            metavar="PATH",
+            help="Saved tools/list JSON file to read instead of starting a server.",
+        ),
+    ] = None,
+    url: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--url",
+            metavar="URL",
+            help="Streamable HTTP endpoint of the MCP server (http:// or https://).",
+        ),
+    ] = None,
+    header: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--header",
+            metavar="'NAME: VALUE'",
+            help=(
+                "HTTP header sent on every request to --url; repeat for more. "
+                "Quote it. --header is valid only with --url."
+            ),
+        ),
+    ] = None,
     timeout: float = typer.Option(
         30.0,
         "--timeout",
         callback=_positive,
-        help="Seconds to wait for the server before giving up (--stdio only).",
+        help="Seconds to wait for the server before giving up (--stdio and --url).",
     ),
     as_json: bool = typer.Option(
         False,
@@ -99,14 +135,34 @@ def lint(
 ) -> None:
     """Grade a server's tool definitions against the design rules.
 
-    Prints the tool count and one line per finding. Exits 1 when a finding is critical
-    (with --fail-on warning, when a finding is critical or a warning), 2 when the server
-    or file cannot be read, otherwise 0.
+    Give exactly one source: --file (a saved tools/list JSON file), --stdio (a
+    command that starts a server) or --url (a streamable HTTP endpoint, with
+    --header for any credentials it needs).
+
+    Prints the tool count and one line per finding. Exits 1 when a finding is
+    critical (with --fail-on warning, also a warning), 2 when the server or file
+    cannot be read, otherwise 0.
     """
-    if (stdio is None) == (file is None):
-        raise typer.BadParameter("give exactly one of --stdio and --file.")
+    if ctx.args:
+        raise typer.BadParameter(
+            "unexpected extra arguments or an unknown option; check the option names, "
+            "and if a --header or --stdio value has spaces, put it in quotes."
+        )
+    for name, values in (("--stdio", stdio), ("--file", file), ("--url", url)):
+        if values and len(values) > 1:
+            raise typer.BadParameter(f"{name} was given more than once; give it once.")
+    if sum(bool(values) for values in (stdio, file, url)) != 1:
+        raise typer.BadParameter("give exactly one of --file, --stdio and --url.")
+    if header and not url:
+        raise typer.BadParameter("--header is valid only with --url.")
     try:
-        surface = load_stdio(stdio, timeout_s=timeout) if stdio is not None else load_file(file)
+        if stdio:
+            surface = load_stdio(stdio[0], timeout_s=timeout)
+        elif file:
+            surface = load_file(file[0])
+        else:
+            headers = [parse_header(text) for text in header or []]
+            surface = load_url(url[0], headers=headers, timeout_s=timeout)
     except SurfaceError as exc:
         # Only the message is printed: the chained cause may hold text it leaves out.
         typer.echo(f"vetlayer: {exc}", err=True)
