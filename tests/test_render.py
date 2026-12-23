@@ -44,6 +44,12 @@ HOSTILE_MD = [
     "WWW.evil.example",
     "a\\|b\\",
     "~~x~~ *y* _z_ <b>",
+    "admin@evil.example",
+    "mailto:a@evil.example",
+    "xmpp:a@evil.example/x",
+    "<!-- -->",
+    "a@<!-- -->b",
+    "$x$ and $$y$$",
 ]
 HOSTILE = HOSTILE_COMMON + HOSTILE_HTML + HOSTILE_MD
 
@@ -390,8 +396,11 @@ def test_markdown_hostile_text_adds_no_structure(hostile, position):
     assert [unescaped(r).count("|") for r in table_rows(page)] == [
         unescaped(r).count("|") for r in table_rows(clean)
     ]
-    a, b = unescaped(page), unescaped(clean)
-    for token in ("[", "]", "<", ">", "!", "`", "://", "&", "~", "*", "_"):
+    # Every @ must be split by an empty comment; the comment is then removed so that the
+    # counts below see only what the renderer escaped. (unescaped() would hide a bare \@.)
+    assert page.count("@") == page.count("@<!-- -->")
+    a, b = unescaped(page.replace("@<!-- -->", "@")), unescaped(clean)
+    for token in ("[", "]", "<", ">", "!", "`", "://", "&", "~", "*", "_", "$", "-->"):
         assert a.count(token) == b.count(token), token
     assert not re.search(r"www\.", a, re.IGNORECASE)
     assert [ln for ln in page.splitlines() if ln.startswith("#")] == [
@@ -411,6 +420,9 @@ def test_markdown_hostile_text_adds_no_structure(hostile, position):
         ("`c`", r"\`c\`"),
         ("# h", r"\# h"),
         ("<b>", r"\<b\>"),
+        ("$x$", r"\$x\$"),
+        ("a@b.example", "a@<!-- -->b.example"),
+        ("<!-- -->", r"\<\!-- --\>"),
         ("a\\b", "a\\\\b"),
         ("https://e.example", r"https:\//e.example"),
         ("WwW.e.example", r"WwW\.e.example"),

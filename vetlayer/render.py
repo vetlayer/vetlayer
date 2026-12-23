@@ -14,7 +14,7 @@ from vetlayer.surface import Surface, one_line
 
 MESSAGE_LIMIT = 400
 _WHOLE_SERVER = "Whole server"
-_MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~@]")
+_MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
 _WWW = re.compile(r"www\.", re.IGNORECASE)
 
 _CSS = """\
@@ -42,7 +42,10 @@ def _md(text: str | None, limit: int = 200) -> str:
     """Server text for Markdown: one line, then escaped so it stays plain text."""
     escaped = _MD_SPECIAL.sub(lambda m: "\\" + m.group(0), one_line(text or "", limit))
     escaped = escaped.replace("://", ":\\//")
-    return _WWW.sub(lambda m: m.group(0)[:3] + "\\.", escaped)
+    escaped = _WWW.sub(lambda m: m.group(0)[:3] + "\\.", escaped)
+    # GFM finds email autolinks after escapes are resolved, so `\@` does nothing: split the
+    # address with an empty comment instead.
+    return escaped.replace("@", "@<!-- -->")
 
 
 def _html(text: str | None, limit: int = 200) -> str:
@@ -79,10 +82,10 @@ def _sections(
     out: list[tuple[str | None, list[Finding]]] = []
     if None in groups:
         out.append((None, groups[None]))
-    known: list[str] = []
+    known: set[str] = set()
     for t in surface.tools:
         if t.name not in known:
-            known.append(t.name)
+            known.add(t.name)
             out.append((t.name, groups.get(t.name, [])))
     out.extend((k, v) for k, v in groups.items() if k is not None and k not in known)
     return out
@@ -131,9 +134,13 @@ def to_markdown(
     return "\n".join(out) + "\n"
 
 
+def _cls(severity: str) -> str:
+    """A class attribute from our own severity value, never from server text."""
+    return f' class="sev-{severity}"' if severity in SEVERITY_ORDER else ""
+
+
 def _sev_cell(severity: str) -> str:
-    cls = f' class="sev-{severity}"' if severity in SEVERITY_ORDER else ""
-    return f"<td{cls}>{_html(severity)}</td>"
+    return f"<td{_cls(severity)}>{_html(severity)}</td>"
 
 
 def _link(rule_id: str, url: str) -> str:
@@ -207,7 +214,3 @@ def to_html(
         )
     out += ["</tbody>", "</table>", "</body>", "</html>"]
     return "\n".join(out) + "\n"
-
-
-def _cls(severity: str) -> str:
-    return f' class="sev-{severity}"' if severity in SEVERITY_ORDER else ""
