@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Vetlayer report: bikeshop</title>
+<style>
+:root { color-scheme: light dark; --fg: #1b1f24; --bg: #ffffff; --line: #d0d7de; --muted: #57606a;
+  --critical: #b42318; --warning: #9a6700; --info: #0b6bcb; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6edf3; --bg: #0d1117; --line: #30363d; --muted: #9198a1;
+    --critical: #ff7b72; --warning: #e3b341; --info: #79c0ff; }
+}
+body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg);
+  background: var(--bg); max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+h1 small { color: var(--muted); font-weight: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: 0.3rem 0.6rem; text-align: left;
+  vertical-align: top; overflow-wrap: anywhere; }
+li { overflow-wrap: anywhere; }
+.sev-critical { color: var(--critical); font-weight: bold; }
+.sev-warning { color: var(--warning); font-weight: bold; }
+.sev-info { color: var(--info); font-weight: bold; }
+a { color: inherit; }
+</style>
+</head>
+<body>
+<h1>bikeshop</h1>
+<p>9 tools, 9 findings (4 critical, 5 warning)</p>
+<h2>Findings</h2>
+<table>
+<thead><tr><th>Rule</th><th>Severity</th><th>Tool</th><th>Message</th></tr></thead>
+<tbody>
+<tr><td><a href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9</a></td><td class="sev-critical">critical</td><td>delete_ticket</td><td>looks like a write (&quot;delete&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9</a></td><td class="sev-critical">critical</td><td>post_ticket_comments</td><td>looks like a write (&quot;post&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9</a></td><td class="sev-critical">critical</td><td>post_tickets</td><td>looks like a write (&quot;post&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9</a></td><td class="sev-critical">critical</td><td>put_ticket_by_id</td><td>looks like a write (&quot;put&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r4" rel="noreferrer">R4</a></td><td class="sev-warning">warning</td><td>get_tickets</td><td>same action as &quot;list_tickets&quot; (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6</a></td><td class="sev-warning">warning</td><td>get_tickets</td><td>parameter &quot;options&quot; is a free-form object with no schema: replace it with a few typed parameters</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6</a></td><td class="sev-warning">warning</td><td>list_tickets</td><td>parameter &quot;options&quot; is a free-form object with no schema: replace it with a few typed parameters</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6</a></td><td class="sev-warning">warning</td><td>post_tickets</td><td>has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6</a></td><td class="sev-warning">warning</td><td>put_ticket_by_id</td><td>has 9 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task</td></tr>
+</tbody>
+</table>
+<h2>Tools</h2>
+<section>
+<h3>get_tickets</h3>
+<ul>
+<li>R4 (<span class="sev-warning">warning</span>): same action as &quot;list_tickets&quot; (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other</li>
+<li>R6 (<span class="sev-warning">warning</span>): parameter &quot;options&quot; is a free-form object with no schema: replace it with a few typed parameters</li>
+</ul>
+</section>
+<section>
+<h3>list_tickets</h3>
+<ul>
+<li>R6 (<span class="sev-warning">warning</span>): parameter &quot;options&quot; is a free-form object with no schema: replace it with a few typed parameters</li>
+</ul>
+</section>
+<section>
+<h3>get_ticket_by_id</h3>
+<p>No findings.</p>
+</section>
+<section>
+<h3>post_tickets</h3>
+<ul>
+<li>R9 (<span class="sev-critical">critical</span>): looks like a write (&quot;post&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</li>
+<li>R6 (<span class="sev-warning">warning</span>): has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task</li>
+</ul>
+</section>
+<section>
+<h3>put_ticket_by_id</h3>
+<ul>
+<li>R9 (<span class="sev-critical">critical</span>): looks like a write (&quot;put&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</li>
+<li>R6 (<span class="sev-warning">warning</span>): has 9 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task</li>
+</ul>
+</section>
+<section>
+<h3>delete_ticket</h3>
+<ul>
+<li>R9 (<span class="sev-critical">critical</span>): looks like a write (&quot;delete&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</li>
+</ul>
+</section>
+<section>
+<h3>get_customers</h3>
+<p>No findings.</p>
+</section>
+<section>
+<h3>get_customer_by_id</h3>
+<p>No findings.</p>
+</section>
+<section>
+<h3>post_ticket_comments</h3>
+<ul>
+<li>R9 (<span class="sev-critical">critical</span>): looks like a write (&quot;post&quot; in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves</li>
+</ul>
+</section>
+<h2>Rules</h2>
+<table>
+<thead><tr><th>Rule</th><th>Severity</th><th>Title</th></tr></thead>
+<tbody>
+<tr><td><a href="https://vetlayer.dev/rules#r4" rel="noreferrer">R4</a></td><td class="sev-warning">warning</td><td>Do not ship the same action under two names</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6</a></td><td class="sev-warning">warning</td><td>Six required parameters at most</td></tr>
+<tr><td><a href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9</a></td><td class="sev-critical">critical</td><td>Every write proposes, then confirms, then executes</td></tr>
+</tbody>
+</table>
+</body>
+</html>

@@ -11,8 +11,7 @@ from pathlib import Path
 import pytest
 
 from vetlayer.render import MESSAGE_LIMIT, to_html, to_markdown
-from vetlayer.rules import RULES, Finding, doc_url, run
-from vetlayer.rules import r4, r6, r9
+from vetlayer.rules import RULES, Finding, doc_url, r4, r6, r9, run
 from vetlayer.surface import Surface, Tool, load_file, one_line
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,9 +53,7 @@ def tool(name: str) -> Tool:
 
 
 def finding(tool_name: str | None, message: str = "msg", rule: str = "R4", severity="warning"):
-    return Finding(
-        rule=rule, severity=severity, tool=tool_name, message=message, doc=doc_url(rule)
-    )
+    return Finding(rule=rule, severity=severity, tool=tool_name, message=message, doc=doc_url(rule))
 
 
 def surface(*names: str, name: str | None = "shop", version: str | None = "1.0") -> Surface:
@@ -227,7 +224,7 @@ def test_names_that_print_the_same_stay_two_sections():
 def test_finding_for_unknown_tool_is_listed_after_the_known_ones():
     md = to_markdown(surface("a"), [finding("ghost", "boo")])
     assert md_headings(md) == ["### a", "### ghost"]
-    assert md.index("boo") > md.index("### ghost")
+    assert md.index("- R4 (warning): boo") > md.index("### ghost")
 
 
 @pytest.mark.parametrize("fmt", [to_markdown, to_html])
@@ -245,7 +242,10 @@ def test_legend_lists_every_rule_given_and_defaults_to_the_registry(fmt):
 
 def test_message_is_cut_at_the_limit():
     msg = "m" * (MESSAGE_LIMIT + 50)
-    for out in (to_markdown(surface("a"), [finding("a", msg)]), to_html(surface("a"), [finding("a", msg)])):
+    for out in (
+        to_markdown(surface("a"), [finding("a", msg)]),
+        to_html(surface("a"), [finding("a", msg)]),
+    ):
         assert "m" * MESSAGE_LIMIT in out
         assert "m" * (MESSAGE_LIMIT + 1) not in out
 
@@ -302,6 +302,8 @@ def build(name: str, version: str, tool_name: str, message: str) -> Surface | tu
 @pytest.mark.parametrize("position", ["name", "version", "tool", "message"])
 def test_html_hostile_text_never_becomes_markup(hostile, position):
     args = {"name": "harmless", "version": "1", "tool": "harmless", "message": "harmless"}
+    if position == "version" and not one_line(hostile):
+        args["version"] = ""  # no printable version: the page omits the version element
     base_surf, base_findings = build(*args.values())
     args[position] = hostile
     surf, findings = build(*args.values())
@@ -352,7 +354,7 @@ def test_html_is_self_contained(fmt):
     assert '<meta charset="utf-8">' in text
     assert 'name="viewport"' in text
     assert (
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         "style-src 'unsafe-inline'; base-uri 'none'\">"
     ) in text
     assert text.count("<style>") == 1
