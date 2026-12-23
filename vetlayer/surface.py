@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 MAX_PAGES = 100
 MAX_TOOLS = 2000
-MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_READ_BYTES = 16 * 1024 * 1024
 _MAX_ECHOED_PROGRAM = 200
 # Program names and paths only: anything else (credentials in URLs, assignments, shell
 # syntax) is never echoed back.
@@ -146,20 +146,20 @@ async def read_url(
     *,
     headers: Iterable[tuple[str, str]] = (),
     timeout_s: float = 30.0,
-    max_response_bytes: int = MAX_RESPONSE_BYTES,
+    max_read_bytes: int = MAX_READ_BYTES,
 ) -> Surface:
     """Connect to an MCP server over streamable HTTP and return its tool surface.
 
     `headers` are sent on every request, except that replies are always requested uncompressed;
-    a repeated name is sent as given. No single HTTP response may carry more than
-    `max_response_bytes` bytes of body; the read stops as soon as one does. Failures are
+    a repeated name is sent as given. All the HTTP response bodies of one read together may
+    not carry more than `max_read_bytes` bytes; the read stops as soon as they do. Failures are
     `SurfaceError`s whose messages name at most the origin of `url`, never its userinfo,
     path or query, a header, or any text the server or the HTTP library produced.
     """
     _check_url(url)
     pairs = [_check_header(name, value) for name, value in headers]
     label = _url_label(url)
-    tap = _ResponseGuard(max_response_bytes)
+    tap = _ResponseGuard(max_read_bytes)
     try:
         with _quiet_logging(), anyio.fail_after(timeout_s):
             async with (
@@ -439,7 +439,7 @@ def _mib(size: int) -> str:
 
 
 class _CountedStream(httpx2.AsyncByteStream):
-    """A response body that ends the read with an error once it passes the guard's limit."""
+    """A response body that ends the read with an error once the read passes the guard's limit."""
 
     def __init__(self, stream: httpx2.AsyncByteStream, guard: "_ResponseGuard") -> None:
         self._stream = stream
@@ -450,14 +450,13 @@ class _CountedStream(httpx2.AsyncByteStream):
         return getattr(self._stream, "elapsed", None)
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        received = 0
         stream = self._stream.__aiter__()
         try:
             async for chunk in stream:
-                received += len(chunk)
-                if received > self._guard.max_bytes:
+                self._guard.received += len(chunk)
+                if self._guard.received > self._guard.max_bytes:
                     self._guard.too_large = True
-                    raise httpx2.ReadError("The response is larger than the limit.")
+                    raise httpx2.ReadError("The read is larger than the limit.")
                 yield chunk
         finally:
             if isinstance(stream, AsyncGenerator):
@@ -472,13 +471,15 @@ class _ResponseGuard:
 
     It remembers the status code of the answer to the last POST sent, as an integer, and none
     while that POST is unanswered; asks for
-    uncompressed replies and refuses any other; and ends a response body that passes
-    `max_bytes`, by its declared length up front or by counting what arrives.
+    uncompressed replies and refuses any other; and ends the read once the bodies of all
+    its responses together pass `max_bytes`, by a declared length that exceeds what is left up
+    front or by counting what arrives.
     """
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
         self.status: int | None = None
+        self.received = 0
         self.too_large = False
         self.compressed = False
 
@@ -495,9 +496,13 @@ class _ResponseGuard:
             self.compressed = True
             raise httpx2.ReadError("The response is compressed.")
         declared = response.headers.get("content-length", "").strip()
-        if declared.isascii() and declared.isdigit() and int(declared) > self.max_bytes:
+        if (
+            declared.isascii()
+            and declared.isdigit()
+            and int(declared) > self.max_bytes - self.received
+        ):
             self.too_large = True
-            raise httpx2.ReadError("The response is larger than the limit.")
+            raise httpx2.ReadError("The read is larger than the limit.")
         response.stream = _CountedStream(response.stream, self)  # type: ignore[arg-type]
 
     def failure(self, label: str) -> SurfaceError | None:
@@ -507,8 +512,8 @@ class _ResponseGuard:
         if self.too_large:
             limit = _mib(self.max_bytes)
             return SurfaceError(
-                f"{_start(label)} sent a response larger than {limit}; vetlayer reads at "
-                f"most {limit}."
+                f"{_start(label)} sent more than {limit} in all; vetlayer reads at most "
+                f"{limit} from a server."
             )
         if self.compressed:
             return SurfaceError(

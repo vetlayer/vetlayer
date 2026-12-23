@@ -67,8 +67,8 @@ def test_it_states_the_size_limits_the_code_enforces():
 
     text = " ".join(section().split())
     assert f"at most {surface.MAX_TOOLS} tools" in text
-    assert f"{surface.MAX_RESPONSE_BYTES // 2**20} MiB per response" in text
-    assert surface.MAX_RESPONSE_BYTES % 2**20 == 0
+    assert f"{surface.MAX_READ_BYTES // 2**20} MiB in all" in text
+    assert surface.MAX_READ_BYTES % 2**20 == 0
 
 
 def test_it_says_what_a_scan_sends_and_stores():

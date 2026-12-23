@@ -83,6 +83,9 @@ class Stub:
         self.get_delay_s = 0.0
         self.delete_status = 405
         self.hang_list = False
+        self.sent_sizes: list[int] = []
+        self.page_pad = 0
+        self.page_count: int | None = None
         self._release = threading.Event()
         stub = self
 
@@ -101,6 +104,7 @@ class Stub:
                 return f"{REFLECTED} {self.command} {self.path} {headers}"
 
             def _send(self, status: int, body: bytes, content_type: str, reason: str | None = None):
+                stub.sent_sizes.append(len(body))
                 self.send_response(status, reason)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
@@ -243,11 +247,17 @@ class Stub:
                     page = int((message.get("params") or {}).get("cursor") or 0)
                     result = {
                         "tools": [
-                            {"name": f"t{page}_{n}", "inputSchema": {"type": "object"}}
+                            {
+                                "name": f"t{page}_{n}",
+                                "description": "x" * stub.page_pad,
+                                "inputSchema": {"type": "object"},
+                            }
                             for n in range(stub.page_size)
                         ],
                         "nextCursor": str(page + 1),
                     }
+                    if stub.page_count is not None and page + 1 >= stub.page_count:
+                        del result["nextCursor"]
                 elif stub.mode == "invalid-result":
                     result = {"tools": [{"name": "t0", "description": self._reflection()}]}
                 else:
