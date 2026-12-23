@@ -134,7 +134,16 @@ def test_registry_is_well_formed():
 
 
 def test_registry_holds_exactly_these_rules_in_order():
-    assert [rule.id for rule in RULES] == ["R3", "R4", "R5", "R6", "R7", "R9", "R11"]
+    assert [rule.id for rule in RULES] == [
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R9",
+        "R11",
+    ]
 
 
 EXIT_CODE_ROWS = [

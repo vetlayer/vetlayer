@@ -94,6 +94,7 @@ def bad_fixture(rule_id):
 # A surface on which the rule reports its most severe level. Rules that report a single level
 # use their bad fixture; R3 and R5 need a surface built to reach their top level.
 TOP_SEVERITY_SURFACES = {
+    "R2": bad_fixture("R2"),
     "R3": lambda: surface(*(tool(f"tool_{n}") for n in range(26))),
     "R4": bad_fixture("R4"),
     "R5": lambda: surface(tool("get_thing", "")),

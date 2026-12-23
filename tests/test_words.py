@@ -18,6 +18,7 @@ from vetlayer.rules.words import (
     is_idempotency_parameter,
     is_protocol_tool,
     lists_allowed_values,
+    read_indicator,
     tokens,
     verb_and_object,
     verb_group,
@@ -164,6 +165,59 @@ def test_write_indicator_word_is_always_from_the_list():
         assert result is not None
         assert result[0] in WRITE_WORDS
         assert result[1] in {"name", "description"}
+
+
+@pytest.mark.parametrize(
+    ("name", "description", "expected"),
+    [
+        ("propose_get_ticket", "Get a ticket.", None),
+        ("confirm_show_order", "Show the order.", None),
+        ("get_ticket", "", ("get", "name")),
+        ("searchTickets", "", ("search", "name")),
+        ("tickets.list", "", ("list", "name")),
+        ("get_post", "Gets a post.", ("get", "name")),
+        ("post_get_history", "Posts history.", None),
+        ("delete_ticket", "Read the ticket.", None),
+        ("ticket_tool", "Lists open tickets.", ("list", "description")),
+        ("ticket_tool", "Searches parts by name.", ("search", "description")),
+        ("ticket_tool", "Fetches a ticket.", ("fetch", "description")),
+        ("ticket_tool", "Describes the repair.", ("describe", "description")),
+        ("ticket_tool", "Show a ticket.", ("show", "description")),
+        ("ticket_tool", "Creates a ticket; read it later.", None),
+        ("ticket_tool", "The ticket tool reads tickets.", None),
+        ("ticket_tool", "", None),
+        ("", "", None),
+        ("ticket_status", "Open tickets.", None),
+    ],
+)
+def test_read_indicator(name, description, expected):
+    assert read_indicator(name, description) == expected
+
+
+def test_read_indicator_word_is_always_from_the_list():
+    for name, description in [("x", "Lists"), ("get_x", ""), ("q", "Searches a thing")]:
+        result = read_indicator(name, description)
+        assert result is not None
+        assert result[0] in READ_WORDS
+        assert result[1] in {"name", "description"}
+
+
+@pytest.mark.parametrize("name", ["get_ticket", "delete_ticket", "ticket_tool", "", "propose_get"])
+@pytest.mark.parametrize(
+    "description",
+    ["", "Gets a ticket.", "Deletes a ticket.", "Use this when asked.", "Lists, then creates."],
+)
+def test_a_tool_is_never_both_a_read_and_a_write(name, description):
+    assert read_indicator(name, description) is None or write_indicator(name, description) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "description"),
+    [("propose_delete_ticket", "Delete."), ("confirm_get_order", "Gets."), ("t", "")],
+)
+def test_protocol_tools_and_verbless_tools_are_neither(name, description):
+    assert read_indicator(name, description) is None
+    assert write_indicator(name, description) is None
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,132 @@
+"""R2: a direct tool only where a record moves."""
+
+from pathlib import Path
+
+import pytest
+from builders import surface, tool
+
+from vetlayer.rules.r2 import RATIO, RULE
+from vetlayer.rules.words import read_indicator, write_indicator
+from vetlayer.surface import load_file
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def reads(count):
+    return [tool(f"get_thing_{n}") for n in range(count)]
+
+
+def writes(count):
+    return [tool(f"create_thing_{n}") for n in range(count)]
+
+
+def message(read_count, write_count):
+    noun = "write tool" if write_count == 1 else "write tools"
+    return (
+        f"{read_count} read tools for {write_count} {noun}, three to one or more: fold the "
+        "reads into a few broad search tools with filters, and keep one tool per write"
+    )
+
+
+ROWS = [
+    pytest.param(reads(3) + writes(1), (3, 1), id="3-reads-1-write-fires"),
+    pytest.param(reads(2) + writes(1), None, id="2-1-silent"),
+    pytest.param(reads(5) + writes(2), None, id="5-2-silent"),
+    pytest.param(reads(6) + writes(2), (6, 2), id="6-2-fires"),
+    pytest.param(reads(9) + writes(3), (9, 3), id="9-3-fires"),
+    pytest.param(reads(8) + writes(3), None, id="8-3-silent"),
+    pytest.param(reads(4) + writes(0), None, id="no-writes-silent"),
+    pytest.param([], None, id="no-tools"),
+    pytest.param(writes(2), None, id="only-writes"),
+    pytest.param(
+        [tool(f"ticket_{n}", "Lists open tickets.") for n in range(3)]
+        + [tool("ticket_note", "Adds a note.")],
+        (3, 1),
+        id="reads-by-description-only",
+    ),
+    pytest.param(
+        reads(3)
+        + [tool("propose_create_ticket"), tool("confirm_create_ticket"), tool("propose_get_x")]
+        + writes(1),
+        (3, 1),
+        id="protocol-tools-are-neither-and-writes-still-counted",
+    ),
+    pytest.param(
+        reads(2)
+        + [tool("propose_get_a"), tool("confirm_get_b"), tool("propose_get_c")]
+        + writes(1),
+        None,
+        id="protocol-tools-are-not-reads",
+    ),
+    pytest.param(
+        reads(2)
+        + [tool("ticket_status"), tool("estimate_totals", "Totals of a ticket.")]
+        + writes(1),
+        None,
+        id="tools-with-no-verb-are-not-reads",
+    ),
+    pytest.param(
+        reads(3) + [tool("propose_delete_ticket"), tool("confirm_pay_invoice")],
+        None,
+        id="protocol-tools-are-not-writes",
+    ),
+]
+
+
+@pytest.mark.parametrize(("tools", "expected"), ROWS)
+def test_ratio_table(tools, expected):
+    findings = RULE.check(surface(*tools))
+    if expected is None:
+        assert findings == []
+        return
+    (found,) = findings
+    assert found.tool is None
+    assert found.severity == "warning"
+    assert found.message == message(*expected)
+
+
+def test_ratio_is_three():
+    assert RATIO == 3
+
+
+def test_message_is_fixed_text_plus_counts():
+    (found,) = RULE.check(surface(*reads(6), *writes(2)))
+    assert found.message == (
+        "6 read tools for 2 write tools, three to one or more: fold the reads into a few "
+        "broad search tools with filters, and keep one tool per write"
+    )
+
+
+def test_message_is_singular_for_one_write_tool():
+    (found,) = RULE.check(surface(*reads(3), *writes(1)))
+    assert found.message.startswith("3 read tools for 1 write tool, ")
+
+
+def test_message_stays_short_for_any_counts():
+    (found,) = RULE.check(surface(*reads(100000), *writes(1000)))
+    assert len(found.message) <= 200
+    assert "\n" not in found.message
+
+
+def test_no_tool_text_in_the_message():
+    odd = tool("get_SECRET", "SECRET read").model_copy(update={"title": "SECRET"})
+    (found,) = RULE.check(surface(odd, odd, odd, *writes(1)))
+    assert "SECRET" not in found.message
+
+
+def test_fixtures():
+    bad = load_file(FIXTURES / "r2" / "bad.json")
+    (found,) = RULE.check(bad)
+    assert (found.tool, found.severity, found.message) == (None, "warning", message(6, 2))
+    clean = load_file(FIXTURES / "r2" / "clean.json")
+    assert RULE.check(clean) == []
+    assert len(clean.tools) == 7
+
+
+def test_bikeshop_has_five_reads_and_four_writes_so_r2_is_silent():
+    shop = load_file(FIXTURES / "bikeshop.json")
+    read_count = sum(1 for t in shop.tools if read_indicator(t.name, t.description))
+    write_count = sum(1 for t in shop.tools if write_indicator(t.name, t.description))
+    assert (read_count, write_count) == (5, 4)
+    assert RULE.check(shop) == []
+    assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []

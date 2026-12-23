@@ -138,6 +138,30 @@ def write_indicator(name: str, description: str) -> tuple[str, str] | None:
     return None
 
 
+def read_indicator(name: str, description: str) -> tuple[str, str] | None:
+    """Return `(word, where)` when a tool looks like a read, else None.
+
+    The mirror of `write_indicator`: `word` is always a member of READ_WORDS and `where` is
+    "name" or "description". A protocol tool is never a read. The first read or write word
+    of the name decides; the description's first word is consulted only when the name holds
+    neither. A tool is never both a read and a write.
+    """
+    if is_protocol_tool(name):
+        return None
+    for token in tokens(name):
+        if token in WRITE_WORDS:
+            return None
+        if token in READ_WORDS:
+            return token, "name"
+    first = tokens(description)[:1]
+    if first:
+        word = first[0]
+        for candidate in (word, word.removesuffix("s"), word.removesuffix("es")):
+            if candidate in READ_WORDS:
+                return candidate, "description"
+    return None
+
+
 def is_confirmation_parameter(param_name: str) -> bool:
     """True for names such as `confirm_token`, `confirmed` or `approvalToken`."""
     parts = tokens(param_name)
