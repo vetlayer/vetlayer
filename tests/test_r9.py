@@ -17,11 +17,13 @@ def flagged(surface) -> list[str]:
     return [f.tool for f in RULE.check(surface)]
 
 
-def tool(name, description="", properties=None, **schema):
+def tool(name, description="", properties=None, annotations=None, **schema):
     schema_dict = {"type": "object", **schema}
     if properties is not None:
         schema_dict["properties"] = properties
-    return Tool(name=name, description=description, inputSchema=schema_dict)
+    return Tool(
+        name=name, description=description, inputSchema=schema_dict, annotations=annotations
+    )
 
 
 def surface(*tools):
@@ -53,7 +55,7 @@ def test_clean_bikeshop_has_no_findings():
     assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []
 
 
-def test_bad_fixture_flags_exactly_the_seven():
+def test_bad_fixture_flags_exactly_the_eight():
     assert flagged(load_file(FIXTURES / "r9" / "bad.json")) == [
         "delete_ticket",
         "sendEstimate",
@@ -62,6 +64,7 @@ def test_bad_fixture_flags_exactly_the_seven():
         "pay_invoice",
         "set_ticket_priority",
         "remove_customer",
+        "workshop_cleanup",
     ]
 
 
@@ -265,3 +268,119 @@ def test_judgement_one_general_confirm_tool_clears_every_write():
         "pay_invoice",
     ]
     assert flagged(Surface(tools=[*stripped, tool("confirm")])) == []
+
+
+NEW_WRITE_VERBS = (
+    "merge push run execute restore archive sync import export publish deploy trigger assign "
+    "move transition close reopen resolve submit upload invite revoke write"
+).split()
+ANNOTATION_MESSAGE = (
+    'looks like a write ("destructiveHint" in its annotations) with no confirmation: '
+    "add a confirmation token parameter or a sibling propose/confirm tool, "
+    "so it runs only after a person approves"
+)
+
+
+def message_for(word, where="name"):
+    return (
+        f'looks like a write ("{word}" in its {where}) with no confirmation: '
+        "add a confirmation token parameter or a sibling propose/confirm tool, "
+        "so it runs only after a person approves"
+    )
+
+
+@pytest.mark.parametrize("word", NEW_WRITE_VERBS)
+def test_each_new_verb_in_a_name_is_flagged_quoting_the_verb(word):
+    [finding] = RULE.check(surface(tool(f"{word}_ticket")))
+    assert finding.message == message_for(word)
+    [finding] = RULE.check(surface(tool(f"ticket_{word}")))
+    assert finding.message == message_for(word)
+
+
+@pytest.mark.parametrize(
+    ("name", "word"),
+    [("overwrite_file", "write"), ("rewriteDocument", "write"), ("filewriter_append", "write")],
+)
+def test_a_name_containing_write_is_flagged_as_write(name, word):
+    [finding] = RULE.check(surface(tool(name)))
+    assert finding.message == message_for(word)
+
+
+@pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
+def test_read_looking_names_with_new_verb_lookalikes_are_not_flagged(name):
+    assert flagged(surface(tool(name))) == []
+
+
+ANNOTATION_ROWS = [
+    pytest.param("delete_order", {"readOnlyHint": True}, [], id="write-name-read-only-hint"),
+    pytest.param(
+        "get_orders", {"destructiveHint": True}, [ANNOTATION_MESSAGE], id="read-name-destructive"
+    ),
+    pytest.param(
+        "order_tool", {"destructiveHint": True}, [ANNOTATION_MESSAGE], id="neutral-destructive"
+    ),
+    pytest.param(
+        "order_tool", {"readOnlyHint": True, "destructiveHint": True}, [], id="both-is-read"
+    ),
+    pytest.param("order_tool", {"readOnlyHint": False}, [], id="read-only-false-is-no-signal"),
+    pytest.param(
+        "order_tool", {"destructiveHint": "true"}, [], id="destructive-string-is-no-signal"
+    ),
+    pytest.param("order_tool", {"destructiveHint": 1}, [], id="destructive-int-is-no-signal"),
+    pytest.param("order_tool", {"destructiveHint": False}, [], id="destructive-false-is-no-signal"),
+    pytest.param(
+        "delete_order",
+        {"destructiveHint": False},
+        [message_for("delete")],
+        id="destructive-false-leaves-words",
+    ),
+    pytest.param(
+        "delete_order",
+        {"readOnlyHint": False},
+        [message_for("delete")],
+        id="read-only-false-leaves-words",
+    ),
+    pytest.param(
+        "delete_order",
+        {"readOnlyHint": "true"},
+        [message_for("delete")],
+        id="read-only-string-leaves-words",
+    ),
+    pytest.param(
+        "propose_delete_order", {"destructiveHint": True}, [], id="protocol-tool-stays-neither"
+    ),
+    pytest.param("confirm_order", {"destructiveHint": True}, [], id="confirm-tool-stays-neither"),
+]
+
+
+@pytest.mark.parametrize(("name", "annotations", "messages"), ANNOTATION_ROWS)
+def test_annotations_decide_first(name, annotations, messages):
+    found = RULE.check(surface(tool(name, annotations=annotations)))
+    assert [f.message for f in found] == messages
+
+
+def test_destructive_annotation_with_a_confirmation_parameter_is_clean():
+    t = tool(
+        "order_tool",
+        properties={"confirm_token": {"type": "string"}},
+        annotations={"destructiveHint": True},
+    )
+    assert flagged(surface(t)) == []
+
+
+def test_destructive_annotation_with_a_sibling_is_clean():
+    assert (
+        flagged(
+            surface(
+                tool("get_order", annotations={"destructiveHint": True}),
+                tool("propose_get_order"),
+            )
+        )
+        == []
+    )
+
+
+def test_destructive_annotation_names_the_tool():
+    [finding] = RULE.check(surface(tool("order_tool", annotations={"destructiveHint": True})))
+    assert finding.tool == "order_tool"
+    assert finding.severity == "critical"

@@ -45,6 +45,16 @@ ODD_SURFACES = {
         tool("удалить_заявку", "Удаляет заявку.", {"номер": {"type": "string"}}),
         tool("\u202edelete\u2028_ticket", "\x1b[2K"),
     ),
+    "junk-annotation-hints": surface(
+        tool("a", annotations={"readOnlyHint": "true", "destructiveHint": 1}),
+        tool("delete_b", annotations={"readOnlyHint": [True], "destructiveHint": {"x": 1}}),
+        tool("get_c", annotations={"readOnlyHint": None, "destructiveHint": "yes"}),
+        tool("d", annotations={}),
+        tool("e", annotations={"readOnlyHint": 1.0, "destructiveHint": float("nan")}),
+        tool("propose_f", annotations={"readOnlyHint": True, "destructiveHint": True}),
+        tool("g", annotations={"destructiveHint": True}),
+        tool("h", annotations={"readOnlyHint": True}),
+    ),
     "large": surface(
         *(
             tool(f"tool_{n}", f"Does thing number {n}.", {"a": {"type": "string"}})

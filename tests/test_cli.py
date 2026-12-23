@@ -260,14 +260,14 @@ def test_lint_clean_file_prints_only_the_count_line():
 FINDING_LINE = re.compile(r"R\d+  (?:critical|warning|info)  \S+  \S.*")
 
 
-def test_lint_bad_fixture_prints_seven_findings():
+def test_lint_bad_fixture_prints_eight_r9_findings():
     result = lint_file(FIXTURES / "r9" / "bad.json")
     assert result.exit_code == 1, result.stderr
     lines = result.stdout.splitlines()
-    assert len(lines) == 22
-    assert lines[0] == "server: 8 tools"
-    assert all(line.startswith("R9  critical  ") for line in lines[1:8])
-    assert sum(1 for line in lines if line.startswith("R9  ")) == 7
+    assert len(lines) == 25
+    assert lines[0] == "server: 9 tools"
+    assert all(line.startswith("R9  critical  ") for line in lines[1:9])
+    assert sum(1 for line in lines if line.startswith("R9  ")) == 8
     for line in lines[1:]:
         assert FINDING_LINE.fullmatch(line), line
 
@@ -388,7 +388,7 @@ def test_lint_rejects_both_sources():
 
 def test_lint_file_prints_the_count_line_first():
     result = lint_file(FIXTURES / "r9" / "bad.json")
-    assert result.stdout.splitlines()[0] == "server: 8 tools"
+    assert result.stdout.splitlines()[0] == "server: 9 tools"
 
 
 FILE_ERRORS = ["missing", "directory", "invalid_json", "no_input_schema"]

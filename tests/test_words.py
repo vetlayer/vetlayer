@@ -47,7 +47,13 @@ def test_lists_are_frozensets_of_lowercase_words(words_):
     assert all(w == w.lower() and w.isalpha() for w in words_)
 
 
-def test_write_words_are_exactly_the_documented_thirteen():
+NEW_WRITE_WORDS = (
+    "merge push run execute restore archive sync import export publish deploy trigger "
+    "assign move transition close reopen resolve submit upload invite revoke write"
+).split()
+
+
+def test_write_words_are_exactly_the_documented_set():
     assert WRITE_WORDS == {
         "create",
         "update",
@@ -62,7 +68,9 @@ def test_write_words_are_exactly_the_documented_thirteen():
         "add",
         "set",
         "cancel",
+        *NEW_WRITE_WORDS,
     }
+    assert len(NEW_WRITE_WORDS) == 23
 
 
 def test_read_write_and_protocol_words_are_disjoint():
@@ -165,6 +173,24 @@ def test_is_protocol_tool(name, expected):
         ("list_tickets", "Creates a list.", None),
         # A name with a write word is decided by the name even if the description is a read.
         ("update_ticket", "Get a ticket.", ("update", "name")),
+        # New verbs decide like the old ones; the first read or write token wins.
+        ("get_export", "", None),
+        ("export_get", "", ("export", "name")),
+        ("ledger_api_write", "", ("write", "name")),
+        ("read_write_log", "", None),
+        ("list_workflow_runs", "", None),
+        ("search_archive", "", None),
+        ("merge_pull_request", "", ("merge", "name")),
+        ("runReport", "", ("run", "name")),
+        # The substring `write` decides after the tokens and before the description.
+        ("overwrite_file", "", ("write", "name")),
+        ("rewriteDocument", "", ("write", "name")),
+        ("filewriter_append", "", ("write", "name")),
+        ("overwrite_file", "Lists files.", ("write", "name")),
+        ("OVERWRITE", "", ("write", "name")),
+        ("get_overwrite", "", None),
+        ("overwrite_list", "", None),
+        ("ticket_tool", "Overwrites a file.", None),
     ],
 )
 def test_write_indicator(name, description, expected):
@@ -172,11 +198,175 @@ def test_write_indicator(name, description, expected):
 
 
 def test_write_indicator_word_is_always_from_the_list():
-    for name, description in [("x", "Creates"), ("delete_x", ""), ("q", "Cancels a thing")]:
+    for name, description in [
+        ("x", "Creates"),
+        ("delete_x", ""),
+        ("q", "Cancels a thing"),
+        ("overwrite_x", ""),
+    ]:
         result = write_indicator(name, description)
         assert result is not None
         assert result[0] in WRITE_WORDS
         assert result[1] in {"name", "description"}
+    assert write_indicator("x", "", {"destructiveHint": True}) == ("destructiveHint", "annotations")
+
+
+@pytest.mark.parametrize(
+    ("description", "word"),
+    [
+        ("Pushes a branch.", "push"),
+        ("Publishes a page.", "publish"),
+        ("Syncs the stock.", "sync"),
+        ("Archives a ticket.", "archive"),
+        ("Merges two tickets.", "merge"),
+        ("Resolves a ticket.", "resolve"),
+        ("Closes a ticket.", "close"),
+        ("Moves a ticket.", "move"),
+        ("Executes a plan.", "execute"),
+        ("Restores a ticket.", "restore"),
+        ("Revokes a key.", "revoke"),
+        ("Invites a customer.", "invite"),
+        ("Triggers a build.", "trigger"),
+        ("Deploys a build.", "deploy"),
+        ("Assigns a mechanic.", "assign"),
+        ("Submits a form.", "submit"),
+        ("Uploads a photo.", "upload"),
+        ("Imports a list.", "import"),
+        ("Exports a list.", "export"),
+        ("Runs a report.", "run"),
+        ("Reopens a ticket.", "reopen"),
+        ("Transitions a ticket.", "transition"),
+        ("Writes a note.", "write"),
+    ],
+)
+def test_write_indicator_description_inflections_of_new_verbs(description, word):
+    assert write_indicator("ticket_tool", description) == (word, "description")
+    assert read_indicator("ticket_tool", description) is None
+
+
+@pytest.mark.parametrize("word", NEW_WRITE_WORDS)
+def test_every_new_verb_is_a_write_in_a_name_and_a_description(word):
+    assert write_indicator(f"{word}_ticket", "") == (word, "name")
+    assert write_indicator(f"ticket_{word}", "") == (word, "name")
+    assert write_indicator("ticket_tool", f"{word.capitalize()} a ticket.") == (word, "description")
+    assert read_indicator(f"{word}_ticket", "") is None
+
+
+def tool_annotations(**hints):
+    return hints
+
+
+READ_LOOKING = "get_orders"
+WRITE_LOOKING = "delete_order"
+NEUTRAL = "order_tool"
+PROTOCOL = "propose_delete_order"
+NAMES = [READ_LOOKING, WRITE_LOOKING, NEUTRAL, PROTOCOL, "overwrite_order", ""]
+JUNK = ["true", "True", 1, 0, "false", None, [], [True], {}, {"x": True}, 1.0]
+ANNOTATIONS = [
+    None,
+    {},
+    {"title": "x"},
+    {"readOnlyHint": True},
+    {"readOnlyHint": False},
+    {"destructiveHint": True},
+    {"destructiveHint": False},
+    {"readOnlyHint": True, "destructiveHint": True},
+    {"readOnlyHint": False, "destructiveHint": True},
+    {"readOnlyHint": True, "destructiveHint": False},
+    {"readOnlyHint": False, "destructiveHint": False},
+    *({"readOnlyHint": junk} for junk in JUNK),
+    *({"destructiveHint": junk} for junk in JUNK),
+    *({"readOnlyHint": junk, "destructiveHint": junk} for junk in JUNK),
+    "readOnlyHint",
+    ["readOnlyHint"],
+    True,
+    7,
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "annotations", "expected_write", "expected_read"),
+    [
+        # readOnlyHint true is a read, whatever the name says.
+        (WRITE_LOOKING, {"readOnlyHint": True}, None, ("readOnlyHint", "annotations")),
+        (NEUTRAL, {"readOnlyHint": True}, None, ("readOnlyHint", "annotations")),
+        (READ_LOOKING, {"readOnlyHint": True}, None, ("readOnlyHint", "annotations")),
+        ("overwrite_order", {"readOnlyHint": True}, None, ("readOnlyHint", "annotations")),
+        # Both true: read.
+        (
+            NEUTRAL,
+            {"readOnlyHint": True, "destructiveHint": True},
+            None,
+            ("readOnlyHint", "annotations"),
+        ),
+        # destructiveHint true is a write, whatever the name says.
+        (READ_LOOKING, {"destructiveHint": True}, ("destructiveHint", "annotations"), None),
+        (NEUTRAL, {"destructiveHint": True}, ("destructiveHint", "annotations"), None),
+        (WRITE_LOOKING, {"destructiveHint": True}, ("destructiveHint", "annotations"), None),
+        (
+            READ_LOOKING,
+            {"readOnlyHint": False, "destructiveHint": True},
+            ("destructiveHint", "annotations"),
+            None,
+        ),
+        # A protocol tool is neither, with or without annotations.
+        (PROTOCOL, {"readOnlyHint": True}, None, None),
+        (PROTOCOL, {"destructiveHint": True}, None, None),
+        (PROTOCOL, {"readOnlyHint": True, "destructiveHint": True}, None, None),
+        ("confirm_get_order", {"readOnlyHint": True}, None, None),
+        # No signal: words decide.
+        (WRITE_LOOKING, {"readOnlyHint": False}, ("delete", "name"), None),
+        (READ_LOOKING, {"destructiveHint": False}, None, ("get", "name")),
+        (WRITE_LOOKING, {"destructiveHint": False}, ("delete", "name"), None),
+        (READ_LOOKING, {"readOnlyHint": False}, None, ("get", "name")),
+        (NEUTRAL, {"readOnlyHint": False}, None, None),
+        (NEUTRAL, {"destructiveHint": False}, None, None),
+        (NEUTRAL, {"destructiveHint": "true"}, None, None),
+        (NEUTRAL, {"readOnlyHint": "true"}, None, None),
+        (NEUTRAL, {"destructiveHint": 1}, None, None),
+        (NEUTRAL, {"readOnlyHint": 1}, None, None),
+        (WRITE_LOOKING, {"readOnlyHint": "true"}, ("delete", "name"), None),
+        (WRITE_LOOKING, {"readOnlyHint": 1}, ("delete", "name"), None),
+        (READ_LOOKING, {"destructiveHint": [True]}, None, ("get", "name")),
+        (WRITE_LOOKING, None, ("delete", "name"), None),
+        (WRITE_LOOKING, {}, ("delete", "name"), None),
+        (WRITE_LOOKING, "readOnlyHint", ("delete", "name"), None),
+        (WRITE_LOOKING, ["readOnlyHint"], ("delete", "name"), None),
+        (WRITE_LOOKING, True, ("delete", "name"), None),
+    ],
+)
+def test_annotations_come_first(name, annotations, expected_write, expected_read):
+    assert write_indicator(name, "", annotations) == expected_write
+    assert read_indicator(name, "", annotations) == expected_read
+
+
+def test_annotations_beat_the_description_too():
+    assert write_indicator("ticket_tool", "Deletes a ticket.", {"readOnlyHint": True}) is None
+    assert read_indicator("ticket_tool", "Lists tickets.", {"destructiveHint": True}) is None
+    assert read_indicator("ticket_tool", "Deletes.", {"readOnlyHint": True}) == (
+        "readOnlyHint",
+        "annotations",
+    )
+
+
+@pytest.mark.parametrize("annotations", ANNOTATIONS, ids=repr)
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("description", ["", "Gets a ticket.", "Deletes a ticket."])
+def test_annotation_grid_never_both_and_words_are_known(name, description, annotations):
+    write = write_indicator(name, description, annotations)
+    read = read_indicator(name, description, annotations)
+    assert write is None or read is None
+    if write is not None:
+        assert write[0] in WRITE_WORDS | {"destructiveHint"}
+        assert write[1] in {"name", "description", "annotations"}
+        assert (write[1] == "annotations") == (write[0] == "destructiveHint")
+    if read is not None:
+        assert read[0] in READ_WORDS | {"readOnlyHint"}
+        assert read[1] in {"name", "description", "annotations"}
+        assert (read[1] == "annotations") == (read[0] == "readOnlyHint")
+    if is_protocol_tool(name):
+        assert write is None
+        assert read is None
 
 
 @pytest.mark.parametrize(
@@ -212,6 +402,11 @@ def test_write_indicator_word_is_always_from_the_list():
         ("ticket_tool", "", None),
         ("", "", None),
         ("ticket_status", "Open tickets.", None),
+        ("get_export", "", ("get", "name")),
+        ("export_get", "", None),
+        ("read_write_log", "", ("read", "name")),
+        ("overwrite_file", "Lists files.", None),
+        ("ticket_tool", "Writes a note.", None),
     ],
 )
 def test_read_indicator(name, description, expected):
@@ -323,6 +518,10 @@ def test_verb_group_returns_the_group_or_a_singleton():
         ("ticket_list_all", ("list", ("all", "ticket"))),
         ("get_list", ("get", ("list",))),
         ("delete", ("delete", ())),
+        ("merge_pull_request", ("merge", ("pull", "request"))),
+        ("export_report", ("export", ("report",))),
+        ("run_workflow", ("run", ("workflow",))),
+        ("get_export", ("get", ("export",))),
         ("ticket_overview", None),
         ("", None),
         ("___", None),

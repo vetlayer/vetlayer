@@ -117,8 +117,8 @@ def test_no_tool_text_in_the_message():
 
 def counts(loaded):
     return (
-        sum(1 for t in loaded.tools if read_indicator(t.name, t.description)),
-        sum(1 for t in loaded.tools if write_indicator(t.name, t.description)),
+        sum(1 for t in loaded.tools if read_indicator(t.name, t.description, t.annotations)),
+        sum(1 for t in loaded.tools if write_indicator(t.name, t.description, t.annotations)),
     )
 
 
@@ -135,8 +135,70 @@ def test_fixtures():
 
 def test_bikeshop_has_five_reads_and_four_writes_so_r2_is_silent():
     shop = load_file(FIXTURES / "bikeshop.json")
-    read_count = sum(1 for t in shop.tools if read_indicator(t.name, t.description))
-    write_count = sum(1 for t in shop.tools if write_indicator(t.name, t.description))
+    read_count = sum(1 for t in shop.tools if read_indicator(t.name, t.description, t.annotations))
+    write_count = sum(
+        1 for t in shop.tools if write_indicator(t.name, t.description, t.annotations)
+    )
     assert (read_count, write_count) == (5, 4)
     assert RULE.check(shop) == []
     assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []
+
+
+def neutral(count, annotations):
+    return [tool(f"item_tool_{n}", annotations=annotations) for n in range(count)]
+
+
+def test_counts_follow_annotations():
+    # No tool has a verb in its name: the split exists only in the annotations.
+    tools = neutral(6, {"readOnlyHint": True}) + neutral(2, {"destructiveHint": True})
+    (found,) = RULE.check(surface(*tools))
+    assert found.message == message(6, 2)
+
+
+def test_annotations_can_clear_the_ratio():
+    tools = reads(6) + [
+        tool(f"create_thing_{n}", annotations={"readOnlyHint": True}) for n in range(2)
+    ]
+    # The "writes" are annotated read-only: 8 reads, no writes.
+    assert RULE.check(surface(*tools)) == []
+    tools = reads(6) + writes(2) + [tool("get_x", annotations={"destructiveHint": True})] * 3
+    # Three read-looking tools are destructive: 6 reads, 5 writes.
+    assert RULE.check(surface(*tools)) == []
+
+
+def test_annotations_can_trigger_the_ratio():
+    tools = reads(3) + [tool("order_tool", annotations={"destructiveHint": True})]
+    (found,) = RULE.check(surface(*tools))
+    assert found.message == message(3, 1)
+
+
+def test_protocol_tools_with_annotations_are_not_counted():
+    tools = reads(2) + [
+        tool("propose_x", annotations={"readOnlyHint": True}),
+        tool("confirm_x", annotations={"destructiveHint": True}),
+    ]
+    assert RULE.check(surface(*tools)) == []
+    assert RULE.check(surface(*reads(3), *tools[2:])) == []
+
+
+@pytest.mark.parametrize(
+    "word",
+    (
+        "merge push run execute restore archive sync import export publish deploy trigger "
+        "assign move transition close reopen resolve submit upload invite revoke write"
+    ).split(),
+)
+def test_new_verbs_count_as_writes(word):
+    (found,) = RULE.check(surface(*reads(3), tool(f"{word}_thing")))
+    assert found.message == message(3, 1)
+
+
+def test_name_containing_write_counts_as_a_write():
+    (found,) = RULE.check(surface(*reads(3), tool("overwrite_file")))
+    assert found.message == message(3, 1)
+
+
+def test_odd_annotation_values_give_no_signal():
+    odd = {"readOnlyHint": "true", "destructiveHint": 1}
+    assert RULE.check(surface(*reads(3), tool("create_x", annotations=odd))) != []
+    assert RULE.check(surface(*reads(3), tool("item_tool", annotations=odd))) == []
