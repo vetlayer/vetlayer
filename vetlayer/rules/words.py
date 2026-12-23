@@ -66,13 +66,8 @@ GENERIC_CONFIRM_OBJECTS = frozenset(
 IDEMPOTENCY_PREFIX = "idempoten"
 # A parameter with one of these as a whole name token carries an idempotency key.
 DEDUPE_WORDS = frozenset({"dedupe", "dedup", "deduplication"})
-# Whole parameter names (as tokens) that are idempotency keys though no word above is in them.
-IDEMPOTENCY_SEQUENCES: tuple[tuple[str, ...], ...] = (
-    ("request", "id"),
-    ("client", "token"),
-    ("client", "request", "token"),
-)
-# Whole parameter names written as one word, matched on the tokens joined with nothing.
+# Idempotency keys named by no single token: a name whose tokens, joined with nothing, equal
+# one of these words, however the name is split or cased (`request_id`, `RequestId`, `requestid`).
 IDEMPOTENCY_JOINED = frozenset({"requestid", "clienttoken", "clientrequesttoken", "dedupekey"})
 
 # A description holding one of these says when the tool applies.
@@ -207,15 +202,16 @@ def is_confirmation_parameter(param_name: str) -> bool:
 def is_idempotency_parameter(param_name: str) -> bool:
     """True for names such as `idempotency_key`, `dedupe_key`, `requestId` or `clientToken`.
 
-    The name qualifies when a token starts with `idempoten`, when a token is a whole word of
-    DEDUPE_WORDS, when its tokens are exactly one of IDEMPOTENCY_SEQUENCES, or when its tokens
-    joined with nothing are one of IDEMPOTENCY_JOINED. Words of a longer name do not count:
-    `parent_request_id`, `request_identifier` and `deduplicate_results` are not keys.
+    The name qualifies when any one of its tokens starts with `idempoten` or is a whole word of
+    DEDUPE_WORDS, wherever that token sits in the name (`parent_idempotency_key` and
+    `skip_dedupe` count), or when all its tokens joined with nothing equal a word of
+    IDEMPOTENCY_JOINED. A token that merely contains the prefix (`nonidempotent_mode`) or
+    extends a dedupe word (`deduplicate_results`) does not count, and neither do extra tokens
+    around a joined word: `parent_request_id` and `request_identifier` are not keys.
     """
     parts = tokens(param_name)
     return (
         any(part.startswith(IDEMPOTENCY_PREFIX) or part in DEDUPE_WORDS for part in parts)
-        or tuple(parts) in IDEMPOTENCY_SEQUENCES
         or "".join(parts) in IDEMPOTENCY_JOINED
     )
 
@@ -293,9 +289,10 @@ def lists_allowed_values(description: str) -> bool:
       and must be the whole description, bar a final period;
     - a slash list such as `asc/desc`, whose values have at least two characters. It counts
       only in a values position: directly after `:`, `(`, `[` or `,` (whitespace may come
-      between), or as the whole description, bar a final period. Slash runs in prose
-      (`name/email`, `owner/repo`) do not count. Runs that are dates, numbers, media types,
-      `and/or`, `either/or`, `input/output` or `read/write` do not count either.
+      between), or as the whole description, bar a final period. In a values position a
+      slash run counts (`Contact: name/email`); in prose it does not (`Search by name/email`,
+      `Repository in owner/repo form`). Runs that are dates, numbers, media types, `and/or`,
+      `either/or`, `input/output` or `read/write` do not count either.
 
     A comma or slash list within 20 characters after "example", "e.g" or "such as" gives
     examples and does not count.

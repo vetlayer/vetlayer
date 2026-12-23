@@ -10,7 +10,6 @@ from vetlayer.rules.words import (
     HTTP_VERBS,
     IDEMPOTENCY_JOINED,
     IDEMPOTENCY_PREFIX,
-    IDEMPOTENCY_SEQUENCES,
     PROTOCOL_WORDS,
     READ_WORDS,
     TOKEN_QUALIFIER_WORDS,
@@ -152,6 +151,8 @@ def test_is_protocol_tool(name, expected):
         ("ticket_tool", "Summarizes a ticket; set expectations with the customer", None),
         ("ticket_tool", "", None),
         ("ticket_tool", "Summary of a ticket. Then update it.", None),
+        ("ticket_tool", "Pa the invoice.", None),
+        ("ticket_tool", "Addss the note.", None),
         ("ticket_tool", "Then creates a ticket.", None),
         ("ticket_tool", "Pays the invoice.", ("pay", "description")),
         ("ticket_tool", "Approves a repair.", ("approve", "description")),
@@ -195,6 +196,8 @@ def test_write_indicator_word_is_always_from_the_list():
         ("ticket_tool", "Describes the repair.", ("describe", "description")),
         ("ticket_tool", "Show a ticket.", ("show", "description")),
         ("ticket_tool", "Then lists tickets.", None),
+        ("ticket_tool", "Quer tickets.", None),
+        ("ticket_tool", "Getss a ticket.", None),
         ("ticket_tool", "Queries tickets.", ("query", "description")),
         ("ticket_tool", "Finds a ticket.", ("find", "description")),
         ("ticket_tool", "Retrieves a ticket.", ("retrieve", "description")),
@@ -393,9 +396,13 @@ LISTING_TRUE = [
     "Order (asc/desc)",
     "  asc/desc  ",
     "Sort by name, asc/desc",
-    # "example" ends just outside the 20-character window before the list.
+    # The marker starts more than 20 characters before the opener, outside the window.
     "Mode, example of the usage and go: asc/desc",
     "Mode, example of the usage and go: asc, desc",
+    # The marker starts 21 characters before the opener, one outside the window.
+    "Mode, example of the usages: asc/desc",
+    "Mode, example of the usages: asc, desc",
+    "Contact: name/email",
 ]
 LISTING_FALSE = [
     "",
@@ -469,7 +476,11 @@ LISTING_FALSE = [
     "Mode: fast, slow.txt",
     "Mode: asc/a-very-long-value-with-more-than-24-characters",
     "Mode: asc/desc-and-then-some-more-text-here-and-more",
-    # "example" ends inside the 20-character window before the list.
+    "Pickup/delivery method",
+    "name/email of the customer",
+    "Date: mm/dd/yyyy",
+    "Mode: asc/desc.txt",
+    # The marker starts exactly 20 characters before the opener, inside the window.
     "Mode, example of the usage: asc/desc",
     "Mode, example of the usage: asc, desc",
 ]
@@ -486,11 +497,6 @@ def test_lists_allowed_values(description, expected):
 def test_idempotency_vocabulary():
     assert IDEMPOTENCY_PREFIX == "idempoten"
     assert DEDUPE_WORDS == {"dedupe", "dedup", "deduplication"}
-    assert IDEMPOTENCY_SEQUENCES == (
-        ("request", "id"),
-        ("client", "token"),
-        ("client", "request", "token"),
-    )
     assert IDEMPOTENCY_JOINED == {"requestid", "clienttoken", "clientrequesttoken", "dedupekey"}
 
 
@@ -517,6 +523,9 @@ def test_idempotency_vocabulary():
         ("requestid", True),
         ("clienttoken", True),
         ("dedupekey", True),
+        ("parent_idempotency_key", True),
+        ("skip_dedupe", True),
+        ("nonidempotent_mode", False),
         ("deduplicate_results", False),
         ("id", False),
         ("requestidentity", False),

@@ -95,6 +95,22 @@ ROWS = [
         [],
         id="any-of-mixed",
     ),
+    pytest.param(
+        one("status", param(["string", "integer"])), [], id="type-list-string-integer"
+    ),
+    pytest.param(one("status", param(["string", "object"])), [], id="type-list-string-object"),
+    pytest.param(
+        one("status", {"anyOf": [{"type": ["string", "null"]}], "description": LISTING}),
+        FLAGGED,
+        id="any-of-branch-type-list-string-null",
+    ),
+    pytest.param(
+        one("status", {"anyOf": [{"type": ["string", "integer"]}], "description": LISTING}),
+        [],
+        id="any-of-branch-type-list-string-integer",
+    ),
+    pytest.param(one("status", param(anyOf=3)), FLAGGED, id="string-any-of-a-number"),
+    pytest.param(one("status", param(anyOf=[3])), FLAGGED, id="string-any-of-number-branch"),
     pytest.param(one("status", param("integer")), [], id="integer"),
     pytest.param(one("status", param("boolean")), [], id="boolean"),
     pytest.param(one("status", param("array")), [], id="array"),

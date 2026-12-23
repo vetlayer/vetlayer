@@ -51,20 +51,37 @@ def _is_free_listing_string(schema: dict[str, Any]) -> bool:
 
 
 def _is_string_parameter(schema: dict[str, Any]) -> bool:
-    """True for `type: string`, a type list of `string` and `null`, or a string/null union."""
-    declared = schema.get("type")
-    if declared == "string":
-        return True
-    if isinstance(declared, list) and "string" in declared:
+    """True when the schema is a string, or a string that may also be null.
+
+    The top-level `type` counts when it is `"string"` or a list of only `"string"` and
+    `"null"` that holds `"string"`. An `anyOf` or `oneOf` counts when it is non-empty and every
+    branch passes that same test on its own `type`, with at least one string branch; a branch
+    that is not an object, or has no `type`, fails it. Any other type (`["string", "integer"]`,
+    `"object"`) is not a string parameter.
+    """
+    if _is_string_or_null_type(schema.get("type")):
         return True
     for key in ("anyOf", "oneOf"):
         branches = schema.get(key)
         if not isinstance(branches, list) or not branches:
             continue
-        types = [branch.get("type") if isinstance(branch, dict) else None for branch in branches]
-        if all(kind in ("string", "null") for kind in types) and "string" in types:
+        kinds = [branch.get("type") if isinstance(branch, dict) else None for branch in branches]
+        if all(_is_string_or_null_type(kind) or kind == "null" for kind in kinds) and any(
+            _is_string_or_null_type(kind) for kind in kinds
+        ):
             return True
     return False
+
+
+def _is_string_or_null_type(declared: Any) -> bool:
+    """True for `"string"`, or a list of only `"string"` and `"null"` holding `"string"`."""
+    if declared == "string":
+        return True
+    return (
+        isinstance(declared, list)
+        and "string" in declared
+        and all(kind in ("string", "null") for kind in declared)
+    )
 
 
 def _is_constrained(schema: dict[str, Any]) -> bool:
