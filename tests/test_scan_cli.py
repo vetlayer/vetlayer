@@ -218,7 +218,8 @@ def test_the_command_waits_for_the_pause_the_module_holds_when_it_runs(tmp_path,
         result = scan(tmp_path, ("Gone shop", f"http://127.0.0.1:{port}/mcp"))
         elapsed = time.monotonic() - started
     assert result.exit_code == 0
-    assert 0.3 <= elapsed < 0.6
+    # The count and placement of the pauses are asserted in tests/test_scan_run.py.
+    assert elapsed >= 0.3
 
 
 def test_the_ok_line_agrees_with_the_report(tmp_path):

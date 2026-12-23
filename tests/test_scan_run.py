@@ -825,15 +825,26 @@ def test_a_refused_probe_then_a_silent_initialize_is_not_retried_and_recorded_un
     assert row["message"].startswith("No answer from")
 
 
-def test_one_pause_separates_the_two_attempts_and_none_follows_the_last(monkeypatch, tmp_path):
-    async def behaviour(url, call):
-        raise SurfaceError("Could not connect.", kind="unreachable")
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("unreachable", ["read", ("sleep", 0.15), "read"]), ("timeout", ["read"])],
+)
+def test_one_pause_separates_the_two_attempts_and_none_follows_the_last(
+    kind, expected, monkeypatch, tmp_path
+):
+    log: list = []
 
-    fake_read_url(monkeypatch, behaviour)
-    started = time.monotonic()
+    async def fake_read(url, *, headers=(), timeout_s=30.0):
+        log.append("read")
+        raise SurfaceError("Failed.", kind=kind)
+
+    async def fake_sleep(seconds):
+        log.append(("sleep", seconds))
+
+    monkeypatch.setattr(scan_module, "read_url", fake_read)
+    monkeypatch.setattr(scan_module.anyio, "sleep", fake_sleep)
     go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.15)
-    elapsed = time.monotonic() - started
-    assert 0.15 <= elapsed < 0.3
+    assert log == expected
 
 
 def test_a_silent_server_gets_one_timeout_and_is_recorded_unreachable(tmp_path):
