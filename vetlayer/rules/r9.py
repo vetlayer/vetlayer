@@ -25,7 +25,7 @@ class WritesNeedConfirmation:
     def check(self, surface: Surface) -> list[Finding]:
         findings: list[Finding] = []
         for index, tool in enumerate(surface.tools):
-            indicator = write_indicator(tool.name, tool.description)
+            indicator = write_indicator(tool.name, tool.description, tool.annotations)
             if indicator is None:
                 continue
             if _has_confirmation_parameter(tool) or _has_sibling_confirm(surface, index):

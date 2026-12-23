@@ -4,8 +4,10 @@ Every list lives here so a change to one is a single, visible edit.
 """
 
 import re
+from typing import Literal
 
-WRITE_WORDS = frozenset(
+# The write verbs R4 also reads as the action of a tool name (see `verb_and_object`).
+CORE_WRITE_WORDS = frozenset(
     {
         "create",
         "update",
@@ -22,6 +24,37 @@ WRITE_WORDS = frozenset(
         "cancel",
     }
 )
+# Calibrated on the three example servers under docs/examples/: the write verbs their tools
+# use, and common write verbs they do not use.
+CALIBRATED_WRITE_WORDS = frozenset(
+    {
+        "merge",
+        "push",
+        "run",
+        "execute",
+        "restore",
+        "archive",
+        "sync",
+        "import",
+        "export",
+        "publish",
+        "deploy",
+        "trigger",
+        "assign",
+        "move",
+        "transition",
+        "close",
+        "reopen",
+        "resolve",
+        "submit",
+        "upload",
+        "invite",
+        "revoke",
+        "write",
+    }
+)
+# The verbs that mark a tool as a write.
+WRITE_WORDS = CORE_WRITE_WORDS | CALIBRATED_WRITE_WORDS
 READ_WORDS = frozenset(
     {
         "get",
@@ -149,42 +182,88 @@ def _first_word_base(description: str, words: frozenset[str]) -> str | None:
     return next((candidate for candidate in candidates if candidate in words), None)
 
 
-def write_indicator(name: str, description: str) -> tuple[str, str] | None:
+_READ_HINT = "readOnlyHint"
+_WRITE_HINT = "destructiveHint"
+# A name token containing this, such as `overwrite` or `filewriter`, is a write word.
+_WRITE_SUBSTRING = "write"
+
+
+def _hint_is_true(annotations: object, key: str) -> bool:
+    """True only when `annotations` is a dict whose `key` is exactly the boolean True."""
+    return isinstance(annotations, dict) and annotations.get(key) is True
+
+
+def _classify(
+    name: str, description: str, annotations: object
+) -> tuple[Literal["read", "write"], str, str] | None:
+    """Decide whether a tool is a read or a write: `(kind, word, where)`, or None for neither.
+
+    The evidence is taken in this order, and the first that decides wins:
+
+    1. `readOnlyHint` exactly True in the annotations is a read, and otherwise
+       `destructiveHint` exactly True is a write, so both True is a read. Any other value
+       (False, a string, a number, a missing key, annotations that are not a dict) is no signal;
+    2. a protocol tool (see `is_protocol_tool`) with no deciding hint is neither;
+    3. the first token of the name that is in READ_WORDS, in WRITE_WORDS, or contains the
+       substring `write` decides, so `get_export` is a read, `export_get` is a write and
+       `overwrite_list` is a write with the word `write`;
+    4. a name containing `write`, in any case, that no token shows (`wRite` splits into `w` and
+       `rite`) is a write with the word `write`;
+    5. the first word of the description, if it is a form of a READ_WORDS or WRITE_WORDS member.
+
+    `where` is "annotations", "name" or "description"; `word` is the annotation key for
+    "annotations" and a list member otherwise.
+    """
+    if _hint_is_true(annotations, _READ_HINT):
+        return "read", _READ_HINT, "annotations"
+    if _hint_is_true(annotations, _WRITE_HINT):
+        return "write", _WRITE_HINT, "annotations"
+    if is_protocol_tool(name):
+        return None
+    for token in tokens(name):
+        if token in READ_WORDS:
+            return "read", token, "name"
+        if token in WRITE_WORDS:
+            return "write", token, "name"
+        if _WRITE_SUBSTRING in token:
+            return "write", _WRITE_SUBSTRING, "name"
+    if _WRITE_SUBSTRING in name.lower():
+        return "write", _WRITE_SUBSTRING, "name"
+    base = _first_word_base(description, WRITE_WORDS)
+    if base:
+        return "write", base, "description"
+    base = _first_word_base(description, READ_WORDS)
+    return ("read", base, "description") if base else None
+
+
+def write_indicator(
+    name: str, description: str, annotations: object = None
+) -> tuple[str, str] | None:
     """Return `(word, where)` when a tool looks like a write, else None.
 
-    `word` is always a member of WRITE_WORDS; `where` is "name" or "description".
-    The first read or write word of the name decides. The description is consulted only
-    when the name holds neither, and only its first word counts: a read tool's description
-    often names the write tool to use instead.
+    `where` is "annotations", "name" or "description". For "annotations" the word is
+    `destructiveHint`; otherwise it is a member of WRITE_WORDS. The evidence order is the one
+    documented on `_classify`: annotations first, then protocol tools are neither, then the
+    first read or write word of the name (a token containing `write` is a write word), then
+    the substring `write` in the name, then the first word of the description. A tool is never
+    both a write and a read.
     """
-    if is_protocol_tool(name):
-        return None
-    for token in tokens(name):
-        if token in READ_WORDS:
-            return None
-        if token in WRITE_WORDS:
-            return token, "name"
-    base = _first_word_base(description, WRITE_WORDS)
-    return (base, "description") if base else None
+    result = _classify(name, description, annotations)
+    return (result[1], result[2]) if result and result[0] == "write" else None
 
 
-def read_indicator(name: str, description: str) -> tuple[str, str] | None:
+def read_indicator(
+    name: str, description: str, annotations: object = None
+) -> tuple[str, str] | None:
     """Return `(word, where)` when a tool looks like a read, else None.
 
-    The mirror of `write_indicator`: `word` is always a member of READ_WORDS and `where` is
-    "name" or "description". A protocol tool is never a read. The first read or write word
-    of the name decides; the description's first word is consulted only when the name holds
-    neither. A tool is never both a read and a write.
+    The mirror of `write_indicator`, derived from the same decision: `where` is "annotations",
+    "name" or "description"; for "annotations" the word is `readOnlyHint`, otherwise it is a
+    member of READ_WORDS. A protocol tool is a read only through `readOnlyHint`, and a tool is
+    never both a read and a write.
     """
-    if is_protocol_tool(name):
-        return None
-    for token in tokens(name):
-        if token in WRITE_WORDS:
-            return None
-        if token in READ_WORDS:
-            return token, "name"
-    base = _first_word_base(description, READ_WORDS)
-    return (base, "description") if base else None
+    result = _classify(name, description, annotations)
+    return (result[1], result[2]) if result and result[0] == "read" else None
 
 
 def is_confirmation_parameter(param_name: str) -> bool:
@@ -227,13 +306,15 @@ def verb_group(verb: str) -> frozenset[str]:
 def verb_and_object(name: str) -> tuple[str, tuple[str, ...]] | None:
     """Split a tool name into its verb and its sorted object tokens.
 
-    The first token in READ_WORDS or WRITE_WORDS is the verb and every other token is
-    the object. Tokens are not stemmed: `ticket` and `tickets` differ on purpose, since
-    a one-record and a many-record tool are a legitimate pair. None without a verb.
+    The first token in READ_WORDS or CORE_WRITE_WORDS is the verb and every other token is
+    the object. A calibrated write verb such as `close` or `run` is not read as a verb here:
+    R4 compares only the verbs that VERB_GROUPS can group. Tokens are not stemmed: `ticket`
+    and `tickets` differ on purpose, since a one-record and a many-record tool are a legitimate
+    pair. None without a verb.
     """
     parts = tokens(name)
     for index, token in enumerate(parts):
-        if token in READ_WORDS or token in WRITE_WORDS:
+        if token in READ_WORDS or token in CORE_WRITE_WORDS:
             return token, tuple(sorted(parts[:index] + parts[index + 1 :]))
     return None
 
@@ -342,6 +423,4 @@ def _is_choice(run: str) -> bool:
         return False
     if all(_FORMAT_LETTERS.fullmatch(part) for part in parts):
         return False
-    return not (
-        "/".join(parts).lower() in _NOT_A_CHOICE or parts[0].lower() in MEDIA_TYPE_FAMILIES
-    )
+    return not ("/".join(parts).lower() in _NOT_A_CHOICE or parts[0].lower() in MEDIA_TYPE_FAMILIES)

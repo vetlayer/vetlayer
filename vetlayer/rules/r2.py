@@ -15,8 +15,12 @@ class DirectToolOnlyWhereARecordMoves:
     severity: Severity = "warning"
 
     def check(self, surface: Surface) -> list[Finding]:
-        reads = sum(1 for t in surface.tools if read_indicator(t.name, t.description))
-        writes = sum(1 for t in surface.tools if write_indicator(t.name, t.description))
+        reads = sum(
+            1 for t in surface.tools if read_indicator(t.name, t.description, t.annotations)
+        )
+        writes = sum(
+            1 for t in surface.tools if write_indicator(t.name, t.description, t.annotations)
+        )
         if writes < 1 or reads < RATIO * writes:
             return []
         noun = "write tool" if writes == 1 else "write tools"

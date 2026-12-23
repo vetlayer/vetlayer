@@ -10,21 +10,21 @@ Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `op
 
 ## Three real reports
 
-`vetlayer lint` was run against three public MCP servers on 2026-12-23, each with a read-only key. These are the reports as the tool printed them; nothing was edited.
+`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered; lint only calls `initialize` and `tools/list`, so no tool was invoked and nothing was written. These are the reports as the tool printed them; nothing was edited.
 
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |
-| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 16 | 45 | [Markdown](docs/examples/api.githubcopilot.com/report.md), [JSON](docs/examples/api.githubcopilot.com/report.json) |
-| Linear, `https://mcp.linear.app/mcp` | 139 | 73 | 154 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
-| Stripe, `https://mcp.stripe.com` | 11 | 1 | 7 | [Markdown](docs/examples/mcp.stripe.com/report.md), [JSON](docs/examples/mcp.stripe.com/report.json) |
+| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 18 | 47 | [Markdown](docs/examples/api.githubcopilot.com/report.md), [JSON](docs/examples/api.githubcopilot.com/report.json) |
+| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 175 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
+| Stripe, `https://mcp.stripe.com` | 11 | 1 | 8 | [Markdown](docs/examples/mcp.stripe.com/report.md), [JSON](docs/examples/mcp.stripe.com/report.json) |
 
 Every finding below is about the tool definitions a server lists (names, descriptions, parameters), not about what happens when a tool is called.
 
-**GitHub.** The server lists 47 tools, close to twice the budget of 25 the rules allow for an always-on surface, so the first question is which tools an agent needs loaded all the time. In their definitions, 15 tools that create, update or delete something have no confirmation parameter or propose/confirm tool and no idempotency key, and 27 descriptions are under 20 words.
+**GitHub.** The server lists 47 tools, close to twice the budget of 25 the rules allow for an always-on surface, so the first question is which tools an agent needs loaded all the time. In their definitions, 17 write tools have no confirmation parameter or propose/confirm tool and no idempotency key, and 27 descriptions are under 20 words.
 
-**Linear.** The server lists 139 tools, more than five times the budget of 25. In their definitions, 72 write tools have no confirmation parameter or propose/confirm tool and no idempotency key; 62 descriptions are under 20 words, and 9 parameters are free-form objects such as `filter`.
+**Linear.** The server lists 139 tools, more than five times the budget of 25. Its own annotations mark 93 of them with `destructiveHint`, which the rules read as a write; in their definitions, none of the 93 has a confirmation parameter, a propose/confirm tool or an idempotency key. Beyond that, 62 descriptions are under 20 words and 9 parameters are free-form objects such as `filter`.
 
-**Stripe.** The server lists 11 tools, inside the budget of 25, and this is the shortest report of the three. The single critical finding is `send_stripe_feedback`, whose definition has no confirmation parameter or propose/confirm tool; the 7 warnings include 2 general API tools that take a free-form `parameters` object and 2 descriptions under 20 words.
+**Stripe.** The server lists 11 tools, inside the budget of 25, and this is the shortest report of the three. The general write tool, `stripe_api_write`, has a confirmation parameter, so the single critical finding is `send_stripe_feedback`, whose definition has none and no propose/confirm tool. The 8 warnings include 2 general API tools that take a free-form `parameters` object and 2 descriptions under 20 words.
 
 How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](docs/examples/README.md).
 

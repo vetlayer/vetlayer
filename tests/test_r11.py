@@ -6,6 +6,7 @@ import pytest
 from builders import surface, tool
 
 from vetlayer.rules.r11 import RULE
+from vetlayer.rules.words import CALIBRATED_WRITE_WORDS
 from vetlayer.surface import load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -139,6 +140,7 @@ def test_fixtures():
         ("updateTicketStatus", "warning", message("update")),
         ("ticket_note", "warning", message("add", "description")),
         ("send_estimate", "warning", message("send")),
+        ("workshop_cleanup", "warning", ANNOTATION_MESSAGE),
     ]
     for name in ("r11/clean.json", "bikeshop_clean.json"):
         assert RULE.check(load_file(FIXTURES / name)) == []
@@ -149,3 +151,86 @@ def test_fixtures():
         ("delete_ticket", message("delete")),
         ("post_ticket_comments", message("post")),
     ]
+
+
+ANNOTATION_MESSAGE = (
+    'looks like a write ("destructiveHint" in its annotations) with no idempotency key: '
+    "add an idempotency key parameter, so a retried call does not repeat the write"
+)
+
+
+def found(*tools):
+    return [(f.tool, f.message) for f in RULE.check(surface(*tools))]
+
+
+@pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
+def test_each_calibrated_verb_in_a_name_is_flagged_quoting_the_verb(word):
+    assert found(tool(f"{word}_ticket")) == [(f"{word}_ticket", message(word))]
+    assert found(tool(f"ticket_{word}", "", {"request_id": text()})) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "word"),
+    [
+        ("overwrite_file", "write"),
+        ("rewriteDocument", "write"),
+        ("filewriter_append", "write"),
+        ("overwrite_list", "write"),
+        ("typewriter_status", "write"),
+    ],
+)
+def test_a_name_containing_write_is_flagged_as_write(name, word):
+    assert found(tool(name)) == [(name, message(word))]
+
+
+@pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
+def test_read_looking_names_containing_a_calibrated_verb_are_not_flagged(name):
+    assert found(tool(name)) == []
+
+
+ANNOTATION_ROWS = [
+    pytest.param("delete_order", {"readOnlyHint": True}, [], id="write-name-read-only-hint"),
+    pytest.param(
+        "get_orders",
+        {"destructiveHint": True},
+        [("get_orders", ANNOTATION_MESSAGE)],
+        id="read-name-destructive",
+    ),
+    pytest.param(
+        "order_tool",
+        {"destructiveHint": True},
+        [("order_tool", ANNOTATION_MESSAGE)],
+        id="neutral-destructive",
+    ),
+    pytest.param(
+        "order_tool", {"readOnlyHint": True, "destructiveHint": True}, [], id="both-is-read"
+    ),
+    pytest.param("order_tool", {"readOnlyHint": False}, [], id="read-only-false-no-signal"),
+    pytest.param("order_tool", {"destructiveHint": "true"}, [], id="string-no-signal"),
+    pytest.param(
+        "delete_order",
+        {"readOnlyHint": 1},
+        [("delete_order", message("delete"))],
+        id="read-only-int-leaves-words",
+    ),
+    pytest.param(
+        "confirm_payment_intent",
+        {"destructiveHint": True},
+        [("confirm_payment_intent", ANNOTATION_MESSAGE)],
+        id="protocol-destructive-is-a-write",
+    ),
+    pytest.param(
+        "propose_delete_order", {"readOnlyHint": True}, [], id="protocol-read-only-is-a-read"
+    ),
+    pytest.param("propose_delete_order", None, [], id="protocol-no-hint-is-neither"),
+]
+
+
+@pytest.mark.parametrize(("name", "annotations", "expected"), ANNOTATION_ROWS)
+def test_annotations_decide_first(name, annotations, expected):
+    assert found(tool(name, annotations=annotations)) == expected
+
+
+def test_idempotency_parameter_clears_a_destructive_annotated_tool():
+    t = tool("order_tool", "", {"idempotency_key": text()}, annotations={"destructiveHint": True})
+    assert found(t) == []

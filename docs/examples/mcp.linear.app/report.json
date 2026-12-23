@@ -21,7 +21,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateIssueLabel",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -35,7 +35,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateIssueLabel",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -47,7 +47,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateIssueLabel",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -61,7 +61,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateIssueLabel",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -73,7 +73,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteIssueLabel",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -87,18 +87,40 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteIssueLabel",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
     {
       "name": "MergeIssueLabels",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "MergeIssueLabels",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "MergeIssueLabels",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "RetireIssueLabel",
       "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RetireIssueLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
         {
           "rule": "R4",
           "severity": "warning",
@@ -114,6 +136,13 @@
           "doc": "https://vetlayer.dev/rules#r4"
         },
         {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RetireIssueLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
+        {
           "rule": "R5",
           "severity": "info",
           "tool": "RetireIssueLabel",
@@ -125,6 +154,13 @@
     {
       "name": "RestoreIssueLabel",
       "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RestoreIssueLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
         {
           "rule": "R4",
           "severity": "warning",
@@ -145,6 +181,13 @@
           "tool": "RestoreIssueLabel",
           "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RestoreIssueLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -167,7 +210,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProjectLabel",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -181,7 +224,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProjectLabel",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -193,7 +236,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateProjectLabel",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -207,7 +250,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateProjectLabel",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -219,7 +262,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteProjectLabel",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -233,24 +276,53 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteProjectLabel",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
     {
       "name": "MergeProjectLabels",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "MergeProjectLabels",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "MergeProjectLabels",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "RetireProjectLabel",
       "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RetireProjectLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
         {
           "rule": "R4",
           "severity": "warning",
           "tool": "RetireProjectLabel",
           "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
           "doc": "https://vetlayer.dev/rules#r4"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RetireProjectLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         },
         {
           "rule": "R5",
@@ -265,6 +337,13 @@
       "name": "RestoreProjectLabel",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RestoreProjectLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R4",
           "severity": "warning",
           "tool": "RestoreProjectLabel",
@@ -277,6 +356,13 @@
           "tool": "RestoreProjectLabel",
           "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RestoreProjectLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -299,7 +385,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateInitiativeLabel",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -313,7 +399,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateInitiativeLabel",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -325,7 +411,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateInitiativeLabel",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -339,7 +425,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateInitiativeLabel",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -351,7 +437,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteInitiativeLabel",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -365,18 +451,47 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteInitiativeLabel",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
     {
       "name": "MergeInitiativeLabels",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "MergeInitiativeLabels",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "MergeInitiativeLabels",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "RetireInitiativeLabel",
       "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RetireInitiativeLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RetireInitiativeLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
         {
           "rule": "R5",
           "severity": "info",
@@ -390,11 +505,25 @@
       "name": "RestoreInitiativeLabel",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RestoreInitiativeLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R5",
           "severity": "warning",
           "tool": "RestoreInitiativeLabel",
           "message": "description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RestoreInitiativeLabel",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -405,14 +534,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateUserSkill",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateUserSkill",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -424,14 +553,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateUserSkill",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateUserSkill",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -443,7 +572,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteUserSkill",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -457,7 +586,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteUserSkill",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -537,14 +666,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateTeam",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateTeam",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -563,7 +692,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateTeam",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -577,7 +706,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateTeam",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -589,14 +718,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "AddTeamMember",
-          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "AddTeamMember",
-          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -615,14 +744,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "BulkAddTeamMember",
-          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "BulkAddTeamMember",
-          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -634,14 +763,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateTeamMemberRole",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateTeamMemberRole",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -653,14 +782,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "RemoveTeamMember",
-          "message": "looks like a write (\"remove\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "RemoveTeamMember",
-          "message": "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -683,7 +812,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateIssue",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -697,7 +826,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateIssue",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -709,14 +838,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "BulkUpdateIssue",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "BulkUpdateIssue",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -728,7 +857,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateAttachment",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -742,7 +871,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateAttachment",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -754,7 +883,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteAttachment",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -768,7 +897,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteAttachment",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -780,7 +909,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteIssue",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -794,7 +923,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteIssue",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -803,11 +932,25 @@
       "name": "RestoreIssue",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RestoreIssue",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R5",
           "severity": "warning",
           "tool": "RestoreIssue",
           "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RestoreIssue",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -818,14 +961,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateAttachmentFromUpload",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateAttachmentFromUpload",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -841,14 +984,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateIssue",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateIssue",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -886,14 +1029,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateIssueTemplate",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateIssueTemplate",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -912,14 +1055,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateIssueTemplate",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateIssueTemplate",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -1010,7 +1153,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateCycle",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1024,7 +1167,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateCycle",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1036,7 +1179,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdatePullRequestReviewFinding",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1050,14 +1193,29 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdatePullRequestReviewFinding",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
     {
       "name": "RerunPullRequestReview",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RerunPullRequestReview",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RerunPullRequestReview",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "ListDocumentTemplates",
@@ -1085,7 +1243,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateDocumentTemplate",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1099,7 +1257,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateDocumentTemplate",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1111,7 +1269,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateDocumentTemplate",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1125,7 +1283,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateDocumentTemplate",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1137,7 +1295,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteDocumentTemplate",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1151,7 +1309,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteDocumentTemplate",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1175,7 +1333,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProjectTemplate",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1189,7 +1347,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProjectTemplate",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1201,14 +1359,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateProjectTemplate",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateProjectTemplate",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -1231,14 +1389,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateInboxNotification",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateInboxNotification",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1250,14 +1408,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "SetReminder",
-          "message": "looks like a write (\"set\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "SetReminder",
-          "message": "looks like a write (\"set\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1273,7 +1431,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProject",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1287,7 +1445,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProject",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1299,14 +1457,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProjectSlackChannel",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProjectSlackChannel",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1318,7 +1476,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateProject",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1332,7 +1490,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateProject",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1344,7 +1502,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteProject",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1358,7 +1516,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteProject",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1367,11 +1525,25 @@
       "name": "RestoreProject",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RestoreProject",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R5",
           "severity": "warning",
           "tool": "RestoreProject",
           "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RestoreProject",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -1382,7 +1554,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProjectMilestone",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1396,7 +1568,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProjectMilestone",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1408,7 +1580,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateProjectMilestone",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1422,7 +1594,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateProjectMilestone",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1434,7 +1606,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteProjectMilestone",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1448,7 +1620,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteProjectMilestone",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1507,7 +1679,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProjectView",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1528,7 +1700,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProjectView",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1540,7 +1712,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateProjectView",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1561,7 +1733,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateProjectView",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1573,7 +1745,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteProjectView",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1587,7 +1759,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteProjectView",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1603,14 +1775,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateProjectUpdate",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateProjectUpdate",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1634,7 +1806,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpsertProjectUpdateDraft",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1648,7 +1820,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpsertProjectUpdateDraft",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1660,7 +1832,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteProjectUpdateDraft",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1674,7 +1846,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteProjectUpdateDraft",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1686,14 +1858,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateProjectUpdate",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateProjectUpdate",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1705,7 +1877,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteProjectUpdate",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1719,7 +1891,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteProjectUpdate",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1735,14 +1907,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "SaveReviewCriterion",
-          "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "SaveReviewCriterion",
-          "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1754,14 +1926,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteReviewCriterion",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteReviewCriterion",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1785,14 +1957,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateRiskAssessment",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateRiskAssessment",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1808,7 +1980,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateAutomation",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1822,7 +1994,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateAutomation",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -1853,14 +2025,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateAutomation",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateAutomation",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -1876,11 +2048,25 @@
       "name": "EditAutomation",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "EditAutomation",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R6",
           "severity": "warning",
           "tool": "EditAutomation",
           "message": "parameter \"conditionPrompt\" is a free-form object with no schema: replace it with a few typed parameters",
           "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "EditAutomation",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -1891,7 +2077,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteAutomation",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1905,7 +2091,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteAutomation",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1913,6 +2099,20 @@
     {
       "name": "RunAutomation",
       "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RunAutomation",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RunAutomation",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
         {
           "rule": "R5",
           "severity": "info",
@@ -1929,14 +2129,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "PostComment",
-          "message": "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "PostComment",
-          "message": "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1945,11 +2145,25 @@
       "name": "EditComment",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "EditComment",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R5",
           "severity": "warning",
           "tool": "EditComment",
           "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "EditComment",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -1960,7 +2174,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteComment",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -1974,7 +2188,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteComment",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -1983,11 +2197,25 @@
       "name": "ResolveComment",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "ResolveComment",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R5",
           "severity": "warning",
           "tool": "ResolveComment",
           "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "ResolveComment",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -2006,7 +2234,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateDocument",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2020,7 +2248,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateDocument",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2032,7 +2260,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateDocument",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2046,7 +2274,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateDocument",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2058,7 +2286,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteDocument",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2072,7 +2300,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteDocument",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2081,21 +2309,64 @@
       "name": "RestoreDocument",
       "findings": [
         {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "RestoreDocument",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
           "rule": "R5",
           "severity": "warning",
           "tool": "RestoreDocument",
           "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
           "doc": "https://vetlayer.dev/rules#r5"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "RestoreDocument",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
     {
       "name": "ShareDocument",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "ShareDocument",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "ShareDocument",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "PinDocument",
       "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "PinDocument",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "PinDocument",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        },
         {
           "rule": "R5",
           "severity": "info",
@@ -2116,14 +2387,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateTeamResource",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateTeamResource",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -2142,14 +2413,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateTeamResource",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateTeamResource",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -2168,14 +2439,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteTeamResource",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteTeamResource",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -2198,7 +2469,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateWorkspaceResource",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2212,7 +2483,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateWorkspaceResource",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2224,14 +2495,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateWorkspaceResource",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateWorkspaceResource",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -2250,14 +2521,14 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteWorkspaceResource",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteWorkspaceResource",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         },
         {
@@ -2292,7 +2563,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateIssueView",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2313,7 +2584,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateIssueView",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2325,7 +2596,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "UpdateIssueView",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2346,7 +2617,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "UpdateIssueView",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2358,7 +2629,7 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "DeleteIssueView",
-          "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
@@ -2372,7 +2643,7 @@
           "rule": "R11",
           "severity": "warning",
           "tool": "DeleteIssueView",
-          "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
@@ -2395,7 +2666,22 @@
     },
     {
       "name": "PrepareFileUpload",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "PrepareFileUpload",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "PrepareFileUpload",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "CreateFile",
@@ -2404,21 +2690,36 @@
           "rule": "R9",
           "severity": "critical",
           "tool": "CreateFile",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
           "doc": "https://vetlayer.dev/rules#r9"
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "CreateFile",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
           "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
     {
       "name": "SubmitToolFeedback",
-      "findings": []
+      "findings": [
+        {
+          "rule": "R9",
+          "severity": "critical",
+          "tool": "SubmitToolFeedback",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "SubmitToolFeedback",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
+        }
+      ]
     },
     {
       "name": "ReadSkillGuide",
@@ -2445,511 +2746,658 @@
       "rule": "R9",
       "severity": "critical",
       "tool": "AddTeamMember",
-      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "BulkAddTeamMember",
-      "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "BulkUpdateIssue",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateAttachmentFromUpload",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateAutomation",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateDocument",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateDocumentTemplate",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateFile",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateInitiativeLabel",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateIssue",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateIssueLabel",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateIssueTemplate",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateIssueView",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProject",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProjectLabel",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProjectMilestone",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProjectSlackChannel",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProjectTemplate",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProjectUpdate",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateProjectView",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateTeam",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateTeamResource",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateUserSkill",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "CreateWorkspaceResource",
-      "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteAttachment",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteAutomation",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteComment",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteDocument",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteDocumentTemplate",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteInitiativeLabel",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteIssue",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteIssueLabel",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteIssueView",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteProject",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteProjectLabel",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteProjectMilestone",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteProjectUpdate",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteProjectUpdateDraft",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteProjectView",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteReviewCriterion",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteTeamResource",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteUserSkill",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "DeleteWorkspaceResource",
-      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "EditAutomation",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "EditComment",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "MergeInitiativeLabels",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "MergeIssueLabels",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "MergeProjectLabels",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "PinDocument",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "PostComment",
-      "message": "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "PrepareFileUpload",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "RemoveTeamMember",
-      "message": "looks like a write (\"remove\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RerunPullRequestReview",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "ResolveComment",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RestoreDocument",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RestoreInitiativeLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RestoreIssue",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RestoreIssueLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RestoreProject",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RestoreProjectLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RetireInitiativeLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RetireIssueLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RetireProjectLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "RunAutomation",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "SaveReviewCriterion",
-      "message": "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "SetReminder",
-      "message": "looks like a write (\"set\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "ShareDocument",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9"
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "SubmitToolFeedback",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateAttachment",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateAutomation",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateCycle",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateDocument",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateDocumentTemplate",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateInboxNotification",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateInitiativeLabel",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateIssue",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateIssueLabel",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateIssueTemplate",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateIssueView",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateProject",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateProjectLabel",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateProjectMilestone",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateProjectTemplate",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateProjectUpdate",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateProjectView",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdatePullRequestReviewFinding",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateRiskAssessment",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateTeam",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateTeamMemberRole",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateTeamResource",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateUserSkill",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpdateWorkspaceResource",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R9",
       "severity": "critical",
       "tool": "UpsertProjectUpdateDraft",
-      "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
       "doc": "https://vetlayer.dev/rules#r9"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "AddTeamMember",
-      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -2963,14 +3411,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "BulkAddTeamMember",
-      "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "BulkUpdateIssue",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -2984,7 +3432,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateAttachmentFromUpload",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -2998,7 +3446,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateAutomation",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3012,7 +3460,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateDocument",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3026,14 +3474,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateDocumentTemplate",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateFile",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3047,14 +3495,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateInitiativeLabel",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateIssue",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3068,14 +3516,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateIssueLabel",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateIssueTemplate",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3096,7 +3544,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateIssueView",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3110,7 +3558,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProject",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3124,7 +3572,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProjectLabel",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3138,14 +3586,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProjectMilestone",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProjectSlackChannel",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3159,14 +3607,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProjectTemplate",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProjectUpdate",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3187,28 +3635,28 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateProjectView",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateTeam",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateTeamResource",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateUserSkill",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3222,7 +3670,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "CreateWorkspaceResource",
-      "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3236,7 +3684,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteAttachment",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3250,7 +3698,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteAutomation",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3264,7 +3712,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteComment",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3278,7 +3726,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteDocument",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3292,7 +3740,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteDocumentTemplate",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3306,7 +3754,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteInitiativeLabel",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3320,7 +3768,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteIssue",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3334,7 +3782,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteIssueLabel",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3348,7 +3796,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteIssueView",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3362,7 +3810,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteProject",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3376,7 +3824,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteProjectLabel",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3390,7 +3838,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteProjectMilestone",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3404,7 +3852,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteProjectUpdate",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3418,7 +3866,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteProjectUpdateDraft",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3432,21 +3880,21 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteProjectView",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteReviewCriterion",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteTeamResource",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3460,14 +3908,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteUserSkill",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "DeleteWorkspaceResource",
-      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3478,11 +3926,25 @@
       "doc": "https://vetlayer.dev/rules#r6"
     },
     {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "EditAutomation",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
       "rule": "R5",
       "severity": "warning",
       "tool": "EditComment",
       "message": "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
       "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "EditComment",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R5",
@@ -3592,8 +4054,43 @@
     {
       "rule": "R11",
       "severity": "warning",
+      "tool": "MergeInitiativeLabels",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "MergeIssueLabels",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "MergeProjectLabels",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "PinDocument",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
       "tool": "PostComment",
-      "message": "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "PrepareFileUpload",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3607,7 +4104,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "RemoveTeamMember",
-      "message": "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RerunPullRequestReview",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3618,11 +4122,25 @@
       "doc": "https://vetlayer.dev/rules#r5"
     },
     {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "ResolveComment",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
       "rule": "R5",
       "severity": "warning",
       "tool": "RestoreDocument",
       "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
       "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RestoreDocument",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R5",
@@ -3632,11 +4150,25 @@
       "doc": "https://vetlayer.dev/rules#r5"
     },
     {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RestoreInitiativeLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
       "rule": "R5",
       "severity": "warning",
       "tool": "RestoreIssue",
       "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
       "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RestoreIssue",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R4",
@@ -3660,11 +4192,25 @@
       "doc": "https://vetlayer.dev/rules#r5"
     },
     {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RestoreIssueLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
       "rule": "R5",
       "severity": "warning",
       "tool": "RestoreProject",
       "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
       "doc": "https://vetlayer.dev/rules#r5"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RestoreProject",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R4",
@@ -3681,6 +4227,20 @@
       "doc": "https://vetlayer.dev/rules#r5"
     },
     {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RestoreProjectLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RetireInitiativeLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
       "rule": "R4",
       "severity": "warning",
       "tool": "RetireIssueLabel",
@@ -3695,6 +4255,13 @@
       "doc": "https://vetlayer.dev/rules#r4"
     },
     {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RetireIssueLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
       "rule": "R4",
       "severity": "warning",
       "tool": "RetireProjectLabel",
@@ -3704,8 +4271,22 @@
     {
       "rule": "R11",
       "severity": "warning",
+      "tool": "RetireProjectLabel",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "RunAutomation",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
       "tool": "SaveReviewCriterion",
-      "message": "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3719,7 +4300,21 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "SetReminder",
-      "message": "looks like a write (\"set\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "ShareDocument",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "SubmitToolFeedback",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3740,14 +4335,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateAttachment",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateAutomation",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3761,7 +4356,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateCycle",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3775,7 +4370,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateDocument",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3789,14 +4384,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateDocumentTemplate",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateInboxNotification",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3810,7 +4405,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateInitiativeLabel",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3824,7 +4419,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateIssue",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3838,14 +4433,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateIssueLabel",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateIssueTemplate",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3866,7 +4461,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateIssueView",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3880,7 +4475,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateProject",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3894,7 +4489,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateProjectLabel",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3908,21 +4503,21 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateProjectMilestone",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateProjectTemplate",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateProjectUpdate",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3943,7 +4538,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateProjectView",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3957,14 +4552,14 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdatePullRequestReviewFinding",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateRiskAssessment",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -3978,35 +4573,35 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateTeam",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateTeamMemberRole",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateTeamResource",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateUserSkill",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "UpdateWorkspaceResource",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -4020,7 +4615,7 @@
       "rule": "R11",
       "severity": "warning",
       "tool": "UpsertProjectUpdateDraft",
-      "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "doc": "https://vetlayer.dev/rules#r11"
     },
     {
@@ -4208,9 +4803,9 @@
   ],
   "summary": {
     "tools": 139,
-    "findings": 253,
-    "critical": 73,
-    "warning": 154,
+    "findings": 295,
+    "critical": 94,
+    "warning": 175,
     "info": 26
   }
 }

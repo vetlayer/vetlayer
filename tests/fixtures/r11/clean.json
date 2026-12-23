@@ -336,6 +336,25 @@
           "confirm_token"
         ]
       }
+    },
+    {
+      "name": "run_stock_report",
+      "description": "Totals the spare parts on the shelf and returns one line per part. Use this for the weekly stock check; it changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shelf": {
+            "type": "string",
+            "description": "Shelf label, for example A3."
+          }
+        },
+        "required": [
+          "shelf"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
     }
   ]
 }

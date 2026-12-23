@@ -121,6 +121,29 @@
         },
         "required": []
       }
+    },
+    {
+      "name": "workshop_cleanup",
+      "description": "Clears the finished work from a ticket.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number, for example T-12."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
     }
   ]
 }

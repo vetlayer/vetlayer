@@ -17,7 +17,7 @@ class WritesAreIdempotent:
     def check(self, surface: Surface) -> list[Finding]:
         findings: list[Finding] = []
         for tool in surface.tools:
-            indicator = write_indicator(tool.name, tool.description)
+            indicator = write_indicator(tool.name, tool.description, tool.annotations)
             if indicator is None or _has_idempotency_parameter(tool):
                 continue
             word, where = indicator
