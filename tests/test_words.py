@@ -363,6 +363,20 @@ LISTING_TRUE = [
     "Label: red, green",
     "yes/no",
     "Mode: fast, slow or auto",
+    "Order:asc/desc",
+    "Mode: fast/slow",
+    "open/closed/all.",
+    "Sort ONE OF the listed orders",
+    "Order: 'asc'/'desc'",
+    'Order: "asc"/"desc"',
+    "Order: `asc`/`desc`",
+    "Order: [asc/desc]",
+    "Order (asc/desc)",
+    "  asc/desc  ",
+    "Sort by name, asc/desc",
+    # "example" ends just outside the 20-character window before the list.
+    "Mode, example of the usage and go: asc/desc",
+    "Mode, example of the usage and go: asc, desc",
 ]
 LISTING_FALSE = [
     "",
@@ -420,6 +434,25 @@ LISTING_FALSE = [
     "A/B test name",
     "input/output mode",
     "read/write access level",
+    "Search by name/email",
+    "Customer first/last name",
+    "Repository in owner/repo form",
+    "Time zone, e.g. Europe/Berlin",
+    "IANA time zone such as America/New_York",
+    "Branch name such as feature/brakes",
+    "Relative path, for example docs/readme",
+    "Return the item's created/updated timestamp",
+    "Either open/closed",
+    "Pages 10/20",
+    "Pages: 10/20",
+    "Pages: '10'/'20'",
+    "Content type: image/png",
+    "Mode: fast, slow.txt",
+    "Mode: asc/a-very-long-value-with-more-than-24-characters",
+    "Mode: asc/desc-and-then-some-more-text-here-and-more",
+    # "example" ends inside the 20-character window before the list.
+    "Mode, example of the usage: asc/desc",
+    "Mode, example of the usage: asc, desc",
 ]
 
 

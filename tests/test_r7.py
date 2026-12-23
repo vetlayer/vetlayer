@@ -40,6 +40,61 @@ ROWS = [
     pytest.param(one("status", param(["string", "null"])), FLAGGED, id="nullable-string"),
     pytest.param(one("status", param(["null", "string"])), FLAGGED, id="nullable-string-first"),
     pytest.param(one("status", param(["integer", "null"])), [], id="nullable-integer"),
+    pytest.param(
+        one(
+            "status",
+            {
+                "anyOf": [{"type": "string"}, {"type": "null"}],
+                "default": None,
+                "description": LISTING,
+            },
+        ),
+        FLAGGED,
+        id="sdk-optional-string",
+    ),
+    pytest.param(
+        one("status", {"oneOf": [{"type": "null"}, {"type": "string"}], "description": LISTING}),
+        FLAGGED,
+        id="one-of-null-string",
+    ),
+    pytest.param(
+        one(
+            "status",
+            {
+                "anyOf": [{"type": "string", "enum": ["open"]}, {"type": "null"}],
+                "description": LISTING,
+            },
+        ),
+        [],
+        id="any-of-enum-branch",
+    ),
+    pytest.param(
+        one("status", param(anyOf=[{"enum": ["open", "closed"]}])), [], id="string-any-of-enums"
+    ),
+    pytest.param(
+        one("status", param(oneOf=[{"const": "open"}, {"const": "closed"}])),
+        [],
+        id="string-one-of-consts",
+    ),
+    pytest.param(
+        one("status", {"const": "open", "description": LISTING}), [], id="untyped-const"
+    ),
+    pytest.param(
+        one("status", {"anyOf": [{"type": "string"}, {"type": "integer"}], "description": LISTING}),
+        [],
+        id="any-of-string-integer",
+    ),
+    pytest.param(
+        one("status", {"anyOf": [{"type": "null"}], "description": LISTING}), [], id="any-of-null"
+    ),
+    pytest.param(one("status", {"anyOf": "x", "description": LISTING}), [], id="any-of-a-string"),
+    pytest.param(one("status", {"anyOf": ["x"], "description": LISTING}), [], id="any-of-non-dict"),
+    pytest.param(one("status", {"anyOf": [], "description": LISTING}), [], id="any-of-empty"),
+    pytest.param(
+        one("status", {"anyOf": [{"type": "string"}, "x"], "description": LISTING}),
+        [],
+        id="any-of-mixed",
+    ),
     pytest.param(one("status", param("integer")), [], id="integer"),
     pytest.param(one("status", param("boolean")), [], id="boolean"),
     pytest.param(one("status", param("array")), [], id="array"),

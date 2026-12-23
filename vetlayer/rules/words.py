@@ -241,9 +241,12 @@ _WHOLE_COMMA_LIST = re.compile(_COMMA_LIST_BODY + r"\s*\.?\s*\Z")
 _OPENER_MIN_VALUES = 3
 _EXAMPLE_MARKERS = ("example", "e.g", "such as")
 _EXAMPLE_WINDOW = 20
-_SLASH_LIST = re.compile(
-    rf"(?:(?<=\s)|(?<=[(\[:])|(?<![\s\S])){_SLASH_VALUE}(?:/{_SLASH_VALUE})+(?=[\s,;)\]]|\.(?=\s|\Z)|\Z)"
-)
+# Slash-separated values, at least two.
+_SLASH_RUN = rf"\s*(?P<run>{_SLASH_VALUE}(?:/{_SLASH_VALUE})+)"
+# A slash run in a values position ends before a separator or closing bracket, or ends the text.
+_SLASH_AFTER_OPENER = re.compile(_SLASH_RUN + r"(?=[\s,;)\]]|\.(?=\s|\Z)|\Z)")
+# A slash run that is the whole description, bar a final period.
+_WHOLE_SLASH_LIST = re.compile(_SLASH_RUN + r"\s*\.?\s*\Z")
 MEDIA_TYPE_FAMILIES = frozenset(
     {"application", "text", "image", "audio", "video", "multipart", "font", "model", "message"}
 )
@@ -257,20 +260,29 @@ def lists_allowed_values(description: str) -> bool:
 
     Three forms count:
 
-    - the words "one of";
+    - the words "one of", in any case;
     - a comma list: values separated by at least one comma, whose last separator may be "or"
       (`open, closed or done`) but never "and", which joins parts of one value. After `:`,
       `(` or `[` two values are enough and the list ends the description or sits before `.`,
       `)`, `]`, `;` or `(`. At the start of the description it needs three or more values
-      and must be the whole description, bar a final period. A list within 20 characters
-      after "example", "e.g" or "such as" gives examples and does not count;
-    - a slash list such as `asc/desc`, whose values have at least two characters. Runs that
-      are dates, numbers, media types, `and/or`, `either/or`, `input/output` or `read/write`
-      do not count.
+      and must be the whole description, bar a final period;
+    - a slash list such as `asc/desc`, whose values have at least two characters. It counts
+      only in a values position: directly after `:`, `(`, `[` or `,` (whitespace may come
+      between), or as the whole description, bar a final period. Slash runs in prose
+      (`name/email`, `owner/repo`) do not count. Runs that are dates, numbers, media types,
+      `and/or`, `either/or`, `input/output` or `read/write` do not count either.
+
+    A comma or slash list within 20 characters after "example", "e.g" or "such as" gives
+    examples and does not count.
     """
     return bool(
         _ONE_OF.search(description) or _has_comma_list(description) or _has_slash_list(description)
     )
+
+
+def _after_example_marker(description: str, opener: int) -> bool:
+    before = description[max(0, opener - _EXAMPLE_WINDOW) : opener].lower()
+    return any(marker in before for marker in _EXAMPLE_MARKERS)
 
 
 def _has_comma_list(description: str) -> bool:
@@ -280,8 +292,7 @@ def _has_comma_list(description: str) -> bool:
     for start in [i + 1 for i, ch in enumerate(description) if ch in ":(["]:
         if not _COMMA_LIST.match(description, start):
             continue
-        before = description[max(0, start - 1 - _EXAMPLE_WINDOW) : start - 1].lower()
-        if not any(marker in before for marker in _EXAMPLE_MARKERS):
+        if not _after_example_marker(description, start - 1):
             return True
     return False
 
@@ -291,14 +302,24 @@ def _value_count(found: re.Match[str]) -> int:
 
 
 def _has_slash_list(description: str) -> bool:
-    for found in _SLASH_LIST.finditer(description):
-        parts = found.group(0).strip("'\"`").split("/")
-        parts = [part.strip("'\"`") for part in parts]
-        if all(part.isdigit() for part in parts):
-            continue
-        if all(_FORMAT_LETTERS.fullmatch(part) for part in parts):
-            continue
-        if "/".join(parts).lower() in _NOT_A_CHOICE or parts[0].lower() in MEDIA_TYPE_FAMILIES:
-            continue
+    whole = _WHOLE_SLASH_LIST.match(description)
+    if whole and _is_choice(whole.group("run")):
         return True
+    for start in [i + 1 for i, ch in enumerate(description) if ch in ":([,"]:
+        found = _SLASH_AFTER_OPENER.match(description, start)
+        if not found or not _is_choice(found.group("run")):
+            continue
+        if not _after_example_marker(description, start - 1):
+            return True
     return False
+
+
+def _is_choice(run: str) -> bool:
+    parts = [part.strip("'\"`") for part in run.split("/")]
+    if all(part.isdigit() for part in parts):
+        return False
+    if all(_FORMAT_LETTERS.fullmatch(part) for part in parts):
+        return False
+    return not (
+        "/".join(parts).lower() in _NOT_A_CHOICE or parts[0].lower() in MEDIA_TYPE_FAMILIES
+    )
