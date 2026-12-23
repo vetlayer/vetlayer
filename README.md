@@ -44,6 +44,8 @@ vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists
 
 The servers file lists each server with a `name` and a `url`. An entry may also have `header_env`, the name of an environment variable whose value is sent to that server as `Authorization: Bearer <value>`. The file never holds a key: the format has no place for one, and a URL with userinfo or a query is refused.
 
+If a server's reply repeats the key sent to it, nothing is written for that server and its row is `error`.
+
 ```yaml
 servers:
   - name: Bike shop tickets

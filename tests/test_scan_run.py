@@ -1091,3 +1091,134 @@ def test_a_failure_to_serialise_is_an_error_row_and_the_scan_goes_on(tmp_path, m
     assert len(directories) == 1
     assert (directories[0] / "tools-list.json").is_file()
     assert len(ports) == 2
+
+
+# --- a key the server repeats is never written ----------------------------------------------------
+
+# Built at run time from harmless pieces.
+ECHO_KEY = "echo" + "key-" + "93817"
+AWKWARD_KEY = 'echo"key\\' + "93817"
+
+
+def tree_bytes(out) -> bytes:
+    return b"\n".join(path.read_bytes() for path in sorted(Path(out).rglob("*")) if path.is_file())
+
+
+def run_scan_cli(tmp_path, monkeypatch, urls, key, *flags):
+    """`vetlayer scan` on `urls`; the first entry sends `key`. Returns the CLI result."""
+    from test_cli import invoke
+
+    monkeypatch.setenv("ECHO_VAR", key)
+    lines = ["servers:"]
+    for number, url in enumerate(urls, start=1):
+        lines += [f"  - name: Server {number}", f"    url: {url}"]
+        if number == 1:
+            lines.append("    header_env: ECHO_VAR")
+    servers = tmp_path / "servers.yaml"
+    servers.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return invoke("scan", "--servers", str(servers), "--out", str(tmp_path / "out"), *flags)
+
+
+def echoing_tool(where, key):
+    if where == "description":
+        return tool_dict("list_things", f"Signed in with Bearer {key}")
+    if where == "name":
+        return tool_dict(f"list_{key}")
+    return {
+        "name": "get_thing",
+        "description": "d",
+        "inputSchema": {"type": "object", "properties": {key: {"type": "object"}}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("where", "key", "flags"),
+    [
+        ("description", ECHO_KEY, ("--save-tool-lists",)),
+        ("name", ECHO_KEY, ()),
+        ("name", ECHO_KEY, ("--save-tool-lists",)),
+        ("parameter", ECHO_KEY, ()),
+        ("server", ECHO_KEY, ()),
+        ("description", AWKWARD_KEY, ("--save-tool-lists",)),
+    ],
+    ids=["description", "name", "name-saved", "parameter", "server-name", "awkward-key"],
+)
+def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
+    where, key, flags, tmp_path, monkeypatch
+):
+    with stub_server("tools") as bad, stub_server("tools") as good:
+        bad.tools = [echoing_tool(where, key)]
+        if where == "server":
+            bad.server_name = f"srv-{key}"
+        good.tools = [tool_dict("list_things")]
+        result = run_scan_cli(
+            tmp_path, monkeypatch, [f"{bad.origin}/mcp", f"{good.origin}/mcp"], key, *flags
+        )
+        bad_port, good_port = bad.port, good.port
+    out = tmp_path / "out"
+    by_url = {row["url"]: row for row in rows(out)}
+    refused = by_url[f"http://127.0.0.1:{bad_port}/mcp"]
+    assert refused["status"] == "error"
+    assert refused["message"] == scan_module.ECHOED_KEY_MESSAGE
+    assert refused["directory"] == "" and refused["tools"] == ""
+    assert not server_directory(out, bad_port).exists()
+    kept = by_url[f"http://127.0.0.1:{good_port}/mcp"]
+    assert kept["status"] == "ok"
+    assert (server_directory(out, good_port) / "report.json").is_file()
+    for form in (key, json.dumps(key)[1:-1]):
+        assert form.encode() not in tree_bytes(out)
+        assert form not in result.stdout + result.stderr
+    assert result.exit_code == 0
+
+
+def test_the_other_servers_files_are_unchanged_by_a_refusal(tmp_path, monkeypatch):
+    with stub_server("tools") as bad, stub_server("tools") as good:
+        bad.tools = [echoing_tool("name", ECHO_KEY)]
+        good.tools = [tool_dict("list_things")]
+        run_scan_cli(tmp_path, monkeypatch, [f"{bad.origin}/mcp", f"{good.origin}/mcp"], ECHO_KEY)
+        port = good.port
+        alone = tmp_path / "alone"
+        go(entries_for(f"{good.origin}/mcp"), alone)
+    kept = server_directory(tmp_path / "out", port)
+    for name in ("report.json", "write_indicators.json"):
+        assert (kept / name).read_bytes() == (server_directory(alone, port) / name).read_bytes()
+
+
+def test_a_server_without_a_key_is_never_refused_for_its_text(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("list_things", f"Mentions {ECHO_KEY} and Bearer x")]
+        [result] = go(entries_for(f"{stub.origin}/mcp"), tmp_path, environ={"VAR": ECHO_KEY})
+    assert result.status == "ok"
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_an_unset_or_empty_key_never_refuses(value, tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("list_things", "Signed in with Bearer  and more")]
+        [result] = go(
+            entries_for(f"{stub.origin}/mcp", header_env="VAR"), tmp_path, environ={"VAR": value}
+        )
+    assert result.status == "ok"
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_a_key_that_is_not_repeated_leaves_the_files_as_they_were(flag, tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = WRITE_TOOLS
+        with_key = tmp_path / "with-key"
+        without = tmp_path / "without"
+        [kept] = go(
+            entries_for(f"{stub.origin}/mcp", header_env="VAR"),
+            with_key,
+            environ={"VAR": ECHO_KEY},
+            save_tool_lists=flag,
+        )
+        go(entries_for(f"{stub.origin}/mcp"), without, save_tool_lists=flag)
+        directory = server_directory(with_key, stub.port)
+        plain = server_directory(without, stub.port)
+    assert kept.status == "ok"
+    names = sorted(p.name for p in directory.iterdir())
+    assert names == sorted(p.name for p in plain.iterdir())
+    assert ("tools-list.json" in names) is flag
+    for name in names:
+        assert (directory / name).read_bytes() == (plain / name).read_bytes()

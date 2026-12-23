@@ -61,6 +61,10 @@ AUTH_MESSAGE_NO_KEY = (
 AUTH_MESSAGE_KEY_REFUSED = (
     "The server refused the key from this entry's header_env variable (HTTP 401 or 403)."
 )
+ECHOED_KEY_MESSAGE = (
+    "The server's reply repeats the key from this entry's header_env variable; "
+    "nothing was written for this server."
+)
 _STATUS_OF_KIND = {
     "auth": "auth_required",
     "unreachable": "unreachable",
@@ -281,6 +285,13 @@ def _user_agent() -> str:
     return f"vetlayer-scan/{__version__} (+https://vetlayer.dev)"
 
 
+def _key_of(entry: Entry, environ: Mapping[str, str]) -> str:
+    """The key this entry sends: the value of its `header_env` variable, stripped of surrounding
+    whitespace. It is empty when the entry names no variable or the variable is unset or blank.
+    """
+    return (environ.get(entry.header_env, "") if entry.header_env else "").strip()
+
+
 def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     """The User-Agent, and a bearer token when `header_env` names a variable that is set.
 
@@ -288,7 +299,7 @@ def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     A value that is not printable ASCII cannot be sent, and is refused before any request.
     """
     headers = [("User-Agent", _user_agent())]
-    value = (environ.get(entry.header_env, "") if entry.header_env else "").strip()
+    value = _key_of(entry, environ)
     if value:
         if not _SENDABLE.fullmatch(value):
             raise SurfaceError(UNSENDABLE_MESSAGE)
@@ -387,6 +398,25 @@ def _ok(surface: Surface, save_tool_lists: bool) -> Outcome:
     )
 
 
+def _repeats_key(outcome: Outcome, key: str) -> bool:
+    """Whether `key` occurs in any text that would be written for `outcome`.
+
+    The key is looked for as sent and as JSON writes it inside a string, which differs when it
+    holds `"` or `\\`. The match is exact and case-sensitive, and covers the whole value: a copy
+    that is encoded, split or altered is not caught. An empty key matches nothing.
+    """
+    if not key:
+        return False
+    forms = {key, json.dumps(key)[1:-1]}
+    texts = (
+        outcome.report_text,
+        outcome.indicators_text,
+        outcome.tools_list_text,
+        *(outcome.columns or {}).values(),
+    )
+    return any(form in text for form in forms for text in texts)
+
+
 async def _lint_entry(
     entry: Entry,
     environ: Mapping[str, str],
@@ -398,7 +428,10 @@ async def _lint_entry(
     """Lint one server. A failure of any kind becomes an outcome with a fixed message."""
     try:
         surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
-        return _ok(surface, save_tool_lists)
+        outcome = _ok(surface, save_tool_lists)
+        if _repeats_key(outcome, _key_of(entry, environ)):
+            return Outcome("error", message=ECHOED_KEY_MESSAGE)
+        return outcome
     except SurfaceError as exc:
         if exc.kind == "auth":
             sent = any(name == "Authorization" for name, _ in _headers(entry, environ))

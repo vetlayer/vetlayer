@@ -137,6 +137,7 @@ class Stub:
         self.mode = mode
         self.requests: list[tuple[str, str, list[tuple[str, str]]]] = []
         self.tools: list[dict] = []
+        self.server_name = "stub"
         self.methods: list[str] = []
         self.page_size = 1
         self.raw_body = lambda msg_id: b""
@@ -244,7 +245,7 @@ class Stub:
                             "result": {
                                 "protocolVersion": message["params"]["protocolVersion"],
                                 "capabilities": {"tools": {}},
-                                "serverInfo": {"name": "stub", "version": "1"},
+                                "serverInfo": {"name": stub.server_name, "version": "1"},
                             },
                         },
                         extra=session,
