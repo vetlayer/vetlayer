@@ -168,6 +168,7 @@
             "type": "string"
           },
           "status": {
+            "description": "Status: open, in_progress, done",
             "type": "string"
           }
         },

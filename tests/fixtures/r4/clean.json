@@ -84,6 +84,10 @@
           "confirm_token": {
             "type": "string",
             "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
           }
         },
         "required": [
@@ -121,6 +125,10 @@
           "confirm_token": {
             "type": "string",
             "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
           }
         },
         "required": [

@@ -4,8 +4,12 @@ import pytest
 
 from vetlayer.rules.words import (
     CONFIRM_PARAM_WORDS,
+    DEDUPE_WORDS,
     DESCRIPTION_DUPLICATE_THRESHOLD,
     GENERIC_CONFIRM_OBJECTS,
+    HTTP_VERBS,
+    IDEMPOTENCY_JOINED,
+    IDEMPOTENCY_PREFIX,
     PROTOCOL_WORDS,
     READ_WORDS,
     TOKEN_QUALIFIER_WORDS,
@@ -13,7 +17,11 @@ from vetlayer.rules.words import (
     WRITE_WORDS,
     description_similarity,
     is_confirmation_parameter,
+    is_idempotency_parameter,
     is_protocol_tool,
+    lists_allowed_values,
+    mirrors_endpoint,
+    read_indicator,
     tokens,
     verb_and_object,
     verb_group,
@@ -27,6 +35,8 @@ ALL_LISTS = [
     CONFIRM_PARAM_WORDS,
     TOKEN_QUALIFIER_WORDS,
     GENERIC_CONFIRM_OBJECTS,
+    DEDUPE_WORDS,
+    IDEMPOTENCY_JOINED,
 ]
 
 
@@ -141,6 +151,14 @@ def test_is_protocol_tool(name, expected):
         ("ticket_tool", "Summarizes a ticket; set expectations with the customer", None),
         ("ticket_tool", "", None),
         ("ticket_tool", "Summary of a ticket. Then update it.", None),
+        ("ticket_tool", "Pa the invoice.", None),
+        ("ticket_tool", "Addss the note.", None),
+        ("ticket_tool", "Then creates a ticket.", None),
+        ("ticket_tool", "Pays the invoice.", ("pay", "description")),
+        ("ticket_tool", "Approves a repair.", ("approve", "description")),
+        ("ticket_tool", "Adds a note.", ("add", "description")),
+        ("ticket_tool", "Searches parts by name.", None),
+        ("ticket_tool", "Looks up a part.", None),
         ("", "", None),
         ("", "Removes a ticket.", ("remove", "description")),
         # A read word in the name wins over a write-looking description.
@@ -159,6 +177,71 @@ def test_write_indicator_word_is_always_from_the_list():
         assert result is not None
         assert result[0] in WRITE_WORDS
         assert result[1] in {"name", "description"}
+
+
+@pytest.mark.parametrize(
+    ("name", "description", "expected"),
+    [
+        ("propose_get_ticket", "Get a ticket.", None),
+        ("confirm_show_order", "Show the order.", None),
+        ("get_ticket", "", ("get", "name")),
+        ("searchTickets", "", ("search", "name")),
+        ("tickets.list", "", ("list", "name")),
+        ("get_post", "Gets a post.", ("get", "name")),
+        ("post_get_history", "Posts history.", None),
+        ("delete_ticket", "Read the ticket.", None),
+        ("ticket_tool", "Lists open tickets.", ("list", "description")),
+        ("ticket_tool", "Searches parts by name.", ("search", "description")),
+        ("ticket_tool", "Fetches a ticket.", ("fetch", "description")),
+        ("ticket_tool", "Describes the repair.", ("describe", "description")),
+        ("ticket_tool", "Show a ticket.", ("show", "description")),
+        ("ticket_tool", "Then lists tickets.", None),
+        ("ticket_tool", "Quer tickets.", None),
+        ("ticket_tool", "Getss a ticket.", None),
+        ("ticket_tool", "Queries tickets.", ("query", "description")),
+        ("ticket_tool", "Finds a ticket.", ("find", "description")),
+        ("ticket_tool", "Retrieves a ticket.", ("retrieve", "description")),
+        ("ticket_tool", "Looks at a ticket.", None),
+        ("ticket_tool", "Pays the invoice.", None),
+        ("ticket_tool", "Approves a repair.", None),
+        ("ticket_tool", "Patches a ticket.", None),
+        ("ticket_tool", "Sets the priority.", None),
+        ("ticket_tool", "Posts a comment.", None),
+        ("ticket_tool", "Creates a ticket; read it later.", None),
+        ("ticket_tool", "The ticket tool reads tickets.", None),
+        ("ticket_tool", "", None),
+        ("", "", None),
+        ("ticket_status", "Open tickets.", None),
+    ],
+)
+def test_read_indicator(name, description, expected):
+    assert read_indicator(name, description) == expected
+
+
+def test_read_indicator_word_is_always_from_the_list():
+    for name, description in [("x", "Lists"), ("get_x", ""), ("q", "Searches a thing")]:
+        result = read_indicator(name, description)
+        assert result is not None
+        assert result[0] in READ_WORDS
+        assert result[1] in {"name", "description"}
+
+
+@pytest.mark.parametrize("name", ["get_ticket", "delete_ticket", "ticket_tool", "", "propose_get"])
+@pytest.mark.parametrize(
+    "description",
+    ["", "Gets a ticket.", "Deletes a ticket.", "Use this when asked.", "Lists, then creates."],
+)
+def test_a_tool_is_never_both_a_read_and_a_write(name, description):
+    assert read_indicator(name, description) is None or write_indicator(name, description) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "description"),
+    [("propose_delete_ticket", "Delete."), ("confirm_get_order", "Gets."), ("t", "")],
+)
+def test_protocol_tools_and_verbless_tools_are_neither(name, description):
+    assert read_indicator(name, description) is None
+    assert write_indicator(name, description) is None
 
 
 @pytest.mark.parametrize(
@@ -273,3 +356,244 @@ def test_description_similarity():
 def test_description_similarity_is_symmetric():
     a, b = "list open tickets by status", "list tickets for a customer"
     assert description_similarity(a, b) == description_similarity(b, a)
+
+
+LISTING_TRUE = [
+    "Status filter: open, in_progress, done",
+    "open, closed, pending",
+    "open, closed, pending.",
+    "The status (open, closed)",
+    "Sort direction: asc, desc.",
+    "Format: json, csv or xml",
+    "Format: json, csv, or xml.",
+    "Priority: 'low', 'normal', 'high'",
+    'Priority: "low", "normal"',
+    "Priority: `low`, `high`",
+    "Must be one of the supported formats",
+    "ONE OF: asc, desc",
+    "One of: asc, desc",
+    "Sort order, asc/desc",
+    "Scope (open/closed/all).",
+    "State: open, in_progress, done (default open)",
+    "Mode [fast, slow]",
+    "Kinds: road, mountain; default road",
+    "Pick: a-b, c_d, 7",
+    "Order: asc/desc, default asc",
+    "Order: asc/desc; default asc",
+    "State [open/closed]",
+    "Rating: low/medium/high.\nDefault medium.",
+    "Label: red, green",
+    "yes/no",
+    "Mode: fast, slow or auto",
+    "Order:asc/desc",
+    "Mode: fast/slow",
+    "open/closed/all.",
+    "Sort ONE OF the listed orders",
+    "Order: 'asc'/'desc'",
+    'Order: "asc"/"desc"',
+    "Order: `asc`/`desc`",
+    "Order: [asc/desc]",
+    "Order (asc/desc)",
+    "  asc/desc  ",
+    "Sort by name, asc/desc",
+    # The marker starts more than 20 characters before the opener, outside the window.
+    "Mode, example of the usage and go: asc/desc",
+    "Mode, example of the usage and go: asc, desc",
+    # The marker starts 21 characters before the opener, one outside the window.
+    "Mode, example of the usages: asc/desc",
+    "Mode, example of the usages: asc, desc",
+    "Contact: name/email",
+]
+LISTING_FALSE = [
+    "",
+    "Ticket number as printed on the repair tag, for example T-1042.",
+    "Customer number, for example C-17.",
+    "Kind of bike, for example road, mountain or cargo.",
+    "Comment text, one or two sentences.",
+    "What the customer reports, in a sentence.",
+    "Cursor from the previous page; leave out for the first page.",
+    "Phone number or part of the customer's name.",
+    "Short description of the repair, for example Flat front tyre.",
+    "Examples: road, mountain",
+    "Bike kinds such as: road, mountain",
+    "Bike kinds, e.g.: road, mountain",
+    "Date as mm/dd/yyyy",
+    "Date as dd/mm/yy or hh/mm/ss",
+    "Content type, text/plain by default",
+    "Content type: application/json",
+    "Path under /var/log/shop",
+    "Callback address, https://shop.example/hooks/ticket",
+    "Ratio 1/2",
+    "Name and/or phone",
+    "Either/or",
+    "Workflow state of the ticket.",
+    "Phone number, including the area code",
+    "Tags for the ticket",
+    "Only one value",
+    "Mode: fast",
+    "Mode: fast, a-very-long-value-with-more-than-24-characters",
+    "Mode: fast, slow at times",
+    "Versions 1.2, 1.3",
+    "Mode: fast. slow, medium",
+    "Versions: see the examples. Mode: fast, slow",
+    "See open/closed.txt for details",
+    "one off",
+    "Mode: 'fast\", slow",
+    "  open, closed",
+    "Mode: fast and slow",
+    "Mode: fast or slow.",
+    "Phone or email",
+    "Phone or email.",
+    "Name and surname",
+    "Contact: phone or email",
+    "Format: json or csv",
+    "asc or desc",
+    "City, state",
+    "Latitude, longitude",
+    "Width, height",
+    "Street, city and state.",
+    "Supported: road, mountain and cargo",
+    "IDs, comma-separated",
+    "start,end",
+    "N/A",
+    "km/h",
+    "A/B test name",
+    "input/output mode",
+    "read/write access level",
+    "Search by name/email",
+    "Customer first/last name",
+    "Repository in owner/repo form",
+    "Time zone, e.g. Europe/Berlin",
+    "IANA time zone such as America/New_York",
+    "Branch name such as feature/brakes",
+    "Relative path, for example docs/readme",
+    "Return the item's created/updated timestamp",
+    "Either open/closed",
+    "Pages 10/20",
+    "Pages: 10/20",
+    "Pages: '10'/'20'",
+    "Content type: image/png",
+    "Mode: fast, slow.txt",
+    "Mode: asc/a-very-long-value-with-more-than-24-characters",
+    "Mode: asc/desc-and-then-some-more-text-here-and-more",
+    "Pickup/delivery method",
+    "name/email of the customer",
+    "Date: mm/dd/yyyy",
+    "Mode: asc/desc.txt",
+    # The marker starts exactly 20 characters before the opener, inside the window.
+    "Mode, example of the usage: asc/desc",
+    "Mode, example of the usage: asc, desc",
+]
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [(d, True) for d in LISTING_TRUE] + [(d, False) for d in LISTING_FALSE],
+)
+def test_lists_allowed_values(description, expected):
+    assert lists_allowed_values(description) is expected
+
+
+def test_idempotency_vocabulary():
+    assert IDEMPOTENCY_PREFIX == "idempoten"
+    assert DEDUPE_WORDS == {"dedupe", "dedup", "deduplication"}
+    assert IDEMPOTENCY_JOINED == {"requestid", "clienttoken", "clientrequesttoken", "dedupekey"}
+
+
+@pytest.mark.parametrize(
+    ("param", "expected"),
+    [
+        ("idempotency_key", True),
+        ("idempotencyKey", True),
+        ("Idempotency-Key", True),
+        ("idempotency_token", True),
+        ("request_id", True),
+        ("requestId", True),
+        ("client_token", True),
+        ("clientToken", True),
+        ("dedupe_key", True),
+        ("dedup_id", True),
+        ("idempotent", True),
+        ("deduplication_id", True),
+        ("idempotence_key", True),
+        ("idempotencykey", True),
+        ("IdempotencyToken", True),
+        ("client_request_token", True),
+        ("ClientRequestToken", True),
+        ("requestid", True),
+        ("clienttoken", True),
+        ("dedupekey", True),
+        ("parent_idempotency_key", True),
+        ("skip_dedupe", True),
+        ("nonidempotent_mode", False),
+        ("deduplicate_results", False),
+        ("id", False),
+        ("requestidentity", False),
+        ("X-Request-Id", False),
+        ("client_id", False),
+        ("request", False),
+        ("token", False),
+        ("confirm_token", False),
+        ("page_token", False),
+        ("access_token", False),
+        ("ticket_id", False),
+        ("parent_request_id", False),
+        ("request_identifier", False),
+        ("client_token_id", False),
+        ("key", False),
+        ("", False),
+    ],
+)
+def test_is_idempotency_parameter(param, expected):
+    assert is_idempotency_parameter(param) is expected
+
+
+def test_http_verbs_are_exactly_these_six():
+    assert HTTP_VERBS == {"get", "post", "put", "patch", "delete", "list"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "get_tickets",
+        "getTickets",
+        "list-tickets",
+        "put_ticket_by_id",
+        "deleteTicketById",
+        "post_ticket",
+        "patch_customer",
+        "DELETE_PART",
+        "get_part_by_id",
+        "list.parts",
+        "get_by",
+        "get_2",
+    ],
+)
+def test_mirrors_endpoint_true(name):
+    assert mirrors_endpoint(name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "post_ticket_comments",
+        "search_tickets",
+        "get",
+        "get_ticket_by_name",
+        "ticket_get",
+        "get_ticket_by_id_v2",
+        "get_ticket_by",
+        "get_by_id",
+        "find_ticket",
+        "cancel_ticket",
+        "propose_get_ticket",
+        "get_ticket_by_id_and_status",
+        "list_open_tickets",
+        "getTicketCommentsById",
+        "",
+        "tickets",
+        "get_ticket_2",
+    ],
+)
+def test_mirrors_endpoint_false(name):
+    assert mirrors_endpoint(name) is False

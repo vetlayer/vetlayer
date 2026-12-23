@@ -1,0 +1,151 @@
+"""R11: writes are idempotent."""
+
+from pathlib import Path
+
+import pytest
+from builders import surface, tool
+
+from vetlayer.rules.r11 import RULE
+from vetlayer.surface import load_file
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TAIL = (
+    " with no idempotency key: add an idempotency key parameter, "
+    "so a retried call does not repeat the write"
+)
+ACCEPTED = [
+    "idempotency_key",
+    "idempotencyKey",
+    "Idempotency-Key",
+    "idempotency_token",
+    "request_id",
+    "requestId",
+    "client_token",
+    "clientToken",
+    "dedupe_key",
+    "dedup_id",
+    "idempotence_key",
+    "ClientRequestToken",
+    "requestid",
+]
+
+
+def message(word, where="name"):
+    return f'looks like a write ("{word}" in its {where})' + TAIL
+
+
+def text():
+    return {"type": "string"}
+
+
+ROWS = [
+    pytest.param(
+        [tool("delete_ticket", "", {"ticket_id": text()})],
+        [("delete_ticket", "warning", message("delete"))],
+        id="write-without-key",
+    ),
+    *(
+        pytest.param(
+            [tool("delete_ticket", "", {"ticket_id": text(), key: text()})],
+            [],
+            id=f"accepted-{key}",
+        )
+        for key in ACCEPTED
+    ),
+    pytest.param([tool("get_ticket", "", {"ticket_id": text()})], [], id="read"),
+    pytest.param([tool("propose_delete_ticket", "", {})], [], id="propose-tool"),
+    pytest.param([tool("confirm_delete_ticket", "", {})], [], id="confirm-tool"),
+    pytest.param([tool("ticket_status", "", {})], [], id="neither-read-nor-write"),
+    pytest.param(
+        [tool("ticket_note", "Adds a note to a ticket.", {"note": text()})],
+        [("ticket_note", "warning", message("add", "description"))],
+        id="write-by-description-only",
+    ),
+    pytest.param(
+        [tool("ticket_note", "Adds a note.", {"idempotency_key": text()})],
+        [],
+        id="write-by-description-with-key",
+    ),
+    pytest.param(
+        [tool("updateTicket", "", {"confirm_token": text()})],
+        [("updateTicket", "warning", message("update"))],
+        id="confirmation-is-not-a-key",
+    ),
+    pytest.param(
+        [tool("delete_ticket", "", {"page_token": text(), "access_token": text()})],
+        [("delete_ticket", "warning", message("delete"))],
+        id="other-tokens-are-not-a-key",
+    ),
+    pytest.param(
+        [tool("delete_ticket", "", {"confirm_token": text(), "request_id": text()})],
+        [],
+        id="confirmation-and-key",
+    ),
+    pytest.param(
+        [
+            tool(
+                "delete_ticket",
+                "",
+                {
+                    "options": {
+                        "type": "object",
+                        "properties": {"idempotency_key": text(), "request_id": text()},
+                    }
+                },
+            )
+        ],
+        [("delete_ticket", "warning", message("delete"))],
+        id="nested-key-is-not-a-top-level-key",
+    ),
+    pytest.param(
+        [tool("delete_ticket", "", ["request_id"])],
+        [("delete_ticket", "warning", message("delete"))],
+        id="properties-a-list",
+    ),
+    pytest.param(
+        [tool("delete_ticket", "", {1: text(), None: text()})],
+        [("delete_ticket", "warning", message("delete"))],
+        id="non-string-keys",
+    ),
+    pytest.param(
+        [tool("delete_ticket", "")], [("delete_ticket", "warning", message("delete"))], id="none"
+    ),
+    pytest.param(
+        [
+            tool("send_estimate", "", {"estimate_id": text()}),
+            tool("get_estimate", "", {}),
+            tool("cancel_ticket", "", {"requestId": text()}),
+            tool("pay_invoice", "", {}),
+        ],
+        [
+            ("send_estimate", "warning", message("send")),
+            ("pay_invoice", "warning", message("pay")),
+        ],
+        id="surface-order-one-per-tool",
+    ),
+]
+
+
+@pytest.mark.parametrize(("tools", "expected"), ROWS)
+def test_idempotency_table(tools, expected):
+    findings = RULE.check(surface(*tools))
+    assert [(f.tool, f.severity, f.message) for f in findings] == expected
+
+
+def test_fixtures():
+    bad = RULE.check(load_file(FIXTURES / "r11" / "bad.json"))
+    assert [(f.tool, f.severity, f.message) for f in bad] == [
+        ("create_ticket", "warning", message("create")),
+        ("updateTicketStatus", "warning", message("update")),
+        ("ticket_note", "warning", message("add", "description")),
+        ("send_estimate", "warning", message("send")),
+    ]
+    for name in ("r11/clean.json", "bikeshop_clean.json"):
+        assert RULE.check(load_file(FIXTURES / name)) == []
+    shop = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert [(f.tool, f.message) for f in shop] == [
+        ("post_tickets", message("post")),
+        ("put_ticket_by_id", message("put")),
+        ("delete_ticket", message("delete")),
+        ("post_ticket_comments", message("post")),
+    ]

@@ -62,6 +62,17 @@ GENERIC_CONFIRM_OBJECTS = frozenset(
     }
 )
 
+# A parameter with a name token starting with this carries an idempotency key.
+IDEMPOTENCY_PREFIX = "idempoten"
+# A parameter with one of these as a whole name token carries an idempotency key.
+DEDUPE_WORDS = frozenset({"dedupe", "dedup", "deduplication"})
+# Idempotency keys named by no single token: a name whose tokens, joined with nothing, equal
+# one of these words, however the name is split or cased (`request_id`, `RequestId`, `requestid`).
+IDEMPOTENCY_JOINED = frozenset({"requestid", "clienttoken", "clientrequesttoken", "dedupekey"})
+
+# A description holding one of these says when the tool applies.
+WHEN_WORDS = frozenset({"use", "when", "for", "instead", "before", "after", "only"})
+
 # Verbs that name the same action. A verb in no group is its own group.
 VERB_GROUPS: tuple[frozenset[str], ...] = (
     frozenset(
@@ -83,6 +94,8 @@ VERB_GROUPS: tuple[frozenset[str], ...] = (
     frozenset({"update", "put", "patch", "set"}),
     frozenset({"delete", "remove"}),
 )
+# Verbs an HTTP API names its endpoints with.
+HTTP_VERBS = frozenset({"get", "post", "put", "patch", "delete", "list"})
 # Descriptions whose token sets overlap at least this much (Jaccard) are near-duplicates.
 DESCRIPTION_DUPLICATE_THRESHOLD = 0.9
 
@@ -101,9 +114,39 @@ def tokens(text: str) -> list[str]:
     return result
 
 
+def mirrors_endpoint(name: str) -> bool:
+    """True when a tool name reads as one REST endpoint: `verb_noun` or `verb_noun_by_id`.
+
+    The verb is a member of HTTP_VERBS and the noun is a single token, so `get_tickets`,
+    `listTickets` and `delete-ticket-by-id` mirror an endpoint and `post_ticket_comments`
+    does not.
+    """
+    parts = tokens(name)
+    if len(parts) == 4 and parts[2:] == ["by", "id"]:
+        parts = parts[:2]
+    return len(parts) == 2 and parts[0] in HTTP_VERBS
+
+
 def is_protocol_tool(name: str) -> bool:
     """True when the tool name holds a protocol word (propose or confirm)."""
     return any(token in PROTOCOL_WORDS for token in tokens(name))
+
+
+def _first_word_base(description: str, words: frozenset[str]) -> str | None:
+    """The member of `words` that the description's first word is a form of, else None.
+
+    The first word is tried as written, without a final `s`, without a final `es`, and with
+    a final `ies` turned into `y`, so `Lists`, `Patches` and `Queries` give `list`, `patch`
+    and `query`. Only the first word counts: a later word may name another tool.
+    """
+    first = tokens(description)[:1]
+    if not first:
+        return None
+    word = first[0]
+    candidates = [word, word.removesuffix("s"), word.removesuffix("es")]
+    if word.endswith("ies"):
+        candidates.append(word.removesuffix("ies") + "y")
+    return next((candidate for candidate in candidates if candidate in words), None)
 
 
 def write_indicator(name: str, description: str) -> tuple[str, str] | None:
@@ -121,13 +164,27 @@ def write_indicator(name: str, description: str) -> tuple[str, str] | None:
             return None
         if token in WRITE_WORDS:
             return token, "name"
-    first = tokens(description)[:1]
-    if first:
-        word = first[0]
-        for candidate in (word, word.removesuffix("s"), word.removesuffix("es")):
-            if candidate in WRITE_WORDS:
-                return candidate, "description"
-    return None
+    base = _first_word_base(description, WRITE_WORDS)
+    return (base, "description") if base else None
+
+
+def read_indicator(name: str, description: str) -> tuple[str, str] | None:
+    """Return `(word, where)` when a tool looks like a read, else None.
+
+    The mirror of `write_indicator`: `word` is always a member of READ_WORDS and `where` is
+    "name" or "description". A protocol tool is never a read. The first read or write word
+    of the name decides; the description's first word is consulted only when the name holds
+    neither. A tool is never both a read and a write.
+    """
+    if is_protocol_tool(name):
+        return None
+    for token in tokens(name):
+        if token in WRITE_WORDS:
+            return None
+        if token in READ_WORDS:
+            return token, "name"
+    base = _first_word_base(description, READ_WORDS)
+    return (base, "description") if base else None
 
 
 def is_confirmation_parameter(param_name: str) -> bool:
@@ -139,6 +196,23 @@ def is_confirmation_parameter(param_name: str) -> bool:
         bool(parts)
         and parts[-1] == "token"
         and all(part in TOKEN_QUALIFIER_WORDS for part in parts[:-1])
+    )
+
+
+def is_idempotency_parameter(param_name: str) -> bool:
+    """True for names such as `idempotency_key`, `dedupe_key`, `requestId` or `clientToken`.
+
+    The name qualifies when any one of its tokens starts with `idempoten` or is a whole word of
+    DEDUPE_WORDS, wherever that token sits in the name (`parent_idempotency_key` and
+    `skip_dedupe` count), or when all its tokens joined with nothing equal a word of
+    IDEMPOTENCY_JOINED. A token that merely contains the prefix (`nonidempotent_mode`) or
+    extends a dedupe word (`deduplicate_results`) does not count, and neither do extra tokens
+    around a joined word: `parent_request_id` and `request_identifier` are not keys.
+    """
+    parts = tokens(param_name)
+    return (
+        any(part.startswith(IDEMPOTENCY_PREFIX) or part in DEDUPE_WORDS for part in parts)
+        or "".join(parts) in IDEMPOTENCY_JOINED
     )
 
 
@@ -170,3 +244,104 @@ def description_similarity(a: str, b: str) -> float:
     if not left or not right:
         return 0.0
     return len(left & right) / len(left | right)
+
+
+_VALUE_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{0,23}"
+_VALUE = rf"(?:'{_VALUE_CORE}'|\"{_VALUE_CORE}\"|`{_VALUE_CORE}`|{_VALUE_CORE})"
+_SLASH_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{1,23}"
+_SLASH_VALUE = rf"(?:'{_SLASH_CORE}'|\"{_SLASH_CORE}\"|`{_SLASH_CORE}`|{_SLASH_CORE})"
+_ONE_OF = re.compile(r"\bone\s+of\b", re.IGNORECASE)
+# Values separated by commas, with at least one comma; the last separator may be "or", never
+# "and". The list ends before `.`, `)`, `]`, `;` or `(`, or ends the description.
+_COMMA_LIST_BODY = (
+    rf"\s*{_VALUE}(?P<commas>(?:\s*,\s*{_VALUE})+)(?P<alternative>,?\s+or\s+{_VALUE})?"
+)
+_COMMA_LIST = re.compile(_COMMA_LIST_BODY + r"(?:\s*[)\];(]|\s*\.(?=\s|\Z)|\s*\Z)")
+# A comma list that is the whole description, bar a final period.
+_WHOLE_COMMA_LIST = re.compile(_COMMA_LIST_BODY + r"\s*\.?\s*\Z")
+_OPENER_MIN_VALUES = 3
+_EXAMPLE_MARKERS = ("example", "e.g", "such as")
+_EXAMPLE_WINDOW = 20
+# Slash-separated values, at least two.
+_SLASH_RUN = rf"\s*(?P<run>{_SLASH_VALUE}(?:/{_SLASH_VALUE})+)"
+# A slash run in a values position ends before a separator or closing bracket, or ends the text.
+_SLASH_AFTER_OPENER = re.compile(_SLASH_RUN + r"(?=[\s,;)\]]|\.(?=\s|\Z)|\Z)")
+# A slash run that is the whole description, bar a final period.
+_WHOLE_SLASH_LIST = re.compile(_SLASH_RUN + r"\s*\.?\s*\Z")
+MEDIA_TYPE_FAMILIES = frozenset(
+    {"application", "text", "image", "audio", "video", "multipart", "font", "model", "message"}
+)
+_FORMAT_LETTERS = re.compile(r"([dmyhs])\1*", re.IGNORECASE)
+# Slash runs that join two words instead of listing choices.
+_NOT_A_CHOICE = frozenset({"and/or", "either/or", "input/output", "read/write"})
+
+
+def lists_allowed_values(description: str) -> bool:
+    """True when a parameter description spells out the values the parameter accepts.
+
+    Three forms count:
+
+    - the words "one of", in any case;
+    - a comma list: values separated by at least one comma, whose last separator may be "or"
+      (`open, closed or done`) but never "and", which joins parts of one value. After `:`,
+      `(` or `[` two values are enough and the list ends the description or sits before `.`,
+      `)`, `]`, `;` or `(`. At the start of the description it needs three or more values
+      and must be the whole description, bar a final period;
+    - a slash list such as `asc/desc`, whose values have at least two characters. It counts
+      only in a values position: directly after `:`, `(`, `[` or `,` (whitespace may come
+      between), or as the whole description, bar a final period. In a values position a
+      slash run counts (`Contact: name/email`); in prose it does not (`Search by name/email`,
+      `Repository in owner/repo form`). Runs that are dates, numbers, media types, `and/or`,
+      `either/or`, `input/output` or `read/write` do not count either.
+
+    A comma or slash list within 20 characters after "example", "e.g" or "such as" gives
+    examples and does not count.
+    """
+    return bool(
+        _ONE_OF.search(description) or _has_comma_list(description) or _has_slash_list(description)
+    )
+
+
+def _after_example_marker(description: str, opener: int) -> bool:
+    before = description[max(0, opener - _EXAMPLE_WINDOW) : opener].lower()
+    return any(marker in before for marker in _EXAMPLE_MARKERS)
+
+
+def _has_comma_list(description: str) -> bool:
+    whole = _WHOLE_COMMA_LIST.match(description)
+    if whole and _value_count(whole) >= _OPENER_MIN_VALUES:
+        return True
+    for start in [i + 1 for i, ch in enumerate(description) if ch in ":(["]:
+        if not _COMMA_LIST.match(description, start):
+            continue
+        if not _after_example_marker(description, start - 1):
+            return True
+    return False
+
+
+def _value_count(found: re.Match[str]) -> int:
+    return 1 + found.group("commas").count(",") + (1 if found.group("alternative") else 0)
+
+
+def _has_slash_list(description: str) -> bool:
+    whole = _WHOLE_SLASH_LIST.match(description)
+    if whole and _is_choice(whole.group("run")):
+        return True
+    for start in [i + 1 for i, ch in enumerate(description) if ch in ":([,"]:
+        found = _SLASH_AFTER_OPENER.match(description, start)
+        if not found or not _is_choice(found.group("run")):
+            continue
+        if not _after_example_marker(description, start - 1):
+            return True
+    return False
+
+
+def _is_choice(run: str) -> bool:
+    parts = [part.strip("'\"`") for part in run.split("/")]
+    if all(part.isdigit() for part in parts):
+        return False
+    if all(_FORMAT_LETTERS.fullmatch(part) for part in parts):
+        return False
+    return not (
+        "/".join(parts).lower() in _NOT_A_CHOICE or parts[0].lower() in MEDIA_TYPE_FAMILIES
+    )

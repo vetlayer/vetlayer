@@ -1,0 +1,169 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns summaries newest first. Choose it when browsing the whole open work queue now.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size, between 1 and 100.",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "find_customer",
+      "description": "Use a phone number or name to find a customer and read back their number and the bikes on file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Phone number or part of the customer's name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "get_order",
+      "description": "Returns one parts order with its supplier, lines and delivery status. Wanted WHEN a customer asks where a part is.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Parts order number, for example O-88."
+          }
+        },
+        "required": [
+          "order_id"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike and returns the ticket number. Use this when a customer drops off a bike and a person approved the intake. Use update_ticket instead to change a ticket that already exists. Example: create_ticket(customer_id=\"C-17\", problem=\"Slipping gears\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer number, for example C-17."
+          },
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "customer_id",
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "update_ticket",
+      "description": "Changes the problem text, priority or status of an existing repair ticket and returns the updated record. Use this when the work on a bike has moved on or the customer changed the request. Use add_ticket_comment instead to leave a note. Example: update_ticket(ticket_id=\"T-1042\", status=\"done\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "priority": {
+            "type": "string",
+            "description": "How urgent the repair is.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "cancel_order",
+      "description": "Cancels a parts order that has not shipped yet and returns its final status. Use this when a repair was called off or the part arrived by another route. Use create_order instead to place a new order. Example: cancel_order(order_id=\"O-88\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Parts order number, for example O-88."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token issued after a person approved this exact change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key that makes a retry of the same request safe; reuse it only when retrying."
+          }
+        },
+        "required": [
+          "order_id",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}

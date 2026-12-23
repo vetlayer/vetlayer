@@ -1,0 +1,341 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns summaries newest first. Use this when browsing the work queue; use find_customer instead to look someone up by name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "find_customer",
+      "description": "Finds a customer by phone number or name and returns their number and bikes on file. Use this when a person asks about someone and not about one ticket.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Phone number or part of the customer's name."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "show_estimate",
+      "description": "Returns one repair estimate with its lines and total. Use this when a customer asks what a repair will cost before any work starts on the bike.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number as printed on the quote, for example E-12."
+          }
+        },
+        "required": [
+          "estimate_id"
+        ]
+      }
+    },
+    {
+      "name": "propose_create_ticket",
+      "description": "Proposes opening a repair ticket. This tool changes nothing: it returns a proposal and a single-use confirm_token. Use this when a person has to approve an intake first; then call create_ticket with the token. Example: propose_create_ticket(problem=\"Slipping gears\").",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          }
+        },
+        "required": [
+          "problem"
+        ]
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike and returns the ticket number. Use this when a customer drops off a bike and a person approved the intake.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "cancel_ticket",
+      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved cancelling it and no work has started yet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "delete_part",
+      "description": "Deletes a part from the shop's stock list and returns the remaining count. Use this when a person approved removing a part that is no longer sold in the shop.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "part_id": {
+            "type": "string",
+            "description": "Part number as printed on the bin label, for example P-310."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "Idempotency-Key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "part_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "send_estimate",
+      "description": "Sends a repair estimate to the customer by text message and returns the delivery status. Use this when a person approved the estimate and the customer asked for it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number as printed on the quote, for example E-12."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "idempotency_token": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "estimate_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "approve_estimate",
+      "description": "Marks a repair estimate as approved by the customer and returns the estimate. Use this when the customer said yes in person and a person approved recording it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number as printed on the quote, for example E-12."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "estimate_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "add_comment",
+      "description": "Adds a comment to a repair ticket and returns the saved ticket. Use this when a mechanic wants to record what was found and a person approved the comment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "comment": {
+            "type": "string",
+            "description": "Comment text, one or two sentences."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "requestId": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "comment",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "update_ticket",
+      "description": "Changes the problem text of a repair ticket and returns the saved ticket. Use this when the customer reports something new and a person approved the change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "client_token": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "remove_bike",
+      "description": "Removes a bike from a customer's record and returns the bikes still on file. Use this when the customer sold the bike and a person approved the removal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bike_id": {
+            "type": "string",
+            "description": "Bike number as engraved on the frame, for example B-77."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "clientToken": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "bike_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "set_priority",
+      "description": "Sets the priority of a repair ticket and returns the saved ticket. Use this when the customer needs the bike sooner and a person approved the change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority of the ticket.",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "dedupe_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "priority",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "pay_invoice",
+      "description": "Records a payment against a repair invoice and returns the new balance. Use this when the customer paid at the counter and a person approved recording it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Invoice number as printed on the receipt, for example I-204."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          },
+          "dedup_id": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "invoice_id",
+          "confirm_token"
+        ]
+      }
+    }
+  ]
+}

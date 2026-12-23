@@ -1,0 +1,126 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "create_ticket",
+      "description": "Opens a new repair ticket for a customer's bike and returns the ticket number. Use this when a customer drops off a bike and a person approved the intake.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "type": "string",
+            "description": "What the customer reports, in a sentence."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "problem",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "updateTicketStatus",
+      "description": "Changes the status of a repair ticket and returns the saved ticket. Use this when a mechanic finishes a stage of the work and a person approved the change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticketId": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "newStatus": {
+            "type": "string",
+            "description": "Workflow state of the ticket."
+          },
+          "confirmToken": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "ticketId",
+          "newStatus",
+          "confirmToken"
+        ]
+      }
+    },
+    {
+      "name": "ticket_note",
+      "description": "Adds a note to a repair ticket and returns the saved ticket. Use this when a mechanic wants to record what was found; a person approved the note first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "note": {
+            "type": "string",
+            "description": "Comment text, one or two sentences."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "note",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "send_estimate",
+      "description": "Sends a repair estimate to the customer by text message and returns the delivery status. Use this when a person approved the estimate and the customer asked for it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Estimate number as printed on the quote, for example E-12."
+          },
+          "page_token": {
+            "type": "string",
+            "description": "Cursor from the previous page; leave out for the first page."
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Credential for the messaging service, issued by the shop owner."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "estimate_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "search_tickets",
+      "description": "Searches repair tickets by status and returns summaries newest first. Use this when browsing the work queue; use find_customer instead to look someone up by name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Workflow state of the ticket.",
+            "enum": [
+              "open",
+              "in_progress",
+              "done"
+            ]
+          }
+        },
+        "required": []
+      }
+    }
+  ]
+}
