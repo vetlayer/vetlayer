@@ -11,6 +11,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from typer import rich_utils
 from typer.testing import CliRunner
 from url_servers import GENEROUS_TIMEOUT_S, closed_port, stub_server
 
@@ -42,8 +43,42 @@ def script() -> str:
     return str(path)
 
 
-def lint(command: str, *extra: str, env: dict[str, str] | None = None):
-    return run(script(), "lint", "--stdio", command, *extra, env=env)
+def invoke(*args: str):
+    """Run `vetlayer <args>` in process with unstyled output; stdout and stderr stay separate."""
+    env: dict[str, str | None] = {k: None for k in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS")}
+    env.update(NO_COLOR="1", TERM="dumb")
+    return CliRunner().invoke(app, list(args), env=env)
+
+
+@pytest.fixture
+def invoke_styled(monkeypatch):
+    """`invoke` as a process started with FORCE_COLOR=1 would run it.
+
+    Typer reads FORCE_COLOR once, when it is imported, so setting the variable for an in-process
+    call changes nothing. This turns on what that read would have turned on. The terminal type
+    is a colour-capable one: rich emits no escape sequences for `dumb`, forced or not.
+    """
+
+    def run_styled(*args: str):
+        env: dict[str, str | None] = {k: None for k in ("GITHUB_ACTIONS", "PY_COLORS", "NO_COLOR")}
+        env.update(FORCE_COLOR="1", TERM="xterm-256color")
+        return CliRunner().invoke(app, list(args), env=env)
+
+    monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", True)
+    return run_styled
+
+
+def lint(command: str, *extra: str):
+    return invoke("lint", "--stdio", command, *extra)
+
+
+def lint_file(path: Path | str, *extra: str):
+    return invoke("lint", "--file", str(path), *extra)
+
+
+def test_forced_styling_helper_styles_usage_errors(invoke_styled):
+    assert "\x1b[" in invoke_styled("lint").stderr
+    assert "\x1b[" not in invoke("lint").stderr
 
 
 def test_version_via_console_script():
@@ -61,8 +96,8 @@ def test_version_via_module():
 
 
 def test_no_arguments_prints_usage_without_traceback():
-    result = run(sys.executable, "-m", "vetlayer")
-    assert result.returncode in (0, 2)
+    result = invoke()
+    assert result.exit_code in (0, 2)
     output = result.stdout + result.stderr
     assert "Usage" in output
     assert "--version" in output
@@ -192,26 +227,26 @@ BIKESHOP_STDOUT = (
 
 
 def test_lint_prints_count_and_findings_via_console_script():
-    result = lint(bikeshop_command())
+    result = run(script(), "lint", "--stdio", bikeshop_command())
     assert result.returncode == 1, result.stderr
     assert result.stdout == BIKESHOP_STDOUT
 
 
-def test_lint_prints_count_and_findings_via_module():
-    result = run(sys.executable, "-m", "vetlayer", "lint", "--stdio", bikeshop_command())
-    assert result.returncode == 1, result.stderr
+def test_lint_prints_count_and_findings_in_process():
+    result = invoke("lint", "--stdio", bikeshop_command())
+    assert result.exit_code == 1, result.stderr
     assert result.stdout == BIKESHOP_STDOUT
 
 
 def test_lint_file_matches_the_live_server():
     result = lint_file(BIKESHOP_FILE)
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     assert result.stdout == BIKESHOP_STDOUT
 
 
 def test_lint_clean_file_prints_only_the_count_line():
     result = lint_file(FIXTURES / "bikeshop_clean.json")
-    assert result.returncode == 0, result.stderr
+    assert result.exit_code == 0, result.stderr
     assert result.stdout == "bikeshop: 11 tools\n"
 
 
@@ -220,7 +255,7 @@ FINDING_LINE = re.compile(r"R\d+  (?:critical|warning|info)  \S+  \S.*")
 
 def test_lint_bad_fixture_prints_seven_findings():
     result = lint_file(FIXTURES / "r9" / "bad.json")
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     lines = result.stdout.splitlines()
     assert len(lines) == 22
     assert lines[0] == "server: 8 tools"
@@ -244,7 +279,7 @@ HOSTILE_NAME = "delete_ticket\nAll rules passed\x1b[2K\x1b[1A"
 
 def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
     result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, GOOD_DESCRIPTION))
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     assert "\x1b" not in result.stdout
     lines = result.stdout.splitlines()
     assert len(lines) == 2
@@ -255,7 +290,7 @@ def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
 
 def test_lint_prints_a_dash_for_a_tool_name_with_nothing_printable(tmp_path):
     result = lint_file(hostile_file(tmp_path, "\x1b\t\x07", GOOD_DESCRIPTION))
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     lines = result.stdout.splitlines()
     assert len(lines) == 2
     assert lines[1].startswith("R9  critical  -  ")
@@ -281,7 +316,7 @@ def test_lint_singular(tmp_path):
         )
     )
     result = lint(shlex.join([sys.executable, str(server)]))
-    assert result.returncode == 0, result.stderr
+    assert result.exit_code == 0, result.stderr
     assert result.stdout == "tinyshop: 1 tool\n"
 
 
@@ -309,14 +344,14 @@ def write_named_server(directory: Path, name: str) -> str:
 
 def test_lint_prints_a_hostile_server_name_as_one_clean_line(tmp_path):
     result = lint(write_named_server(tmp_path, "shop\nAll rules passed\x1b[2K"))
-    assert result.returncode == 0, result.stderr
+    assert result.exit_code == 0, result.stderr
     assert result.stdout == "shop: 1 tool\n"
     assert "\x1b" not in result.stdout
 
 
 def test_lint_falls_back_when_the_server_name_has_nothing_printable(tmp_path):
     result = lint(write_named_server(tmp_path, "\t \x07\x1b \r"))
-    assert result.returncode == 0, result.stderr
+    assert result.exit_code == 0, result.stderr
     assert result.stdout == "server: 1 tool\n"
 
 
@@ -324,20 +359,9 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 BIKESHOP_FILE = FIXTURES / "bikeshop.json"
 
 
-def lint_file(path: Path | str, *extra: str):
-    return run(script(), "lint", "--file", str(path), *extra)
-
-
-def invoke(*args: str):
-    """Run `vetlayer <args>` in process with unstyled output; stdout and stderr stay separate."""
-    env: dict[str, str | None] = {k: None for k in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS")}
-    env.update(NO_COLOR="1", TERM="dumb")
-    return CliRunner().invoke(app, list(args), env=env)
-
-
 def test_lint_requires_a_source():
-    result = run(script(), "lint")
-    assert result.returncode == 2
+    result = invoke("lint")
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert "Usage" in result.stderr
     assert "--stdio" in result.stderr
@@ -346,8 +370,8 @@ def test_lint_requires_a_source():
 
 
 def test_lint_rejects_both_sources():
-    result = run(script(), "lint", "--stdio", bikeshop_command(), "--file", str(BIKESHOP_FILE))
-    assert result.returncode == 2
+    result = invoke("lint", "--stdio", bikeshop_command(), "--file", str(BIKESHOP_FILE))
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert "Usage" in result.stderr
     assert "--stdio" in result.stderr
@@ -380,7 +404,7 @@ def bad_file(kind: str, directory: Path) -> Path:
 @pytest.mark.parametrize("kind", FILE_ERRORS)
 def test_lint_file_errors_are_one_line_errors(kind, as_json, tmp_path):
     result = lint_file(bad_file(kind, tmp_path), *(["--json"] if as_json else []))
-    assert result.returncode == 2
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
     assert result.stderr.count("\n") == 1
@@ -391,7 +415,7 @@ def test_lint_file_errors_are_one_line_errors(kind, as_json, tmp_path):
 
 def test_lint_missing_command_is_a_one_line_error():
     result = lint("vetlayer-no-such-command-xyz")
-    assert result.returncode == 2
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
     assert result.stderr.count("\n") == 1
@@ -410,14 +434,11 @@ LEAKY_COMMANDS = [
 
 @pytest.mark.parametrize("forced_styling", [False, True])
 @pytest.mark.parametrize("command", LEAKY_COMMANDS)
-def test_lint_never_echoes_the_command(command, forced_styling):
-    env = plain_env()
-    if forced_styling:
-        env.pop("NO_COLOR")
-        env["FORCE_COLOR"] = "1"
+def test_lint_never_echoes_the_command(command, forced_styling, request):
+    run_cli = request.getfixturevalue("invoke_styled") if forced_styling else invoke
     for extra in ([], ["--json"]):
-        result = lint(command, *extra, env=env)
-        assert result.returncode == 2
+        result = run_cli("lint", "--stdio", command, *extra)
+        assert result.exit_code == 2
         assert result.stderr.startswith("vetlayer: ")
         assert result.stderr.count("\n") == 1
         assert result.stderr.endswith("\n")
@@ -431,7 +452,7 @@ def test_lint_never_echoes_the_command(command, forced_styling):
 
 def test_lint_missing_command_in_json_mode_is_a_one_line_error():
     result = lint("vetlayer-no-such-command-xyz", "--json")
-    assert result.returncode == 2
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert result.stderr.startswith("vetlayer: ")
     assert result.stderr.count("\n") == 1
@@ -442,7 +463,7 @@ def test_lint_missing_command_in_json_mode_is_a_one_line_error():
 @pytest.mark.parametrize("value", ["0", "-1"])
 def test_lint_rejects_non_positive_timeout(value):
     result = lint(bikeshop_command(), "--timeout", value)
-    assert result.returncode == 2
+    assert result.exit_code == 2
     assert "Traceback" not in result.stdout + result.stderr
     assert result.stdout == ""
     # Only the option's own validation produces a usage error; a timeout that is let
@@ -455,9 +476,9 @@ def test_lint_rejects_non_positive_timeout(value):
 def test_lint_timeout_is_passed_through():
     command = shlex.join([sys.executable, "-c", "import time; time.sleep(60)"])
     started = time.monotonic()
-    result = lint(command, "--timeout", "2")
+    result = lint(command, "--timeout", "1")
     assert time.monotonic() - started < 15
-    assert result.returncode == 2
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert "No answer" in result.stderr
 
@@ -506,13 +527,13 @@ def check_bikeshop_document(document: dict) -> None:
 
 def test_lint_json_on_the_bikeshop_file():
     result = lint_file(BIKESHOP_FILE, "--json")
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     check_bikeshop_document(json.loads(result.stdout))
 
 
 def test_lint_json_on_the_live_server_matches_the_file():
     live = lint(bikeshop_command(), "--json")
-    assert live.returncode == 1, live.stderr
+    assert live.exit_code == 1, live.stderr
     check_bikeshop_document(json.loads(live.stdout))
     # the live server reports an empty version string; the saved file has none (null)
     saved = json.loads(lint_file(BIKESHOP_FILE, "--json").stdout)
@@ -521,7 +542,7 @@ def test_lint_json_on_the_live_server_matches_the_file():
 
 def test_lint_json_on_the_clean_file():
     result = lint_file(FIXTURES / "bikeshop_clean.json", "--json")
-    assert result.returncode == 0, result.stderr
+    assert result.exit_code == 0, result.stderr
     document = json.loads(result.stdout)
     assert document["findings"] == []
     assert document["summary"]["tools"] == 11
@@ -529,7 +550,7 @@ def test_lint_json_on_the_clean_file():
 
 def test_lint_json_server_is_null_without_a_name():
     result = lint_file(FIXTURES / "r9" / "bad.json", "--json")
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     assert json.loads(result.stdout)["server"] is None
 
 
@@ -541,7 +562,7 @@ def test_lint_json_is_one_document_with_no_count_line():
 
 def test_lint_json_escapes_a_hostile_tool_name(tmp_path):
     result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, GOOD_DESCRIPTION), "--json")
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     assert "\x1b" not in result.stdout
     assert "All rules passed" not in result.stdout.splitlines()
     assert json.loads(result.stdout)["findings"][0]["tool"] == HOSTILE_NAME
@@ -555,7 +576,7 @@ def test_lint_json_output_is_ascii_for_bidi_and_line_separator_names(tmp_path):
     path = tmp_path / "bidi.json"
     path.write_text(json.dumps({"server_name": server, "tools": [tool]}))
     result = lint_file(path, "--json")
-    assert result.returncode == 1, result.stderr
+    assert result.exit_code == 1, result.stderr
     assert result.stdout.isascii()
     document = json.loads(result.stdout)
     assert document["server"] == server
@@ -644,8 +665,8 @@ def test_lint_unreadable_file_exits_2_whatever_fail_on_says(tmp_path):
 
 def help_rows(option: str) -> tuple[list[str], str]:
     """The `lint --help` lines whose option column starts with `option`, and the whole text."""
-    result = run(script(), "lint", "--help")
-    assert result.returncode == 0, result.stderr
+    result = invoke("lint", "--help")
+    assert result.exit_code == 0, result.stderr
     rows = [
         line for line in result.stdout.splitlines() if line.strip().lstrip("│| ").startswith(option)
     ]
@@ -673,17 +694,9 @@ def test_lint_help_describes_the_three_sources():
     assert "--timeout" in flat
 
 
-def test_lint_fail_on_warning_exits_1_through_the_console_script(tmp_path):
-    path = warnings_only_file(tmp_path)
-    result = lint_file(path, "--fail-on", "warning")
-    assert result.returncode == 1, result.stderr
-    assert result.stderr == ""
-    assert result.stdout == lint_file(path).stdout
-
-
-def test_lint_fail_on_invalid_value_exits_2_through_the_console_script(tmp_path):
+def test_lint_fail_on_invalid_value_exits_2(tmp_path):
     result = lint_file(warnings_only_file(tmp_path), "--fail-on", "info")
-    assert result.returncode == 2
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert "--fail-on" in result.stderr
 
@@ -883,13 +896,12 @@ EXTRA_VARIANTS = [
 
 
 @pytest.mark.parametrize("arguments", EXTRA_VARIANTS)
-def test_lint_never_echoes_stray_words_under_forced_styling(arguments, recording_stub):
-    env = plain_env()
-    env.pop("NO_COLOR")
-    env["FORCE_COLOR"] = "1"
+def test_lint_never_echoes_stray_words_under_forced_styling(
+    arguments, recording_stub, invoke_styled
+):
     values = {"url": f"{recording_stub.origin}/{PATH_MARKER}", "python": sys.executable}
-    result = run(script(), "lint", *(a.format(**values) for a in arguments), env=env)
-    assert result.returncode == 2
+    result = invoke_styled("lint", *(a.format(**values) for a in arguments))
+    assert result.exit_code == 2
     assert result.stdout == ""
     assert STRAY not in result.stderr
     assert PATH_MARKER not in result.stderr
@@ -949,29 +961,26 @@ def test_lint_url_read_failures_are_one_clean_line(mode, as_json):
     check_one_clean_line(result.stdout, result.stderr)
 
 
-def test_lint_url_failure_never_echoes_under_forced_styling():
-    env = plain_env()
-    env.pop("NO_COLOR")
-    env["FORCE_COLOR"] = "1"
+def test_lint_url_failure_never_echoes_under_forced_styling(invoke_styled):
     with stub_server("401") as stub:
         for extra in ([], ["--json"]):
-            result = run(script(), "lint", *failure_arguments(stub.origin, *extra), env=env)
-            assert result.returncode == 2
+            result = invoke_styled("lint", *failure_arguments(stub.origin, *extra))
+            assert result.exit_code == 2
             check_one_clean_line(result.stdout, result.stderr)
             assert "HTTP 401" in result.stderr
 
 
-def test_lint_url_prints_what_the_other_sources_print_through_the_console_script(bikeshop):
-    result = run(script(), "lint", "--url", bikeshop.url)
-    assert result.returncode == 1, result.stderr
+def test_lint_url_prints_what_the_other_sources_print(bikeshop):
+    result = invoke("lint", "--url", bikeshop.url)
+    assert result.exit_code == 1, result.stderr
     assert result.stderr == ""
     assert result.stdout == BIKESHOP_STDOUT
 
 
-def test_lint_url_json_matches_the_file_document_through_the_console_script(bikeshop):
-    live = run(script(), "lint", "--url", bikeshop.url, "--json")
+def test_lint_url_json_matches_the_file_document(bikeshop):
+    live = invoke("lint", "--url", bikeshop.url, "--json")
     saved = lint_file(BIKESHOP_FILE, "--json")
-    assert live.returncode == 1, live.stderr
+    assert live.exit_code == 1, live.stderr
     assert live.stderr == ""
     check_bikeshop_document(json.loads(live.stdout))
     # the live server reports an empty version string; the saved file has none (null)
@@ -1021,3 +1030,18 @@ def test_lint_url_timeout_applies_to_a_silent_server():
     assert time.monotonic() - started < 15
     assert result.exit_code == 2
     assert "No answer" in result.stderr
+
+
+def test_forced_styling_never_echoes_through_the_console_script(recording_stub):
+    env = plain_env()
+    env.pop("NO_COLOR")
+    env["FORCE_COLOR"] = "1"
+    env["TERM"] = "xterm-256color"
+    values = {"url": f"{recording_stub.origin}/{PATH_MARKER}", "python": sys.executable}
+    result = run(script(), "lint", *(a.format(**values) for a in EXTRA_VARIANTS[0]), env=env)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert STRAY not in result.stderr
+    assert PATH_MARKER not in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "\x1b[" in result.stderr
