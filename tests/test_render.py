@@ -489,7 +489,7 @@ def test_css_keeps_headers_and_the_rule_and_severity_columns_on_one_line():
     # the generic cell rule still lets tool, message and title text break anywhere
     assert "overflow-wrap: anywhere" in rules["th, td"]
     assert "nowrap" not in rules["th, td"]
-    assert "overflow-wrap: anywhere" in rules["li, h3"]
+    assert "overflow-wrap: anywhere" in rules["li, h1, h3"]
     assert "td:nth-child(3) { min-width: 22ch; }" in to_html(surface("a"), [])
     # and the narrow rule comes later, so it wins for those cells
     page = to_html(surface("a"), [])
