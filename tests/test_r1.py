@@ -1,5 +1,6 @@
 """R1: tools are tasks, not endpoints."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -25,10 +26,38 @@ def message(matches, total):
 
 ROWS = [
     pytest.param([], None, id="no-tools"),
-    pytest.param(named("get_tickets"), (1, 1), id="1-of-1-fires"),
-    pytest.param(named("get_tickets", "find_customer_by_phone"), None, id="1-of-2-is-half-silent"),
-    pytest.param(named("get_tickets", "list_parts", "find_bike_owner"), (2, 3), id="2-of-3-fires"),
-    pytest.param(named("find_ticket_by_problem"), None, id="0-of-1-silent"),
+    pytest.param(named("get_tickets"), None, id="1-of-1-below-floor-silent"),
+    pytest.param(
+        named("get_tickets", "find_customer_by_phone"), None, id="1-of-2-below-floor-silent"
+    ),
+    pytest.param(named("get_tickets", "list_parts"), None, id="2-of-2-below-floor-silent"),
+    pytest.param(
+        named("get_tickets", "list_parts", "find_bike_owner"), None, id="2-of-3-below-floor-silent"
+    ),
+    pytest.param(
+        named("get_tickets", "list_parts", "delete_ticket", "post_ticket_comments"),
+        (3, 4),
+        id="3-of-4-fires",
+    ),
+    pytest.param(
+        named("get_tickets", "list_parts", "delete_ticket", "put_ticket_by_id"),
+        (4, 4),
+        id="4-of-4-fires",
+    ),
+    pytest.param(
+        named("get_tickets", "list_parts", "post_ticket_comments", "plan_repair"),
+        None,
+        id="2-of-4-is-half-silent",
+    ),
+    pytest.param(
+        named("get_tickets", "list_parts", "delete_ticket"), None, id="3-of-3-below-floor-silent"
+    ),
+    pytest.param(
+        named("get_ticket", "get_ticket", "get_ticket", "get_ticket"),
+        (4, 4),
+        id="four-repeats-of-one-name-fire-as-4-of-4",
+    ),
+    pytest.param(named("find_ticket_by_problem"), None, id="0-of-1-below-floor-silent"),
     pytest.param(
         named(*(f"get_part{n}" for n in range(5)), *(f"find_part_for_{n}_job" for n in range(5))),
         None,
@@ -44,8 +73,20 @@ ROWS = [
         (8, 9),
         id="8-of-9-fires",
     ),
-    pytest.param(named("getTickets", "listParts", "deleteTicketById"), (3, 3), id="camel-case"),
-    pytest.param(named("get-tickets", "put-ticket-by-id", "search-parts"), (2, 3), id="hyphenated"),
+    pytest.param(named("getTickets", "listParts", "deleteTicketById"), None, id="camel-case-small"),
+    pytest.param(
+        named("getTickets", "listParts", "deleteTicketById", "putPartById"),
+        (4, 4),
+        id="camel-case-fires",
+    ),
+    pytest.param(
+        named("get-tickets", "put-ticket-by-id", "search-parts"), None, id="hyphenated-small"
+    ),
+    pytest.param(
+        named("get-tickets", "put-ticket-by-id", "search-parts", "get-parts"),
+        (3, 4),
+        id="hyphenated-fires",
+    ),
     pytest.param(
         named("post_ticket_comments", "search_tickets", "get", "get_ticket_by_name"),
         None,
@@ -56,7 +97,15 @@ ROWS = [
         None,
         id="more-almost-matches",
     ),
-    pytest.param(named("", "", "get_x"), None, id="empty-names"),
+    pytest.param(named("", "", "get_x", "get_y"), None, id="empty-names"),
+    pytest.param(
+        named("", "get_x", "get_y", "list_z"), (3, 4), id="empty-names-do-not-dilute-or-count"
+    ),
+    pytest.param(
+        named("find_ticket_by_problem", "plan_repair", "book_slot", "weigh_options"),
+        None,
+        id="0-of-4-silent",
+    ),
     pytest.param(
         named("get_ticket", "get_ticket", "get_ticket", "find_ticket_by_problem", "search_parts"),
         (3, 5),
@@ -78,9 +127,11 @@ def test_mirror_table(tools, expected):
 
 
 def test_message_is_fixed_text_plus_counts():
-    (found,) = RULE.check(surface(*named("get_tickets", "list_parts", "find_bike_owner")))
+    (found,) = RULE.check(
+        surface(*named("get_tickets", "list_parts", "delete_ticket", "post_ticket_comments"))
+    )
     assert found.message == (
-        "2 of 3 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design "
+        "3 of 4 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design "
         "tools around the tasks an agent carries out, not one per endpoint"
     )
 
@@ -93,8 +144,13 @@ def test_message_stays_short_for_any_counts():
 
 def test_no_tool_text_in_the_message():
     odd = tool("get_SECRET", "SECRET").model_copy(update={"title": "SECRET"})
-    (found,) = RULE.check(surface(odd))
+    (found,) = RULE.check(surface(odd, *named("get_a", "get_b", "get_c")))
     assert "SECRET" not in found.message
+
+
+def test_smallest_firing_surface_has_four_tools():
+    firing = [n for n in range(7) if RULE.check(surface(*(tool(f"get_part{i}") for i in range(n))))]
+    assert firing == [4, 5, 6]
 
 
 def test_fixtures():
@@ -118,3 +174,17 @@ def test_bikeshop_mirrors_endpoints_in_eight_of_nine_tools():
     assert "post_ticket_comments" not in mirrored
     (found,) = RULE.check(shop)
     assert found.message == message(8, 9)
+
+
+def test_row_ids_state_the_real_counts():
+    checked = 0
+    for row in ROWS:
+        found = re.match(r"^(\d+)-of-(\d+)-", row.id)
+        if not found:
+            continue
+        tools = row.values[0]
+        matches, total = int(found.group(1)), int(found.group(2))
+        assert sum(1 for t in tools if mirrors_endpoint(t.name)) == matches, row.id
+        assert len(tools) == total, row.id
+        checked += 1
+    assert checked

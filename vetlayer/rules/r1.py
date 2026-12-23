@@ -4,9 +4,15 @@ from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import mirrors_endpoint
 from vetlayer.surface import Surface
 
+# A surface smaller than this is too small for the share of endpoint-like names to mean anything.
+MIN_TOOLS = 4
+
 
 class ToolsAreTasksNotEndpoints:
-    """Flag a surface where more than half the tools are named like REST endpoints."""
+    """Flag a surface where more than half the tools are named like REST endpoints.
+
+    A surface of fewer than MIN_TOOLS (four) tools is never flagged.
+    """
 
     id = "R1"
     title = "Tools are tasks, not endpoints"
@@ -14,6 +20,8 @@ class ToolsAreTasksNotEndpoints:
 
     def check(self, surface: Surface) -> list[Finding]:
         total = len(surface.tools)
+        if total < MIN_TOOLS:
+            return []
         matches = sum(1 for t in surface.tools if mirrors_endpoint(t.name))
         if matches * 2 <= total:
             return []

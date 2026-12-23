@@ -23,7 +23,7 @@ def odd_tool(name="t", schema=None, description=""):
 
 ODD_SURFACES = {
     "empty": surface(),
-    "empty-names": surface(tool(""), tool(""), tool("", "Use this when asked.")),
+    "empty-names": surface(tool(""), tool(""), tool("", "Use this when asked."), tool("")),
     "empty-schema": surface(odd_tool("a"), odd_tool("b")),
     "properties-list": surface(odd_tool("a", {"properties": ["x", "y"], "required": ["x"]})),
     "properties-none": surface(odd_tool("a", {"properties": None, "required": None})),
