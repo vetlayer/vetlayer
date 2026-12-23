@@ -28,6 +28,44 @@ Every finding below is about the tool definitions a server lists (names, descrip
 
 How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](docs/examples/README.md).
 
+## Scanning many servers
+
+`vetlayer scan` lints every server in a YAML file over streamable HTTP and keeps a small record of each result.
+
+```
+vetlayer scan --servers servers.yaml --out scan-out
+```
+
+The servers file lists each server with a `name` and a `url`. An entry may also have `header_env`, the name of an environment variable whose value is sent to that server as `Authorization: Bearer <value>`. The file never holds a key.
+
+```yaml
+servers:
+  - name: Bike shop tickets
+    url: https://mcp.bikeshop.example/mcp
+  - name: Bike shop staff
+    url: https://staff.bikeshop.example/mcp
+    header_env: BIKESHOP_STAFF_KEY
+```
+
+The output directory gets:
+
+- `<host>/report.json` for each server that answered. It is the same JSON that `vetlayer lint --format json` prints.
+- `<host>/write_indicators.json`, which says for each R9 and R11 finding whether an annotation or which verb in the tool name marked the tool as a write.
+- `summary.csv`, with one row per server and a `message` for any server that did not answer.
+
+The columns of `summary.csv`, in order: `server`, `url`, `status`, `tools`, `critical`, `warning`, `info`, `worst_rule`, `linted_at`, `tools_with_hints`, `r9_annotation`, `r9_words`, `r11_annotation`, `r11_words`, `message`.
+
+Each row has one status:
+
+- `ok`: the server answered and its report was written.
+- `auth_required`: the server answered HTTP 401 or 403.
+- `unreachable`: the server could not be reached or did not answer in time.
+- `error`: the server answered, but its reply could not be linted.
+
+A scan runs four servers at a time, waits 15 seconds per attempt, makes at most two retries of a server that cannot be reached, and sends a `vetlayer-scan/<version>` user agent. It sends only the MCP handshake and `tools/list`, calls no tool, and stores no descriptions or schemas.
+
+`servers.yaml` in this repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry.
+
 Status: pre-release. The design rules are published first; the tools follow. Watch this repository or check back in early 2027.
 
 License: Apache 2.0.
