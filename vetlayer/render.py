@@ -39,7 +39,9 @@ h1 small { color: var(--muted); font-weight: normal; }
 table { border-collapse: collapse; width: 100%; }
 th, td { border: 1px solid var(--line); padding: 0.3rem 0.6rem; text-align: left;
   vertical-align: top; overflow-wrap: anywhere; }
-li { overflow-wrap: anywhere; }
+th, td:nth-child(-n+2) { white-space: nowrap; overflow-wrap: normal; }
+@media (min-width: 40rem) { td:nth-child(3) { min-width: 22ch; } }
+li, h3 { overflow-wrap: anywhere; }
 .sev-critical { color: var(--critical); font-weight: bold; }
 .sev-warning { color: var(--warning); font-weight: bold; }
 .sev-info { color: var(--info); font-weight: bold; }
