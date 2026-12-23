@@ -69,7 +69,8 @@ def test_other_clean_fixtures_have_no_findings(name):
 
 
 def test_run_on_bikeshop_orders_criticals_then_warnings():
-    found = [f for f in run(load_file(FIXTURES / "bikeshop.json")) if f.rule not in ("R5", "R7")]
+    others = ("R5", "R7", "R11")
+    found = [f for f in run(load_file(FIXTURES / "bikeshop.json")) if f.rule not in others]
     assert [(f.rule, f.tool) for f in found] == [
         ("R9", "delete_ticket"),
         ("R9", "post_ticket_comments"),

@@ -6,6 +6,8 @@ from vetlayer.rules.words import (
     CONFIRM_PARAM_WORDS,
     DESCRIPTION_DUPLICATE_THRESHOLD,
     GENERIC_CONFIRM_OBJECTS,
+    IDEMPOTENCY_SEQUENCES,
+    IDEMPOTENCY_WORDS,
     PROTOCOL_WORDS,
     READ_WORDS,
     TOKEN_QUALIFIER_WORDS,
@@ -13,6 +15,7 @@ from vetlayer.rules.words import (
     WRITE_WORDS,
     description_similarity,
     is_confirmation_parameter,
+    is_idempotency_parameter,
     is_protocol_tool,
     lists_allowed_values,
     tokens,
@@ -28,6 +31,7 @@ ALL_LISTS = [
     CONFIRM_PARAM_WORDS,
     TOKEN_QUALIFIER_WORDS,
     GENERIC_CONFIRM_OBJECTS,
+    IDEMPOTENCY_WORDS,
 ]
 
 
@@ -347,3 +351,42 @@ LISTING_FALSE = [
 )
 def test_lists_allowed_values(description, expected):
     assert lists_allowed_values(description) is expected
+
+
+def test_idempotency_vocabulary():
+    assert IDEMPOTENCY_WORDS == {"idempotency", "idempotent", "dedupe", "dedup", "deduplication"}
+    assert IDEMPOTENCY_SEQUENCES == (("request", "id"), ("client", "token"))
+
+
+@pytest.mark.parametrize(
+    ("param", "expected"),
+    [
+        ("idempotency_key", True),
+        ("idempotencyKey", True),
+        ("Idempotency-Key", True),
+        ("idempotency_token", True),
+        ("request_id", True),
+        ("requestId", True),
+        ("client_token", True),
+        ("clientToken", True),
+        ("dedupe_key", True),
+        ("dedup_id", True),
+        ("idempotent", True),
+        ("deduplication_id", True),
+        ("X-Request-Id", False),
+        ("client_id", False),
+        ("request", False),
+        ("token", False),
+        ("confirm_token", False),
+        ("page_token", False),
+        ("access_token", False),
+        ("ticket_id", False),
+        ("parent_request_id", False),
+        ("request_identifier", False),
+        ("client_token_id", False),
+        ("key", False),
+        ("", False),
+    ],
+)
+def test_is_idempotency_parameter(param, expected):
+    assert is_idempotency_parameter(param) is expected

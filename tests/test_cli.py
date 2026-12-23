@@ -124,6 +124,14 @@ def r7_line(tool: str, parameter: str) -> str:
     return warning_line("R7", tool, message)
 
 
+def r11_line(tool: str, word: str) -> str:
+    message = (
+        f'looks like a write ("{word}" in its name) with no idempotency key: add an '
+        "idempotency key parameter, so a retried call does not repeat the write"
+    )
+    return warning_line("R11", tool, message)
+
+
 def r5_line(tool: str) -> str:
     message = (
         "description is thin (only 2 of the 20 words wanted; "
@@ -149,6 +157,7 @@ BIKESHOP_STDOUT = (
     + r9_line("post_tickets", "post")
     + r9_line("put_ticket_by_id", "put")
     + r5_line("delete_ticket")
+    + r11_line("delete_ticket", "delete")
     + r5_line("get_customer_by_id")
     + r5_line("get_customers")
     + r5_line("get_ticket_by_id")
@@ -160,11 +169,14 @@ BIKESHOP_STDOUT = (
     + r6_object_line("list_tickets", "options")
     + r7_line("list_tickets", "status")
     + r5_line("post_ticket_comments")
+    + r11_line("post_ticket_comments", "post")
     + r5_line("post_tickets")
     + r6_count_line("post_tickets", 7)
+    + r11_line("post_tickets", "post")
     + r5_line("put_ticket_by_id")
     + r6_count_line("put_ticket_by_id", 9)
     + r7_line("put_ticket_by_id", "status")
+    + r11_line("put_ticket_by_id", "put")
 )
 
 
@@ -204,7 +216,8 @@ def test_lint_bad_fixture_prints_seven_findings():
 
 def hostile_file(directory: Path, name: str, description: str) -> Path:
     path = directory / "hostile.json"
-    schema = {"type": "object", "properties": {"ticket_id": {"type": "string"}}}
+    properties = {"ticket_id": {"type": "string"}, "idempotency_key": {"type": "string"}}
+    schema = {"type": "object", "properties": properties}
     tool = {"name": name, "description": description, "inputSchema": schema}
     path.write_text(json.dumps({"server_name": "shop", "tools": [tool]}))
     return path
@@ -440,6 +453,7 @@ EXPECTED_FINDINGS = [
     ("R9", "critical", "post_tickets"),
     ("R9", "critical", "put_ticket_by_id"),
     ("R5", "warning", "delete_ticket"),
+    ("R11", "warning", "delete_ticket"),
     ("R5", "warning", "get_customer_by_id"),
     ("R5", "warning", "get_customers"),
     ("R5", "warning", "get_ticket_by_id"),
@@ -451,11 +465,14 @@ EXPECTED_FINDINGS = [
     ("R6", "warning", "list_tickets"),
     ("R7", "warning", "list_tickets"),
     ("R5", "warning", "post_ticket_comments"),
+    ("R11", "warning", "post_ticket_comments"),
     ("R5", "warning", "post_tickets"),
     ("R6", "warning", "post_tickets"),
+    ("R11", "warning", "post_tickets"),
     ("R5", "warning", "put_ticket_by_id"),
     ("R6", "warning", "put_ticket_by_id"),
     ("R7", "warning", "put_ticket_by_id"),
+    ("R11", "warning", "put_ticket_by_id"),
 ]
 
 

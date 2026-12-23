@@ -62,6 +62,11 @@ GENERIC_CONFIRM_OBJECTS = frozenset(
     }
 )
 
+# A parameter with one of these in its name carries an idempotency key.
+IDEMPOTENCY_WORDS = frozenset({"idempotency", "idempotent", "dedupe", "dedup", "deduplication"})
+# Whole parameter names (as tokens) that are idempotency keys though no word above is in them.
+IDEMPOTENCY_SEQUENCES: tuple[tuple[str, ...], ...] = (("request", "id"), ("client", "token"))
+
 # A description holding one of these says when the tool applies.
 WHEN_WORDS = frozenset({"use", "when", "for", "instead", "before", "after", "only"})
 
@@ -143,6 +148,12 @@ def is_confirmation_parameter(param_name: str) -> bool:
         and parts[-1] == "token"
         and all(part in TOKEN_QUALIFIER_WORDS for part in parts[:-1])
     )
+
+
+def is_idempotency_parameter(param_name: str) -> bool:
+    """True for names such as `idempotency_key`, `dedupe_key`, `requestId` or `clientToken`."""
+    parts = tokens(param_name)
+    return any(part in IDEMPOTENCY_WORDS for part in parts) or tuple(parts) in IDEMPOTENCY_SEQUENCES
 
 
 def verb_group(verb: str) -> frozenset[str]:

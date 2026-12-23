@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from vetlayer.rules import r3, r4, r5, r6, r7, r9
+from vetlayer.rules import r3, r4, r5, r6, r7, r9, r11
 from vetlayer.rules.finding import (
     DOC_BASE,
     SEVERITY_ORDER,
@@ -28,7 +28,7 @@ __all__ = [
 ]
 
 # Rules in ascending id order. Rules that need a recording are not registered here.
-RULES: tuple[Rule, ...] = (r3.RULE, r4.RULE, r5.RULE, r6.RULE, r7.RULE, r9.RULE)
+RULES: tuple[Rule, ...] = (r3.RULE, r4.RULE, r5.RULE, r6.RULE, r7.RULE, r9.RULE, r11.RULE)
 
 
 def rule_number(rule_id: str) -> int:
