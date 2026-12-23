@@ -13,7 +13,16 @@ from pathlib import Path
 
 import anyio
 import pytest
-from url_servers import GENEROUS_TIMEOUT_S, REFLECTED, BikeshopServer, closed_port, stub_server
+from url_servers import (
+    BAD_HEADER_LINE,
+    GENEROUS_TIMEOUT_S,
+    NOT_HTTP,
+    REFLECTED,
+    BikeshopServer,
+    closed_port,
+    raw_reply_server,
+    stub_server,
+)
 
 from vetlayer import __version__
 from vetlayer import scan as scan_module
@@ -771,6 +780,23 @@ def test_a_reset_connection_is_tried_twice_and_recorded_unreachable(tmp_path):
     [row] = rows(tmp_path)
     assert row["status"] == "unreachable"
     assert row["message"].startswith("The connection to")
+
+
+def test_a_clean_close_is_tried_once_and_recorded_error(tmp_path):
+    with stub_server("close") as stub:
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        posts = len(stub.requests)
+    assert posts == 1
+    assert rows(tmp_path)[0]["status"] == "error"
+
+
+@pytest.mark.parametrize("reply", [NOT_HTTP, BAD_HEADER_LINE], ids=["not-http", "bad-header"])
+def test_a_non_http_reply_is_tried_once_and_recorded_error(reply, tmp_path):
+    with raw_reply_server(reply) as server:
+        go(entries_for(f"{server.origin}/mcp"), tmp_path)
+        attempts = server.attempts
+    assert attempts == 1
+    assert rows(tmp_path)[0]["status"] == "error"
 
 
 def test_a_401_costs_one_session_attempt_not_two(tmp_path):

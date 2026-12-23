@@ -10,7 +10,16 @@ from contextlib import ExitStack
 import httpx2
 import pytest
 from test_surface import SERVER, command_for
-from url_servers import GENEROUS_TIMEOUT_S, NOTIFIED, REFLECTED, closed_port, stub_server
+from url_servers import (
+    BAD_HEADER_LINE,
+    GENEROUS_TIMEOUT_S,
+    NOT_HTTP,
+    NOTIFIED,
+    REFLECTED,
+    closed_port,
+    raw_reply_server,
+    stub_server,
+)
 
 from vetlayer.surface import (
     SurfaceError,
@@ -521,15 +530,34 @@ def test_a_silent_server_is_a_timeout():
     assert caught.value.kind == "timeout"
 
 
-@pytest.mark.parametrize("mode", ["reset", "close"])
-def test_a_connection_closed_before_an_answer_is_unreachable(mode):
-    with stub_server(mode) as stub, pytest.raises(SurfaceError) as caught:
+def test_a_reset_connection_is_unreachable():
+    with stub_server("reset") as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
     assert caught.value.kind == "unreachable"
     assert str(caught.value) == (
-        f"The connection to {stub.origin} closed before an answer came; "
+        f"The connection to {stub.origin} was reset before an answer came; "
         "check that the server is up and try again."
     )
+
+
+HANDSHAKE_MESSAGE = (
+    "did not complete the MCP handshake; check that the URL is a streamable HTTP MCP endpoint."
+)
+
+
+def test_a_clean_close_without_an_answer_is_a_handshake_error():
+    with stub_server("close") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "error"
+    assert str(caught.value) == f"{stub.origin} {HANDSHAKE_MESSAGE}"
+
+
+@pytest.mark.parametrize("reply", [NOT_HTTP, BAD_HEADER_LINE], ids=["not-http", "bad-header"])
+def test_a_malformed_or_non_http_reply_is_a_handshake_error(reply):
+    with raw_reply_server(reply) as server, pytest.raises(SurfaceError) as caught:
+        load_url(f"{server.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "error"
+    assert str(caught.value) == f"{server.origin} {HANDSHAKE_MESSAGE}"
 
 
 def test_a_connect_timeout_is_a_timeout_not_unreachable():

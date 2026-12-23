@@ -14,7 +14,14 @@ from pathlib import Path
 import pytest
 from typer import rich_utils
 from typer.testing import CliRunner
-from url_servers import GENEROUS_TIMEOUT_S, closed_port, stub_server
+from url_servers import (
+    BAD_HEADER_LINE,
+    GENEROUS_TIMEOUT_S,
+    NOT_HTTP,
+    closed_port,
+    raw_reply_server,
+    stub_server,
+)
 
 from vetlayer.cli import app
 
@@ -455,6 +462,18 @@ def test_lint_never_echoes_the_command(command, forced_styling, request):
         assert MARKER not in output
         assert "VETLAYER_TEST_SETTING" not in output
         assert "Traceback" not in output
+
+
+@pytest.mark.parametrize("reply", [NOT_HTTP, BAD_HEADER_LINE], ids=["not-http", "bad-header"])
+def test_lint_url_on_a_port_that_does_not_speak_http_is_a_handshake_error(reply):
+    with raw_reply_server(reply) as server:
+        result = invoke("lint", "--url", f"{server.origin}/mcp")
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"vetlayer: {server.origin} did not complete the MCP handshake; "
+        "check that the URL is a streamable HTTP MCP endpoint.\n"
+    )
 
 
 def test_lint_missing_command_in_json_mode_is_a_one_line_error():

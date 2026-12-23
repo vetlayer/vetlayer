@@ -41,6 +41,70 @@ def closed_port() -> Iterator[int]:
     yield port
 
 
+class RawReply:
+    """A loopback socket that reads a request, writes `reply` verbatim and closes cleanly.
+
+    `attempts` counts the connections it accepted. It speaks no HTTP of its own, so `reply`
+    can be anything a confused port might send.
+    """
+
+    def __init__(self, reply: bytes) -> None:
+        self.reply = reply
+        self.attempts = 0
+        self._listener = socket.socket()
+        self._listener.bind(("127.0.0.1", 0))
+        self._listener.listen(16)
+        self._listener.settimeout(0.05)
+        self.port = self._listener.getsockname()[1]
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def _serve(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                conn, _ = self._listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            self.attempts += 1
+            with conn:
+                conn.settimeout(2)
+                try:
+                    conn.recv(65536)
+                    conn.sendall(self.reply)
+                    # Reading to the end of the client's side before closing keeps unread
+                    # request bytes from turning the close into a reset.
+                    conn.shutdown(socket.SHUT_WR)
+                    while conn.recv(65536):
+                        pass
+                except OSError:
+                    pass
+
+    def stop(self) -> None:
+        self._stopped.set()
+        self._thread.join(5)
+        self._listener.close()
+
+
+@contextmanager
+def raw_reply_server(reply: bytes) -> Iterator[RawReply]:
+    server = RawReply(reply)
+    server._thread.start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+NOT_HTTP = b"SSH-2.0-OpenSSH_9.0\r\n"
+BAD_HEADER_LINE = b"HTTP/1.1 200 OK\r\nBad Header Line\r\n\r\n"
+
+
 class _QuietServer(ThreadingHTTPServer):
     """Does not print a traceback when a client drops the connection mid-request."""
 

@@ -66,8 +66,8 @@ class SurfaceError(Exception):
     """The surface could not be read. The message is one line saying what to do next.
 
     `kind` is "auth" when the server refused the credentials (HTTP 401 or 403); "unreachable"
-    when the connection failed (name lookup, refusal, TLS) or was reset or closed before an
-    answer came; "timeout" when no answer came in time, including a connect that took too long;
+    when the connection failed (name lookup, refusal, TLS) or was reset before an answer came;
+    "timeout" when no answer came in time, including a connect that took too long;
     "compressed" when the server sent a compressed reply although none was asked for; and
     "error" for everything else.
     """
@@ -603,13 +603,9 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
             f"Could not connect to {label}; check the URL and that the server is reachable.",
             kind="unreachable",
         )
-    if any(
-        isinstance(leaf, httpx2.RemoteProtocolError)
-        or (isinstance(leaf, httpx2.NetworkError) and not isinstance(leaf, httpx2.ConnectError))
-        for leaf in leaves
-    ):
+    if any(isinstance(leaf, httpx2.NetworkError) for leaf in leaves):
         return SurfaceError(
-            f"The connection to {label} closed before an answer came; "
+            f"The connection to {label} was reset before an answer came; "
             "check that the server is up and try again.",
             kind="unreachable",
         )
