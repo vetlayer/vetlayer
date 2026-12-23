@@ -6,7 +6,7 @@ import pytest
 from builders import surface, tool
 
 from vetlayer.rules.r2 import RATIO, RULE
-from vetlayer.rules.words import read_indicator, write_indicator
+from vetlayer.rules.words import CALIBRATED_WRITE_WORDS, read_indicator, write_indicator
 from vetlayer.surface import load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -172,23 +172,18 @@ def test_annotations_can_trigger_the_ratio():
     assert found.message == message(3, 1)
 
 
-def test_protocol_tools_with_annotations_are_not_counted():
-    tools = reads(2) + [
-        tool("propose_x", annotations={"readOnlyHint": True}),
-        tool("confirm_x", annotations={"destructiveHint": True}),
-    ]
-    assert RULE.check(surface(*tools)) == []
-    assert RULE.check(surface(*reads(3), *tools[2:])) == []
+def test_protocol_tools_count_only_through_their_annotations():
+    read_hinted = tool("propose_x", annotations={"readOnlyHint": True})
+    write_hinted = tool("confirm_x", annotations={"destructiveHint": True})
+    unhinted = [tool("propose_y"), tool("confirm_y"), tool("confirm_z", annotations={})]
+    assert RULE.check(surface(*reads(2), *unhinted, write_hinted)) == []
+    (found,) = RULE.check(surface(*reads(2), read_hinted, write_hinted))
+    assert found.message == message(3, 1)
+    assert RULE.check(surface(*reads(2), read_hinted, *unhinted)) == []
 
 
-@pytest.mark.parametrize(
-    "word",
-    (
-        "merge push run execute restore archive sync import export publish deploy trigger "
-        "assign move transition close reopen resolve submit upload invite revoke write"
-    ).split(),
-)
-def test_new_verbs_count_as_writes(word):
+@pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
+def test_each_calibrated_verb_counts_as_a_write(word):
     (found,) = RULE.check(surface(*reads(3), tool(f"{word}_thing")))
     assert found.message == message(3, 1)
 

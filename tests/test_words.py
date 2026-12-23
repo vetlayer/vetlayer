@@ -3,7 +3,9 @@
 import pytest
 
 from vetlayer.rules.words import (
+    CALIBRATED_WRITE_WORDS,
     CONFIRM_PARAM_WORDS,
+    CORE_WRITE_WORDS,
     DEDUPE_WORDS,
     DESCRIPTION_DUPLICATE_THRESHOLD,
     GENERIC_CONFIRM_OBJECTS,
@@ -47,14 +49,8 @@ def test_lists_are_frozensets_of_lowercase_words(words_):
     assert all(w == w.lower() and w.isalpha() for w in words_)
 
 
-NEW_WRITE_WORDS = (
-    "merge push run execute restore archive sync import export publish deploy trigger "
-    "assign move transition close reopen resolve submit upload invite revoke write"
-).split()
-
-
-def test_write_words_are_exactly_the_documented_set():
-    assert WRITE_WORDS == {
+def test_write_words_are_the_core_and_calibrated_verbs():
+    assert CORE_WRITE_WORDS == {
         "create",
         "update",
         "delete",
@@ -68,9 +64,14 @@ def test_write_words_are_exactly_the_documented_set():
         "add",
         "set",
         "cancel",
-        *NEW_WRITE_WORDS,
     }
-    assert len(NEW_WRITE_WORDS) == 23
+    assert CALIBRATED_WRITE_WORDS == set(
+        "merge push run execute restore archive sync import export publish deploy trigger "
+        "assign move transition close reopen resolve submit upload invite revoke write".split()
+    )
+    assert len(CALIBRATED_WRITE_WORDS) == 23
+    assert not CORE_WRITE_WORDS & CALIBRATED_WRITE_WORDS
+    assert WRITE_WORDS == CORE_WRITE_WORDS | CALIBRATED_WRITE_WORDS
 
 
 def test_read_write_and_protocol_words_are_disjoint():
@@ -173,7 +174,7 @@ def test_is_protocol_tool(name, expected):
         ("list_tickets", "Creates a list.", None),
         # A name with a write word is decided by the name even if the description is a read.
         ("update_ticket", "Get a ticket.", ("update", "name")),
-        # New verbs decide like the old ones; the first read or write token wins.
+        # Calibrated verbs decide like core verbs; the first read or write token wins.
         ("get_export", "", None),
         ("export_get", "", ("export", "name")),
         ("ledger_api_write", "", ("write", "name")),
@@ -182,14 +183,22 @@ def test_is_protocol_tool(name, expected):
         ("search_archive", "", None),
         ("merge_pull_request", "", ("merge", "name")),
         ("runReport", "", ("run", "name")),
-        # The substring `write` decides after the tokens and before the description.
+        # A token containing `write` is a write word at its position.
         ("overwrite_file", "", ("write", "name")),
+        ("overwrite_list", "", ("write", "name")),
+        ("list_overwrites", "", None),
+        ("get_write_access", "", None),
+        ("typewriter_status", "", ("write", "name")),
+        ("OverWrite", "", ("write", "name")),
+        # A name that hides `write` across a camelCase boundary is still a write.
+        ("WRite", "", ("write", "name")),
+        ("rewRite", "", ("write", "name")),
+        ("get_wRite", "", None),
         ("rewriteDocument", "", ("write", "name")),
         ("filewriter_append", "", ("write", "name")),
         ("overwrite_file", "Lists files.", ("write", "name")),
         ("OVERWRITE", "", ("write", "name")),
         ("get_overwrite", "", None),
-        ("overwrite_list", "", None),
         ("ticket_tool", "Overwrites a file.", None),
     ],
 )
@@ -239,13 +248,13 @@ def test_write_indicator_word_is_always_from_the_list():
         ("Writes a note.", "write"),
     ],
 )
-def test_write_indicator_description_inflections_of_new_verbs(description, word):
+def test_write_indicator_description_inflections_of_calibrated_verbs(description, word):
     assert write_indicator("ticket_tool", description) == (word, "description")
     assert read_indicator("ticket_tool", description) is None
 
 
-@pytest.mark.parametrize("word", NEW_WRITE_WORDS)
-def test_every_new_verb_is_a_write_in_a_name_and_a_description(word):
+@pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
+def test_every_calibrated_verb_is_a_write_in_a_name_and_a_description(word):
     assert write_indicator(f"{word}_ticket", "") == (word, "name")
     assert write_indicator(f"ticket_{word}", "") == (word, "name")
     assert write_indicator("ticket_tool", f"{word.capitalize()} a ticket.") == (word, "description")
@@ -309,11 +318,21 @@ ANNOTATIONS = [
             ("destructiveHint", "annotations"),
             None,
         ),
-        # A protocol tool is neither, with or without annotations.
-        (PROTOCOL, {"readOnlyHint": True}, None, None),
-        (PROTOCOL, {"destructiveHint": True}, None, None),
-        (PROTOCOL, {"readOnlyHint": True, "destructiveHint": True}, None, None),
-        ("confirm_get_order", {"readOnlyHint": True}, None, None),
+        # Annotations win over the protocol words in a name.
+        (PROTOCOL, {"readOnlyHint": True}, None, ("readOnlyHint", "annotations")),
+        (PROTOCOL, {"destructiveHint": True}, ("destructiveHint", "annotations"), None),
+        (
+            PROTOCOL,
+            {"readOnlyHint": True, "destructiveHint": True},
+            None,
+            ("readOnlyHint", "annotations"),
+        ),
+        ("confirm_get_order", {"readOnlyHint": True}, None, ("readOnlyHint", "annotations")),
+        # A protocol tool with no deciding hint is neither.
+        (PROTOCOL, None, None, None),
+        (PROTOCOL, {}, None, None),
+        (PROTOCOL, {"readOnlyHint": False, "destructiveHint": False}, None, None),
+        (PROTOCOL, {"destructiveHint": "true"}, None, None),
         # No signal: words decide.
         (WRITE_LOOKING, {"readOnlyHint": False}, ("delete", "name"), None),
         (READ_LOOKING, {"destructiveHint": False}, None, ("get", "name")),
@@ -365,8 +384,8 @@ def test_annotation_grid_never_both_and_words_are_known(name, description, annot
         assert read[1] in {"name", "description", "annotations"}
         assert (read[1] == "annotations") == (read[0] == "readOnlyHint")
     if is_protocol_tool(name):
-        assert write is None
-        assert read is None
+        # Only the annotations decide for a protocol tool.
+        assert all(result is None or result[1] == "annotations" for result in (write, read))
 
 
 @pytest.mark.parametrize(
@@ -483,7 +502,7 @@ def test_verb_groups_are_disjoint_and_within_the_verb_lists():
     for group in VERB_GROUPS:
         assert isinstance(group, frozenset)
         assert len(group) >= 2
-        assert group <= READ_WORDS | WRITE_WORDS
+        assert group <= READ_WORDS | CORE_WRITE_WORDS
         assert not group & seen
         seen |= group
 
@@ -518,9 +537,6 @@ def test_verb_group_returns_the_group_or_a_singleton():
         ("ticket_list_all", ("list", ("all", "ticket"))),
         ("get_list", ("get", ("list",))),
         ("delete", ("delete", ())),
-        ("merge_pull_request", ("merge", ("pull", "request"))),
-        ("export_report", ("export", ("report",))),
-        ("run_workflow", ("run", ("workflow",))),
         ("get_export", ("get", ("export",))),
         ("ticket_overview", None),
         ("", None),

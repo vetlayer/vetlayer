@@ -7,6 +7,7 @@ import pytest
 
 from vetlayer.rules import RULES, run
 from vetlayer.rules.r4 import RULE
+from vetlayer.rules.words import CALIBRATED_WRITE_WORDS, verb_and_object
 from vetlayer.surface import Surface, Tool, load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -273,3 +274,29 @@ def test_three_hundred_tools_finish_quickly():
     start = time.perf_counter()
     RULE.check(surface(*tools))
     assert time.perf_counter() - start < 5
+
+
+SHARED_TEXT = (
+    "Handles a repair ticket for a customer and records every change made to it in the shop log "
+    "so the workshop can review what happened later."
+)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "flagged"),
+    [
+        ("close_ticket", "resolve_ticket", True),
+        ("archive_ticket", "close_ticket", True),
+        ("run_report", "export_report", True),
+        ("ticket_close", "ticket_resolve", True),
+        ("send_invoice", "cancel_invoice", False),
+    ],
+)
+def test_identical_descriptions_are_compared_for_tools_without_a_shared_verb_group(a, b, flagged):
+    found = RULE.check(surface(tool(a, SHARED_TEXT), tool(b, SHARED_TEXT)))
+    assert pairs(found) == ([(a, message(b, BY_DESCRIPTION))] if flagged else [])
+
+
+@pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
+def test_r4_reads_no_calibrated_verb_as_the_action_of_a_name(word):
+    assert verb_and_object(f"{word}_ticket") is None

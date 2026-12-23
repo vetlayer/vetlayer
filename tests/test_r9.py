@@ -6,7 +6,11 @@ import pytest
 
 from vetlayer.rules import RULES, run
 from vetlayer.rules.r9 import RULE
-from vetlayer.rules.words import is_confirmation_parameter, is_protocol_tool
+from vetlayer.rules.words import (
+    CALIBRATED_WRITE_WORDS,
+    is_confirmation_parameter,
+    is_protocol_tool,
+)
 from vetlayer.surface import Surface, Tool, load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -270,10 +274,6 @@ def test_judgement_one_general_confirm_tool_clears_every_write():
     assert flagged(Surface(tools=[*stripped, tool("confirm")])) == []
 
 
-NEW_WRITE_VERBS = (
-    "merge push run execute restore archive sync import export publish deploy trigger assign "
-    "move transition close reopen resolve submit upload invite revoke write"
-).split()
 ANNOTATION_MESSAGE = (
     'looks like a write ("destructiveHint" in its annotations) with no confirmation: '
     "add a confirmation token parameter or a sibling propose/confirm tool, "
@@ -289,8 +289,8 @@ def message_for(word, where="name"):
     )
 
 
-@pytest.mark.parametrize("word", NEW_WRITE_VERBS)
-def test_each_new_verb_in_a_name_is_flagged_quoting_the_verb(word):
+@pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
+def test_each_calibrated_verb_in_a_name_is_flagged_quoting_the_verb(word):
     [finding] = RULE.check(surface(tool(f"{word}_ticket")))
     assert finding.message == message_for(word)
     [finding] = RULE.check(surface(tool(f"ticket_{word}")))
@@ -299,7 +299,13 @@ def test_each_new_verb_in_a_name_is_flagged_quoting_the_verb(word):
 
 @pytest.mark.parametrize(
     ("name", "word"),
-    [("overwrite_file", "write"), ("rewriteDocument", "write"), ("filewriter_append", "write")],
+    [
+        ("overwrite_file", "write"),
+        ("rewriteDocument", "write"),
+        ("filewriter_append", "write"),
+        ("overwrite_list", "write"),
+        ("typewriter_status", "write"),
+    ],
 )
 def test_a_name_containing_write_is_flagged_as_write(name, word):
     [finding] = RULE.check(surface(tool(name)))
@@ -307,7 +313,7 @@ def test_a_name_containing_write_is_flagged_as_write(name, word):
 
 
 @pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
-def test_read_looking_names_with_new_verb_lookalikes_are_not_flagged(name):
+def test_read_looking_names_containing_a_calibrated_verb_are_not_flagged(name):
     assert flagged(surface(tool(name))) == []
 
 
@@ -347,9 +353,24 @@ ANNOTATION_ROWS = [
         id="read-only-string-leaves-words",
     ),
     pytest.param(
-        "propose_delete_order", {"destructiveHint": True}, [], id="protocol-tool-stays-neither"
+        "propose_delete_order",
+        {"destructiveHint": True},
+        [ANNOTATION_MESSAGE],
+        id="protocol-tool-destructive-is-a-write",
     ),
-    pytest.param("confirm_order", {"destructiveHint": True}, [], id="confirm-tool-stays-neither"),
+    pytest.param(
+        "confirm_order",
+        {"destructiveHint": True},
+        [ANNOTATION_MESSAGE],
+        id="confirm-tool-destructive-is-a-write",
+    ),
+    pytest.param(
+        "propose_delete_order", {"readOnlyHint": True}, [], id="protocol-tool-read-only-is-a-read"
+    ),
+    pytest.param(
+        "confirm_order", {"destructiveHint": False}, [], id="protocol-tool-no-hint-is-neither"
+    ),
+    pytest.param("confirm_order", None, [], id="protocol-tool-without-annotations-is-neither"),
 ]
 
 
@@ -384,3 +405,14 @@ def test_destructive_annotation_names_the_tool():
     [finding] = RULE.check(surface(tool("order_tool", annotations={"destructiveHint": True})))
     assert finding.tool == "order_tool"
     assert finding.severity == "critical"
+
+
+def test_a_destructive_annotated_confirm_tool_is_not_its_own_sibling():
+    only = surface(tool("confirm_payment_intent", annotations={"destructiveHint": True}))
+    assert flagged(only) == ["confirm_payment_intent"]
+
+
+def test_a_destructive_annotated_confirm_tool_still_confirms_its_sibling_write():
+    confirmer = tool("confirm_create_refund", annotations={"destructiveHint": True})
+    assert flagged(surface(tool("create_refund"), confirmer)) == ["confirm_create_refund"]
+    assert flagged(surface(tool("create_refund"), tool("confirm_create_refund"))) == []

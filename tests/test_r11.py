@@ -6,6 +6,7 @@ import pytest
 from builders import surface, tool
 
 from vetlayer.rules.r11 import RULE
+from vetlayer.rules.words import CALIBRATED_WRITE_WORDS
 from vetlayer.surface import load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -152,10 +153,6 @@ def test_fixtures():
     ]
 
 
-NEW_WRITE_VERBS = (
-    "merge push run execute restore archive sync import export publish deploy trigger assign "
-    "move transition close reopen resolve submit upload invite revoke write"
-).split()
 ANNOTATION_MESSAGE = (
     'looks like a write ("destructiveHint" in its annotations) with no idempotency key: '
     "add an idempotency key parameter, so a retried call does not repeat the write"
@@ -166,22 +163,28 @@ def found(*tools):
     return [(f.tool, f.message) for f in RULE.check(surface(*tools))]
 
 
-@pytest.mark.parametrize("word", NEW_WRITE_VERBS)
-def test_each_new_verb_in_a_name_is_flagged_quoting_the_verb(word):
+@pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
+def test_each_calibrated_verb_in_a_name_is_flagged_quoting_the_verb(word):
     assert found(tool(f"{word}_ticket")) == [(f"{word}_ticket", message(word))]
     assert found(tool(f"ticket_{word}", "", {"request_id": text()})) == []
 
 
 @pytest.mark.parametrize(
     ("name", "word"),
-    [("overwrite_file", "write"), ("rewriteDocument", "write"), ("filewriter_append", "write")],
+    [
+        ("overwrite_file", "write"),
+        ("rewriteDocument", "write"),
+        ("filewriter_append", "write"),
+        ("overwrite_list", "write"),
+        ("typewriter_status", "write"),
+    ],
 )
 def test_a_name_containing_write_is_flagged_as_write(name, word):
     assert found(tool(name)) == [(name, message(word))]
 
 
 @pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
-def test_read_looking_names_with_new_verb_lookalikes_are_not_flagged(name):
+def test_read_looking_names_containing_a_calibrated_verb_are_not_flagged(name):
     assert found(tool(name)) == []
 
 
@@ -210,7 +213,16 @@ ANNOTATION_ROWS = [
         [("delete_order", message("delete"))],
         id="read-only-int-leaves-words",
     ),
-    pytest.param("propose_delete_order", {"destructiveHint": True}, [], id="protocol-neither"),
+    pytest.param(
+        "confirm_payment_intent",
+        {"destructiveHint": True},
+        [("confirm_payment_intent", ANNOTATION_MESSAGE)],
+        id="protocol-destructive-is-a-write",
+    ),
+    pytest.param(
+        "propose_delete_order", {"readOnlyHint": True}, [], id="protocol-read-only-is-a-read"
+    ),
+    pytest.param("propose_delete_order", None, [], id="protocol-no-hint-is-neither"),
 ]
 
 

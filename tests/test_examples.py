@@ -304,17 +304,25 @@ def _bullet(text: str, start: str) -> str:
     return m.group(0)
 
 
+LISTED_UNCOUNTED = {"fork_repository", "request_copilot_review"}
+
+
 def test_uncounted_tools_named_on_the_page_are_listed_and_have_no_write_finding():
     text = _read(EXAMPLES / "README.md")
     bullet = _bullet(text, "The write rules")
-    named = re.findall(r"`([a-z_]+)`", bullet)
-    named = [n for n in named if n in _tool_names(_report("api.githubcopilot.com"))]
-    assert named == ["fork_repository", "request_copilot_review"]
-    r = _report("api.githubcopilot.com")
+    reports = {host: _report(host) for host in HOSTS}
+    named = [
+        name
+        for name in re.findall(r"`([A-Za-z_]+)`", bullet)
+        if any(name in _tool_names(report) for report in reports.values())
+    ]
+    assert LISTED_UNCOUNTED <= set(named)
     for name in named:
-        assert name not in _tools_with(r, "R9") | _tools_with(r, "R11")
-    for old in ("merge_pull_request", "push_files", "RestoreIssue", "RunAutomation"):
-        assert old not in bullet
+        for report in reports.values():
+            if name in _tool_names(report):
+                assert name not in _tools_with(report, "R9") | _tools_with(report, "R11"), name
+    for counted in ("merge_pull_request", "push_files", "RestoreIssue", "RunAutomation"):
+        assert counted not in bullet
     assert "stripe_api_write" not in bullet
 
 
@@ -334,3 +342,14 @@ def test_examples_readme_does_not_say_annotations_are_unread():
     assert "Write detection reads a tool's annotations first" in text
     assert "vetlayer/rules/words.py" in text
     assert "calibrated on these three servers" in text
+
+
+def test_examples_readme_dates_the_run_by_the_commit_that_last_changed_the_files():
+    text = _read(EXAMPLES / "README.md")
+    assert "at the commit that last changed these files" in text
+    assert "added these files" not in text
+
+
+def test_uncounted_tools_sentence_gives_examples_and_not_a_complete_list():
+    bullet = _bullet(_read(EXAMPLES / "README.md"), "The write rules")
+    assert "that leaves out, for example, `fork_repository`" in bullet
