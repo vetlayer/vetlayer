@@ -44,10 +44,13 @@ def script() -> str:
 
 
 def invoke(*args: str):
-    """Run `vetlayer <args>` in process with unstyled output; stdout and stderr stay separate."""
+    """Run `vetlayer <args>` in process with unstyled output; stdout and stderr stay separate.
+
+    An exception the command does not handle fails the test instead of becoming exit code 1.
+    """
     env: dict[str, str | None] = {k: None for k in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS")}
     env.update(NO_COLOR="1", TERM="dumb")
-    return CliRunner().invoke(app, list(args), env=env)
+    return CliRunner().invoke(app, list(args), env=env, catch_exceptions=False)
 
 
 @pytest.fixture
@@ -57,12 +60,14 @@ def invoke_styled(monkeypatch):
     Typer reads FORCE_COLOR once, when it is imported, so setting the variable for an in-process
     call changes nothing. This turns on what that read would have turned on. The terminal type
     is a colour-capable one: rich emits no escape sequences for `dumb`, forced or not.
+
+    An exception the command does not handle fails the test instead of becoming exit code 1.
     """
 
     def run_styled(*args: str):
         env: dict[str, str | None] = {k: None for k in ("GITHUB_ACTIONS", "PY_COLORS", "NO_COLOR")}
         env.update(FORCE_COLOR="1", TERM="xterm-256color")
-        return CliRunner().invoke(app, list(args), env=env)
+        return CliRunner().invoke(app, list(args), env=env, catch_exceptions=False)
 
     monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", True)
     return run_styled
@@ -230,6 +235,7 @@ def test_lint_prints_count_and_findings_via_console_script():
     result = run(script(), "lint", "--stdio", bikeshop_command())
     assert result.returncode == 1, result.stderr
     assert result.stdout == BIKESHOP_STDOUT
+    assert result.stderr == ""
 
 
 def test_lint_prints_count_and_findings_in_process():
