@@ -274,6 +274,35 @@ def load_file(path: str | os.PathLike[str]) -> Surface:
         ) from exc
 
 
+def surface_json(surface: Surface) -> str:
+    """The surface as one line of ASCII JSON, ending in a newline, that `load_file` reads back.
+
+    Compact ASCII JSON is at most a small multiple of the bytes that were read, which the read
+    limit already bounds; indenting would multiply the size of a deeply nested schema.
+    A field that is not set is left out.
+    """
+    document: dict[str, Any] = {
+        key: value
+        for key in ("server_name", "server_version", "protocol_version")
+        if (value := getattr(surface, key)) is not None
+    }
+    document["tools"] = [_tool_document(tool) for tool in surface.tools]
+    return json.dumps(document, ensure_ascii=True) + "\n"
+
+
+def _tool_document(tool: Tool) -> dict[str, Any]:
+    document: dict[str, Any] = {"name": tool.name}
+    if tool.title is not None:
+        document["title"] = tool.title
+    document["description"] = tool.description
+    document["inputSchema"] = tool.input_schema
+    if tool.output_schema is not None:
+        document["outputSchema"] = tool.output_schema
+    if tool.annotations is not None:
+        document["annotations"] = tool.annotations
+    return document
+
+
 async def _read_stdio_kw(command: str, timeout_s: float) -> Surface:
     return await read_stdio(command, timeout_s=timeout_s)
 
