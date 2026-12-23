@@ -1,18 +1,34 @@
-"""R5: a description says when to use the tool and when not to."""
+"""R5: a description says when to use the tool and when not to.
+
+One finding per tool at most, at one of three levels:
+
+- critical: the description has no word at all.
+- warning: fewer than `MIN_WORDS` whitespace-separated words (thin).
+- info: `MIN_WORDS` words or more, but none of `WHEN_WORDS`.
+
+A description of `MIN_WORDS` words or more with a when word is not flagged.
+"""
 
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import WHEN_WORDS, tokens
 from vetlayer.surface import Surface, Tool
 
 MIN_WORDS = 20
+# The words of `WHEN_WORDS` in the order the info message lists them.
+WHEN_WORDS_SHOWN = ("use", "when", "for", "instead", "before", "after", "only")
 _ADVICE = (
     "say what the tool does, when to use it, what to use instead in near cases, "
     "and add one example call"
 )
+_NO_WHEN_MESSAGE = (
+    f'description has no "when to use" language ({", ".join(WHEN_WORDS_SHOWN)}): '
+    "say when to reach for the tool and what to use instead in near cases"
+)
 
 
 class DescriptionSaysWhen:
-    """Flag a description that is empty (critical), short or silent on when to use the tool."""
+    """Flag a description that is empty (critical), short (warning) or long but silent on
+    when to use the tool (info)."""
 
     id = "R5"
     title = "A description says when to use the tool and when not to"
@@ -36,11 +52,13 @@ class DescriptionSaysWhen:
             reasons.append(f"only {count} of the {MIN_WORDS} words wanted")
         if not any(token in WHEN_WORDS for token in description_tokens):
             reasons.append("nothing saying when to use it")
-        if not reasons:
-            return None
-        return self._build(
-            tool, "warning", f"description is thin ({'; '.join(reasons)}): {_ADVICE}"
-        )
+        if count < MIN_WORDS:
+            return self._build(
+                tool, "warning", f"description is thin ({'; '.join(reasons)}): {_ADVICE}"
+            )
+        if reasons:
+            return self._build(tool, "info", _NO_WHEN_MESSAGE)
+        return None
 
     def _build(self, tool: Tool, severity: Severity, message: str) -> Finding:
         return Finding(

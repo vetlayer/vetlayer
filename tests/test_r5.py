@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
-from vetlayer.rules.r5 import RULE
+from vetlayer.rules.r5 import RULE, WHEN_WORDS_SHOWN
 from vetlayer.rules.words import WHEN_WORDS
 from vetlayer.surface import load_file
 
@@ -32,6 +32,10 @@ def short(count):
 
 
 NO_WHEN = "nothing saying when to use it"
+INFO = (
+    'description has no "when to use" language (use, when, for, instead, before, after, only): '
+    "say when to reach for the tool and what to use instead in near cases"
+)
 # 19 whitespace-separated words, 37 tokens: short by words, long by tokens.
 HYPHENATED_19 = "use " + " ".join(f"left{n}-right{n}" for n in range(18))
 # 20 whitespace-separated words, 15 tokens: long by words, short by tokens.
@@ -48,7 +52,15 @@ ROWS = [
         [("t", HYPHENATED_19)], [("t", "warning", thin(short(19)))], id="19-words-37-tokens"
     ),
     pytest.param([("t", DASHES_20)], [], id="20-words-15-tokens"),
-    pytest.param([("t", words(20))], [("t", "warning", thin(NO_WHEN))], id="20-without-when"),
+    pytest.param([("t", words(20))], [("t", "info", INFO)], id="20-without-when"),
+    pytest.param([("t", words(21))], [("t", "info", INFO)], id="21-without-when"),
+    pytest.param([("t", words(200))], [("t", "info", INFO)], id="200-without-when"),
+    *(
+        pytest.param(
+            [("t", f"{word} " + words(19))], [("t", "info", INFO)], id=f"longer-word-{word}"
+        )
+        for word in ("useful", "whenever", "forward")
+    ),
     pytest.param(
         [("t", words(19))], [("t", "warning", thin(short(19), NO_WHEN))], id="19-without-when"
     ),
@@ -61,7 +73,7 @@ ROWS = [
     pytest.param([("t", words(20, "use,"))], [], id="punctuated-when-word"),
     pytest.param(
         [("t", "useful forward whenever " + words(17))],
-        [("t", "warning", thin(NO_WHEN))],
+        [("t", "info", INFO)],
         id="longer-words-do-not-count",
     ),
     pytest.param(
@@ -77,7 +89,7 @@ ROWS = [
         [
             ("b", "critical", EMPTY),
             ("a", "warning", thin(short(2), NO_WHEN)),
-            ("d", "warning", thin(NO_WHEN)),
+            ("d", "info", INFO),
         ],
         id="surface-order-one-per-tool",
     ),
@@ -90,16 +102,39 @@ def test_description_table(tools, expected):
     assert [(f.tool, f.severity, f.message) for f in findings] == expected
 
 
+def test_message_word_list_is_the_checked_list():
+    assert set(WHEN_WORDS_SHOWN) == WHEN_WORDS
+    assert len(WHEN_WORDS_SHOWN) == len(WHEN_WORDS)
+    assert f"({', '.join(WHEN_WORDS_SHOWN)})" in INFO
+
+
+def test_one_tool_of_each_kind_gives_the_three_severities_in_surface_order():
+    findings = RULE.check(
+        surface(
+            tool("a_critical", ""),
+            tool("b_warning", "Does it."),
+            tool("c_good", words(20, "use")),
+            tool("d_info", words(25)),
+        )
+    )
+    assert [(f.tool, f.severity) for f in findings] == [
+        ("a_critical", "critical"),
+        ("b_warning", "warning"),
+        ("d_info", "info"),
+    ]
+
+
 def test_fixtures():
     bad = RULE.check(load_file(FIXTURES / "r5" / "bad.json"))
     assert [(f.tool, f.severity) for f in bad] == [
         ("register_bike", "critical"),
         ("get_ticket", "warning"),
-        ("get_ticket_history", "warning"),
+        ("get_ticket_history", "info"),
         ("list_bikes", "warning"),
     ]
+    assert {f.severity for f in bad} == {"critical", "warning", "info"}
     assert "(only 19 of the 20 words wanted)" in bad[1].message
-    assert "(nothing saying when to use it)" in bad[2].message
+    assert bad[2].message == INFO
     assert "(only 4 of the 20 words wanted; nothing saying when to use it)" in bad[3].message
     assert RULE.check(load_file(FIXTURES / "r5" / "clean.json")) == []
     assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []
