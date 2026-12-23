@@ -474,6 +474,28 @@ def test_lone_surrogates_are_replaced_so_the_json_can_be_read_back():
     assert pair.tools[0].name == "\U0001f600"
 
 
+def css_rules(page: str) -> dict[str, str]:
+    style = page.split("<style>\n", 1)[1].split("</style>", 1)[0]
+    return {
+        m.group(1).strip(): m.group(2)
+        for m in re.finditer(r"^([^{}@:][^{}]*)\{([^{}]*)\}", style, re.MULTILINE)
+    }
+
+
+def test_css_keeps_headers_and_the_rule_and_severity_columns_on_one_line():
+    rules = css_rules(to_html(surface("a"), []))
+    narrow = rules["th, td:nth-child(-n+2)"]
+    assert "white-space: nowrap" in narrow and "overflow-wrap: normal" in narrow
+    # the generic cell rule still lets tool, message and title text break anywhere
+    assert "overflow-wrap: anywhere" in rules["th, td"]
+    assert "nowrap" not in rules["th, td"]
+    assert "overflow-wrap: anywhere" in rules["li, h1, h3"]
+    assert "td:nth-child(3) { min-width: 22ch; }" in to_html(surface("a"), [])
+    # and the narrow rule comes later, so it wins for those cells
+    page = to_html(surface("a"), [])
+    assert page.index("th, td:nth-child(-n+2)") > page.index("overflow-wrap: anywhere")
+
+
 # ---------------------------------------------------------------- html safety
 
 
