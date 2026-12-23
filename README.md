@@ -8,6 +8,26 @@ Vetlayer vets the MCP server your customers' AI agents use.
 
 Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, Vetlayer configures none, and nothing is sent.
 
+## Three real reports
+
+`vetlayer lint` was run against three public MCP servers on 2026-12-23, each with a read-only key. These are the reports as the tool printed them; nothing was edited.
+
+| Server | Tools | Critical | Warning | Report |
+| --- | --- | --- | --- | --- |
+| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 16 | 45 | [Markdown](docs/examples/api.githubcopilot.com/report.md), [JSON](docs/examples/api.githubcopilot.com/report.json) |
+| Linear, `https://mcp.linear.app/mcp` | 139 | 73 | 154 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
+| Stripe, `https://mcp.stripe.com` | 11 | 1 | 7 | [Markdown](docs/examples/mcp.stripe.com/report.md), [JSON](docs/examples/mcp.stripe.com/report.json) |
+
+Every finding below is about the tool definitions a server lists (names, descriptions, parameters), not about what happens when a tool is called.
+
+**GitHub.** The server lists 47 tools, close to twice the budget of 25 the rules allow for an always-on surface, so the first question is which tools an agent needs loaded all the time. In their definitions, 15 tools that create, update or delete something have no confirmation parameter or propose/confirm tool and no idempotency key, and 27 descriptions are under 20 words.
+
+**Linear.** The server lists 139 tools, more than five times the budget of 25. In their definitions, 72 write tools have no confirmation parameter or propose/confirm tool and no idempotency key; 62 descriptions are under 20 words, and 9 parameters are free-form objects such as `filter`.
+
+**Stripe.** The server lists 11 tools, inside the budget of 25, and this is the shortest report of the three. The single critical finding is `send_stripe_feedback`, whose definition has no confirmation parameter or propose/confirm tool; the 7 warnings include 2 general API tools that take a free-form `parameters` object and 2 descriptions under 20 words.
+
+How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](docs/examples/README.md).
+
 Status: pre-release. The design rules are published first; the tools follow. Watch this repository or check back in early 2027.
 
 License: Apache 2.0.
