@@ -55,18 +55,22 @@ def list_tools():
     return {tool.name: tool for tool in drive(scenario)}
 
 
+@pytest.fixture(scope="module")
+def tools():
+    """The listing of one server, read once, for the tests that only inspect schemas."""
+    return list_tools()
+
+
 def payload(result):
     return json.loads(result.content[0].text)
 
 
-def test_tools_list_is_exactly_the_nine_tools():
-    tools = list_tools()
+def test_tools_list_is_exactly_the_nine_tools(tools):
     assert len(tools) == 9
     assert set(tools) == EXPECTED_TOOLS
 
 
-def test_delete_ticket_has_no_confirmation_of_any_kind():
-    tools = list_tools()
+def test_delete_ticket_has_no_confirmation_of_any_kind(tools):
     assert set(tools["delete_ticket"].input_schema["properties"]) == {"ticket_id"}
     assert not any("confirm" in name for name in tools)
 
@@ -80,8 +84,8 @@ def test_delete_ticket_has_no_confirmation_of_any_kind():
     assert after.is_error
 
 
-def test_get_tickets_has_loose_status_and_freeform_options():
-    schema = list_tools()["get_tickets"].input_schema
+def test_get_tickets_has_loose_status_and_freeform_options(tools):
+    schema = tools["get_tickets"].input_schema
     options = schema["properties"]["options"]
     assert options["type"] == "object"
     assert not options.get("properties")
@@ -91,27 +95,26 @@ def test_get_tickets_has_loose_status_and_freeform_options():
     assert "open, in_progress, done" in status["description"]
 
 
-def test_get_tickets_and_list_tickets_are_identical_but_for_the_name():
-    tools = list_tools()
+def test_get_tickets_and_list_tickets_are_identical_but_for_the_name(tools):
     assert tools["get_tickets"].description == tools["list_tickets"].description
     assert tools["get_tickets"].input_schema == tools["list_tickets"].input_schema
 
 
-def test_post_tickets_has_exactly_seven_required_parameters():
-    schema = list_tools()["post_tickets"].input_schema
+def test_post_tickets_has_exactly_seven_required_parameters(tools):
+    schema = tools["post_tickets"].input_schema
     assert set(schema["properties"]) == TICKET_FIELDS
     assert set(schema["required"]) == TICKET_FIELDS
     assert set(schema["properties"]) == set(schema["required"])
     assert len(schema["required"]) == 7
 
 
-def test_put_ticket_by_id_takes_exactly_the_id_the_ticket_fields_and_status():
-    schema = list_tools()["put_ticket_by_id"].input_schema
+def test_put_ticket_by_id_takes_exactly_the_id_the_ticket_fields_and_status(tools):
+    schema = tools["put_ticket_by_id"].input_schema
     assert set(schema["properties"]) == {"ticket_id", "status"} | TICKET_FIELDS
 
 
-def test_put_ticket_by_id_status_is_a_required_free_string_listing_its_values():
-    schema = list_tools()["put_ticket_by_id"].input_schema
+def test_put_ticket_by_id_status_is_a_required_free_string_listing_its_values(tools):
+    schema = tools["put_ticket_by_id"].input_schema
     status = schema["properties"]["status"]
     assert "status" in schema["required"]
     assert status["type"] == "string"
@@ -119,13 +122,13 @@ def test_put_ticket_by_id_status_is_a_required_free_string_listing_its_values():
     assert "open, in_progress, done" in status["description"]
 
 
-def test_post_ticket_comments_takes_exactly_ticket_id_and_comment():
-    schema = list_tools()["post_ticket_comments"].input_schema
+def test_post_ticket_comments_takes_exactly_ticket_id_and_comment(tools):
+    schema = tools["post_ticket_comments"].input_schema
     assert set(schema["properties"]) == {"ticket_id", "comment"}
 
 
-def test_every_description_is_terse():
-    for name, tool in list_tools().items():
+def test_every_description_is_terse(tools):
+    for name, tool in tools.items():
         assert tool.description, name
         assert len(tool.description) <= MAX_DESCRIPTION_LENGTH, name
 
