@@ -11,7 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from vetlayer.cli import app
-from vetlayer.render import to_html, to_markdown
+from vetlayer.render import Report, build_report, to_html, to_markdown
 from vetlayer.rules import exit_code, run
 from vetlayer.surface import load_file
 
@@ -82,7 +82,7 @@ def test_default_format_is_text():
 def test_json_flag_equals_format_json():
     old = invoke("lint", "--file", str(BIKESHOP), "--json")
     assert old.stdout == stdout_of("json")
-    assert json.loads(old.stdout)["tools"] == 9
+    assert json.loads(old.stdout)["summary"]["tools"] == 9
     both = invoke("lint", "--file", str(BIKESHOP), "--json", "--format", "json")
     assert both.exit_code == old.exit_code and both.stdout == old.stdout
 
@@ -90,8 +90,9 @@ def test_json_flag_equals_format_json():
 def test_markdown_and_html_equal_the_renderer_output():
     surface = load_file(BIKESHOP)
     findings = run(surface)
-    assert stdout_of("markdown") == to_markdown(surface, findings)
-    assert stdout_of("html") == to_html(surface, findings)
+    report = build_report(surface, findings)
+    assert stdout_of("markdown") == to_markdown(report)
+    assert stdout_of("html") == to_html(report)
 
 
 def test_fail_on_warning_with_html_and_output(tmp_path):
@@ -235,3 +236,60 @@ def test_help_documents_format_output_and_json():
         assert word in rows["--format"][0] or word in text
     assert "text (the default)" in " ".join(text.replace("│", " ").split())
     assert "alias" in text.lower() and "--format json" in " ".join(text.split())
+
+
+def surface_with(
+    tmp_path: Path, label: str, server: str | None, version: str | None, names: list[str]
+) -> Path:
+    tools = [{"name": n, "description": n, "inputSchema": {"type": "object"}} for n in names]
+    path = tmp_path / f"{label}.json"
+    path.write_text(
+        json.dumps({"server_name": server, "server_version": version, "tools": tools}),
+        encoding="utf-8",
+    )
+    return path
+
+
+HOSTILE_NAMES = [
+    "delete_ticket\x1b[2K",
+    "a\u202eb\u2028c",
+    "q\"uo'te",
+    "</script><b>",
+    "caf\u00e9",
+]
+
+
+def report_of(path: Path) -> Report:
+    surface = load_file(path)
+    return build_report(surface, run(surface))
+
+
+@pytest.mark.parametrize("which", ["bikeshop", "clean", "hostile", "surrogate", "empty"])
+def test_json_is_the_report_and_renders_the_same_pages(which, tmp_path):
+    path = {
+        "bikeshop": BIKESHOP,
+        "clean": CLEAN,
+        "hostile": surface_with(tmp_path, "hostile", HOSTILE_NAMES[0], "v\u202e1", HOSTILE_NAMES),
+        "surrogate": surface_with(tmp_path, "surrogate", "s\ud800", None, ["t\udc00", "ok"]),
+        "empty": surface_with(tmp_path, "empty", None, None, []),
+    }[which]
+    expected = report_of(path)
+    text = stdout_of("json", path)
+    text.encode("ascii")
+    assert text.endswith("}\n") and not text.endswith("\n\n")
+    document = json.loads(text)
+    assert text == json.dumps(expected.model_dump(), indent=2, ensure_ascii=True) + "\n"
+    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    back = Report.model_validate_json(text)
+    assert back == expected
+    assert to_html(back) == stdout_of("html", path)
+    assert to_markdown(back) == stdout_of("markdown", path)
+    assert document["summary"]["critical"] == sum(
+        f["severity"] == "critical" for f in document["findings"]
+    )
+
+
+def test_text_output_is_unchanged_and_has_no_report_keys():
+    out = stdout_of("text")
+    assert out.splitlines()[0] == "bikeshop: 9 tools"
+    assert "summary" not in out and "server_version" not in out

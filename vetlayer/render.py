@@ -1,4 +1,10 @@
-"""Render a lint report as Markdown or as one self-contained HTML page.
+"""The lint report: one model, built once, and rendered as JSON, Markdown or HTML.
+
+`build_report` makes the `Report`; its JSON is what `lint --format json` prints, and the
+Markdown and HTML renderers take only that model, so a stored JSON report renders the same as
+a fresh one. Names in the model are always the exact raw strings (the one exception: lone
+surrogates, which JSON readers reject, become U+FFFD); `one_line` and escaping live in the
+renderers, because the model may come back from the stored JSON of a hostile server.
 
 Pure functions: no I/O, no clock. Server-supplied text (server name and version, tool names,
 finding messages) goes through `one_line` and then through the format's escaping, always
@@ -9,6 +15,8 @@ import html
 import re
 from collections.abc import Callable, Sequence
 
+from pydantic import BaseModel, ConfigDict
+
 from vetlayer.rules import RULES, SEVERITY_ORDER, Finding, Rule, doc_url
 from vetlayer.surface import Surface, one_line
 
@@ -16,6 +24,7 @@ MESSAGE_LIMIT = 400
 _WHOLE_SERVER = "Whole server"
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
 _WWW = re.compile(r"www\.", re.IGNORECASE)
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 _CSS = """\
 :root { color-scheme: light dark; --fg: #1b1f24; --bg: #ffffff; --line: #d0d7de; --muted: #57606a;
@@ -38,6 +47,82 @@ a { color: inherit; }
 """
 
 
+class _Model(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ToolReport(_Model):
+    """One tool name the server listed and the findings that name it."""
+
+    name: str
+    findings: list[Finding]
+
+
+class Summary(_Model):
+    """Counts for the whole report; `tools` counts what the server listed, duplicates too."""
+
+    tools: int
+    findings: int
+    critical: int
+    warning: int
+    info: int
+
+
+class Report(_Model):
+    """The full report. Field order is the order of the JSON output.
+
+    `tools` has one entry per distinct tool name, in surface order. `findings` is the whole
+    sorted list, including those with no tool and those naming a tool the server did not list;
+    those two kinds appear only there.
+    """
+
+    server: str | None
+    server_version: str | None
+    tools: list[ToolReport]
+    findings: list[Finding]
+    summary: Summary
+
+
+def _text(value: str) -> str:
+    """The same text, with each lone surrogate made U+FFFD (a valid pair becomes one character)."""
+    if _SURROGATE.search(value) is None:
+        return value
+    return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _opt(value: str | None) -> str | None:
+    return None if value is None else _text(value)
+
+
+def _clean(found: Finding) -> Finding:
+    update = {"tool": _opt(found.tool), "message": _text(found.message)}
+    if update == {"tool": found.tool, "message": found.message}:
+        return found
+    return found.model_copy(update=update)
+
+
+def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
+    """Group `findings` (already sorted) by tool and count them; inputs are not changed."""
+    cleaned = [_clean(f) for f in findings]
+    by_tool: dict[str, list[Finding]] = {}
+    for f in cleaned:
+        if f.tool is not None:
+            by_tool.setdefault(f.tool, []).append(f)
+    tools: dict[str, ToolReport] = {}
+    for t in surface.tools:
+        name = _text(t.name)
+        if name not in tools:
+            tools[name] = ToolReport(name=name, findings=by_tool.get(name, []))
+    counts = {sev: sum(1 for f in cleaned if f.severity == sev) for sev in SEVERITY_ORDER}
+    return Report(
+        server=_opt(surface.server_name),
+        server_version=_opt(surface.server_version),
+        tools=list(tools.values()),
+        findings=cleaned,
+        summary=Summary(tools=len(surface.tools), findings=len(cleaned), **counts),
+    )
+
+
 def _md(text: str | None, limit: int = 200) -> str:
     """Server text for Markdown: one line, then escaped so it stays plain text."""
     escaped = _MD_SPECIAL.sub(lambda m: "\\" + m.group(0), one_line(text or "", limit))
@@ -57,55 +142,47 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def _summary(surface: Surface, findings: Sequence[Finding]) -> str:
-    line = f"{_plural(len(surface.tools), 'tool')}, {_plural(len(findings), 'finding')}"
-    if findings:
-        parts = [
-            f"{n} {sev}"
-            for sev in SEVERITY_ORDER
-            if (n := sum(1 for f in findings if f.severity == sev))
-        ]
+def _summary(report: Report) -> str:
+    summary = report.summary
+    line = f"{_plural(summary.tools, 'tool')}, {_plural(summary.findings, 'finding')}"
+    if summary.findings:
+        parts = [f"{n} {sev}" for sev in SEVERITY_ORDER if (n := getattr(summary, sev))]
         line += f" ({', '.join(parts)})"
     return line
 
 
-def _sections(
-    surface: Surface, findings: Sequence[Finding]
-) -> list[tuple[str | None, list[Finding]]]:
+def _sections(report: Report) -> list[tuple[str | None, list[Finding]]]:
     """Per-tool groups: whole-server first, then surface order, then unknown tools.
 
     Grouping is by exact raw name; the first element is the raw name (None: whole server).
     """
-    groups: dict[str | None, list[Finding]] = {}
-    for f in findings:
-        groups.setdefault(f.tool, []).append(f)
     out: list[tuple[str | None, list[Finding]]] = []
-    if None in groups:
-        out.append((None, groups[None]))
-    known: set[str] = set()
-    for t in surface.tools:
-        if t.name not in known:
-            known.add(t.name)
-            out.append((t.name, groups.get(t.name, [])))
-    out.extend((k, v) for k, v in groups.items() if k is not None and k not in known)
+    whole = [f for f in report.findings if f.tool is None]
+    if whole:
+        out.append((None, whole))
+    known = {t.name for t in report.tools}
+    out.extend((t.name, t.findings) for t in report.tools)
+    unknown: dict[str, list[Finding]] = {}
+    for f in report.findings:
+        if f.tool is not None and f.tool not in known:
+            unknown.setdefault(f.tool, []).append(f)
+    out.extend(unknown.items())
     return out
 
 
-def _fmt_version(surface: Surface, fmt: Callable[[str | None], str]) -> tuple[str, str]:
-    name = fmt(surface.server_name) or "server"
-    return name, fmt(surface.server_version)
+def _fmt_version(report: Report, fmt: Callable[[str | None], str]) -> tuple[str, str]:
+    name = fmt(report.server) or "server"
+    return name, fmt(report.server_version)
 
 
-def to_markdown(
-    surface: Surface, findings: Sequence[Finding], rules: Sequence[Rule] | None = None
-) -> str:
+def to_markdown(report: Report, rules: Sequence[Rule] | None = None) -> str:
     """The report as GitHub-flavored Markdown, ending in one newline."""
     rules = RULES if rules is None else rules
-    name, version = _fmt_version(surface, _md)
-    out = [f"# {name} {version}".rstrip(), "", _summary(surface, findings), "", "## Findings", ""]
-    if findings:
+    name, version = _fmt_version(report, _md)
+    out = [f"# {name} {version}".rstrip(), "", _summary(report), "", "## Findings", ""]
+    if report.findings:
         out += ["| Rule | Severity | Tool | Message |", "| --- | --- | --- | --- |"]
-        for f in findings:
+        for f in report.findings:
             out.append(
                 f"| [{_md(f.rule)}]({f.doc}) | {_md(f.severity)} | {_md(f.tool) or '-'} "
                 f"| {_md(f.message, MESSAGE_LIMIT)} |"
@@ -113,7 +190,7 @@ def to_markdown(
     else:
         out.append("No findings.")
     out += ["", "## Tools", ""]
-    sections = _sections(surface, findings)
+    sections = _sections(report)
     if not sections:
         out += ["No tools.", ""]
     for raw, group in sections:
@@ -147,12 +224,10 @@ def _link(rule_id: str, url: str) -> str:
     return f'<a href="{html.escape(url, quote=True)}" rel="noreferrer">{_html(rule_id)}</a>'
 
 
-def to_html(
-    surface: Surface, findings: Sequence[Finding], rules: Sequence[Rule] | None = None
-) -> str:
+def to_html(report: Report, rules: Sequence[Rule] | None = None) -> str:
     """The report as one self-contained HTML page, ending in one newline."""
     rules = RULES if rules is None else rules
-    name, version = _fmt_version(surface, _html)
+    name, version = _fmt_version(report, _html)
     heading = f"{name} <small>{version}</small>" if version else name
     out = [
         "<!DOCTYPE html>",
@@ -167,16 +242,16 @@ def to_html(
         "</head>",
         "<body>",
         f"<h1>{heading}</h1>",
-        f"<p>{_summary(surface, findings)}</p>",
+        f"<p>{_summary(report)}</p>",
         "<h2>Findings</h2>",
     ]
-    if findings:
+    if report.findings:
         out += [
             "<table>",
             "<thead><tr><th>Rule</th><th>Severity</th><th>Tool</th><th>Message</th></tr></thead>",
             "<tbody>",
         ]
-        for f in findings:
+        for f in report.findings:
             out.append(
                 f"<tr><td>{_link(f.rule, f.doc)}</td>{_sev_cell(f.severity)}"
                 f"<td>{_html(f.tool) or '-'}</td><td>{_html(f.message, MESSAGE_LIMIT)}</td></tr>"
@@ -185,7 +260,7 @@ def to_html(
     else:
         out.append("<p>No findings.</p>")
     out.append("<h2>Tools</h2>")
-    sections = _sections(surface, findings)
+    sections = _sections(report)
     if not sections:
         out.append("<p>No tools.</p>")
     for raw, group in sections:

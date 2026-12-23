@@ -37,7 +37,7 @@ def test_lint_a_public_server_over_https():
     assert result.stderr == ""
     document = json.loads(result.stdout)
     assert {"server", "tools", "findings"} <= document.keys()
-    assert document["tools"] >= 1
+    assert document["summary"]["tools"] >= 1
     for finding in document["findings"]:
         assert finding.keys() == FINDING_KEYS
 

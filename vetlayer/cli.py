@@ -7,7 +7,7 @@ from typing import Annotated
 import typer
 
 from vetlayer import __version__
-from vetlayer.render import MESSAGE_LIMIT, to_html, to_markdown
+from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.rules import Finding, exit_code, run
 from vetlayer.surface import (
     Surface,
@@ -211,19 +211,15 @@ def lint(
 
 def _report(fmt: Format, surface: Surface, findings: list[Finding]) -> str:
     """The whole report in one format, ending in a newline."""
-    if fmt is Format.markdown:
-        return to_markdown(surface, findings)
-    if fmt is Format.html:
-        return to_html(surface, findings)
-    if fmt is Format.json:
+    if fmt is not Format.text:
+        report = build_report(surface, findings)
+        if fmt is Format.markdown:
+            return to_markdown(report)
+        if fmt is Format.html:
+            return to_html(report)
         # ensure_ascii keeps control and non-ASCII characters escaped, so the raw output is
         # safe to show in a terminal while the parsed values stay exact.
-        document = {
-            "server": surface.server_name,
-            "tools": len(surface.tools),
-            "findings": [found.model_dump() for found in findings],
-        }
-        return json.dumps(document, indent=2, ensure_ascii=True) + "\n"
+        return json.dumps(report.model_dump(), indent=2, ensure_ascii=True) + "\n"
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
