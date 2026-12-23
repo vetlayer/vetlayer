@@ -7,8 +7,10 @@ from typing import Annotated
 import typer
 
 from vetlayer import __version__
+from vetlayer.render import MESSAGE_LIMIT, to_html, to_markdown
 from vetlayer.rules import Finding, exit_code, run
 from vetlayer.surface import (
+    Surface,
     SurfaceError,
     load_file,
     load_stdio,
@@ -61,8 +63,13 @@ def _positive(value: float) -> float:
     return value
 
 
-# Rule messages are fixed text plus a few server words; the default cut would clip them.
-MESSAGE_LIMIT = 400
+class Format(StrEnum):
+    """Report formats for `lint --format`."""
+
+    text = "text"
+    json = "json"
+    markdown = "markdown"
+    html = "html"
 
 
 def _finding_line(found: Finding) -> str:
@@ -122,7 +129,21 @@ def lint(
     as_json: bool = typer.Option(
         False,
         "--json",
-        help="Print one JSON document (server, tools, findings) instead of text.",
+        help="Alias for --format json; it goes away after one release.",
+    ),
+    output_format: Annotated[
+        Format | None,
+        typer.Option(
+            "--format",
+            case_sensitive=True,
+            show_default=False,
+            help="Report format: text (the default), json, markdown or html.",
+        ),
+    ] = None,
+    output: str | None = typer.Option(
+        None,
+        "--output",
+        help="Write the report to this file instead of printing it; the exit code is the same.",
     ),
     fail_on: Annotated[
         FailOn,
@@ -155,6 +176,8 @@ def lint(
         raise typer.BadParameter("give exactly one of --file, --stdio and --url.")
     if header and not url:
         raise typer.BadParameter("--header is valid only with --url.")
+    if as_json and output_format not in (None, Format.json):
+        raise typer.BadParameter("--json means --format json; give only one of them.")
     try:
         if stdio:
             surface = load_stdio(stdio[0], timeout_s=timeout)
@@ -168,7 +191,31 @@ def lint(
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
     findings = run(surface)
-    if as_json:
+    report = _report(output_format or (Format.json if as_json else Format.text), surface, findings)
+    if output is None:
+        typer.echo(report, nl=False)
+    else:
+        try:
+            with open(output, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(report)
+        except (OSError, ValueError):
+            # The path and the error text are not echoed: neither is ours to repeat.
+            typer.echo(
+                "vetlayer: could not write the report to the --output path; "
+                "check that its directory exists and is writable.",
+                err=True,
+            )
+            raise typer.Exit(2) from None
+    raise typer.Exit(exit_code(findings, fail_on.value))
+
+
+def _report(fmt: Format, surface: Surface, findings: list[Finding]) -> str:
+    """The whole report in one format, ending in a newline."""
+    if fmt is Format.markdown:
+        return to_markdown(surface, findings)
+    if fmt is Format.html:
+        return to_html(surface, findings)
+    if fmt is Format.json:
         # ensure_ascii keeps control and non-ASCII characters escaped, so the raw output is
         # safe to show in a terminal while the parsed values stay exact.
         document = {
@@ -176,12 +223,9 @@ def lint(
             "tools": len(surface.tools),
             "findings": [found.model_dump() for found in findings],
         }
-        typer.echo(json.dumps(document, indent=2, ensure_ascii=True))
-        raise typer.Exit(exit_code(findings, fail_on.value))
+        return json.dumps(document, indent=2, ensure_ascii=True) + "\n"
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
-    typer.echo(f"{name}: {count} {noun}")
-    for found in findings:
-        typer.echo(_finding_line(found))
-    raise typer.Exit(exit_code(findings, fail_on.value))
+    lines = [f"{name}: {count} {noun}", *(_finding_line(found) for found in findings)]
+    return "\n".join(lines) + "\n"
