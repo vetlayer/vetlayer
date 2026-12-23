@@ -17,6 +17,11 @@ URLS = [
 ]
 ENV_NAMES = ["GITHUB_MCP_TOKEN", "LINEAR_API_KEY", "STRIPE_MCP_KEY"]
 JUDGMENT_WORDS = ["bad", "poor", "sloppy", "bloated", "fails"]
+KEY_SENTENCE = (
+    "Each run used a key with the narrowest scope the vendor's dashboard offered; "
+    "lint only calls `initialize` and `tools/list`, so no tool was invoked and nothing was written."
+)
+READ_ONLY_KEY_CLAIMS = [r"read-only key", r"key was read-only", r"keys were read-only"]
 
 # Token-shaped text that must not appear in any published report.
 SECRET_PATTERNS = {
@@ -123,7 +128,7 @@ def test_examples_readme_content():
     for url in URLS:
         assert url in text
     assert "2026-12-23" in text
-    assert "read-only" in text
+    assert KEY_SENTENCE in text
     for name in ENV_NAMES:
         assert f"${name}" in text
         assert not re.search(rf"(?<!\$){name}", text)
@@ -179,6 +184,11 @@ def _expected_numbers(host: str) -> list[int]:
         return [
             tools,
             budget,
+            sum(
+                '"destructiveHint" in its annotations' in f.message
+                for f in r.findings
+                if f.rule == "R9"
+            ),
             _count(r, "R9"),
             _count(r, "R5", "warning"),
             r5.MIN_WORDS,
@@ -218,6 +228,13 @@ def test_tools_without_confirmation_are_the_tools_without_idempotency_key(host):
     assert _tools_with(r, "R9") == _tools_with(r, "R11")
 
 
+def test_linear_write_findings_name_the_destructive_hint():
+    r = _report("mcp.linear.app")
+    r9 = [f for f in r.findings if f.rule == "R9"]
+    assert r9
+    assert all('"destructiveHint" in its annotations' in f.message for f in r9)
+
+
 def test_stripe_critical_finding_and_free_form_parameters():
     r = _report("mcp.stripe.com")
     critical = [f for f in r.findings if f.severity == "critical"]
@@ -225,6 +242,16 @@ def test_stripe_critical_finding_and_free_form_parameters():
     r6 = [f for f in r.findings if f.rule == "R6"]
     assert r6
     assert all('parameter "parameters" is a free-form object' in f.message for f in r6)
+    assert len(r6) == 2
+
+
+def test_stripe_general_write_tool_is_a_write_that_has_a_confirmation_parameter():
+    r = _report("mcp.stripe.com")
+    assert "stripe_api_write" in _tools_with(r, "R11")
+    assert "stripe_api_write" not in _tools_with(r, "R9")
+    assert _tools_with(r, "R9") == {"send_stripe_feedback"}
+    names = [t if isinstance(t, str) else t.name for t in r.tools]
+    assert not [n for n in names if re.search("propose|confirm", n, re.I)]
 
 
 def test_readme_table_header_is_pinned():
@@ -254,3 +281,56 @@ def test_examples_readme_names_every_registered_rule():
     assert listed, "no 'static rules:' sentence"
     for rule in RULES:
         assert re.search(rf"\b{rule.id}\b", listed.group(1)), rule.id
+
+
+README_TEXT = {"top": ROOT / "README.md", "examples": EXAMPLES / "README.md"}
+
+
+@pytest.mark.parametrize("which", README_TEXT)
+def test_key_wording_is_the_scope_statement_and_makes_no_read_only_claim(which):
+    text = _read(README_TEXT[which])
+    assert KEY_SENTENCE in text
+    for claim in READ_ONLY_KEY_CLAIMS:
+        assert not re.search(claim, text, re.I), claim
+
+
+def _tool_names(report: Report) -> set[str]:
+    return {t if isinstance(t, str) else t.name for t in report.tools}
+
+
+def _bullet(text: str, start: str) -> str:
+    m = re.search(rf"^- {re.escape(start)}.*$", text, re.M)
+    assert m, start
+    return m.group(0)
+
+
+def test_uncounted_tools_named_on_the_page_are_listed_and_have_no_write_finding():
+    text = _read(EXAMPLES / "README.md")
+    bullet = _bullet(text, "The write rules")
+    named = re.findall(r"`([a-z_]+)`", bullet)
+    named = [n for n in named if n in _tool_names(_report("api.githubcopilot.com"))]
+    assert named == ["fork_repository", "request_copilot_review"]
+    r = _report("api.githubcopilot.com")
+    for name in named:
+        assert name not in _tools_with(r, "R9") | _tools_with(r, "R11")
+    for old in ("merge_pull_request", "push_files", "RestoreIssue", "RunAutomation"):
+        assert old not in bullet
+    assert "stripe_api_write" not in bullet
+
+
+def test_quoted_read_write_counts_appear_in_an_r2_message():
+    text = _read(EXAMPLES / "README.md")
+    quoted = re.findall(r"\b\d+ read tools? for \d+ write tools?\b", text)
+    assert quoted
+    messages = [f.message for h in HOSTS for f in _report(h).findings if f.rule == "R2"]
+    for q in quoted:
+        assert any(q in m for m in messages), q
+
+
+def test_examples_readme_does_not_say_annotations_are_unread():
+    text = _read(EXAMPLES / "README.md")
+    assert "does not read tool annotations" not in text
+    assert "yet, and it cannot tell" not in text
+    assert "Write detection reads a tool's annotations first" in text
+    assert "vetlayer/rules/words.py" in text
+    assert "calibrated on these three servers" in text

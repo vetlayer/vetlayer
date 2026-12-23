@@ -1,25 +1,26 @@
 # stripe-mcp 1.0.0
 
-11 tools, 8 findings (1 critical, 7 warning)
+11 tools, 9 findings (1 critical, 8 warning)
 
 ## Findings
 
 | Rule | Severity | Tool | Message |
 | --- | --- | --- | --- |
 | [R9](https://vetlayer.dev/rules#r9) | critical | send\_stripe\_feedback | looks like a write ("send" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R2](https://vetlayer.dev/rules#r2) | warning | - | 7 read tools for 1 write tool, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write |
+| [R2](https://vetlayer.dev/rules#r2) | warning | - | 8 read tools for 2 write tools, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | get\_stripe\_account\_info | description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | search\_stripe\_documentation | description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | send\_stripe\_feedback | looks like a write ("send" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R6](https://vetlayer.dev/rules#r6) | warning | stripe\_api\_read | parameter "parameters" is a free-form object with no schema: replace it with a few typed parameters |
 | [R4](https://vetlayer.dev/rules#r4) | warning | stripe\_api\_search | same action as "stripe\_api\_read" (same verb and object in the name): keep one tool and remove or rename the other |
 | [R6](https://vetlayer.dev/rules#r6) | warning | stripe\_api\_write | parameter "parameters" is a free-form object with no schema: replace it with a few typed parameters |
+| [R11](https://vetlayer.dev/rules#r11) | warning | stripe\_api\_write | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 
 ## Tools
 
 ### Whole server
 
-- R2 (warning): 7 read tools for 1 write tool, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write
+- R2 (warning): 8 read tools for 2 write tools, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write
 
 ### stripe\_implementation\_planner
 
@@ -57,6 +58,7 @@ No findings.
 ### stripe\_api\_write
 
 - R6 (warning): parameter "parameters" is a free-form object with no schema: replace it with a few typed parameters
+- R11 (warning): looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### get\_balance\_summary
 

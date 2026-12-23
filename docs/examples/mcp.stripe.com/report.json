@@ -90,6 +90,13 @@
           "tool": "stripe_api_write",
           "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
           "doc": "https://vetlayer.dev/rules#r6"
+        },
+        {
+          "rule": "R11",
+          "severity": "warning",
+          "tool": "stripe_api_write",
+          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11"
         }
       ]
     },
@@ -114,7 +121,7 @@
       "rule": "R2",
       "severity": "warning",
       "tool": null,
-      "message": "7 read tools for 1 write tool, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write",
+      "message": "8 read tools for 2 write tools, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write",
       "doc": "https://vetlayer.dev/rules#r2"
     },
     {
@@ -158,13 +165,20 @@
       "tool": "stripe_api_write",
       "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
       "doc": "https://vetlayer.dev/rules#r6"
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "stripe_api_write",
+      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11"
     }
   ],
   "summary": {
     "tools": 11,
-    "findings": 8,
+    "findings": 9,
     "critical": 1,
-    "warning": 7,
+    "warning": 8,
     "info": 0
   }
 }

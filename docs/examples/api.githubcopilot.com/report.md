@@ -1,6 +1,6 @@
 # github-mcp-server github-mcp-server/remote-3895c8836caac851e7bfc784da19a268f136a71a
 
-47 tools, 65 findings (16 critical, 45 warning, 4 info)
+47 tools, 69 findings (18 critical, 47 warning, 4 info)
 
 ## Findings
 
@@ -14,10 +14,12 @@
 | [R9](https://vetlayer.dev/rules#r9) | critical | create\_or\_update\_file | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
 | [R9](https://vetlayer.dev/rules#r9) | critical | create\_pull\_request | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
 | [R9](https://vetlayer.dev/rules#r9) | critical | create\_repository | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | delete\_file | looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | issue\_write | looks like a write ("create" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | pull\_request\_review\_write | looks like a write ("create" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | sub\_issue\_write | looks like a write ("add" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
+| [R9](https://vetlayer.dev/rules#r9) | critical | delete\_file | looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
+| [R9](https://vetlayer.dev/rules#r9) | critical | issue\_write | looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
+| [R9](https://vetlayer.dev/rules#r9) | critical | merge\_pull\_request | looks like a write ("merge" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
+| [R9](https://vetlayer.dev/rules#r9) | critical | pull\_request\_review\_write | looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
+| [R9](https://vetlayer.dev/rules#r9) | critical | push\_files | looks like a write ("push" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
+| [R9](https://vetlayer.dev/rules#r9) | critical | sub\_issue\_write | looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
 | [R9](https://vetlayer.dev/rules#r9) | critical | update\_issue\_comment | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
 | [R9](https://vetlayer.dev/rules#r9) | critical | update\_issue\_status | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
 | [R9](https://vetlayer.dev/rules#r9) | critical | update\_pull\_request | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
@@ -33,7 +35,7 @@
 | [R5](https://vetlayer.dev/rules#r5) | warning | create\_repository | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | create\_repository | looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | delete\_file | description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | delete\_file | looks like a write ("delete" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
+| [R11](https://vetlayer.dev/rules#r11) | warning | delete\_file | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | fork\_repository | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | get\_commit | description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | get\_file\_contents | description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
@@ -45,7 +47,7 @@
 | [R5](https://vetlayer.dev/rules#r5) | warning | get\_teams | description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | issue\_read | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | issue\_write | description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | issue\_write | looks like a write ("create" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
+| [R11](https://vetlayer.dev/rules#r11) | warning | issue\_write | looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | list\_branches | description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R4](https://vetlayer.dev/rules#r4) | warning | list\_commits | same action as "search\_commits" (same verb and object in the name): keep one tool and remove or rename the other |
 | [R4](https://vetlayer.dev/rules#r4) | warning | list\_issues | same action as "search\_issues" (same verb and object in the name): keep one tool and remove or rename the other |
@@ -53,13 +55,15 @@
 | [R5](https://vetlayer.dev/rules#r5) | warning | list\_releases | description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | list\_tags | description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | merge\_pull\_request | description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
+| [R11](https://vetlayer.dev/rules#r11) | warning | merge\_pull\_request | looks like a write ("merge" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | pull\_request\_read | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | pull\_request\_review\_write | looks like a write ("create" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
+| [R11](https://vetlayer.dev/rules#r11) | warning | pull\_request\_review\_write | looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | push\_files | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
+| [R11](https://vetlayer.dev/rules#r11) | warning | push\_files | looks like a write ("push" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | search\_pull\_requests | description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | search\_users | description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R5](https://vetlayer.dev/rules#r5) | warning | sub\_issue\_write | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | sub\_issue\_write | looks like a write ("add" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
+| [R11](https://vetlayer.dev/rules#r11) | warning | sub\_issue\_write | looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | ui\_get | description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | update\_issue\_comment | looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R11](https://vetlayer.dev/rules#r11) | warning | update\_issue\_status | looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
@@ -120,9 +124,9 @@
 
 ### delete\_file
 
-- R9 (critical): looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+- R9 (critical): looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("delete" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+- R11 (warning): looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### fork\_repository
 
@@ -170,9 +174,9 @@ No findings.
 
 ### issue\_write
 
-- R9 (critical): looks like a write ("create" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+- R9 (critical): looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("create" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+- R11 (warning): looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### list\_branches
 
@@ -213,7 +217,9 @@ No findings.
 
 ### merge\_pull\_request
 
+- R9 (critical): looks like a write ("merge" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+- R11 (warning): looks like a write ("merge" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### pull\_request\_read
 
@@ -221,12 +227,14 @@ No findings.
 
 ### pull\_request\_review\_write
 
-- R9 (critical): looks like a write ("create" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("create" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+- R9 (critical): looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+- R11 (warning): looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### push\_files
 
+- R9 (critical): looks like a write ("push" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+- R11 (warning): looks like a write ("push" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### request\_copilot\_review
 
@@ -262,9 +270,9 @@ No findings.
 
 ### sub\_issue\_write
 
-- R9 (critical): looks like a write ("add" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+- R9 (critical): looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("add" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+- R11 (warning): looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### ui\_get
 
