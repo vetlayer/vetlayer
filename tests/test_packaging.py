@@ -31,8 +31,8 @@ def test_httpx2_is_declared_at_the_floor_mcp_requires():
     assert _requirements()["httpx2"] == ">=2.10"
 
 
-def test_third_party_imports_are_declared():
-    declared = set(_requirements())
+def _imported_third_party() -> set[str]:
+    """Top-level third-party module names imported anywhere under vetlayer/."""
     imported: set[str] = set()
     for path in (ROOT / "vetlayer").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
@@ -42,7 +42,17 @@ def test_third_party_imports_are_declared():
                 imported.add(node.module.split(".")[0])
     third_party = {m for m in imported if m not in sys.stdlib_module_names and m != "vetlayer"}
     assert third_party, "no third-party imports found; the walk is broken"
-    assert {m.replace("_", "-") for m in third_party} <= declared
+    return third_party
+
+
+def test_third_party_imports_are_declared():
+    declared = set(_requirements())
+    assert {m.replace("_", "-") for m in _imported_third_party()} <= declared
+
+
+def test_every_declared_dependency_is_imported():
+    imported = {m.replace("_", "-") for m in _imported_third_party()}
+    assert set(_requirements()) <= imported
 
 
 def test_mcp_range_is_open_below_three():
