@@ -770,6 +770,37 @@ def test_the_timeout_reaches_every_attempt(monkeypatch, tmp_path):
     assert seen == [1.25, 1.25, 1.25]
 
 
+def test_without_a_timeout_argument_every_attempt_gets_the_documented_one(monkeypatch, tmp_path):
+    seen = []
+
+    async def fake(url, *, headers=(), timeout_s=-1.0):
+        seen.append(timeout_s)
+        raise SurfaceError("Could not connect.", kind="unreachable")
+
+    monkeypatch.setattr(scan_module, "read_url", fake)
+    entries = entries_for("https://a.example/mcp")
+    anyio.run(partial(scan_servers, entries, tmp_path, environ={}, pause_s=0, clock=CLOCK))
+    assert seen == [scan_module.TIMEOUT_S] * 3 == [15.0] * 3
+
+
+def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, tmp_path):
+    async def behaviour(url, call):
+        if call <= 2:
+            raise SurfaceError("Could not connect.", kind="unreachable")
+        return one_tool_surface()
+
+    calls = fake_read_url(monkeypatch, behaviour)
+    go(
+        entries_for("https://a.example/mcp", header_env="TOKEN_VAR"),
+        tmp_path,
+        environ={"TOKEN_VAR": "t"},
+    )
+    assert len(calls) == 3
+    for _, headers in calls:
+        assert ("User-Agent", AGENT) in headers
+        assert ("Authorization", "Bearer t") in headers
+
+
 def test_a_directory_is_not_made_for_a_server_that_was_never_ok(monkeypatch, tmp_path):
     async def behaviour(url, call):
         raise SurfaceError("x", kind="error")

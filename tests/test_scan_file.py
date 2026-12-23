@@ -345,6 +345,25 @@ def test_same_host_and_path_with_different_queries_get_numeric_suffixes_in_file_
     ) == ["bikeshop.example_mcp_1", "bikeshop.example_mcp_2", "bikeshop.example_mcp_3"]
 
 
+def test_paths_that_differ_only_in_case_get_names_that_differ_by_more_than_case():
+    out = names("https://bikeshop.example/Foo", "https://bikeshop.example/foo")
+    assert out == ["bikeshop.example_foo_1", "bikeshop.example_foo_2"]
+    assert len({name.lower() for name in out}) == 2
+
+
+def test_every_name_is_lower_case_and_unique_ignoring_case():
+    out = names(
+        "https://Bikeshop.Example/Foo",
+        "https://bikeshop.example/FOO",
+        "https://bikeshop.example/foo",
+        "https://BIKESHOP.example:8443/Foo",
+        "https://bikeshop.example:8443/foo",
+        "https://bikeshop.example/foo?A=1",
+    )
+    assert all(name == name.lower() for name in out)
+    assert len({name.lower() for name in out}) == len(out)
+
+
 def test_a_root_path_still_gets_a_name():
     out = names("https://bikeshop.example/", "https://bikeshop.example")
     assert len(set(out)) == 2

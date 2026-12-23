@@ -69,6 +69,39 @@ def test_wrong_usage_is_a_usage_error_that_echoes_nothing(args):
     assert "--unknown" not in result.stderr
 
 
+@pytest.mark.parametrize("extra", [["extra"], ["--unknown", "1"], ["--timeout", "3"]])
+def test_extra_arguments_are_refused_even_when_the_file_is_good(tmp_path, extra):
+    path = servers_file(tmp_path)
+    out = tmp_path / "out"
+    result = invoke("scan", "--servers", str(path), "--out", str(out), *extra)
+    assert result.exit_code == 2
+    assert "unexpected extra arguments or an unknown option" in result.stderr
+    assert result.stdout == ""
+    assert not out.exists()
+    for word in extra:
+        assert word not in result.stderr.replace("extra arguments", "")
+
+
+def test_the_command_gives_each_attempt_the_documented_timeout(tmp_path, monkeypatch):
+    seen = []
+
+    async def fake(url, *, headers=(), timeout_s=-1.0):
+        seen.append(timeout_s)
+        raise scan_module.SurfaceError("Could not connect.", kind="unreachable")
+
+    monkeypatch.setattr(scan_module, "read_url", fake)
+    monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0)
+    result = scan(tmp_path, ("a", "https://a.example/mcp"))
+    assert result.exit_code == 0
+    assert seen == [scan_module.TIMEOUT_S] * 3 == [15.0] * 3
+
+
+def test_a_name_with_nothing_printable_is_shown_as_a_dash(tmp_path):
+    with stub_server("401") as stub:
+        result = scan(tmp_path, ("\u200b\u2028", f"{stub.origin}/mcp"))
+    assert result.stdout.splitlines()[0] == "auth_required  -"
+
+
 # --- the file and the directory -------------------------------------
 
 

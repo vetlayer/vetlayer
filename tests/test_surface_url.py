@@ -7,6 +7,7 @@ import subprocess
 import sys
 from contextlib import ExitStack
 
+import httpx2
 import pytest
 from test_surface import SERVER, command_for
 from url_servers import GENEROUS_TIMEOUT_S, NOTIFIED, REFLECTED, closed_port, stub_server
@@ -166,6 +167,19 @@ def test_every_failure_is_one_clean_line(mode, fragments):
         assert fragment in message
     # The CLI prints the message only; nothing the SDK or HTTP library said hangs off it.
     assert exc.__cause__ is None and exc.__suppress_context__
+
+
+def test_a_timeout_of_the_http_library_is_unreachable():
+    # The client's own read timeout is never shorter than the read's overall one, so only a
+    # direct call reaches this branch.
+    request = httpx2.Request("POST", "https://a.example/mcp")
+    group = ExceptionGroup("failed", [httpx2.ReadTimeout("slow", request=request)])
+    exc = _describe_url_failure(group, "https://a.example", None)
+    assert exc.kind == "unreachable"
+    assert str(exc) == (
+        "No answer from https://a.example; check that it speaks MCP over streamable HTTP, "
+        "or raise the timeout."
+    )
 
 
 def test_unknown_failures_are_a_handshake_failure_without_their_text():
