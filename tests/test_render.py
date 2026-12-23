@@ -354,10 +354,16 @@ def test_empty_server_strings_stay_empty_not_null():
     assert Report.model_validate_json(dump(report)) == report
 
 
-def test_server_name_is_exact_and_uncut():
+def test_names_and_messages_are_exact_and_uncut():
     long = "n" * 500 + "\x1b\n x"
-    report = build_report(surface("a", name=long, version=long), [])
+    message = "m" * 450 + "\x1b[2K\nsecond line"
+    surf = surface(long, long + "2", name=long, version=long)
+    report = build_report(surf, [finding(long, message), finding(None, message)])
     assert report.server == long and report.server_version == long
+    assert [t.name for t in report.tools] == [long, long + "2"]
+    assert report.findings[0].tool == long
+    assert report.tools[0].findings[0].tool == long
+    assert [f.message for f in report.findings] == [message, message]
 
 
 def tool_names(report: Report) -> list[str]:
