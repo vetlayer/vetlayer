@@ -26,7 +26,9 @@ def message(matches, total):
 ROWS = [
     pytest.param([], None, id="no-tools"),
     pytest.param(named("get_tickets"), None, id="1-of-1-below-floor-silent"),
-    pytest.param(named("get_tickets", "find_customer_by_phone"), None, id="1-of-2-is-half-silent"),
+    pytest.param(
+        named("get_tickets", "find_customer_by_phone"), None, id="1-of-2-below-floor-silent"
+    ),
     pytest.param(named("get_tickets", "list_parts"), None, id="2-of-2-below-floor-silent"),
     pytest.param(
         named("get_tickets", "list_parts", "find_bike_owner"), None, id="2-of-3-below-floor-silent"
@@ -54,7 +56,7 @@ ROWS = [
         (4, 4),
         id="four-repeats-of-one-name-fire-as-4-of-4",
     ),
-    pytest.param(named("find_ticket_by_problem"), None, id="0-of-1-silent"),
+    pytest.param(named("find_ticket_by_problem"), None, id="0-of-1-below-floor-silent"),
     pytest.param(
         named(*(f"get_part{n}" for n in range(5)), *(f"find_part_for_{n}_job" for n in range(5))),
         None,
@@ -94,7 +96,13 @@ ROWS = [
         None,
         id="more-almost-matches",
     ),
-    pytest.param(named("", "", "get_x"), None, id="empty-names"),
+    pytest.param(named("", "", "get_x", "get_y"), None, id="empty-names"),
+    pytest.param(
+        named("", "get_x", "get_y", "list_z"), (3, 4), id="empty-names-do-not-dilute-or-count"
+    ),
+    pytest.param(
+        named("get_tickets", "plan_repair", "book_slot", "weigh_options"), None, id="0-of-4-silent"
+    ),
     pytest.param(
         named("get_ticket", "get_ticket", "get_ticket", "find_ticket_by_problem", "search_parts"),
         (3, 5),
