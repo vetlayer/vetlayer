@@ -2,6 +2,7 @@
 
 import csv
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -132,7 +133,8 @@ def test_an_empty_list_prints_only_the_total(tmp_path):
 # --- a scan ---------------------------------------------------------
 
 
-def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path):
+def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0)
     with stub_server("tools") as good, stub_server("401") as locked, stub_server("500") as broken:
         good.tools = [tool("delete_ticket"), tool("list_tickets")]
         with closed_port() as port:
@@ -156,6 +158,16 @@ def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path
     assert by_status["unreachable"] == "unreachable  Gone shop"
     assert by_status["error"] == "error  Broken shop"
     assert lines[4] == "4 servers: 1 ok, 1 auth_required, 1 unreachable, 1 error"
+
+
+def test_the_command_waits_for_the_pause_the_module_holds_when_it_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0.05)
+    with closed_port() as port:
+        started = time.monotonic()
+        result = scan(tmp_path, ("Gone shop", f"http://127.0.0.1:{port}/mcp"))
+        elapsed = time.monotonic() - started
+    assert result.exit_code == 0
+    assert 0.1 <= elapsed < 0.1 + 1.0
 
 
 def test_the_ok_line_agrees_with_the_report(tmp_path):

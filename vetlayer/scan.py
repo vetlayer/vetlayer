@@ -50,6 +50,13 @@ CSV_COLUMNS = (
     "message",
 )
 UNEXPECTED_MESSAGE = "Unexpected failure while linting this server."
+AUTH_MESSAGE_NO_KEY = (
+    "The server wants credentials (HTTP 401 or 403); set header_env on this entry to the name "
+    "of an environment variable that holds a key."
+)
+AUTH_MESSAGE_KEY_REFUSED = (
+    "The server refused the key from this entry's header_env variable (HTTP 401 or 403)."
+)
 _STATUS_OF_KIND = {"auth": "auth_required", "unreachable": "unreachable", "error": "error"}
 _HINT_KEYS = ("readOnlyHint", "destructiveHint")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -355,6 +362,11 @@ async def _lint_entry(
         surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
         return _ok(surface)
     except SurfaceError as exc:
+        if exc.kind == "auth":
+            sent = any(name == "Authorization" for name, _ in _headers(entry, environ))
+            return Outcome(
+                "auth_required", message=AUTH_MESSAGE_KEY_REFUSED if sent else AUTH_MESSAGE_NO_KEY
+            )
         return Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc))
     except Exception:
         # The exception text is dropped: it can quote the server or the request.
@@ -449,16 +461,18 @@ async def scan_servers(
     environ: Mapping[str, str],
     timeout_s: float = TIMEOUT_S,
     max_retries: int = MAX_RETRIES,
-    pause_s: float = RETRY_PAUSE_S,
+    pause_s: float | None = None,
     clock: Callable[[], datetime] = _utc_now,
     on_result: Callable[[Result], None] | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
-    `environ` is where `header_env` names are looked up. A summary row is appended as each
+    `environ` is where `header_env` names are looked up. `pause_s` defaults to `RETRY_PAUSE_S`,
+    read when the scan starts. A summary row is appended as each
     server finishes; the results come back in that order. Raises ScanOutputError when the
     output cannot be written. Nothing a server or a failure says is recorded.
     """
+    pause = RETRY_PAUSE_S if pause_s is None else pause_s
     prepare_output(out_dir)
     directories = directory_names([entry.url for entry in entries])
     limiter = anyio.CapacityLimiter(CONCURRENCY)
@@ -467,7 +481,7 @@ async def scan_servers(
 
     async def work(entry: Entry, directory: str) -> None:
         async with limiter:
-            outcome = await _lint_entry(entry, environ, timeout_s, max_retries, pause_s)
+            outcome = await _lint_entry(entry, environ, timeout_s, max_retries, pause)
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         async with writer:
             _store(outcome, out_dir / directory)

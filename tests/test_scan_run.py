@@ -392,6 +392,37 @@ def test_a_failed_row_has_only_status_time_and_message(mode, status, message_sta
     assert "/mcp" not in row["message"]
 
 
+NO_HEADER_MESSAGE = (
+    "The server wants credentials (HTTP 401 or 403); set header_env on this entry to the name "
+    "of an environment variable that holds a key."
+)
+REFUSED_KEY_MESSAGE = (
+    "The server refused the key from this entry's header_env variable (HTTP 401 or 403)."
+)
+
+
+@pytest.mark.parametrize("mode", ["401", "403"])
+@pytest.mark.parametrize(
+    ("header_env", "environ", "expected"),
+    [
+        (None, {}, NO_HEADER_MESSAGE),
+        ("SCAN_TEST_VAR", {}, NO_HEADER_MESSAGE),
+        ("SCAN_TEST_VAR", {"SCAN_TEST_VAR": ""}, NO_HEADER_MESSAGE),
+        ("SCAN_TEST_VAR", {"SCAN_TEST_VAR": TOKEN_MARK}, REFUSED_KEY_MESSAGE),
+    ],
+)
+def test_auth_required_carries_scans_own_message(mode, header_env, environ, expected, tmp_path):
+    with stub_server(mode) as stub:
+        url = f"{stub.origin}/mcp"
+        go([Entry(1, "Shop", url, header_env)], tmp_path, environ=environ)
+    [row] = rows(tmp_path)
+    assert row["status"] == "auth_required"
+    assert row["message"] == expected
+    assert "--header" not in row["message"]
+    for text in (url, stub.origin, REFLECTED, TOKEN_MARK, "SCAN_TEST_VAR"):
+        assert text not in row["message"]
+
+
 def test_an_unreachable_row(tmp_path):
     with closed_port() as port:
         go(entries_for(f"http://127.0.0.1:{port}/mcp"), tmp_path)
@@ -577,15 +608,15 @@ def test_the_pause_between_attempts_is_taken_and_none_follows_the_last(monkeypat
 
     fake_read_url(monkeypatch, behaviour)
     started = time.monotonic()
-    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.15)
+    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.05)
     elapsed = time.monotonic() - started
-    assert 0.3 <= elapsed < 0.3 + 0.14
+    assert 0.1 <= elapsed < 0.1 + 0.14
 
 
 def test_each_attempt_has_its_own_timeout_and_a_silent_server_is_unreachable(tmp_path):
     with stub_server("hang") as stub:
         started = time.monotonic()
-        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.2)
+        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.05)
     assert time.monotonic() - started < 10
     assert results[0].status == "unreachable"
     assert rows(tmp_path)[0]["message"].startswith("No answer from")
@@ -626,7 +657,7 @@ def test_two_entries_on_one_host_get_two_directories(monkeypatch, tmp_path):
 
 def test_a_result_is_reported_as_each_server_finishes(monkeypatch, tmp_path):
     async def behaviour(url, call):
-        await anyio.sleep(0.2 if "slow" in url else 0)
+        await anyio.sleep(0.05 if "slow" in url else 0)
         return one_tool_surface()
 
     fake_read_url(monkeypatch, behaviour)
