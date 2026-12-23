@@ -4,7 +4,9 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from vetlayer import scan
+from mcp.client import streamable_http
+
+from vetlayer import scan, surface
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVERS = ROOT / "servers.yaml"
@@ -41,7 +43,11 @@ def test_no_url_has_userinfo_a_query_or_a_fragment():
 def test_the_comment_states_the_limits_the_module_enforces():
     text = " ".join(comment_text().split())
     assert f"{NUMBER_WORDS[scan.CONCURRENCY]} servers at a time" in text
-    assert f"{scan.TIMEOUT_S:g} seconds per attempt" in text
+    assert f"gives each attempt {scan.TIMEOUT_S:g} seconds" in text
+    grace = streamable_http._TERMINATION_GRACE_SECONDS
+    assert f"closing the session can add up to {grace:g} more" in text
+    assert f"at most {surface.MAX_TOOLS} tools" in text
+    assert f"{surface.MAX_RESPONSE_BYTES // 2**20} MiB per response" in text
     assert f"at most {NUMBER_WORDS[scan.MAX_RETRIES]} retries" in text
     assert "vetlayer-scan/<version>" in text
 
@@ -53,7 +59,10 @@ def test_the_comment_describes_the_file_and_the_command():
         assert f"`{key}`" in text
     assert "Authorization: Bearer <value>" in text
     assert "auth_required" in text
-    assert "tools/list" in text and "never a tool call" in text
+    assert (
+        "A scan opens an MCP session with each server, reads its tool list and closes the "
+        "session, the same requests `vetlayer lint --url` makes. It calls no tool."
+    ) in " ".join(text.split())
 
 
 def test_the_comment_says_the_format_has_no_place_for_a_key():

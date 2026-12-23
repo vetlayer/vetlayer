@@ -1,5 +1,6 @@
 """The README section on scanning many servers states what `vetlayer scan` does and enforces."""
 
+import json
 import re
 from pathlib import Path
 
@@ -41,7 +42,8 @@ def test_it_names_the_four_statuses_one_per_line():
 def test_it_states_the_limits_the_module_enforces():
     text = " ".join(section().split())
     assert f"{NUMBER_WORDS[scan.CONCURRENCY]} servers at a time" in text
-    assert f"{scan.TIMEOUT_S:g} seconds per attempt" in text
+    assert f"gives each attempt {scan.TIMEOUT_S:g} seconds" in text
+    assert f"closing the session can add up to {_close_grace()} more" in text
     assert f"at most {NUMBER_WORDS[scan.MAX_RETRIES]} retries" in text
     assert "vetlayer-scan/<version>" in text
 
@@ -54,11 +56,95 @@ def test_it_gives_the_command_and_points_to_the_starting_list():
         assert re.search(rf"`[^`]*{re.escape(name)}`", text), name
 
 
+def _close_grace() -> str:
+    from mcp.client import streamable_http
+
+    return f"{streamable_http._TERMINATION_GRACE_SECONDS:g}"
+
+
+def test_it_states_the_size_limits_the_code_enforces():
+    from vetlayer import surface
+
+    text = " ".join(section().split())
+    assert f"at most {surface.MAX_TOOLS} tools" in text
+    assert f"{surface.MAX_RESPONSE_BYTES // 2**20} MiB per response" in text
+    assert surface.MAX_RESPONSE_BYTES % 2**20 == 0
+
+
 def test_it_says_what_a_scan_sends_and_stores():
     text = " ".join(section().split())
-    assert "the MCP handshake and `tools/list`" in text
-    assert "calls no tool" in text
-    assert "stores no descriptions or schemas" in text
+    assert (
+        "A scan opens an MCP session with each server, reads its tool list and closes the "
+        "session, the same requests `vetlayer lint --url` makes. It calls no tool."
+    ) in text
+    assert (
+        "It stores the server's name and version, its tool names and the findings, which "
+        "quote parameter names; no descriptions and no schemas."
+    ) in text
+
+
+def test_what_it_says_is_stored_is_all_a_scan_stores(tmp_path):
+    from functools import partial
+
+    import anyio
+    from url_servers import stub_server
+
+    description, schema_text = "descriptionmark-4471", "schemamark-4472"
+    tool = {
+        "name": "delete_thing",
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": {"thing_id": {"type": "string", "description": schema_text}},
+        },
+    }
+    with stub_server("tools") as stub:
+        stub.tools = [tool]
+        entry = scan.Entry(1, "Bike shop", f"{stub.origin}/mcp")
+        anyio.run(partial(scan.scan_servers, [entry], tmp_path, environ={}, pause_s=0))
+    stored = " ".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
+    assert description not in stored and schema_text not in stored
+    report = json.loads(next(tmp_path.rglob("report.json")).read_text())
+    assert (report["server"], report["server_version"]) == ("stub", "1")
+    assert [t["name"] for t in report["tools"]] == ["delete_thing"]
+
+
+def test_it_says_which_marks_count_as_a_write_indicator():
+    text = " ".join(section().split())
+    assert (
+        "whether an annotation, a verb in the tool's name or the first word of its description "
+        "marked the tool as a write"
+    ) in text
+
+
+def test_it_says_where_a_report_goes_and_how_to_find_it():
+    text = " ".join(section().split())
+    assert "`<host>/report.json` for each server whose status is `ok`" in text
+    assert (
+        "The directory is named after the host, with the port, and with the path when two "
+        "entries share a host; the `directory` column of `summary.csv` gives it."
+    ) in text
+    assert (
+        "`summary.csv`, with one row per server, with a `message` for every status other than `ok`."
+    ) in text
+
+
+STATUS_MEANINGS = {
+    "ok": "the tool list was read and the report written.",
+    "auth_required": "the server answered HTTP 401 or 403.",
+    "unreachable": "no connection, or no answer in time.",
+    "error": (
+        "anything else, for example another HTTP status, a redirect to a different address, "
+        "or a reply that is not a valid tool list."
+    ),
+}
+
+
+def test_it_defines_each_status_the_way_the_scan_assigns_it():
+    assert tuple(STATUS_MEANINGS) == STATUSES
+    text = " ".join(section().split())
+    for status, meaning in STATUS_MEANINGS.items():
+        assert f"- `{status}`: {meaning}" in text
 
 
 def test_its_example_file_loads_and_uses_invented_hosts(tmp_path):

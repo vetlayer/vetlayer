@@ -12,9 +12,11 @@
 # An entry whose variable is not set is tried without credentials, and is recorded as
 # auth_required if the server refuses.
 #
-# A scan sends the same requests as `vetlayer lint --url`: the MCP handshake and tools/list,
-# never a tool call. Limits: four servers at a time, 15 seconds per attempt, at most two
-# retries of a server that cannot be reached, and a user agent of vetlayer-scan/<version>.
+# A scan opens an MCP session with each server, reads its tool list and closes the session, the
+# same requests `vetlayer lint --url` makes. It calls no tool. Limits: four servers at a time; a
+# scan gives each attempt 15 seconds (closing the session can add up to 5 more); at most two
+# retries of a server that cannot be reached; at most 2000 tools and 16 MiB per response; and a
+# user agent of vetlayer-scan/<version>.
 #
 # The official MCP registry lists public servers. To scan them, save its export by hand
 # (one file per page; follow metadata.nextCursor with &cursor=... until there is none):
