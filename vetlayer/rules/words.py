@@ -188,33 +188,46 @@ def description_similarity(a: str, b: str) -> float:
 
 _VALUE_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{0,23}"
 _VALUE = rf"(?:'{_VALUE_CORE}'|\"{_VALUE_CORE}\"|`{_VALUE_CORE}`|{_VALUE_CORE})"
+_SLASH_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{1,23}"
+_SLASH_VALUE = rf"(?:'{_SLASH_CORE}'|\"{_SLASH_CORE}\"|`{_SLASH_CORE}`|{_SLASH_CORE})"
 _ONE_OF = re.compile(r"\bone\s+of\b", re.IGNORECASE)
-# Two or more values separated by commas; the last separator may be "or" or "and".
-_COMMA_LIST = re.compile(
-    rf"\s*(?:{_VALUE}(?:\s*,\s*{_VALUE})+(?:,?\s+(?:or|and)\s+{_VALUE})?"
-    rf"|{_VALUE},?\s+(?:or|and)\s+{_VALUE})"
-    r"(?:\s*[)\];(]|\s*\.(?=\s|\Z)|\s*\Z)"
+# Values separated by commas, with at least one comma; the last separator may be "or", never
+# "and". The list ends before `.`, `)`, `]`, `;` or `(`, or ends the description.
+_COMMA_LIST_BODY = (
+    rf"\s*{_VALUE}(?P<commas>(?:\s*,\s*{_VALUE})+)(?P<alternative>,?\s+or\s+{_VALUE})?"
 )
+_COMMA_LIST = re.compile(_COMMA_LIST_BODY + r"(?:\s*[)\];(]|\s*\.(?=\s|\Z)|\s*\Z)")
+# A comma list that is the whole description, bar a final period.
+_WHOLE_COMMA_LIST = re.compile(_COMMA_LIST_BODY + r"\s*\.?\s*\Z")
+_OPENER_MIN_VALUES = 3
 _EXAMPLE_MARKERS = ("example", "e.g", "such as")
 _EXAMPLE_WINDOW = 20
 _SLASH_LIST = re.compile(
-    rf"(?:(?<=\s)|(?<=[(\[:])|(?<![\s\S])){_VALUE}(?:/{_VALUE})+(?=[\s,;)\]]|\.(?=\s|\Z)|\Z)"
+    rf"(?:(?<=\s)|(?<=[(\[:])|(?<![\s\S])){_SLASH_VALUE}(?:/{_SLASH_VALUE})+(?=[\s,;)\]]|\.(?=\s|\Z)|\Z)"
 )
 MEDIA_TYPE_FAMILIES = frozenset(
     {"application", "text", "image", "audio", "video", "multipart", "font", "model", "message"}
 )
 _FORMAT_LETTERS = re.compile(r"([dmyhs])\1*", re.IGNORECASE)
-_NOT_A_CHOICE = frozenset({"and/or", "either/or"})
+# Slash runs that join two words instead of listing choices.
+_NOT_A_CHOICE = frozenset({"and/or", "either/or", "input/output", "read/write"})
 
 
 def lists_allowed_values(description: str) -> bool:
     """True when a parameter description spells out the values the parameter accepts.
 
-    Three forms count: the words "one of"; a comma list such as `open, closed or done`
-    that starts the description or follows `:`, `(` or `[` and ends the description or
-    sits before `.`, `)`, `]`, `;` or `(`; and a slash list such as `asc/desc`. A comma
-    list within 20 characters after "example", "e.g" or "such as" gives examples and
-    does not count. Slash runs that are dates, numbers, `and/or` or media types do not count.
+    Three forms count:
+
+    - the words "one of";
+    - a comma list: values separated by at least one comma, whose last separator may be "or"
+      (`open, closed or done`) but never "and", which joins parts of one value. After `:`,
+      `(` or `[` two values are enough and the list ends the description or sits before `.`,
+      `)`, `]`, `;` or `(`. At the start of the description it needs three or more values
+      and must be the whole description, bar a final period. A list within 20 characters
+      after "example", "e.g" or "such as" gives examples and does not count;
+    - a slash list such as `asc/desc`, whose values have at least two characters. Runs that
+      are dates, numbers, media types, `and/or`, `either/or`, `input/output` or `read/write`
+      do not count.
     """
     return bool(
         _ONE_OF.search(description) or _has_comma_list(description) or _has_slash_list(description)
@@ -222,13 +235,20 @@ def lists_allowed_values(description: str) -> bool:
 
 
 def _has_comma_list(description: str) -> bool:
-    for start in [0] + [i + 1 for i, ch in enumerate(description) if ch in ":(["]:
+    whole = _WHOLE_COMMA_LIST.match(description)
+    if whole and _value_count(whole) >= _OPENER_MIN_VALUES:
+        return True
+    for start in [i + 1 for i, ch in enumerate(description) if ch in ":(["]:
         if not _COMMA_LIST.match(description, start):
             continue
-        before = description[max(0, start - 1 - _EXAMPLE_WINDOW) : max(0, start - 1)].lower()
+        before = description[max(0, start - 1 - _EXAMPLE_WINDOW) : start - 1].lower()
         if not any(marker in before for marker in _EXAMPLE_MARKERS):
             return True
     return False
+
+
+def _value_count(found: re.Match[str]) -> int:
+    return 1 + found.group("commas").count(",") + (1 if found.group("alternative") else 0)
 
 
 def _has_slash_list(description: str) -> bool:
