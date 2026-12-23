@@ -35,6 +35,7 @@ ROWS = [
     pytest.param(reads(6) + writes(2), (6, 2), id="6-2-fires"),
     pytest.param(reads(9) + writes(3), (9, 3), id="9-3-fires"),
     pytest.param(reads(8) + writes(3), None, id="8-3-silent"),
+    pytest.param(reads(7) + writes(2), (7, 2), id="7-2-fires-above-three-to-one"),
     pytest.param(reads(4) + writes(0), None, id="no-writes-silent"),
     pytest.param([], None, id="no-tools"),
     pytest.param(writes(2), None, id="only-writes"),
@@ -114,13 +115,22 @@ def test_no_tool_text_in_the_message():
     assert "SECRET" not in found.message
 
 
+def counts(loaded):
+    return (
+        sum(1 for t in loaded.tools if read_indicator(t.name, t.description)),
+        sum(1 for t in loaded.tools if write_indicator(t.name, t.description)),
+    )
+
+
 def test_fixtures():
     bad = load_file(FIXTURES / "r2" / "bad.json")
     (found,) = RULE.check(bad)
     assert (found.tool, found.severity, found.message) == (None, "warning", message(6, 2))
+    assert counts(bad) == (6, 2)
     clean = load_file(FIXTURES / "r2" / "clean.json")
     assert RULE.check(clean) == []
     assert len(clean.tools) == 7
+    assert counts(clean) == (5, 2)
 
 
 def test_bikeshop_has_five_reads_and_four_writes_so_r2_is_silent():

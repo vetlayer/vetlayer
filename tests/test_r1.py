@@ -57,6 +57,11 @@ ROWS = [
         id="more-almost-matches",
     ),
     pytest.param(named("", "", "get_x"), None, id="empty-names"),
+    pytest.param(
+        named("get_ticket", "get_ticket", "get_ticket", "find_ticket_by_problem", "search_parts"),
+        (3, 5),
+        id="counts-tools-not-distinct-names",
+    ),
 ]
 
 

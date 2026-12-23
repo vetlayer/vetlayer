@@ -137,6 +137,23 @@ def is_protocol_tool(name: str) -> bool:
     return any(token in PROTOCOL_WORDS for token in tokens(name))
 
 
+def _first_word_base(description: str, words: frozenset[str]) -> str | None:
+    """The member of `words` that the description's first word is a form of, else None.
+
+    The first word is tried as written, without a final `s`, without a final `es`, and with
+    a final `ies` turned into `y`, so `Lists`, `Patches` and `Queries` give `list`, `patch`
+    and `query`. Only the first word counts: a later word may name another tool.
+    """
+    first = tokens(description)[:1]
+    if not first:
+        return None
+    word = first[0]
+    candidates = [word, word.removesuffix("s"), word.removesuffix("es")]
+    if word.endswith("ies"):
+        candidates.append(word.removesuffix("ies") + "y")
+    return next((candidate for candidate in candidates if candidate in words), None)
+
+
 def write_indicator(name: str, description: str) -> tuple[str, str] | None:
     """Return `(word, where)` when a tool looks like a write, else None.
 
@@ -152,13 +169,8 @@ def write_indicator(name: str, description: str) -> tuple[str, str] | None:
             return None
         if token in WRITE_WORDS:
             return token, "name"
-    first = tokens(description)[:1]
-    if first:
-        word = first[0]
-        for candidate in (word, word.removesuffix("s"), word.removesuffix("es")):
-            if candidate in WRITE_WORDS:
-                return candidate, "description"
-    return None
+    base = _first_word_base(description, WRITE_WORDS)
+    return (base, "description") if base else None
 
 
 def read_indicator(name: str, description: str) -> tuple[str, str] | None:
@@ -176,13 +188,8 @@ def read_indicator(name: str, description: str) -> tuple[str, str] | None:
             return None
         if token in READ_WORDS:
             return token, "name"
-    first = tokens(description)[:1]
-    if first:
-        word = first[0]
-        for candidate in (word, word.removesuffix("s"), word.removesuffix("es")):
-            if candidate in READ_WORDS:
-                return candidate, "description"
-    return None
+    base = _first_word_base(description, READ_WORDS)
+    return (base, "description") if base else None
 
 
 def is_confirmation_parameter(param_name: str) -> bool:

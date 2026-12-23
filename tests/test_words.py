@@ -152,6 +152,12 @@ def test_is_protocol_tool(name, expected):
         ("ticket_tool", "Summarizes a ticket; set expectations with the customer", None),
         ("ticket_tool", "", None),
         ("ticket_tool", "Summary of a ticket. Then update it.", None),
+        ("ticket_tool", "Then creates a ticket.", None),
+        ("ticket_tool", "Pays the invoice.", ("pay", "description")),
+        ("ticket_tool", "Approves a repair.", ("approve", "description")),
+        ("ticket_tool", "Adds a note.", ("add", "description")),
+        ("ticket_tool", "Searches parts by name.", None),
+        ("ticket_tool", "Looks up a part.", None),
         ("", "", None),
         ("", "Removes a ticket.", ("remove", "description")),
         # A read word in the name wins over a write-looking description.
@@ -188,6 +194,16 @@ def test_write_indicator_word_is_always_from_the_list():
         ("ticket_tool", "Fetches a ticket.", ("fetch", "description")),
         ("ticket_tool", "Describes the repair.", ("describe", "description")),
         ("ticket_tool", "Show a ticket.", ("show", "description")),
+        ("ticket_tool", "Then lists tickets.", None),
+        ("ticket_tool", "Queries tickets.", ("query", "description")),
+        ("ticket_tool", "Finds a ticket.", ("find", "description")),
+        ("ticket_tool", "Retrieves a ticket.", ("retrieve", "description")),
+        ("ticket_tool", "Looks at a ticket.", None),
+        ("ticket_tool", "Pays the invoice.", None),
+        ("ticket_tool", "Approves a repair.", None),
+        ("ticket_tool", "Patches a ticket.", None),
+        ("ticket_tool", "Sets the priority.", None),
+        ("ticket_tool", "Posts a comment.", None),
         ("ticket_tool", "Creates a ticket; read it later.", None),
         ("ticket_tool", "The ticket tool reads tickets.", None),
         ("ticket_tool", "", None),
@@ -541,6 +557,7 @@ def test_http_verbs_are_exactly_these_six():
         "get_part_by_id",
         "list.parts",
         "get_by",
+        "get_2",
     ],
 )
 def test_mirrors_endpoint_true(name):
@@ -566,6 +583,7 @@ def test_mirrors_endpoint_true(name):
         "getTicketCommentsById",
         "",
         "tickets",
+        "get_ticket_2",
     ],
 )
 def test_mirrors_endpoint_false(name):
