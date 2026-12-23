@@ -259,13 +259,22 @@ def scan(
         str,
         typer.Option("--out", metavar="DIR", help="Directory for the reports and summary.csv."),
     ],
+    save_tool_lists: Annotated[
+        bool,
+        typer.Option(
+            "--save-tool-lists",
+            help="Also save each tool list as served to <DIR>/<host>/tools-list.json.",
+        ),
+    ] = False,
 ) -> None:
     """Lint every server of a YAML file over streamable HTTP and keep a summary.
 
     Writes <DIR>/<host>/report.json for each server that answers, and one row per server
-    to <DIR>/summary.csv. `header_env` names an environment variable whose value is sent as
-    a bearer token to that server only. Exits 0 when the scan ran to the end, whatever the
-    servers answered, and 2 when the file or the output directory cannot be used.
+    to <DIR>/summary.csv. With --save-tool-lists each such server also gets
+    <DIR>/<host>/tools-list.json, its tool list as served, in the shape `lint --file` reads;
+    nothing from the request is written. `header_env` names an environment variable whose
+    value is sent as a bearer token to that server only. Exits 0 when the scan ran to the
+    end, whatever the servers answered, and 2 when the file or the output directory cannot be used.
     """
     if ctx.args:
         raise typer.BadParameter("unexpected extra arguments or an unknown option.")
@@ -276,6 +285,7 @@ def scan(
                 entries,
                 Path(out),
                 environ=os.environ,
+                save_tool_lists=save_tool_lists,
                 on_result=lambda result: typer.echo(_result_line(result)),
             )
         )

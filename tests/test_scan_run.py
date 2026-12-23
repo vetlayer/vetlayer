@@ -908,3 +908,149 @@ def test_a_result_is_reported_as_each_server_finishes(monkeypatch, tmp_path):
     )
     assert seen == [2, 1]
     assert [r["server"] for r in rows(tmp_path)] == ["Server 2", "Server 1"]
+
+
+# --- --save-tool-lists ----------------------------------------------------------------------------
+
+HOSTILE_TEXT = "x\x1b[2K\u202eevil\u2028z\u00e9\u4e2d"
+LIST_MARK = "toolmark-7742"
+
+
+def hostile_tools():
+    return [
+        {
+            "name": f"delete_{HOSTILE_TEXT}_{LIST_MARK}",
+            "title": f"T {HOSTILE_TEXT}",
+            "description": f"Deletes {HOSTILE_TEXT} {LIST_MARK}",
+            "inputSchema": {
+                "type": "object",
+                "properties": {f"p{HOSTILE_TEXT}": {"type": "string", "description": "d"}},
+            },
+            "annotations": {"title": HOSTILE_TEXT, "readOnlyHint": False},
+        },
+        tool_dict("list_things"),
+    ]
+
+
+def server_directory(out, port):
+    return Path(out) / f"127.0.0.1_{port}"
+
+
+def lint_saved(directory):
+    from test_cli import invoke
+
+    return invoke("lint", "--file", str(directory / "tools-list.json"), "--format", "json")
+
+
+def test_the_flag_is_off_by_default(shops, tmp_path):
+    go(entries_for(shops[0].url), tmp_path)
+    assert not list(tmp_path.rglob("tools-list.json"))
+
+
+def test_a_saved_list_lints_to_the_bytes_of_the_report(shops, tmp_path):
+    go(entries_for(shops[0].url), tmp_path, save_tool_lists=True)
+    directory = server_directory(tmp_path, shops[0].port)
+    assert sorted(p.name for p in directory.iterdir()) == [
+        "report.json",
+        "tools-list.json",
+        "write_indicators.json",
+    ]
+    lint = lint_saved(directory)
+    assert lint.exit_code == 1
+    assert lint.stdout.encode() == (directory / "report.json").read_bytes()
+
+
+def test_a_saved_hostile_list_lints_to_the_bytes_of_the_report(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = hostile_tools()
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+        directory = server_directory(tmp_path, stub.port)
+    lint = lint_saved(directory)
+    assert lint.exit_code in (0, 1)
+    assert lint.stdout.encode() == (directory / "report.json").read_bytes()
+    saved = (directory / "tools-list.json").read_bytes()
+    assert saved.isascii() and LIST_MARK.encode() in saved
+
+
+def test_a_saved_list_holds_nothing_from_the_request(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("list_things")]
+        go(
+            [Entry(1, "Entry-name-mark", f"{stub.origin}/path-mark/mcp", "TOKEN_VAR")],
+            tmp_path,
+            environ={"TOKEN_VAR": TOKEN_MARK},
+            save_tool_lists=True,
+        )
+        directory = server_directory(tmp_path, stub.port)
+    text = (directory / "tools-list.json").read_text(encoding="utf-8")
+    assert '"list_things"' in text
+    for absent in (
+        TOKEN_MARK,
+        "TOKEN_VAR",
+        "Authorization",
+        "Bearer",
+        "User-Agent",
+        "vetlayer-scan",
+        "Entry-name-mark",
+        "path-mark",
+    ):
+        assert absent not in text, absent
+
+
+def test_a_server_over_the_tool_limit_gets_no_saved_list(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict(f"tool_{n}") for n in range(2001)]
+        [result] = go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+    assert result.status == "error"
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_server_over_the_byte_limit_gets_no_saved_list(tmp_path, monkeypatch):
+    real = scan_module.read_url
+
+    async def small(url, *, headers=(), timeout_s=30.0):
+        return await real(url, headers=headers, timeout_s=timeout_s, max_read_bytes=2000)
+
+    monkeypatch.setattr(scan_module, "read_url", small)
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict(f"tool_{n}", "word " * 100) for n in range(20)]
+        [result] = go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+    assert result.status == "error"
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_server_that_is_not_ok_gets_no_saved_list(tmp_path):
+    with stub_server("401") as stub:
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_failure_to_serialise_is_an_error_row_and_the_scan_goes_on(tmp_path, monkeypatch):
+    real = scan_module.surface_json
+    calls = []
+
+    def flaky(surface):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError(f"leaky {TOKEN_MARK}")
+        return real(surface)
+
+    monkeypatch.setattr(scan_module, "surface_json", flaky)
+    with stub_server("tools") as first, stub_server("tools") as second:
+        for stub in (first, second):
+            stub.tools = [tool_dict("list_things")]
+        results = go(
+            entries_for(f"{first.origin}/mcp", f"{second.origin}/mcp"),
+            tmp_path,
+            save_tool_lists=True,
+        )
+        ports = {first.port, second.port}
+    by_status = sorted(r.status for r in results)
+    assert by_status == ["error", "ok"]
+    [bad] = [r for r in results if r.status == "error"]
+    assert bad.row["message"] == scan_module.UNEXPECTED_MESSAGE
+    assert TOKEN_MARK not in tree_text(tmp_path)
+    directories = [p for p in tmp_path.iterdir() if p.is_dir()]
+    assert len(directories) == 1
+    assert (directories[0] / "tools-list.json").is_file()
+    assert len(ports) == 2

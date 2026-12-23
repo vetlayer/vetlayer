@@ -1,9 +1,10 @@
 """Lint many servers over streamable HTTP and keep a small record of each result.
 
 The servers file names each server and, optionally, the environment variable that holds its
-bearer token; it never holds a credential. Nothing is stored but the report, a count of write
-indicators and one summary row per server, and nothing is sent anywhere but to the listed
-servers.
+bearer token; it never holds a credential. Each server that answers gets its report and a
+count of write indicators, and with `save_tool_lists` also the tool list as served; every
+server gets one summary row. Nothing from a request is stored, and nothing is sent anywhere but
+to the listed servers.
 """
 
 import csv
@@ -25,7 +26,7 @@ from vetlayer import __version__
 from vetlayer.render import Report, build_report
 from vetlayer.report_json import report_json
 from vetlayer.rules import WriteFlag, finding_sort_key, r9, r11, run
-from vetlayer.surface import Surface, SurfaceError, _check_url, read_url
+from vetlayer.surface import Surface, SurfaceError, _check_url, read_url, surface_json
 
 # Servers in flight at once, tries per server beyond the first (made only after a failure to
 # connect, never after a timeout), the wait for one try, and the pause before a retry.
@@ -263,6 +264,7 @@ class Outcome:
     message: str = ""
     report_text: str = ""
     indicators_text: str = ""
+    tools_list_text: str = ""
     columns: Mapping[str, str] | None = None
 
 
@@ -372,24 +374,31 @@ def _columns(report: Report, indicators: Mapping[str, object], flags: Sequence[W
     }
 
 
-def _ok(surface: Surface) -> Outcome:
+def _ok(surface: Surface, save_tool_lists: bool) -> Outcome:
+    """The outcome of a surface that was read. The tool list is built from the surface alone."""
     report, flags = _lint_surface(surface)
     indicators = _indicators(surface, report, flags)
     return Outcome(
         "ok",
         report_text=report_json(report),
         indicators_text=json.dumps(indicators, indent=2, ensure_ascii=True) + "\n",
+        tools_list_text=surface_json(surface) if save_tool_lists else "",
         columns=_columns(report, indicators, flags),
     )
 
 
 async def _lint_entry(
-    entry: Entry, environ: Mapping[str, str], timeout_s: float, max_retries: int, pause_s: float
+    entry: Entry,
+    environ: Mapping[str, str],
+    timeout_s: float,
+    max_retries: int,
+    pause_s: float,
+    save_tool_lists: bool,
 ) -> Outcome:
     """Lint one server. A failure of any kind becomes an outcome with a fixed message."""
     try:
         surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
-        return _ok(surface)
+        return _ok(surface, save_tool_lists)
     except SurfaceError as exc:
         if exc.kind == "auth":
             sent = any(name == "Authorization" for name, _ in _headers(entry, environ))
@@ -459,10 +468,13 @@ def _store(outcome: Outcome, directory: Path) -> None:
         return
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        for name, text in (
+        files = [
             ("report.json", outcome.report_text),
             ("write_indicators.json", outcome.indicators_text),
-        ):
+        ]
+        if outcome.tools_list_text:
+            files.append(("tools-list.json", outcome.tools_list_text))
+        for name, text in files:
             with open(directory / name, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
     except OSError:
@@ -504,15 +516,18 @@ async def scan_servers(
     timeout_s: float = TIMEOUT_S,
     max_retries: int = MAX_RETRIES,
     pause_s: float | None = None,
+    save_tool_lists: bool = False,
     clock: Callable[[], datetime] = _utc_now,
     on_result: Callable[[Result], None] | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
     `environ` is where `header_env` names are looked up. `pause_s` defaults to `RETRY_PAUSE_S`,
-    read when the scan starts. A summary row is appended as each
-    server finishes; the results come back in that order. Raises ScanOutputError when the
-    output cannot be written. Nothing a server or a failure says is recorded.
+    read when the scan starts. With `save_tool_lists`, each server that is `ok` also gets
+    `tools-list.json` beside its report, in the shape `load_file` reads. A summary row is
+    appended as each server finishes; the results come back in that order. Raises
+    ScanOutputError when the output cannot be written. Nothing a server or a failure says is
+    recorded.
     """
     pause = RETRY_PAUSE_S if pause_s is None else pause_s
     prepare_output(out_dir)
@@ -523,7 +538,9 @@ async def scan_servers(
 
     async def work(entry: Entry, directory: str) -> None:
         async with limiter:
-            outcome = await _lint_entry(entry, environ, timeout_s, max_retries, pause)
+            outcome = await _lint_entry(
+                entry, environ, timeout_s, max_retries, pause, save_tool_lists
+            )
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         async with writer:
             _store(outcome, out_dir / directory)

@@ -315,3 +315,38 @@ def test_the_console_script_scans_a_loopback_server(tmp_path):
     assert json.loads((directory / "report.json").read_text())["summary"]["tools"] == 2
     assert json.loads((directory / "write_indicators.json").read_text())["findings"]
     assert len(agents) == 1 and agents.pop().startswith("vetlayer-scan/")
+
+
+# --- --save-tool-lists ----------------------------------------------
+
+
+def test_scan_help_names_save_tool_lists():
+    result = invoke("scan", "--help")
+    assert "--save-tool-lists" in result.stdout
+    assert "tools-list.json" in result.stdout
+
+
+def test_the_flag_changes_what_is_written_and_nothing_that_is_printed(tmp_path):
+    marked = {
+        "name": "delete_servedmark-3391",
+        "description": "Deletes servedmark-3391",
+        "inputSchema": {"type": "object"},
+    }
+    with stub_server("tools") as good:
+        good.tools = [marked, tool("list_tickets")]
+        entry = ("Good shop", f"{good.origin}/mcp")
+        plain = scan(tmp_path, entry, out="plain")
+        saved = invoke(
+            "scan",
+            "--servers",
+            str(tmp_path / "servers.yaml"),
+            "--out",
+            str(tmp_path / "saved"),
+            "--save-tool-lists",
+        )
+        directory = tmp_path / "saved" / f"127.0.0.1_{good.port}"
+    assert saved.exit_code == 0
+    assert (saved.stdout, saved.stderr) == (plain.stdout, plain.stderr)
+    assert "servedmark-3391" not in saved.stdout + saved.stderr
+    assert "servedmark-3391" in (directory / "tools-list.json").read_text()
+    assert not list((tmp_path / "plain").rglob("tools-list.json"))
