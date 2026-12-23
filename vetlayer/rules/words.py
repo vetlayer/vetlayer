@@ -62,6 +62,9 @@ GENERIC_CONFIRM_OBJECTS = frozenset(
     }
 )
 
+# A description holding one of these says when the tool applies.
+WHEN_WORDS = frozenset({"use", "when", "for", "instead", "before", "after", "only"})
+
 # Verbs that name the same action. A verb in no group is its own group.
 VERB_GROUPS: tuple[frozenset[str], ...] = (
     frozenset(

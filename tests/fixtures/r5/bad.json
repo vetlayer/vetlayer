@@ -1,0 +1,61 @@
+{
+  "server_name": "bikeshop",
+  "tools": [
+    {
+      "name": "register_bike",
+      "description": "",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_ticket",
+      "description": "Returns one repair ticket with its customer, bike, problem and status. Use this when you know the ticket number.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_ticket_history",
+      "description": "Returns one repair ticket with its customer, bike, problem, priority and status together with every comment a mechanic wrote on it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "list_bikes",
+      "description": "Lists bikes on file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number."
+          }
+        },
+        "required": []
+      }
+    }
+  ]
+}

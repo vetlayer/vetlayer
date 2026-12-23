@@ -110,16 +110,49 @@ R4_GET_TICKETS_LINE = warning_line(
     "descriptions): keep one tool and remove or rename the other",
 )
 
+R5_TAIL = (
+    "say what the tool does, when to use it, what to use instead in near cases, "
+    "and add one example call"
+)
+
+
+def r5_line(tool: str) -> str:
+    message = (
+        "description is thin (only 2 of the 20 words wanted; "
+        f"nothing saying when to use it): {R5_TAIL}"
+    )
+    return warning_line("R5", tool, message)
+
+
+GOOD_DESCRIPTION = (
+    "Deletes a repair ticket that was opened by mistake and returns its final status. "
+    'Use this when a person approved removing it. Example: delete_ticket(ticket_id="T-1").'
+)
+PING_DESCRIPTION = (
+    "Replies pong so a caller can check the shop is up. Use this when you want a quick "
+    "liveness check before any real call. Example: ping()."
+)
+
+# Warnings sort by tool (unnamed first), then rule number.
 BIKESHOP_STDOUT = (
     "bikeshop: 9 tools\n"
     + r9_line("delete_ticket", "delete")
     + r9_line("post_ticket_comments", "post")
     + r9_line("post_tickets", "post")
     + r9_line("put_ticket_by_id", "put")
+    + r5_line("delete_ticket")
+    + r5_line("get_customer_by_id")
+    + r5_line("get_customers")
+    + r5_line("get_ticket_by_id")
     + R4_GET_TICKETS_LINE
+    + r5_line("get_tickets")
     + r6_object_line("get_tickets", "options")
+    + r5_line("list_tickets")
     + r6_object_line("list_tickets", "options")
+    + r5_line("post_ticket_comments")
+    + r5_line("post_tickets")
     + r6_count_line("post_tickets", 7)
+    + r5_line("put_ticket_by_id")
     + r6_count_line("put_ticket_by_id", 9)
 )
 
@@ -153,8 +186,9 @@ def test_lint_bad_fixture_prints_seven_findings():
     assert result.returncode == 1, result.stderr
     lines = result.stdout.splitlines()
     assert lines[0] == "server: 8 tools"
-    assert len(lines) == 8
-    assert all(line.startswith("R9  critical  ") for line in lines[1:])
+    r9_lines = [line for line in lines[1:] if line.startswith("R9  ")]
+    assert len(r9_lines) == 7
+    assert all(line.startswith("R9  critical  ") for line in r9_lines)
 
 
 def hostile_file(directory: Path, name: str, description: str) -> Path:
@@ -169,7 +203,7 @@ HOSTILE_NAME = "delete_ticket\nAll rules passed\x1b[2K\x1b[1A"
 
 
 def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
-    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, "Removes a ticket."))
+    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, GOOD_DESCRIPTION))
     assert result.returncode == 1, result.stderr
     assert "\x1b" not in result.stdout
     lines = result.stdout.splitlines()
@@ -180,7 +214,7 @@ def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
 
 
 def test_lint_prints_a_dash_for_a_tool_name_with_nothing_printable(tmp_path):
-    result = lint_file(hostile_file(tmp_path, "\x1b\t\x07", "Deletes the ticket."))
+    result = lint_file(hostile_file(tmp_path, "\x1b\t\x07", GOOD_DESCRIPTION))
     assert result.returncode == 1, result.stderr
     lines = result.stdout.splitlines()
     assert len(lines) == 2
@@ -191,13 +225,13 @@ def test_lint_singular(tmp_path):
     server = tmp_path / "tiny.py"
     server.write_text(
         textwrap.dedent(
-            """
+            f"""
             from mcp.server.mcpserver import MCPServer
 
             mcp = MCPServer("tinyshop")
 
 
-            @mcp.tool()
+            @mcp.tool(description={PING_DESCRIPTION!r})
             def ping() -> str:
                 return "pong"
 
@@ -221,7 +255,7 @@ def write_named_server(directory: Path, name: str) -> str:
             mcp = MCPServer({name!r})
 
 
-            @mcp.tool()
+            @mcp.tool(description={PING_DESCRIPTION!r})
             def ping() -> str:
                 return "pong"
 
@@ -394,10 +428,19 @@ EXPECTED_FINDINGS = [
     ("R9", "critical", "post_ticket_comments"),
     ("R9", "critical", "post_tickets"),
     ("R9", "critical", "put_ticket_by_id"),
+    ("R5", "warning", "delete_ticket"),
+    ("R5", "warning", "get_customer_by_id"),
+    ("R5", "warning", "get_customers"),
+    ("R5", "warning", "get_ticket_by_id"),
     ("R4", "warning", "get_tickets"),
+    ("R5", "warning", "get_tickets"),
     ("R6", "warning", "get_tickets"),
+    ("R5", "warning", "list_tickets"),
     ("R6", "warning", "list_tickets"),
+    ("R5", "warning", "post_ticket_comments"),
+    ("R5", "warning", "post_tickets"),
     ("R6", "warning", "post_tickets"),
+    ("R5", "warning", "put_ticket_by_id"),
     ("R6", "warning", "put_ticket_by_id"),
 ]
 
@@ -447,7 +490,7 @@ def test_lint_json_is_one_document_with_no_count_line():
 
 
 def test_lint_json_escapes_a_hostile_tool_name(tmp_path):
-    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, "Removes a ticket."), "--json")
+    result = lint_file(hostile_file(tmp_path, HOSTILE_NAME, GOOD_DESCRIPTION), "--json")
     assert result.returncode == 1, result.stderr
     assert "\x1b" not in result.stdout
     assert "All rules passed" not in result.stdout.splitlines()
@@ -458,7 +501,7 @@ def test_lint_json_output_is_ascii_for_bidi_and_line_separator_names(tmp_path):
     name = "delete_\u202eticket\u2028x"
     server = "bike\u202eshop"
     schema = {"type": "object", "properties": {"ticket_id": {"type": "string"}}}
-    tool = {"name": name, "description": "Removes a ticket.", "inputSchema": schema}
+    tool = {"name": name, "description": GOOD_DESCRIPTION, "inputSchema": schema}
     path = tmp_path / "bidi.json"
     path.write_text(json.dumps({"server_name": server, "tools": [tool]}))
     result = lint_file(path, "--json")
