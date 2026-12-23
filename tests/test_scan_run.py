@@ -207,6 +207,19 @@ def test_whitespace_around_a_header_value_is_stripped_before_it_is_sent(value, t
     assert rows(tmp_path)[0]["message"] == REFUSED_KEY_MESSAGE
 
 
+@pytest.mark.parametrize("value", [f"{TOKEN_MARK} inner", f"{TOKEN_MARK}=a b=c"])
+def test_a_header_value_with_an_inner_space_or_an_equals_sign_is_sent_as_written(value, tmp_path):
+    with stub_server("401") as stub:
+        go(
+            entries_for(f"{stub.origin}/mcp", header_env="TOKEN_VAR"),
+            tmp_path,
+            environ={"TOKEN_VAR": value},
+        )
+        sent = [dict(headers).get("Authorization") for _, _, headers in stub.requests]
+    assert sent and set(sent) == {f"Bearer {value}"}
+    assert rows(tmp_path)[0]["message"] == REFUSED_KEY_MESSAGE
+
+
 @pytest.mark.parametrize("value", ["", " ", "\n", " \t\r\n "])
 def test_a_header_value_that_is_empty_after_stripping_counts_as_unset(value, tmp_path):
     with stub_server("401") as stub:
@@ -736,6 +749,18 @@ def test_a_401_costs_one_session_attempt_not_three(tmp_path):
     with stub_server("401") as stub:
         go(entries_for(f"{stub.origin}/mcp"), tmp_path)
         assert len(stub.requests) == one_attempt
+
+
+def test_a_refused_probe_then_a_silent_initialize_is_retried_and_recorded_unreachable(tmp_path):
+    with stub_server("tools") as stub:
+        stub.discover_status = 401
+        stub.initialize_mode = "hang"
+        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.3)
+        assert stub.methods.count("initialize") == MAX_RETRIES + 1 == 3
+    assert results[0].status == "unreachable"
+    [row] = rows(tmp_path)
+    assert row["status"] == "unreachable"
+    assert row["message"].startswith("No answer from")
 
 
 def test_the_pause_between_attempts_is_taken_and_none_follows_the_last(monkeypatch, tmp_path):

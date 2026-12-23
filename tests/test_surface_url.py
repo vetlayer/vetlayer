@@ -524,3 +524,62 @@ def test_a_malformed_url_is_an_error():
     with pytest.raises(SurfaceError) as caught:
         load_url("ftp://127.0.0.1/mcp")
     assert caught.value.kind == "error"
+
+
+# --- the status of the last POST sent decides `auth` ----------------------------------------
+
+
+def probed(stub, status=401, *, initialize="ok"):
+    stub.discover_status = status
+    stub.initialize_mode = initialize
+    return stub
+
+
+def test_a_refused_probe_then_a_silent_initialize_is_a_timeout_not_auth():
+    with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=0.3)
+    assert "server/discover" in stub.methods and "initialize" in stub.methods
+    assert caught.value.kind == "unreachable"
+    assert str(caught.value).startswith("No answer from")
+    assert "401" not in str(caught.value)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_probe_then_a_working_handshake_is_a_success(status):
+    with stub_server("tools") as stub:
+        stub.tools = [{"name": "t0", "inputSchema": {"type": "object"}}]
+        surface = load_url(f"{probed(stub, status).origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert [tool.name for tool in surface.tools] == ["t0"]
+
+
+def test_a_refused_probe_then_a_refused_initialize_is_auth():
+    with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{probed(stub, initialize='401').origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "auth"
+    assert "HTTP 401" in str(caught.value)
+
+
+def test_a_refused_probe_then_a_good_handshake_then_a_refused_tools_list_is_auth():
+    with stub_server("list-403") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{probed(stub).origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "auth"
+    assert "HTTP 403" in str(caught.value)
+
+
+@pytest.mark.parametrize("status", [401, 403, 405])
+def test_a_stream_or_close_answer_after_a_good_read_does_not_matter(status):
+    with stub_server("tools") as stub:
+        stub.tools = [{"name": "t0", "inputSchema": {"type": "object"}}]
+        stub.get_status = stub.delete_status = status
+        surface = load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert [tool.name for tool in surface.tools] == ["t0"]
+
+
+def test_a_refused_stream_does_not_turn_a_later_timeout_into_auth():
+    # The GET answer lands after the tools/list POST went out; that POST is never answered.
+    with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
+        stub.get_status = 401
+        stub.get_delay_s = 0.1
+        stub.hang_list = True
+        load_url(f"{stub.origin}/mcp", timeout_s=0.5)
+    assert caught.value.kind == "unreachable"

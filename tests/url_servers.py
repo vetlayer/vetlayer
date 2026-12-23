@@ -77,6 +77,12 @@ class Stub:
         self.content_type = "application/json"
         self.declared_length = 0
         self.content_encoding = ""
+        self.discover_status: int | None = None
+        self.initialize_mode = "ok"
+        self.get_status = 405
+        self.get_delay_s = 0.0
+        self.delete_status = 405
+        self.hang_list = False
         self._release = threading.Event()
         stub = self
 
@@ -126,14 +132,25 @@ class Stub:
                     self._rpc(body)
 
             def _rpc(self, body: bytes) -> None:
+                if self.command == "GET":
+                    if stub.get_delay_s:
+                        stub._release.wait(stub.get_delay_s)
+                    self._send(stub.get_status, b"", "text/plain")
+                    return
                 if self.command != "POST":
-                    self._send(405, b"", "text/plain")
+                    self._send(stub.delete_status, b"", "text/plain")
                     return
                 message = json.loads(body)
                 method, msg_id = message.get("method"), message.get("id")
                 stub.methods.append(str(method))
-                if msg_id is None:
+                if method == "server/discover" and stub.discover_status is not None:
+                    self._send(stub.discover_status, b"", "text/plain")
+                elif msg_id is None:
                     self._send(202, b"", "text/plain")
+                elif method == "initialize" and stub.initialize_mode == "hang":
+                    stub._release.wait()
+                elif method == "initialize" and stub.initialize_mode != "ok":
+                    self._send(int(stub.initialize_mode), b"", "text/plain")
                 elif method == "initialize":
                     self._reply_json(
                         {
@@ -203,6 +220,9 @@ class Stub:
                 self.wfile.flush()
 
             def _tools_list(self, msg_id, message) -> None:
+                if stub.hang_list:
+                    stub._release.wait()
+                    return
                 if stub.mode in ("list-401", "list-403"):
                     status = int(stub.mode[-3:])
                     self._send(status, self._reflection().encode(), "text/plain")

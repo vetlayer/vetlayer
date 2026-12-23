@@ -470,7 +470,8 @@ class _CountedStream(httpx2.AsyncByteStream):
 class _ResponseGuard:
     """Watches every HTTP exchange of one read.
 
-    It remembers the status code of the last POST response, as an integer; asks for
+    It remembers the status code of the answer to the last POST sent, as an integer, and none
+    while that POST is unanswered; asks for
     uncompressed replies and refuses any other; and ends a response body that passes
     `max_bytes`, by its declared length up front or by counting what arrives.
     """
@@ -483,6 +484,8 @@ class _ResponseGuard:
 
     async def on_request(self, request: httpx2.Request) -> None:
         request.headers["Accept-Encoding"] = "identity"
+        if request.method == "POST":
+            self.status = None
 
     async def on_response(self, response: httpx2.Response) -> None:
         if response.request.method == "POST":
