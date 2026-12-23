@@ -80,9 +80,9 @@ class Stub:
         self.discover_status: int | None = None
         self.initialize_mode = "ok"
         self.get_status = 405
-        self.get_delay_s = 0.0
         self.delete_status = 405
         self.hang_list = False
+        self.sessions = False
         self.sent_sizes: list[int] = []
         self.page_pad = 0
         self.page_count: int | None = None
@@ -103,16 +103,25 @@ class Stub:
                 headers = "; ".join(f"{k}={v}" for k, v in self.headers.items())
                 return f"{REFLECTED} {self.command} {self.path} {headers}"
 
-            def _send(self, status: int, body: bytes, content_type: str, reason: str | None = None):
+            def _send(
+                self,
+                status: int,
+                body: bytes,
+                content_type: str,
+                reason: str | None = None,
+                extra: tuple[tuple[str, str], ...] = (),
+            ):
                 stub.sent_sizes.append(len(body))
                 self.send_response(status, reason)
+                for name, value in extra:
+                    self.send_header(name, value)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _reply_json(self, payload: dict, status: int = 200) -> None:
-                self._send(status, json.dumps(payload).encode(), "application/json")
+            def _reply_json(self, payload: dict, status: int = 200, extra=()) -> None:
+                self._send(status, json.dumps(payload).encode(), "application/json", extra=extra)
 
             def _handle(self) -> None:
                 body = self._body()
@@ -137,8 +146,6 @@ class Stub:
 
             def _rpc(self, body: bytes) -> None:
                 if self.command == "GET":
-                    if stub.get_delay_s:
-                        stub._release.wait(stub.get_delay_s)
                     self._send(stub.get_status, b"", "text/plain")
                     return
                 if self.command != "POST":
@@ -156,6 +163,7 @@ class Stub:
                 elif method == "initialize" and stub.initialize_mode != "ok":
                     self._send(int(stub.initialize_mode), b"", "text/plain")
                 elif method == "initialize":
+                    session = (("Mcp-Session-Id", "stub-session"),) if stub.sessions else ()
                     self._reply_json(
                         {
                             "jsonrpc": "2.0",
@@ -165,7 +173,8 @@ class Stub:
                                 "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "stub", "version": "1"},
                             },
-                        }
+                        },
+                        extra=session,
                     )
                 elif method == "tools/list":
                     self._tools_list(msg_id, message)

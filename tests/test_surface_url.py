@@ -570,16 +570,19 @@ def test_a_refused_probe_then_a_good_handshake_then_a_refused_tools_list_is_auth
 def test_a_stream_or_close_answer_after_a_good_read_does_not_matter(status):
     with stub_server("tools") as stub:
         stub.tools = [{"name": "t0", "inputSchema": {"type": "object"}}]
+        stub.sessions = True
         stub.get_status = stub.delete_status = status
         surface = load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
     assert [tool.name for tool in surface.tools] == ["t0"]
+    assert {"GET", "DELETE"} <= {method for method, _, _ in stub.requests}
 
 
-def test_a_refused_stream_does_not_turn_a_later_timeout_into_auth():
-    # The GET answer lands after the tools/list POST went out; that POST is never answered.
+def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
+    # The GET and DELETE answers land after the tools/list POST went out; that POST is never
+    # answered.
     with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
-        stub.get_status = 401
-        stub.get_delay_s = 0.1
+        stub.sessions = True
+        stub.get_status = stub.delete_status = 401
         stub.hang_list = True
         load_url(f"{stub.origin}/mcp", timeout_s=0.5)
     assert caught.value.kind == "unreachable"
