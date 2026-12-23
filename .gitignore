@@ -12,3 +12,6 @@ build/
 .env.*
 .DS_Store
 .claude/worktrees/
+scan-out/
+registry-*.json
+registry-servers.yaml
