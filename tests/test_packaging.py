@@ -84,3 +84,10 @@ def test_workflow_actions_are_pinned_to_commit_shas():
     assert uses_lines, "no uses: lines found"
     for name, ref in uses_lines:
         assert pinned.match(ref), f"{name}: {ref}"
+
+
+def test_the_wheel_ships_the_package_and_not_the_scripts():
+    wheel = _pyproject()["tool"]["hatch"]["build"]["targets"]["wheel"]
+    assert wheel["packages"] == ["vetlayer"]
+    assert "include" not in wheel and "force-include" not in wheel
+    assert "scripts" not in str(_pyproject()["tool"]["hatch"]["build"])
