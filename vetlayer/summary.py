@@ -145,8 +145,8 @@ WORDING: dict[str, Wording] = {
         lead_only="{S}’s only tool looks like the same action as another tool.",
     ),
     "R5": Wording(
-        heading="Say when to use each tool",
-        heading_one="Say when to use the tool",
+        heading="Write fuller descriptions for {k} tools",
+        heading_one="Write a fuller description for one tool",
         sentence=_R5_STEP,
         sentence_one=_R5_STEP_ONE,
         section=_R5_STEP,
