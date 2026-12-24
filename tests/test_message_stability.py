@@ -1,7 +1,7 @@
 """Rule, severity, tool, message and doc of every finding on the bad fixtures stay as recorded.
 
-`fixtures/message_baseline.json` holds them as the rules gave them before findings carried
-evidence; evidence is added beside the message and must never change it.
+`fixtures/message_baseline.json` holds the pinned (rule, severity, tool, message, doc) of every
+finding on the fixtures; evidence sits beside the message and must never change it.
 """
 
 import json

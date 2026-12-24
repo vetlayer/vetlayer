@@ -99,7 +99,7 @@ def test_a_span_lies_inside_the_description(description):
     assert description[start:end].strip() == description[start:end]
 
 
-# ----------------------------------------------------- agreement with the earlier boolean test
+# ----------------------------------------------------- agreement with a boolean reference
 
 _VALUE_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{0,23}"
 _VALUE = rf"(?:'{_VALUE_CORE}'|\"{_VALUE_CORE}\"|`{_VALUE_CORE}`|{_VALUE_CORE})"
@@ -120,7 +120,7 @@ _NOT_A_CHOICE = {"and/or", "either/or", "input/output", "read/write"}
 
 
 def reference_lists_allowed_values(description):
-    """A copy of the boolean implementation, kept apart from the module under test."""
+    """An independent boolean implementation that the span function must agree with."""
 
     def after_example(opener):
         before = description[max(0, opener - 20) : opener].lower()
