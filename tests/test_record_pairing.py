@@ -246,3 +246,32 @@ def test_the_ordinary_pairing_still_works(session):
     pong(session, 1)
     response = session.of_kind("response")[0]
     assert response["method"] == "ping" and response["ms"] == 500
+
+
+def test_a_duplicate_pending_id_makes_its_response_unpaired(session):
+    session.list_tools([tool("get_bike", ["bike_id"])])
+    session.client(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "get_bike", "arguments": {}},
+        }
+    )
+    session.client({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    secret = "TOOLNAME-SECRET"
+    session.server({"jsonrpc": "2.0", "id": 1, "result": {"tools": [tool(secret)]}})
+    response = session.of_kind("response")[-1]
+    assert "method" not in response and "tool" not in response and "ms" not in response
+    assert len(session.of_kind("tools")) == 1
+    assert secret.encode() not in session.raw()
+    session.call(secret, {})
+    assert session.of_kind("request")[-1]["tool"] == "<unlisted>"
+
+
+def test_the_same_id_from_the_other_side_is_not_a_duplicate(session):
+    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 1, "result": {}})
+    session.client({"jsonrpc": "2.0", "id": 1, "result": {}})
+    assert [e["method"] for e in session.of_kind("response")] == ["ping", "ping"]

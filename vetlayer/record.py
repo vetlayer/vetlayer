@@ -23,14 +23,22 @@ The doors:
    most 10,000 requests are tracked; a request beyond that is untracked (counted, never
    displaced). A response that is not paired is written with no method, tool, identity or
    allowlisted value, and no `tools` event: everything in it is a marker.
-3. `tool`: kept only when the exact characters of the name are those of a tool that a
-   `tools/list` result of this session listed; it is written as the report cleans it
-   (`one_line`, cut at 200 characters). Otherwise `"<unlisted>"`. The `tools` event itself
-   writes the cleaned names a passing `tools/list` result listed, each tool's read/write class,
-   and its declared top-level property names; descriptions are never written.
+3. `tool`: kept only when the name is exactly one that a `tools/list` result of this session
+   listed. A name passes the tool-list door only when it is clean: printable ASCII
+   (U+0021..U+007E, with single spaces between such characters), at most 200 characters, no
+   `<` or `>`, and `one_line` leaves it unchanged. A clean name is written exactly as listed.
+   A tool entry that is not registered (an unclean name, a name that is not a string, an entry
+   that is not a valid tool, an entry beyond the first 2000) is counted in the `tools` event's
+   `unclean` field and never written by name; its calls are `"<unlisted>"`. Properties with an
+   unclean name are counted per tool in `params_unclean`. The registry holds at most 2000
+   tools: a tool listed after that is written in its `tools` event but is not registered, so
+   its calls are `"<unlisted>"`. The `tools` event writes each tool's read/write class and its
+   declared top-level property names, never descriptions; when it would not fit one line it
+   gives up `params_unclean`, then the property lists, then the names (a size marker), and the
+   tools stay registered.
 4. Argument keys: a top-level key of a tool call's arguments is kept only when its exact
-   characters are those of a property the tool declared; it is written cleaned. The other keys
-   are counted under `<redacted:key>`.
+   characters are those of a clean property name the tool declared; it is written as declared.
+   The other keys are counted under `<redacted:key>`.
 5. Argument values, structured result values and the error message: markers, unless their
    path is on the `Allowlist`. An allowlisted path keeps a scalar found exactly there: a string
    of at most 256 characters, an integer within +-(2**53 - 1), a finite float, a boolean or
@@ -39,9 +47,13 @@ The doors:
    counted, not written); an array is entered only on the way to a deeper allowlisted key,
    and a scalar that is an array element is never kept; an event is looked into at most 8
    levels deep and 200 nodes wide. `error.data` and the rest of a message have no door.
-6. Client and server name and version, protocol version and capability names: kept only when
-   they match a fixed pattern or set, else a marker (or `"other"`). A protocol version is
-   `YYYY-MM-DD` or a dotted number of at most three parts of at most four digits.
+6. Identity and protocol: client name, client version, server name and server version are
+   written when they have at most 64 characters of `[A-Za-z0-9 ._/+()-]` starting with a
+   letter or digit, else as a marker. Each can therefore carry up to 64 characters of that
+   alphabet chosen by the peer. They are written only from the client's `initialize` request
+   and the server's answer to it. A protocol version is written when it is `YYYY-MM-DD` or a
+   dotted number of at most three parts of at most four digits, else `"other"`. Capability
+   names are written only from the SDK's fixed set.
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
@@ -94,6 +106,7 @@ MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
 MAX_LINE_BYTES = 64 * 1024
+HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
 _SHRINKABLE = ("args", "result", "tools", "params", "error")
 SAFE_INTEGER = 2**53 - 1
@@ -113,6 +126,7 @@ _PATH_ROOTS = (_ARGS, _RESULT)
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
 _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
+_CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
 _SIDES = {"client": "server", "server": "client"}
 _REASONS = ("close", "timeout", "error")
 
@@ -350,14 +364,16 @@ class _Listed:
 
 
 def _is_clean(name: object) -> bool:
-    """True for a name the tool-list door passes: a non-empty string that cleaning leaves as it is.
+    """True for a name the tool-list door passes.
 
-    That is at most MAX_NAME characters, one printable line, and no `<` or `>`, so no listed
-    name can be spelled like a marker. The length is checked before the text is cleaned.
+    A clean name is printable ASCII (U+0021..U+007E, with single spaces between such
+    characters), at most MAX_NAME characters, with no `<` or `>` (so it is never spelled like a
+    marker), and `one_line` leaves it unchanged. The length is checked before anything else.
     """
     return (
         isinstance(name, str)
         and 0 < len(name) <= MAX_NAME
+        and _CLEAN_NAME.fullmatch(name) is not None
         and "<" not in name
         and ">" not in name
         and one_line(name, MAX_NAME) == name
@@ -436,6 +452,36 @@ def _content_summary(result: dict[Any, Any]) -> tuple[list[dict[str, object]], i
             }
         )
     return summary, max(0, len(blocks) - MAX_CONTENT_BLOCKS)
+
+
+def _fit_tools(
+    tools: list[dict[str, object]],
+    params: dict[str, list[str]],
+    params_unclean: dict[str, int],
+    unclean: int,
+) -> dict[str, object]:
+    """The fields of a `tools` event that fit one line, shrunk in steps.
+
+    The steps are: the per-tool counts of unclean properties go; then the property lists; then
+    the tool names, which become a size marker. The tools stay registered whatever is written.
+    """
+    tail: dict[str, object] = {"unclean": unclean} if unclean else {}
+    candidates: list[dict[str, object]] = [
+        {
+            "tools": tools,
+            "params": params,
+            **tail,
+            **({"params_unclean": params_unclean} if params_unclean else {}),
+        },
+        {"tools": tools, "params": params, **tail},
+        {"tools": tools, "params": TOO_LARGE, **tail},
+        {"tools": _marker(tools), "params": TOO_LARGE, **tail},
+    ]
+    budget = MAX_LINE_BYTES - HEADER_ALLOWANCE
+    for fields in candidates[:-1]:
+        if len(json.dumps(fields, ensure_ascii=True, separators=(",", ":"))) <= budget:
+            return fields
+    return candidates[-1]
 
 
 def _ulid(milliseconds: int) -> str:
@@ -925,17 +971,16 @@ class Recorder:
         tools: list[dict[str, object]] = []
         params: dict[str, list[str]] = {}
         params_unclean: dict[str, int] = {}
-        unclean = 0
+        unclean = max(0, len(listed) - MAX_TOOLS)
         for raw in listed[:MAX_TOOLS]:
             name = raw.get("name") if isinstance(raw, dict) else None
-            if not isinstance(name, str):
-                continue
             if not _is_clean(name):
                 unclean += 1
                 continue
             try:
                 tool = Tool.model_validate(raw)
             except ValueError:
+                unclean += 1
                 continue
             declared, dropped = _declared_properties(tool.input_schema)
             kind = tool_class(name, tool.description[:1000], tool.annotations)
@@ -945,9 +990,4 @@ class Recorder:
                 params_unclean[name] = dropped
             if name in self._tools or len(self._tools) < MAX_TOOLS:
                 self._tools[name] = _Listed(name, frozenset(declared))
-        fields: dict[str, object] = {"tools": tools, "params": params}
-        if unclean:
-            fields["unclean"] = unclean
-        if params_unclean:
-            fields["params_unclean"] = params_unclean
-        self._write("tools", fields)
+        self._write("tools", _fit_tools(tools, params, params_unclean, unclean))

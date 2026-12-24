@@ -148,8 +148,14 @@ def pair_responses(
 
 
 def is_clean(name: str) -> bool:
-    """The oracle's own statement of the tool-list door: cleaning leaves the name unchanged."""
-    return 0 < len(name) <= 200 and "<" not in name and ">" not in name and one_line(name) == name
+    """The oracle's own statement of the tool-list door: printable ASCII, no angle brackets."""
+    return (
+        0 < len(name) <= 200
+        and re.fullmatch(r"[!-~]+( [!-~]+)*", name) is not None
+        and "<" not in name
+        and ">" not in name
+        and one_line(name) == name
+    )
 
 
 class Builder:

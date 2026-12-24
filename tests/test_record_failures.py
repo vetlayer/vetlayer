@@ -211,11 +211,12 @@ def test_a_file_where_the_directory_should_be_does_not_raise(tmp_path):
 # Size limits
 
 
-def test_a_long_tools_event_is_replaced_by_its_size_marker(tmp_path):
+def test_a_long_tools_event_loses_its_property_lists_first(tmp_path):
     session = Session(tmp_path)
     session.list_tools([tool(f"t{i}", [f"p{j}" for j in range(60)]) for i in range(2100)])
     event = session.of_kind("tools")[0]
-    assert event["tools"] == "<redacted:too-large>" and event["params"] == "<redacted:too-large>"
+    assert len(event["tools"]) == 2000 and event["params"] == "<redacted:too-large>"
+    assert event["unclean"] == 100
     assert event["kind"] == "tools" and event["seq"] == 3
     assert max(len(line) for line in session.raw().splitlines()) <= 64 * 1024
 
