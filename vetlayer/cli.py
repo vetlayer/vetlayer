@@ -10,6 +10,7 @@ import anyio
 import typer
 
 from vetlayer import __version__
+from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
@@ -481,16 +482,31 @@ def proxy(
     try:
         if os.name != "posix":
             raise _refuse("not_posix")
-        if len(stdio or []) != 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
+        if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
+        where = Path(directory[0]) if directory else Path(".vetlayer")
+        # The config is read before the upstream is started and before anything is recorded,
+        # and a config the proxy cannot honour stops it even when --stdio is given.
         try:
-            argv = parse_command((stdio or [""])[0])
-        except SurfaceError as exc:
-            typer.echo(f"vetlayer proxy: {exc}", err=True)
+            config = load_config(where)
+        except ConfigError as exc:
+            typer.echo(str(exc), err=True)
             raise typer.Exit(2) from None
+        if not stdio and config.upstream is None:
+            raise _refuse("usage")
+        if stdio:
+            try:
+                argv = parse_command(stdio[0])
+            except SurfaceError as exc:
+                typer.echo(f"vetlayer proxy: {exc}", err=True)
+                raise typer.Exit(2) from None
+        else:
+            argv = list(config.upstream or ())
         if not (_open(0) and _open(1)):
             raise _refuse("streams_closed")
-        where = Path(directory[0]) if directory else Path(".vetlayer")
-        raise typer.Exit(proxy_stdio.relay_stdio(argv, 0, 1, where).code)
+        outcome = proxy_stdio.relay_stdio(
+            argv, 0, 1, where, allowlist=config.allowlist, max_file_bytes=config.max_file_bytes
+        )
+        raise typer.Exit(outcome.code)
     except KeyboardInterrupt:
         raise typer.Exit(130) from None

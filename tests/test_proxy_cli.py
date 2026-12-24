@@ -12,8 +12,8 @@ from vetlayer.cli import app
 
 SECRET = "zq-planted-word-7"
 USAGE = (
-    "vetlayer proxy: give --stdio once, with the whole command as one word, and "
-    "optionally --dir once; nothing else is accepted.\n"
+    "vetlayer proxy: give --stdio once, with the whole command as one word, or put the "
+    "command in config.toml; --dir may be given once; nothing else is accepted.\n"
 )
 CLOSED = "vetlayer proxy: standard input and standard output must be open.\n"
 NOT_POSIX = "vetlayer proxy: this command needs a POSIX system.\n"
