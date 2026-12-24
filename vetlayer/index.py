@@ -41,6 +41,12 @@ Tables (a `NULL` is an unknown):
   size marker) takes the class on its most recent call, and a listing wins over a call. The
   most recent is by timestamp, then session id, then `seq`. `first_seen` and `last_seen` are the
   earliest and latest timestamps of a listing or a call request.
+- `session_tools`: beyond the design document, one row `(session, name)` for each tool name
+  that some `tools` event of the session listed by name (the names `tools_seen` validates; a
+  `tools` event that shrank to a size marker lists none). A session lists at most
+  `MAX_SESSION_TOOLS` (2000) distinct names; a `tools` line that has a name past the cap is
+  counted once as a skipped line and the name is dropped everywhere. `tools_seen.listed` is 1
+  exactly for the names that some `session_tools` row holds.
 
 A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
 only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
@@ -79,6 +85,7 @@ MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
 MAX_CALLS_PER_SESSION = 500_000
+MAX_SESSION_TOOLS = 2000
 MAX_COUNT = 2**53
 END_REASONS = ("close", "timeout", "error")
 KINDS = frozenset(
@@ -95,9 +102,12 @@ SCHEMA = (
     "CREATE TABLE tools_seen (name TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT,"
     " calls INTEGER NOT NULL, errors INTEGER NOT NULL, listed INTEGER NOT NULL,"
     " is_write INTEGER)",
+    "CREATE TABLE session_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
+    " PRIMARY KEY (session, name))",
 )
 _INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
@@ -252,6 +262,7 @@ class _Session:
     offered: str | None = None
     answered: str | None = None
     calls: list[_Call] = field(default_factory=list)
+    listed: set[str] = field(default_factory=set)
     tools: dict[str, _Tool] = field(default_factory=dict)
     lines_skipped: int = 0
     _seqs: set[int] = field(default_factory=set)
@@ -383,17 +394,24 @@ class _Session:
             return True
         seq = _count(event.get("seq"), -1) or 0
         key = (moment or "", self.id, seq)
+        dropped = False
         for entry in listed[:MAX_TOOLS]:
             name = _tool_name(entry.get("name")) if isinstance(entry, dict) else None
-            found = self.tool(name) if name is not None else None
-            if found is None or name is None:
+            if name is None:
                 continue
+            if name not in self.listed and len(self.listed) >= MAX_SESSION_TOOLS:
+                dropped = True
+                continue
+            found = self.tool(name)
+            if found is None:
+                continue
+            self.listed.add(name)
             write = _write_flag(entry.get("class"))
             found.listed = 1
             found.touch(moment)
             if found.listing is None or key > found.listing:
                 found.listing, found.write = key, write
-        return True
+        return not dropped
 
 
 def _pair_id(value: object) -> tuple[object, bool] | None:
@@ -552,6 +570,9 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.end_reason,
             session.last_event,
         ),
+    )
+    connection.executemany(
+        _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
     )
     connection.executemany(
         _INSERT_CALL,
