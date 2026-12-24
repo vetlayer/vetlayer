@@ -62,7 +62,7 @@ The fourteen rules are explained in the post at https://vetlayer.dev/posts/desig
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |
 | GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 18 | 47 | [Markdown](docs/examples/api.githubcopilot.com/report.md), [JSON](docs/examples/api.githubcopilot.com/report.json) |
-| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 175 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
+| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 172 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
 | Stripe, `https://mcp.stripe.com` | 11 | 1 | 8 | [Markdown](docs/examples/mcp.stripe.com/report.md), [JSON](docs/examples/mcp.stripe.com/report.json) |
 
 Every finding below is about the tool definitions a server lists (names, descriptions, parameters), not about what happens when a tool is called.

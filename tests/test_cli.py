@@ -172,18 +172,21 @@ def test_lint_clean_file_prints_the_count_and_the_summary_line():
 FINDING_LINE = re.compile(r"  (?:critical|warning|info)  \S+  \S.*")
 
 
-def test_lint_bad_fixture_prints_eight_r9_findings():
+def test_lint_bad_fixture_prints_nine_r9_findings():
     result = lint_file(FIXTURES / "r9" / "bad.json")
     assert result.exit_code == 1, result.stderr
     lines = result.stdout.splitlines()
-    assert len(lines) == 33
-    assert lines[0] == "server: 9 tools"
+    assert len(lines) == 36
+    assert lines[0] == "server: 10 tools"
     assert lines[1] == ""
-    start = lines.index("R9  Every write proposes, then confirms, then executes  (8 critical)")
+    start = lines.index(
+        "R9  Every write proposes, then confirms, then executes  (8 critical, 1 warning)"
+    )
     assert all(line.startswith("  critical  ") for line in lines[start + 1 : start + 9])
-    assert lines[start + 9] == ""
+    assert lines[start + 9].startswith("  warning  run_service_job  ")
+    assert lines[start + 10] == ""
     assert sum(1 for line in lines if line.startswith("R9  ")) == 1
-    assert lines[-1].startswith("24 findings: 8 critical, 16 warning. ")
+    assert lines[-1].startswith("27 findings: 8 critical, 19 warning. ")
     for line in lines:
         if line.startswith("  "):
             assert FINDING_LINE.fullmatch(line), line
@@ -303,7 +306,7 @@ def test_lint_rejects_both_sources():
 
 def test_lint_file_prints_the_count_line_first():
     result = lint_file(FIXTURES / "r9" / "bad.json")
-    assert result.stdout.splitlines()[0] == "server: 9 tools"
+    assert result.stdout.splitlines()[0] == "server: 10 tools"
 
 
 FILE_ERRORS = ["missing", "directory", "invalid_json", "no_input_schema"]

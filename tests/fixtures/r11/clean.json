@@ -37,22 +37,6 @@
       }
     },
     {
-      "name": "show_estimate",
-      "description": "Returns one repair estimate with its lines and total. Use this when a customer asks what a repair will cost before any work starts on the bike.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "estimate_id": {
-            "type": "string",
-            "description": "Estimate number as printed on the quote, for example E-12."
-          }
-        },
-        "required": [
-          "estimate_id"
-        ]
-      }
-    },
-    {
       "name": "propose_create_ticket",
       "description": "Proposes opening a repair ticket. This tool changes nothing: it returns a proposal and a single-use confirm_token. Use this when a person has to approve an intake first; then call create_ticket with the token. Example: propose_create_ticket(problem=\"Slipping gears\").",
       "inputSchema": {
@@ -354,6 +338,30 @@
       },
       "annotations": {
         "readOnlyHint": true
+      }
+    },
+    {
+      "name": "close_ticket",
+      "description": "Closes a repair ticket once the bike is collected and returns its final status. Use this when a person approved closing it; closing a closed ticket changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      },
+      "annotations": {
+        "idempotentHint": true
       }
     }
   ]

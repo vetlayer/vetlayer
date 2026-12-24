@@ -3,6 +3,7 @@
 import pytest
 
 from vetlayer.rules.words import (
+    ACTION_VERBS,
     CALIBRATED_WRITE_WORDS,
     CONFIRM_PARAM_WORDS,
     CORE_WRITE_WORDS,
@@ -12,11 +13,13 @@ from vetlayer.rules.words import (
     HTTP_VERBS,
     IDEMPOTENCY_JOINED,
     IDEMPOTENCY_PREFIX,
+    NEUTRAL_VERBS,
     PROTOCOL_WORDS,
     READ_WORDS,
     TOKEN_QUALIFIER_WORDS,
     VERB_GROUPS,
     WRITE_WORDS,
+    declares_idempotent,
     description_similarity,
     is_confirmation_parameter,
     is_idempotency_parameter,
@@ -68,12 +71,23 @@ def test_write_words_are_the_core_and_calibrated_verbs():
         "cancel",
     }
     assert CALIBRATED_WRITE_WORDS == set(
-        "merge push run execute restore archive sync import export publish deploy trigger "
+        "merge push run execute restore archive sync import publish deploy trigger "
         "assign move transition close reopen resolve submit upload invite revoke write".split()
     )
-    assert len(CALIBRATED_WRITE_WORDS) == 23
+    assert len(CALIBRATED_WRITE_WORDS) == 22
     assert not CORE_WRITE_WORDS & CALIBRATED_WRITE_WORDS
     assert WRITE_WORDS == CORE_WRITE_WORDS | CALIBRATED_WRITE_WORDS
+
+
+def test_export_is_neither_a_read_nor_a_write():
+    assert write_indicator("export_tickets", "") is None
+    assert read_indicator("export_tickets", "") is None
+    assert write_indicator("ticket_tool", "Exports a list of tickets.") is None
+    assert read_indicator("ticket_tool", "Exports a list of tickets.") is None
+    assert write_indicator("export_tickets", "", {"destructiveHint": True}) == (
+        "destructiveHint",
+        "annotations",
+    )
 
 
 def test_read_write_and_protocol_words_are_disjoint():
@@ -178,7 +192,9 @@ def test_is_protocol_tool(name, expected):
         ("update_ticket", "Get a ticket.", ("update", "name")),
         # Calibrated verbs decide like core verbs; the first read or write token wins.
         ("get_export", "", None),
-        ("export_get", "", ("export", "name")),
+        ("export_get", "", None),
+        ("export_sync", "", ("sync", "name")),
+        ("sync_get", "", ("sync", "name")),
         ("ledger_api_write", "", ("write", "name")),
         ("read_write_log", "", None),
         ("list_workflow_runs", "", None),
@@ -206,6 +222,17 @@ def test_is_protocol_tool(name, expected):
 )
 def test_write_indicator(name, description, expected):
     assert write_indicator(name, description) == expected
+
+
+def test_idempotent_hint_leaves_a_write_found_by_its_name_a_write():
+    assert write_indicator("delete_order", "", {"idempotentHint": True}) == ("delete", "name")
+
+
+def test_idempotent_hint_leaves_a_write_found_by_its_description_a_write():
+    assert write_indicator("order_tool", "Deletes an order.", {"idempotentHint": True}) == (
+        "delete",
+        "description",
+    )
 
 
 def test_write_indicator_word_is_always_from_the_list():
@@ -243,7 +270,6 @@ def test_write_indicator_word_is_always_from_the_list():
         ("Submits a form.", "submit"),
         ("Uploads a photo.", "upload"),
         ("Imports a list.", "import"),
-        ("Exports a list.", "export"),
         ("Runs a report.", "run"),
         ("Reopens a ticket.", "reopen"),
         ("Transitions a ticket.", "transition"),
@@ -424,7 +450,10 @@ def test_annotation_grid_never_both_and_words_are_known(name, description, annot
         ("", "", None),
         ("ticket_status", "Open tickets.", None),
         ("get_export", "", ("get", "name")),
-        ("export_get", "", None),
+        ("get_sync", "", ("get", "name")),
+        ("export_get", "", ("get", "name")),
+        ("export_tickets", "", None),
+        ("export_tickets", "Exports tickets.", None),
         ("read_write_log", "", ("read", "name")),
         ("overwrite_file", "Lists files.", None),
         ("ticket_tool", "Writes a note.", None),
@@ -504,12 +533,12 @@ def test_verb_groups_are_disjoint_and_within_the_verb_lists():
     for group in VERB_GROUPS:
         assert isinstance(group, frozenset)
         assert len(group) >= 2
-        assert group <= READ_WORDS | CORE_WRITE_WORDS
+        assert group <= ACTION_VERBS
         assert not group & seen
         seen |= group
 
 
-def test_verb_groups_are_the_documented_four():
+def test_verb_groups_are_the_documented_six():
     assert set(VERB_GROUPS) == {
         frozenset(
             {"get", "list", "fetch", "retrieve", "read", "show", "view", "search", "find"}
@@ -518,7 +547,25 @@ def test_verb_groups_are_the_documented_four():
         frozenset({"create", "add", "post"}),
         frozenset({"update", "put", "patch", "set"}),
         frozenset({"delete", "remove"}),
+        frozenset({"run", "execute", "trigger"}),
+        frozenset({"close", "resolve"}),
     }
+
+
+def test_action_verbs_are_the_reads_the_writes_and_the_neutral_verbs():
+    assert NEUTRAL_VERBS == {"export"}
+    assert ACTION_VERBS == READ_WORDS | WRITE_WORDS | NEUTRAL_VERBS
+    assert not NEUTRAL_VERBS & (READ_WORDS | WRITE_WORDS)
+
+
+def test_every_other_calibrated_verb_is_its_own_group():
+    grouped = set().union(*VERB_GROUPS)
+    for verb in sorted(ACTION_VERBS - grouped):
+        assert verb_group(verb) == frozenset({verb})
+    assert verb_group("trigger") == verb_group("run") == frozenset({"run", "execute", "trigger"})
+    assert verb_group("resolve") == frozenset({"close", "resolve"})
+    assert "reopen" not in verb_group("close")
+    assert "export" not in verb_group("import")
 
 
 def test_verb_group_returns_the_group_or_a_singleton():
@@ -540,6 +587,14 @@ def test_verb_group_returns_the_group_or_a_singleton():
         ("get_list", ("get", ("list",))),
         ("delete", ("delete", ())),
         ("get_export", ("get", ("export",))),
+        ("close_ticket", ("close", ("ticket",))),
+        ("export_tickets", ("export", ("tickets",))),
+        ("sync_search_console", ("sync", ("console", "search"))),
+        ("ticket_run", ("run", ("ticket",))),
+        ("reopen_ticket", ("reopen", ("ticket",))),
+        ("archive_ticket", ("archive", ("ticket",))),
+        ("export_get", ("export", ("get",))),
+        ("ticket_overwrite", None),
         ("ticket_overview", None),
         ("", None),
         ("___", None),
@@ -940,3 +995,21 @@ def test_write_indicator_span_agrees_with_write_indicator(name, description, ann
         return
     text = name if where == "name" else description
     assert 0 <= start < end <= len(text)
+
+
+@pytest.mark.parametrize(
+    ("annotations", "expected"),
+    [
+        ({"idempotentHint": True}, True),
+        ({"idempotentHint": False}, False),
+        ({"idempotentHint": "true"}, False),
+        ({"idempotentHint": 1}, False),
+        ({"readOnlyHint": True}, False),
+        ({}, False),
+        (None, False),
+        (["idempotentHint"], False),
+        ("idempotentHint", False),
+    ],
+)
+def test_declares_idempotent_only_for_the_boolean_true(annotations, expected):
+    assert declares_idempotent(annotations) is expected

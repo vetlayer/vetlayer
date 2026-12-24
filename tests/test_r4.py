@@ -58,6 +58,7 @@ def test_bad_fixture_findings():
         ("add_ticket_note", message("create_ticket_note", BY_NAME)),
         ("ticket_overview", message("ticket_summary", BY_DESCRIPTION)),
         ("find_parts", message("search_parts", BY_NAME)),
+        ("run_stock_report", message("execute_stock_report", BY_NAME)),
     ]
 
 
@@ -102,6 +103,16 @@ def test_run_on_bikeshop_orders_criticals_then_warnings():
         ("get_ticket_by_id", "fetch_ticket_by_id", True),
         ("get_ticket_by_id", "fetch_by_id_ticket", True),
         ("get_tickets", "get_tickets", True),
+        ("run_stock_report", "execute_stock_report", True),
+        ("trigger_stock_report", "run_stock_report", True),
+        ("close_ticket", "resolve_ticket", True),
+        ("ticket_close", "resolveTicket", True),
+        ("archive_ticket", "delete_ticket", False),
+        ("close_ticket", "reopen_ticket", False),
+        ("import_customers", "export_customers", False),
+        ("run_report", "sync_report", False),
+        ("sync_search_console", "sync_console_search", True),
+        ("export_tickets", "export_tickets_by_id", False),
         ("get_ticket", "list_tickets", False),
         ("get_ticket", "search_tickets", False),
         ("count_tickets", "search_tickets", False),
@@ -119,6 +130,20 @@ def test_name_signal(a, b, flagged):
     assert [f.tool for f in found] == ([a] if flagged else [])
     if flagged:
         assert found[0].message == message(b, BY_NAME)
+
+
+def test_close_and_reopen_with_near_identical_descriptions_are_not_flagged():
+    text = "Handles a repair ticket for a customer and records the change in the log."
+    assert RULE.check(surface(tool("close_ticket", text), tool("reopen_ticket", text))) == []
+    assert RULE.check(surface(tool("import_customers", text), tool("export_customers", text))) == []
+
+
+def test_run_and_execute_pair_is_flagged_by_name_and_by_description():
+    text = "Handles a repair ticket for a customer and records the change in the log."
+    found = RULE.check(surface(tool("run_stock_report", text), tool("execute_stock_report", text)))
+    assert pairs(found) == [
+        ("run_stock_report", message("execute_stock_report", BY_NAME, BY_DESCRIPTION))
+    ]
 
 
 def test_empty_objects_are_not_a_name_match():
@@ -286,21 +311,38 @@ SHARED_TEXT = (
 @pytest.mark.parametrize(
     ("a", "b", "flagged"),
     [
-        ("close_ticket", "resolve_ticket", True),
-        ("archive_ticket", "close_ticket", True),
-        ("run_report", "export_report", True),
-        ("ticket_close", "ticket_resolve", True),
+        ("archive_ticket", "close_ticket", False),
+        ("run_report", "sync_report", False),
+        ("close_ticket", "reopen_ticket", False),
+        ("import_customers", "export_customers", False),
         ("send_invoice", "cancel_invoice", False),
+        # Neither name holds an action verb, so only the description can match.
+        ("ticket_overview", "ticket_summary", True),
     ],
 )
-def test_identical_descriptions_are_compared_for_tools_without_a_shared_verb_group(a, b, flagged):
+def test_identical_descriptions_are_compared_unless_the_verbs_are_in_different_groups(
+    a, b, flagged
+):
     found = RULE.check(surface(tool(a, SHARED_TEXT), tool(b, SHARED_TEXT)))
     assert pairs(found) == ([(a, message(b, BY_DESCRIPTION))] if flagged else [])
 
 
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("close_ticket", "resolve_ticket"),
+        ("ticket_close", "ticket_resolve"),
+        ("run_report", "execute_report"),
+    ],
+)
+def test_identical_descriptions_and_one_verb_group_give_both_reasons(a, b):
+    found = RULE.check(surface(tool(a, SHARED_TEXT), tool(b, SHARED_TEXT)))
+    assert pairs(found) == [(a, message(b, BY_NAME, BY_DESCRIPTION))]
+
+
 @pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
-def test_r4_reads_no_calibrated_verb_as_the_action_of_a_name(word):
-    assert verb_and_object(f"{word}_ticket") is None
+def test_r4_reads_every_calibrated_verb_as_the_action_of_a_name(word):
+    assert verb_and_object(f"{word}_ticket") == (word, ("ticket",))
 
 
 def pair_items(other, *fields):
@@ -329,6 +371,7 @@ def test_evidence_on_the_bad_fixture_follows_the_reasons_of_each_message():
         ("add_ticket_note", pair_items("create_ticket_note", "name")),
         ("ticket_overview", pair_items("ticket_summary", "description")),
         ("find_parts", pair_items("search_parts", "name")),
+        ("run_stock_report", pair_items("execute_stock_report", "name")),
     ]
 
 

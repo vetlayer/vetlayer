@@ -144,6 +144,30 @@
       "annotations": {
         "destructiveHint": true
       }
+    },
+    {
+      "name": "archive_ticket",
+      "description": "Archives a finished repair ticket and returns its final status. Use this when a person approved closing the paperwork for a bike that has left the shop.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Token returned by the matching propose tool after a person approved the change."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      },
+      "annotations": {
+        "idempotentHint": false
+      }
     }
   ]
 }

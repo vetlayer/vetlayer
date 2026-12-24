@@ -136,6 +136,56 @@
           "confirm_token"
         ]
       }
+    },
+    {
+      "name": "close_ticket",
+      "description": "Moves a repair ticket between open and closed and records who made the change. It runs only with a confirm_token from a person's approval. Use this when a customer collects the bike or asks for the repair to be looked at again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
+    },
+    {
+      "name": "reopen_ticket",
+      "description": "Moves a repair ticket between open and closed and records who made the change. It runs only with a confirm_token from a person's approval. Use this when a customer collects the bike or asks for the repair to be looked at again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket number as printed on the repair tag, for example T-1042."
+          },
+          "confirm_token": {
+            "type": "string",
+            "description": "Single-use token returned by the matching propose tool after a person approved the proposal."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Optional key made up by the caller; sending the same key again repeats nothing."
+          }
+        },
+        "required": [
+          "ticket_id",
+          "confirm_token"
+        ]
+      }
     }
   ]
 }
