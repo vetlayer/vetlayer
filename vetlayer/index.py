@@ -79,6 +79,7 @@ from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS,
 __all__ = [
     "SCHEMA",
     "SCHEMA_VERSION",
+    "IndexLocked",
     "IndexUnavailable",
     "ReindexError",
     "ReindexResult",
@@ -93,6 +94,8 @@ MAX_DISTINCT_TOOLS = 100_000
 MAX_CALLS_PER_SESSION = 500_000
 MAX_SESSION_TOOLS = 2000
 MAX_COUNT = 2**53
+MAX_QUERY_STEPS = 1_000_000_000
+TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools")
 END_REASONS = ("close", "timeout", "error")
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
@@ -117,6 +120,8 @@ _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
+_TRUSTED_SCHEMA_OFF = "PRAGMA trusted_schema = OFF"
+_SCHEMA_ROWS = "SELECT type, name, sql FROM sqlite_master"
 _PRIVATE_FILE = 0o600
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _SIDES = {"client": "server", "server": "client"}
@@ -127,6 +132,7 @@ UNUSABLE = (
     "the index is missing, damaged or from another version of vetlayer; "
     "run `vetlayer reindex` to build it again"
 )
+LOCKED = "the index is locked by another process; try again in a moment"
 OVER_CAP = "too many session files; the rest were skipped"
 
 
@@ -136,6 +142,10 @@ class ReindexError(Exception):
 
 class IndexUnavailable(Exception):
     """The index file cannot be used; the message is a fixed sentence."""
+
+
+class IndexLocked(IndexUnavailable):
+    """Another process holds the database; the message is a fixed sentence. Try again."""
 
 
 @dataclass
@@ -661,20 +671,78 @@ def reindex(directory: Path) -> ReindexResult:
     return result
 
 
-def open_index(path: Path) -> sqlite3.Connection:
-    """The index at `path`, opened read-only; `IndexUnavailable` when it cannot be used."""
+def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connection:
+    """The index at `path`, opened read-only and checked; for any file content it raises only
+    `IndexUnavailable` (the file cannot be used) or `IndexLocked` (a subclass: another process
+    holds the database; the wait is bounded by `busy_wait_s`).
+
+    Nothing is opened that could block or be created: the path must be a regular file by
+    `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
+    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen` and
+    `session_tools` as ordinary tables, and hold no view and no trigger at all; it may hold
+    other tables, and the columns of the tables are the reader's concern. The returned
+    connection cannot load extensions and aborts any statement once the connection has run
+    `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`
+    ("interrupted") from the query that crossed the limit.
+    """
     connection = None
     try:
-        connection = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True)
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise IndexUnavailable(UNUSABLE)
+        uri = f"{Path(path).absolute().as_uri()}?mode=ro"
+        connection = sqlite3.connect(uri, uri=True, timeout=max(0.0, float(busy_wait_s)))
+        _limit(connection)
+        connection.execute(_TRUSTED_SCHEMA_OFF)
         row = connection.execute(_GET_VERSION).fetchone()
         if row is None or row[0] != SCHEMA_VERSION:
             raise IndexUnavailable(UNUSABLE)
+        if not _has_expected_schema(connection):
+            raise IndexUnavailable(UNUSABLE)
         return connection
-    except (sqlite3.Error, ValueError, OSError):
-        if connection is not None:
-            connection.close()
-        raise IndexUnavailable(UNUSABLE) from None
     except IndexUnavailable:
-        if connection is not None:
-            connection.close()
+        _close(connection)
         raise
+    except sqlite3.OperationalError as error:
+        _close(connection)
+        if error.sqlite_errorcode is not None and error.sqlite_errorcode & 0xFF in (5, 6):
+            raise IndexLocked(LOCKED) from None
+        raise IndexUnavailable(UNUSABLE) from None
+    except Exception:
+        _close(connection)
+        raise IndexUnavailable(UNUSABLE) from None
+
+
+def _close(connection: sqlite3.Connection | None) -> None:
+    if connection is not None:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+
+
+def _limit(connection: sqlite3.Connection) -> None:
+    """No extension loading, and an abort after MAX_QUERY_STEPS virtual-machine steps."""
+    if hasattr(connection, "enable_load_extension"):
+        connection.enable_load_extension(False)
+    interval = 10_000
+    budget = [max(1, MAX_QUERY_STEPS // interval)]
+
+    def tick() -> int:
+        budget[0] -= 1
+        return 1 if budget[0] < 0 else 0
+
+    connection.set_progress_handler(tick, interval)
+
+
+def _has_expected_schema(connection: sqlite3.Connection) -> bool:
+    kinds: dict[str, str] = {}
+    for kind, name, sql in connection.execute(_SCHEMA_ROWS):
+        if kind in ("view", "trigger"):
+            return False
+        if kind == "table":
+            kinds[name] = sql or ""
+    for name in TABLE_NAMES:
+        sql = kinds.get(name)
+        if sql is None or sql.lstrip().upper().startswith("CREATE VIRTUAL"):
+            return False
+    return True
