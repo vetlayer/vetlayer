@@ -221,6 +221,22 @@ def test_the_name_mark_survives_the_budget_cut(monkeypatch):
     assert held.capped == ["name", "description"]
 
 
+def test_a_cut_parameter_name_keeps_its_name_mark_when_the_budget_cuts_its_description(
+    monkeypatch,
+):
+    import vetlayer.render as render
+
+    monkeypatch.setattr(render, "TOOL_CHARGE", 0)
+    t = tool(properties={"n" * 300: {"description": "d" * 50}})
+    full = render._definition_length(render._define(t))
+    assert full == LIMIT + 50
+    monkeypatch.setattr(render, "TEXT_BUDGET", LIMIT + 20)
+    [p] = build_report(surface(t), []).tools[0].parameters
+    assert p.name == "n" * LIMIT
+    assert len(p.description) == 20
+    assert p.capped == ["name", "description"]
+
+
 # ------------------------------------------------------------------ a walk over the printed JSON
 
 

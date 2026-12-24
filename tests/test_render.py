@@ -249,6 +249,13 @@ def test_finding_for_unknown_tool_is_listed_after_the_known_ones():
     assert md.index("- R4 (warning): boo") > md.index("### ghost")
 
 
+def test_findings_for_several_unknown_tools_are_listed_in_first_appearance_order():
+    f = [finding("zeta", "1"), finding("alpha", "2"), finding("zeta", "3"), finding("mid", "4")]
+    surf = surface("a")
+    assert md_headings(to_markdown(surf, f)) == ["### a", "### zeta", "### alpha", "### mid"]
+    assert html_headings(to_html(surf, f)) == ["a", "zeta", "alpha", "mid"]
+
+
 @pytest.mark.parametrize("fmt", [to_markdown, to_html])
 def test_legend_lists_every_rule_given_and_defaults_to_the_registry(fmt):
     surf = surface("a")
@@ -434,7 +441,7 @@ def test_a_tool_entry_has_exactly_its_definition_keys_and_each_finding_is_printe
     assert text.count('"rule":') == text.count('"fix":') == len(document["findings"])
 
 
-def test_a_report_in_the_earlier_shape_loads_and_is_written_in_the_new_one():
+def test_a_report_with_per_tool_findings_loads_and_drops_them():
     surf = load_file(BIKESHOP_JSON)
     report = build_report(surf, run(surf))
     document = json.loads(dump(report))
