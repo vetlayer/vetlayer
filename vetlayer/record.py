@@ -14,15 +14,29 @@ The doors:
 2. `id`: an integer with 0 <= id < 2**31 (never a bool) is written as it is; any other id is
    written `"#k"`, k counting the distinct such ids of the session in order of first
    appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
-   written. Pairing uses the raw id: a response is read through a request's doors only when
-   exactly one request with that id is outstanding from the other side and the recorder has
-   tracked that id without a gap. An integer is its value, an integral finite float is that
-   integer, a bool is its own kind, a string is its exact characters; any other id (null, a
-   container, a non-finite float, one too large) is never tracked or paired. A request on an
-   id that is outstanding makes it ambiguous until every request on it has been answered. At
-   most 10,000 requests are tracked; a request beyond that is untracked (counted, never
-   displaced). A response that is not paired is written with no method, tool, identity or
-   allowlisted value, and no `tools` event: everything in it is a marker.
+   written; pairing reads the raw id. A response is read through a request's doors only while
+   the requesting side's request stream has no gap, and exactly one request with that id is
+   outstanding from that side. A canonical id is a non-bool `int` with 0 <= id < 2**31, or a
+   `str` of 1 to 128 characters all in U+0020..U+007E; nothing else is canonical, not even
+   `1.0`. A side's first tracked request fixes its id kind (int or str), and a request of the
+   other kind is not canonical for it. A side's stream has a gap from the first item it sends
+   that is a JSON object (top level or batch item) and is not exactly one of: a request
+   (`jsonrpc` is `"2.0"`, `method` a `str`, `id` canonical for the side, and tracked within
+   MAX_BATCH items and MAX_PENDING outstanding ids); a notification (`jsonrpc` `"2.0"`,
+   `method` a `str`, no `id` key); a response (`jsonrpc` `"2.0"`, no `method` key, an `id`
+   key, and a `result` or `error` key). A key that is not exactly one of `jsonrpc`, `id`,
+   `method`, `params`, `result`, `error` but equals one when case-folded is a gap, as is a
+   batch item that is not an object, every item past MAX_BATCH, and an ambiguous message
+   (see `parse_message`). A line that is not JSON, or a top-level value that is neither an
+   object nor an array, is not a gap. After a gap on a side, no response to that side's
+   requests is paired for the rest of the session; its requests are still written normally,
+   and the other side is unaffected. Two requests outstanding on one id make it ambiguous
+   until both are answered. The pending key is the pair of the side and the raw canonical id.
+   A response that is not paired is written with no method, tool, identity or allowlisted
+   value, no `tools` event and no registration; it keeps `ok`, `bytes` and a bounded
+   `error.code`, and an `unpaired` field of `"gap"` (the requester's stream has a gap),
+   `"ambiguous"` (two requests were outstanding on the id) or `"unknown"` (no request, or a
+   non-canonical id).
 3. `tool`: kept only when the name is exactly one that a `tools/list` result of this session
    listed. A name passes the tool-list door only when it is clean: printable ASCII
    (U+0021..U+007E, with single spaces between such characters), at most 200 characters, no
@@ -39,6 +53,10 @@ The doors:
 4. Argument keys: a top-level key of a tool call's arguments is kept only when its exact
    characters are those of a clean property name the tool declared; it is written as declared.
    The other keys are counted under `<redacted:key>`.
+   A `tools/call` request whose tool is registered also writes `class`: the class of the
+   listing the registry currently holds for that name (`"read"`, `"write"` or null), so the
+   latest `tools/list` that names the tool wins and a tool that leaves a later list keeps the
+   class it last had. The value comes only from that fixed set; an unlisted call has no `class`.
 5. Argument values, structured result values and the error message: markers, unless their
    path is on the `Allowlist`. An allowlisted path keeps a scalar found exactly there: a string
    of at most 256 characters, an integer within +-(2**53 - 1), a finite float, a boolean or
@@ -59,6 +77,18 @@ The doors:
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
    full arguments (sorted keys, compact, ASCII), keyed with the local salt. The salt is never
    written to a session file.
+
+The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
+`responses` (counts of requests and responses seen), `dropped` (events not written because the
+file was full or a write failed, items past MAX_BATCH, and messages that could not be
+recorded) and `pairing_stopped`. For each of `client` and `server`, `pairing_stopped` is
+`null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is the `seq` of the
+last line written before the gap, and C is one of `shape`, `case`, `id`, `kind`, `limit`,
+`batch`, `ambiguous`. Only integers and these fixed strings are written there.
+
+A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
+`what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
+no door.
 
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
@@ -86,7 +116,16 @@ from vetlayer import __version__
 from vetlayer.rules.words import tool_class
 from vetlayer.surface import Tool, one_line
 
-__all__ = ["KNOWN_CAPABILITIES", "KNOWN_METHODS", "Allowlist", "Recorder", "load_salt"]
+__all__ = [
+    "AMBIGUOUS",
+    "NOTES",
+    "KNOWN_CAPABILITIES",
+    "KNOWN_METHODS",
+    "Allowlist",
+    "Recorder",
+    "load_salt",
+    "parse_message",
+]
 
 FORMAT_VERSION = 1
 TRANSPORTS = ("stdio", "http")
@@ -97,8 +136,9 @@ MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
-MAX_ID_BITS = 1024
-MAX_ID_TEXT = 100_000
+NOTES = frozenset({"upstream_stdin_closed"})
+MAX_ID_TEXT = 128
+_MESSAGE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
 MAX_ID_NUMBERS = 100_000
 MAX_BATCH = 1000
 MAX_NODES = 200
@@ -361,6 +401,7 @@ class _Listed:
 
     name: str
     declared: frozenset[str]
+    kind: str | None = None
 
 
 def _is_clean(name: object) -> bool:
@@ -499,8 +540,72 @@ def _stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
+class _Ambiguous:
+    """The type of `AMBIGUOUS`."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "AMBIGUOUS"
+
+
+AMBIGUOUS = _Ambiguous()
+
+
+def parse_message(text: str | bytes) -> object:
+    """Parse one JSON-RPC message, or return `AMBIGUOUS` when peers could read it differently.
+
+    Text that is not JSON (including bytes that are not UTF-8) raises `ValueError`; nothing else
+    is raised. The result is `AMBIGUOUS` when any object, at any depth, has two equal keys
+    (after escapes are decoded), when the text holds `NaN`, `Infinity` or `-Infinity`, or when it
+    is nested more deeply than the parser can read (about the interpreter's recursion limit).
+    `Recorder.message` takes `AMBIGUOUS` as a message and stops pairing for that side.
+    """
+    if isinstance(text, bytes):
+        text = text.decode("utf-8")
+    if not isinstance(text, str):
+        raise ValueError("a message is text or UTF-8 bytes")
+    ambiguous = False
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal ambiguous
+        result = dict(items)
+        if len(result) != len(items):
+            ambiguous = True
+        return result
+
+    def constant(name: str) -> None:
+        nonlocal ambiguous
+        ambiguous = True
+
+    try:
+        value = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+    except RecursionError:
+        return AMBIGUOUS
+    return AMBIGUOUS if ambiguous else value
+
+
 _NO_ALLOWLIST = Allowlist.empty()
 _NO_VIEW = _View(frozenset(), frozenset(), frozenset())
+
+
+_CANONICAL_ID_TEXT = re.compile(r"[ -~]{1,128}")
+
+
+def _id_kind(raw: object) -> str | None:
+    """ "int" or "str" for an id that pairing accepts, else None.
+
+    A canonical id is an integer with 0 <= id < 2**31 (not a bool) or a string of 1 to 128
+    characters in U+0020..U+007E. Nothing else is canonical: peers disagree on floats, on
+    out-of-range integers, and on every other string.
+    """
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return "int" if 0 <= raw < MAX_ID else None
+    if isinstance(raw, str) and len(raw) <= MAX_ID_TEXT and _CANONICAL_ID_TEXT.fullmatch(raw):
+        return "str"
+    return None
 
 
 @dataclass
@@ -511,37 +616,6 @@ class _Pending:
     tool: str | None = None
     ambiguous: bool = False
     outstanding: int = 1
-
-
-def _pair_key(raw: object) -> bytes | None:
-    """The fixed-size key under which requests and responses with the same raw id meet.
-
-    An integer is its value, an integral finite float is that integer (a JavaScript peer reads
-    `1.0` as `1`), a bool is its own kind, a string is its exact characters. Anything else, and
-    an id too large to key within a bound, has no key: it is never tracked or paired.
-    """
-    if isinstance(raw, bool):
-        text = f"b:{raw}"
-    elif isinstance(raw, int):
-        if raw.bit_length() > MAX_ID_BITS:
-            return None
-        text = f"n:{raw}"
-    elif isinstance(raw, float):
-        if not math.isfinite(raw):
-            return None
-        if raw.is_integer():
-            if int(raw).bit_length() > MAX_ID_BITS:
-                return None
-            text = f"n:{int(raw)}"
-        else:
-            text = f"f:{raw!r}"
-    elif isinstance(raw, str):
-        if len(raw) > MAX_ID_TEXT:
-            return None
-        text = f"s:{raw}"
-    else:
-        return None
-    return hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
 
 
 class Recorder:
@@ -581,10 +655,9 @@ class Recorder:
         self._max_file_bytes = max_file_bytes
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
-        self._pending: dict[tuple[str, bytes], _Pending] = {}
-        self._lost: dict[tuple[str, bytes], int] = {}
-        self._pairing_off = False
-        self._untracked = 0
+        self._pending: dict[tuple[str, int | str], _Pending] = {}
+        self._gap: dict[str, dict[str, object] | None] = {side: None for side in _SIDES}
+        self._id_kind: dict[str, str | None] = {side: None for side in _SIDES}
         self._id_numbers: dict[bytes, int] = {}
         self._seq = 0
         self._written = 0
@@ -609,11 +682,6 @@ class Recorder:
             "session_start",
             {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": transport},
         )
-
-    @property
-    def untracked(self) -> int:
-        """How many requests were not tracked for pairing because the limit was reached."""
-        return self._untracked
 
     @property
     def dropped(self) -> int:
@@ -720,18 +788,47 @@ class Recorder:
     # Entry points
 
     def message(self, sender: Literal["client", "server"], message: object) -> None:
-        """Record one parsed JSON-RPC message, or each item of a batch. Never raises."""
+        """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
+
+        `message` may be `AMBIGUOUS` (see `parse_message`).
+        """
         try:
             if self._closed:
                 self._dropped += 1
                 return
-            items = message if isinstance(message, list) and message else [message]
+            side = sender if sender in _SIDES else "other"
+            if message is AMBIGUOUS:
+                self._stop_pairing(side, "ambiguous")
+                self._write("other", {"from": side})
+                return
+            batch = isinstance(message, list) and bool(message)
+            items = message if batch else [message]
             for item in items[:MAX_BATCH]:
                 try:
-                    self._handle(sender, item)
+                    self._handle(side, item, batch)
                 except Exception:
+                    self._stop_pairing(side, "shape")
                     self._dropped += 1
-            self._dropped += max(0, len(items) - MAX_BATCH)
+            if len(items) > MAX_BATCH:
+                self._stop_pairing(side, "batch")
+                self._dropped += len(items) - MAX_BATCH
+        except Exception:
+            self._dropped += 1
+
+    def note(self, what: str) -> None:
+        """Write one `note` event naming something the proxy itself did. Never raises.
+
+        `what` must be one of NOTES. Anything else is not written and is counted in `dropped`.
+        Nothing from either peer is involved, so the event needs no door. Does nothing after
+        `close`.
+        """
+        try:
+            if self._closed:
+                return
+            if isinstance(what, str) and what in NOTES:
+                self._write("note", {"what": what})
+            else:
+                self._dropped += 1
         except Exception:
             self._dropped += 1
 
@@ -748,7 +845,7 @@ class Recorder:
                     "requests": self._requests,
                     "responses": self._responses,
                     "dropped": self._dropped,
-                    "untracked": self._untracked,
+                    "pairing_stopped": {side: self._gap[side] for side in _SIDES},
                 },
                 final=True,
             )
@@ -762,8 +859,11 @@ class Recorder:
 
     # Classifying a message
 
-    def _handle(self, sender: object, message: object) -> None:
-        side = sender if sender in _SIDES else "other"
+    def _handle(self, side: str, message: object, batch: bool) -> None:
+        if isinstance(message, dict):
+            self._check_shape(side, message)
+        elif batch:
+            self._stop_pairing(side, "batch")
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             self._write("other", {"from": side})
         elif "method" in message:
@@ -777,6 +877,27 @@ class Recorder:
             self._response(side, message)
         else:
             self._write("other", {"from": side})
+
+    def _stop_pairing(self, side: str, cause: str) -> None:
+        """Stop pairing the responses to `side`'s requests for the rest of the session."""
+        if side in _SIDES and self._gap[side] is None:
+            self._gap[side] = {"seq": self._seq, "cause": cause}
+
+    def _check_shape(self, side: str, message: dict[Any, Any]) -> None:
+        """A JSON object from `side` that is not exactly a request, a notification or a response
+        is a gap in that side's request stream: a peer might read it as a request."""
+        for key in message:
+            if not isinstance(key, str):
+                return self._stop_pairing(side, "shape")
+            if key not in _MESSAGE_KEYS and key.casefold() in _MESSAGE_KEYS:
+                return self._stop_pairing(side, "case")
+        well_formed = message.get("jsonrpc") == "2.0" and (
+            (isinstance(message.get("method"), str) and "method" in message)
+            if "method" in message
+            else "id" in message and ("result" in message or "error" in message)
+        )
+        if not well_formed:
+            self._stop_pairing(side, "shape")
 
     def _view(self, tool: str | None) -> _View:
         view = self._views.get(tool)
@@ -841,6 +962,8 @@ class Recorder:
             tool = listed.name if listed is not None else None
             arguments = params.get("arguments", {})
             event["tool"] = tool if tool is not None else UNLISTED
+            if listed is not None:
+                event["class"] = listed.kind
             declared = listed.declared if listed is not None else frozenset()
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
             digest = self._args_hash(arguments)
@@ -866,47 +989,48 @@ class Recorder:
         self._write("request", event)
 
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
-        """Remember an outstanding request so its response can be paired; see `_pair`."""
-        digest = _pair_key(raw_id)
-        if side not in _SIDES or digest is None:
+        """Remember an outstanding request so its response can be paired.
+
+        An id that is not canonical for `side`, or a request beyond MAX_PENDING, is a gap. Once
+        a side has a gap nothing more is tracked for it.
+        """
+        if side not in _SIDES or self._gap[side] is not None:
             return
-        key = (side, digest)
-        entry = self._pending.get(key)
+        kind = _id_kind(raw_id)
+        if kind is None:
+            return self._stop_pairing(side, "id")
+        if self._id_kind[side] not in (None, kind):
+            return self._stop_pairing(side, "kind")
+        entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
         if entry is not None:
             entry.outstanding += 1
             entry.ambiguous = True
-        elif key in self._lost:
-            self._lost[key] += 1
-            self._untracked += 1
-        elif len(self._pending) < MAX_PENDING and not self._pairing_off:
-            self._pending[key] = pending
-        elif len(self._lost) < MAX_PENDING:
-            self._lost[key] = 1
-            self._untracked += 1
+        elif len(self._pending) >= MAX_PENDING:
+            self._stop_pairing(side, "limit")
         else:
-            self._pairing_off = True
-            self._untracked += 1
+            self._id_kind[side] = kind
+            self._pending[(side, raw_id)] = pending  # type: ignore[index]
 
-    def _pair(self, requester: str | None, raw_id: object) -> _Pending | None:
-        """The request that a response answers: only when exactly one with that id was
-        outstanding and the id was tracked without a gap. Otherwise None."""
-        digest = _pair_key(raw_id)
-        if requester is None or digest is None:
-            return None
-        key = (requester, digest)
-        entry = self._pending.get(key)
+    def _pair(self, requester: str | None, raw_id: object) -> tuple[_Pending | None, str]:
+        """The request that a response answers, or None and why it is unpaired.
+
+        Only while the requester's stream has no gap and exactly one request with that id is
+        outstanding from it.
+        """
+        if requester is None:
+            return None, "unknown"
+        if self._gap[requester] is not None:
+            return None, "gap"
+        if _id_kind(raw_id) is None:
+            return None, "unknown"
+        key = (requester, raw_id)
+        entry = self._pending.get(key)  # type: ignore[arg-type]
         if entry is None:
-            lost = self._lost.get(key)
-            if lost is not None:
-                if lost <= 1:
-                    del self._lost[key]
-                else:
-                    self._lost[key] = lost - 1
-            return None
+            return None, "unknown"
         entry.outstanding -= 1
         if entry.outstanding <= 0:
-            del self._pending[key]
-        return None if entry.ambiguous else entry
+            del self._pending[key]  # type: ignore[arg-type]
+        return (None, "ambiguous") if entry.ambiguous else (entry, "")
 
     # Responses
 
@@ -914,7 +1038,7 @@ class Recorder:
         self._responses += 1
         response_id = self._door_id(message["id"])
         requester = _SIDES.get(side)
-        pending = self._pair(requester, message["id"])
+        pending, why = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")
         call = pending is not None and pending.call
@@ -922,7 +1046,9 @@ class Recorder:
         failed_result = call and isinstance(result, dict) and result.get("isError") is True
         ok = error is None and not failed_result
         event: dict[str, object] = {"from": side, "id": response_id}
-        if pending is not None:
+        if pending is None:
+            event["unpaired"] = why
+        else:
             event["method"] = pending.method
         if call:
             event["tool"] = tool if tool is not None else UNLISTED
@@ -989,5 +1115,5 @@ class Recorder:
             if dropped:
                 params_unclean[name] = dropped
             if name in self._tools or len(self._tools) < MAX_TOOLS:
-                self._tools[name] = _Listed(name, frozenset(declared))
+                self._tools[name] = _Listed(name, frozenset(declared), kind)
         self._write("tools", _fit_tools(tools, params, params_unclean, unclean))

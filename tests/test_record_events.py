@@ -250,14 +250,15 @@ def test_only_the_client_can_make_a_tool_call(session):
     assert set(event) == {"t", "session", "seq", "kind", "from", "method", "id"}
 
 
-def test_pending_requests_are_limited_to_ten_thousand_and_none_is_displaced(session):
-    for number in range(10_001):
+def test_the_pending_limit_is_ten_thousand_and_beyond_it_pairing_stops(session):
+    for number in range(10_000):
         session.client({"jsonrpc": "2.0", "id": number, "method": "ping"})
-    session.server({"jsonrpc": "2.0", "id": 0, "result": {}})
-    session.server({"jsonrpc": "2.0", "id": 10_000, "result": {}})
+    session.server({"jsonrpc": "2.0", "id": 5, "result": {}})
+    for number in range(10_000, 10_002):
+        session.client({"jsonrpc": "2.0", "id": number, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 6, "result": {}})
     first, last = session.of_kind("response")
-    assert first["method"] == "ping" and "method" not in last
-    assert session.recorder.untracked == 1
+    assert first["method"] == "ping" and "method" not in last and last["unpaired"] == "gap"
 
 
 def test_bytes_is_the_compact_utf8_size_of_the_result_or_error(session):

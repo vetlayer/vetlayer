@@ -592,7 +592,7 @@ def test_a_refused_probe_then_a_silent_initialize_is_a_timeout_not_auth():
     with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=0.3)
     assert "server/discover" in stub.methods and "initialize" in stub.methods
-    assert caught.value.kind == "timeout"
+    assert caught.value.kind == "stalled"
     assert str(caught.value).startswith("No answer from")
     assert "401" not in str(caught.value)
 
@@ -638,7 +638,7 @@ def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
         stub.get_status = stub.delete_status = 401
         stub.hang_list = True
         load_url(f"{stub.origin}/mcp", timeout_s=0.5)
-    assert caught.value.kind == "timeout"
+    assert caught.value.kind == "stalled"
 
 
 # --- a location in an error message never holds text the server chose ----------------------

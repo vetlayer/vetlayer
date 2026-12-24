@@ -372,7 +372,7 @@ def test_where_to_start_has_the_lead_and_up_to_three_steps_with_a_chip_each():
     )
     steps = block.find("ol", "steps")[0].find("li")
     assert [li.find("h3")[0].text() for li in steps] == [
-        "Add a confirmation step to the 4 tools that look like writes",
+        "Add a confirmation step to 4 tools that look like writes",
         "Name tools for tasks, not endpoints",
         "Say when to use each tool",
     ]
