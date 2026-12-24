@@ -4,6 +4,7 @@ import json
 import stat
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from proxy_support import WAIT, argv_for, drive_full, run_proxy, upstream_comman
 
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import Timings, relay_stdio
-from vetlayer.record import Allowlist, Recorder, load_salt
+from vetlayer.record import Allowlist
 
 FAST = Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=2.0)
 PLANTED = "zq-planted-value-31"
@@ -62,17 +63,7 @@ def session_bytes(directory: Path) -> bytes:
     return path.read_bytes()
 
 
-def allowing(monkeypatch) -> None:
-    """Give the relay a recorder with an allowlist, which the command does not offer."""
-
-    def make(directory: Path) -> Recorder:
-        return Recorder(
-            directory,
-            salt=load_salt(directory),
-            allowlist=Allowlist.parse(["list_products:result.name"]),
-        )
-
-    monkeypatch.setattr(stdio, "_make_recorder", make)
+ALLOWLIST = Allowlist.parse(["list_products:result.name"])
 
 
 def canned_session(monkeypatch, tmp_path: Path, lines: list[bytes], answers: list[str]):
@@ -80,13 +71,28 @@ def canned_session(monkeypatch, tmp_path: Path, lines: list[bytes], answers: lis
     canned.write_text(json.dumps(answers))
     monkeypatch.setenv("PROXY_CANNED", str(canned))
     return drive_full(
-        relay_stdio,
+        partial(relay_stdio, allowlist=ALLOWLIST),
         argv_for("canned"),
         lines,
         tmp_path / "d",
         FAST,
         gate_after=b'"tools"',  # the client calls only after the server listed its tools
     )
+
+
+# What the command hands the relay
+
+
+def test_the_file_cap_the_relay_is_given_ends_the_session_file_there(tmp_path):
+    data = b'{"jsonrpc":"2.0","method":"notifications/x"}\n' * 200
+    drive_full(
+        partial(relay_stdio, max_file_bytes=3000), argv_for("echo"), data, tmp_path / "d", FAST
+    )
+    (path,) = (tmp_path / "d" / "sessions").glob("*.jsonl")
+    assert path.stat().st_size <= 3000
+    found = events(tmp_path / "d")
+    assert [e["kind"] for e in found[-2:]] == ["truncated", "session_end"]
+    assert found[-1]["dropped"] > 0
 
 
 # Lines that are not plain
@@ -137,7 +143,6 @@ def lines_of(*parts: bytes) -> list[bytes]:
 
 
 def test_control_a_plain_session_pairs_and_the_allowlisted_value_is_written(tmp_path, monkeypatch):
-    allowing(monkeypatch)
     canned_session(
         monkeypatch,
         tmp_path,
@@ -148,7 +153,6 @@ def test_control_a_plain_session_pairs_and_the_allowlisted_value_is_written(tmp_
 
 
 def test_a_line_over_the_cap_stops_pairing_for_its_sender(tmp_path, monkeypatch):
-    allowing(monkeypatch)
     monkeypatch.setattr(stdio, "MAX_LINE", 3000)
     driven = canned_session(
         monkeypatch,
@@ -163,7 +167,6 @@ def test_a_line_over_the_cap_stops_pairing_for_its_sender(tmp_path, monkeypatch)
 
 
 def test_a_duplicate_id_key_stops_pairing_for_its_sender(tmp_path, monkeypatch):
-    allowing(monkeypatch)
     canned_session(
         monkeypatch,
         tmp_path,
@@ -179,11 +182,10 @@ def test_a_duplicate_id_key_stops_pairing_for_its_sender(tmp_path, monkeypatch):
 def test_chunks_dropped_from_a_full_queue_stop_pairing_for_their_sender(
     tmp_path, monkeypatch, later_client_chunk
 ):
-    allowing(monkeypatch)
     monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 3)
     directory = tmp_path / "d"
     relay = stdio._Relay(argv_for("echo"), 0, 1, directory, FAST)
-    relay.recorder = stdio._make_recorder(directory)
+    relay.recorder = stdio._make_recorder(directory, allowlist=ALLOWLIST)
     relay.worker = threading.Thread(target=relay._work, daemon=True)
     relay._record("server", TOOLS_RESULT.encode() + b"\n")
     relay._record("client", TOOLS_LIST)

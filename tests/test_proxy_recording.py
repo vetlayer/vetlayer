@@ -21,7 +21,7 @@ class FakeRecorder:
     block: threading.Event | None = None
     raises = False
 
-    def __init__(self, directory, *, salt, allowlist):
+    def __init__(self, directory, *, salt, allowlist, max_file_bytes):
         self.messages: list[tuple[str, object]] = []
         self.closes: list[str] = []
         self.inside = False
@@ -84,7 +84,7 @@ def test_a_chunk_queued_before_a_drop_is_not_resynced_and_the_next_is_joined_to_
     fake(monkeypatch)
     monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 2)
     relay = stdio._Relay(argv_for("echo"), 0, 1, tmp_path, FAST)
-    recorder = FakeRecorder(tmp_path, salt=b"", allowlist=None)
+    recorder = FakeRecorder(tmp_path, salt=b"", allowlist=None, max_file_bytes=0)
     relay.recorder = recorder
     relay.worker = threading.Thread(target=relay._work, daemon=True)
     one = b'{"jsonrpc":"2.0","method":"a"}\n{"jsonrpc":"2.0","met'

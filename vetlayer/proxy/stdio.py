@@ -84,6 +84,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
+from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.record import Allowlist, Recorder, load_salt, parse_message
 
 __all__ = [
@@ -96,6 +97,7 @@ __all__ = [
     "relay_stdio",
 ]
 
+NO_KEEP: Final = Allowlist.empty()
 MAX_LINE = 16 * 1024 * 1024
 CHUNK = 64 * 1024
 QUEUE_CHUNKS = 256
@@ -250,9 +252,18 @@ def _parse_line(line: bytes) -> object:
     return parse_message(line)
 
 
-def _make_recorder(directory: Path) -> Recorder | None:
+def _make_recorder(
+    directory: Path,
+    allowlist: Allowlist = NO_KEEP,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+) -> Recorder | None:
     try:
-        return Recorder(directory, salt=load_salt(directory), allowlist=Allowlist.empty())
+        return Recorder(
+            directory,
+            salt=load_salt(directory),
+            allowlist=allowlist,
+            max_file_bytes=max_file_bytes,
+        )
     except Exception:
         _say("recording_off")
         return None
@@ -274,12 +285,16 @@ class _Relay:
         client_out: int,
         directory: Path,
         timings: Timings,
+        allowlist: Allowlist = NO_KEEP,
+        max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     ) -> None:
         self.argv = argv
         self.client_in = client_in
         self.client_out = client_out
         self.directory = Path(directory)
         self.timings = timings
+        self.allowlist = allowlist
+        self.max_file_bytes = max_file_bytes
         self.client_eof = threading.Event()
         self.in_closed = threading.Event()
         self.client_gone = threading.Event()
@@ -338,7 +353,7 @@ class _Relay:
     def _session(self) -> int:
         code = 1
         try:
-            self.recorder = _make_recorder(self.directory)
+            self.recorder = _make_recorder(self.directory, self.allowlist, self.max_file_bytes)
             self._start()
             code = self._supervise()
         except Exception:
@@ -684,16 +699,20 @@ def relay_stdio(
     directory: Path,
     *,
     timings: Timings = Timings(),
+    allowlist: Allowlist = NO_KEEP,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> Outcome:
     """Run `argv` as an MCP stdio server between two client-side descriptors.
 
     `client_in` and `client_out` are the client's side of the stream (the proxy's own stdin
     and stdout when run as a command). Neither is closed, except `client_in` in the one case
-    the module docstring names. Sessions are recorded under `directory`. Returns the exit
+    the module docstring names. Sessions are recorded under `directory`, with the values
+    `allowlist` names written and each session file capped at `max_file_bytes`. Returns the exit
     code the proxy should use and the recording counts; never prints a traceback.
     """
     # Checked before the relay makes its own pipe, which could take a closed descriptor's number.
     if not (_is_open(client_in) and _is_open(client_out)):
         _say("streams_closed")
         return Outcome(2)
-    return _Relay(argv, client_in, client_out, Path(directory), timings).run()
+    relay = _Relay(argv, client_in, client_out, Path(directory), timings, allowlist, max_file_bytes)
+    return relay.run()
