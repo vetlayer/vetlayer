@@ -102,7 +102,7 @@ class Session:
         return self.recorder.path.read_bytes()
 
     def events(self) -> list[dict[str, Any]]:
-        return [json.loads(line) for line in self.raw().decode("utf-8").splitlines()]
+        return [json.loads(line) for line in self.raw().decode("utf-8").splitlines() if line]
 
     def of_kind(self, kind: str) -> list[dict[str, Any]]:
         return [event for event in self.events() if event["kind"] == kind]

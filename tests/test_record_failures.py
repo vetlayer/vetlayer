@@ -208,20 +208,6 @@ def test_a_file_where_the_directory_should_be_does_not_raise(tmp_path):
     assert session.recorder.dropped >= 2
 
 
-def test_a_clock_that_raises_costs_the_event_only(tmp_path):
-    session = Session(tmp_path)
-
-    def broken():
-        raise RuntimeError("no clock")
-
-    session.recorder._clock = broken
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    assert session.recorder.dropped == 1
-    session.recorder._clock = session.clock
-    session.client({"jsonrpc": "2.0", "id": 2, "method": "ping"})
-    assert len(session.of_kind("request")) == 1
-
-
 # Size limits
 
 

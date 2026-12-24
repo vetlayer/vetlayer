@@ -36,8 +36,9 @@ The doors:
    `YYYY-MM-DD` or a dotted number of at most three parts of at most four digits.
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
-8. `args_hash`: a keyed hash (HMAC-SHA256 with a secret salt) of the full arguments, which is
-   never written into any session file.
+8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
+   full arguments (sorted keys, compact, ASCII), keyed with the local salt. The salt is never
+   written to a session file.
 
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
@@ -69,6 +70,7 @@ from vetlayer.surface import Tool, one_line
 __all__ = ["KNOWN_CAPABILITIES", "KNOWN_METHODS", "Allowlist", "Recorder", "load_salt"]
 
 FORMAT_VERSION = 1
+TRANSPORTS = ("stdio", "http")
 MIN_SALT_BYTES = 16
 SALT_BYTES = 32
 MAX_TOOLS = 2000
@@ -84,7 +86,7 @@ MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
 MAX_LINE_BYTES = 64 * 1024
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
-_SHRINKABLE = ("args", "result", "tools", "params")
+_SHRINKABLE = ("args", "result", "tools", "params", "error")
 SAFE_INTEGER = 2**53 - 1
 MAX_ID = 2**31
 MAX_ERROR_CODE = 100_000
@@ -448,7 +450,7 @@ _NO_ALLOWLIST = Allowlist.empty()
 @dataclass
 class _Pending:
     method: str
-    started: float
+    started: float | None
     call: bool = False
     tool: str | None = None
     ambiguous: bool = False
@@ -461,6 +463,12 @@ class Recorder:
     raises. Only the doors in the module docstring let outside text through. A kept string is
     written with `ensure_ascii`, so the file is ASCII and a lone surrogate is written as a
     `\\ud800`-style escape: it neither crashes the writer nor is replaced, and it round-trips.
+
+    The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes,
+    or a `transport` other than "stdio" and "http". An unusable directory of any kind never
+    raises; the recorder then only counts dropped events. After a failed write the next line
+    starts on a new line, so a torn line stands alone (a blank line is possible). There is no
+    parameter for headers, URLs, environment variables or a command line.
     """
 
     def __init__(
@@ -472,9 +480,12 @@ class Recorder:
         clock: Callable[[], datetime] = _utc_now,
         monotonic: Callable[[], float] = time.monotonic,
         max_file_bytes: int = 64 * 1024 * 1024,
+        transport: Literal["stdio", "http"] = "stdio",
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
+        if not isinstance(transport, str) or transport not in TRANSPORTS:
+            raise ValueError("the transport must be 'stdio' or 'http'")
         self._salt = salt
         self._allowlist = allowlist
         self._clock = clock
@@ -491,20 +502,21 @@ class Recorder:
         self._dropped = 0
         self._closed = False
         self._last_stamp = ""
-        self._next_stamp = ""
+        self._next_stamp: str | None = ""
         self._failed = False
         self._truncated = False
+        self._torn = False
         self._file: Any = None
         directory = Path(directory)
         self.session_id = "s_" + _ulid(self._milliseconds())
         self.path = directory / "sessions" / f"{self.session_id}.jsonl"
         try:
             self._open(directory)
-        except OSError:
+        except (OSError, ValueError):
             self._failed = True
         self._write(
             "session_start",
-            {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": "stdio"},
+            {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": transport},
         )
 
     @property
@@ -532,14 +544,22 @@ class Recorder:
                 self.session_id = "s_" + _ulid(self._milliseconds())
                 self.path = sessions / f"{self.session_id}.jsonl"
                 continue
-            self._file = os.fdopen(descriptor, "ab", buffering=0)
+            try:
+                self._file = os.fdopen(descriptor, "ab", buffering=0)
+            except BaseException:
+                os.close(descriptor)
+                raise
             return
         raise FileExistsError("could not find an unused session id")
 
     # Writing
 
     def _line(self, kind: str, fields: dict[str, object]) -> bytes:
-        stamp = self._next_stamp = max(_stamp(self._clock()), self._last_stamp)
+        try:
+            stamp: str | None = max(_stamp(self._clock()), self._last_stamp)
+        except Exception:
+            stamp = None
+        self._next_stamp = stamp
         event: dict[str, object] = {
             "t": stamp,
             "session": self.session_id,
@@ -551,7 +571,12 @@ class Recorder:
         return line.encode("ascii")
 
     def _emit(self, data: bytes) -> None:
-        """Write one whole line; any error marks the file as failed and is raised."""
+        """Write one whole line; any error marks the file as failed and is raised.
+
+        After an error the file may end in half a line, so the next line starts on a new one.
+        """
+        if self._torn:
+            data = b"\n" + data
         try:
             if self._file is None:
                 raise OSError("no session file")
@@ -563,10 +588,13 @@ class Recorder:
                 view = view[count:]
         except Exception:
             self._failed = True
+            self._torn = True
             raise
+        self._torn = False
         self._seq += 1
         self._written += len(data)
-        self._last_stamp = self._next_stamp
+        if self._next_stamp is not None:
+            self._last_stamp = self._next_stamp
 
     def _write(self, kind: str, fields: dict[str, object], *, final: bool = False) -> None:
         """Write one event, or count it as dropped; never raises.
@@ -665,6 +693,18 @@ class Recorder:
             return self._tools.get(name)
         return None
 
+    def _tick(self) -> float | None:
+        try:
+            return float(self._monotonic())
+        except Exception:
+            return None
+
+    def _elapsed_ms(self, pending: _Pending | None) -> int | None:
+        now = self._tick()
+        if pending is None or pending.started is None or now is None:
+            return None
+        return max(0, round((now - pending.started) * 1000))
+
     def _door_id(self, value: object) -> object:
         if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < MAX_ID:
             return value
@@ -698,7 +738,7 @@ class Recorder:
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
         event: dict[str, object] = {"from": side, "method": method, "id": request_id}
-        pending = _Pending(method, self._monotonic())
+        pending = _Pending(method, self._tick())
         if side == "client" and method == "tools/call":
             listed = self._listed(params.get("name"))
             tool = listed.name if listed is not None else None
@@ -758,8 +798,9 @@ class Recorder:
             event["tool"] = tool if tool is not None else UNLISTED
         event["ok"] = ok
         event["bytes"] = _encoded_size(error if error is not None else result)
-        if pending is not None:
-            event["ms"] = max(0, round((self._monotonic() - pending.started) * 1000))
+        elapsed = self._elapsed_ms(pending)
+        if elapsed is not None:
+            event["ms"] = elapsed
         walk = _Walk(self._view(tool))
         if not ok:
             event["error"] = self._error_event(walk, error)
