@@ -1,6 +1,7 @@
 """scripts/smoke_wheel.py installs a built wheel into a fresh environment and uses it."""
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -156,6 +157,7 @@ def test_the_built_wheel_passes_the_smoke_run(built_dist):
         text=True,
         cwd=ROOT,
         timeout=600,
+        env={**os.environ, "UV_OFFLINE": "1"},
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("OK ") == 5
