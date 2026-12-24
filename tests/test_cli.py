@@ -179,9 +179,9 @@ def test_lint_bad_fixture_prints_eight_r9_findings():
     assert len(lines) == 33
     assert lines[0] == "server: 9 tools"
     assert lines[1] == ""
-    assert lines[2] == "R9  Every write proposes, then confirms, then executes  (8 critical)"
-    assert all(line.startswith("  critical  ") for line in lines[3:11])
-    assert lines[11] == ""
+    start = lines.index("R9  Every write proposes, then confirms, then executes  (8 critical)")
+    assert all(line.startswith("  critical  ") for line in lines[start + 1 : start + 9])
+    assert lines[start + 9] == ""
     assert sum(1 for line in lines if line.startswith("R9  ")) == 1
     assert lines[-1].startswith("24 findings: 8 critical, 16 warning, 0 info. ")
     for line in lines:

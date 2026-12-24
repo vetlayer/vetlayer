@@ -3,12 +3,6 @@ bikeshop: 9 tools
 R1  Tools are tasks, not endpoints  (1 critical)
   critical  -  8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint
 
-R9  Every write proposes, then confirms, then executes  (4 critical)
-  critical  delete_ticket  looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-  critical  post_ticket_comments  looks like a write ("post" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-  critical  post_tickets  looks like a write ("post" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-  critical  put_ticket_by_id  looks like a write ("put" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-
 R4  Do not ship the same action under two names  (1 warning)
   warning  get_tickets  same action as "list_tickets" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other
 
@@ -33,6 +27,12 @@ R7  Enums over free strings where the set is known  (3 warning)
   warning  get_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject
   warning  list_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject
   warning  put_ticket_by_id  parameter "status" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject
+
+R9  Every write proposes, then confirms, then executes  (4 critical)
+  critical  delete_ticket  looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+  critical  post_ticket_comments  looks like a write ("post" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+  critical  post_tickets  looks like a write ("post" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+  critical  put_ticket_by_id  looks like a write ("put" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 
 R11  Writes are idempotent  (4 warning)
   warning  delete_ticket  looks like a write ("delete" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
