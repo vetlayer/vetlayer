@@ -680,9 +680,10 @@ def _span_of(found: Finding, field: str, parameter: str | None = None) -> tuple[
 
 
 def _holds_definitions(tools: "list[ToolReport]") -> bool:
-    """False for a report stored before it held definitions: no tool has a description,
-    parameters or a cut. Such a report does not say what any tool looked like."""
-    return any(t.description or t.parameters or t.capped for t in tools)
+    """False for a report stored before it held definitions: no tool entry has a `description`
+    key at all. Ask whether the field was stored, not whether it is empty: a tool really
+    without a description is stored with an empty one, and says "No description"."""
+    return any("description" in t.model_fields_set for t in tools)
 
 
 def _parameters(held: "ToolReport", cache: dict[tuple, Any] | None) -> dict[str, "ParameterReport"]:

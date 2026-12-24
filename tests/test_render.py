@@ -76,13 +76,6 @@ def surface(*names: str, name: str | None = "shop", version: str | None = "1.0")
     return Surface(server_name=name, server_version=version, tools=[tool(n) for n in names])
 
 
-def with_a_described_tool(surf: Surface) -> Surface:
-    """`surf` and one more tool with a description, so the report holds definitions (a report
-    where no tool has any is read as one stored before definitions, and shows "-")."""
-    extra = Tool(name="described", description="Has one.", input_schema={})
-    return surf.model_copy(update={"tools": [*surf.tools, extra]})
-
-
 def to_markdown(surf: Surface, findings) -> str:
     """The renderers take a Report; most tests here start from a surface and findings."""
     return render.to_markdown(build_report(surf, findings))
@@ -225,7 +218,7 @@ def test_markdown_marks_a_cut_server_name_and_version():
 
 def test_markdown_findings_are_grouped_by_rule_in_rule_order_with_linked_headings():
     f = [finding("b", "second", "R9", "critical"), finding("a", "first", "R4")]
-    md = to_markdown(with_a_described_tool(surface("a", "b")), f)
+    md = to_markdown(surface("a", "b"), f)
     r4 = "### [R4](https://vetlayer.dev/rules#r4) Do not ship the same action under two names"
     r9 = (
         "### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes"
@@ -250,15 +243,15 @@ def test_no_whole_server_section_without_such_findings():
 
 
 def test_duplicate_tool_names_share_one_row_group():
-    surf = with_a_described_tool(surface("a", "a", "b"))
+    surf = surface("a", "a", "b")
     f = [finding("a", "one"), finding("a", "two")]
     md = to_markdown(surf, f)
-    assert "4 tools" in md
+    assert "3 tools" in md
     assert md.count("| a | No description |") == 2
 
 
 def test_names_that_print_the_same_stay_two_rows():
-    surf = with_a_described_tool(surface("a\x07", "a\x1b"))
+    surf = surface("a\x07", "a\x1b")
     f = [finding("a\x07", "one"), finding("a\x1b", "two")]
     md = to_markdown(surf, f)
     assert md.count("| a | No description |") == 2
@@ -946,10 +939,14 @@ def test_an_empty_description_that_was_cut_shows_the_cut_mark_in_both_formats():
 
 
 def test_a_report_with_no_definition_anywhere_shows_a_dash_in_both_formats():
-    older = build_report(surface("a", "b"), [finding("a", "m", "R5")])
-    assert "| a | - | M. |" in render.to_markdown(older)
-    assert "No description" not in render.to_markdown(older)
-    assert "No description" not in render.to_html(older)
+    fresh = build_report(surface("a", "b"), [finding("a", "m", "R5")])
+    stored = fresh.model_copy(
+        update={"tools": [ToolReport.model_validate({"name": n}) for n in "ab"]}
+    )
+    assert "| a | - | M. |" in render.to_markdown(stored)
+    assert "No description" not in render.to_markdown(stored)
+    assert "No description" not in render.to_html(stored)
+    assert "| a | No description | M. |" in render.to_markdown(fresh)
 
 
 def test_a_name_with_nothing_printable_in_what_was_read_cannot_start_a_list():
@@ -1003,8 +1000,8 @@ def test_markdown_escapes_the_fix_printed_on_each_row(hostile):
 
 def test_markdown_prints_the_fix_of_each_row_after_what_was_seen():
     page = render.to_markdown(two_r6("cut one", "cut two"))
-    assert "| a | - | Seen a. Cut one. |" in page
-    assert "| b | - | Seen b. Cut two. |" in page
+    assert "| a | No description | Seen a. Cut one. |" in page
+    assert "| b | No description | Seen b. Cut two. |" in page
     assert "\nFix: " not in page
 
 

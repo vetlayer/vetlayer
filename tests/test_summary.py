@@ -1342,7 +1342,7 @@ def test_a_report_with_no_definition_text_anywhere_shows_a_dash_not_no_descripti
 
 def test_a_tool_whose_description_really_is_empty_in_a_current_report_says_so():
     current = defined_report(
-        ToolReport(name="a"),
+        ToolReport(name="a", description=""),
         ToolReport(name="b", description="Has one."),
         findings=[fnd("R5", "warning", "a")],
     )
@@ -1595,3 +1595,38 @@ def test_the_parameters_of_a_tool_are_looked_up_in_a_dict_not_searched_for_each_
     result = summarize(held_with(tool, findings=found))
     assert len(section(result, "R7").rows) == 300
     assert len(reads) <= 60 * 2, len(reads)  # a linear search would read about 9000
+
+
+# ---------------------------------------------------------------- fixes 3: stored or empty
+
+
+def test_a_fresh_report_on_a_tool_with_no_description_says_no_description_in_all_three_places():
+    from vetlayer.render import to_markdown
+
+    surf = Surface(server_name="s", server_version=None, tools=[Tool(name="a", input_schema={})])
+    fresh = build_report(surf, [fnd("R5", "warning", "a")])
+    again = Report.model_validate_json(fresh.model_dump_json())
+    for report in (fresh, again):
+        result = summarize(report)
+        [row] = section(result, "R5").rows
+        assert row.served.kind == "description" and row.served.text is None
+        assert result.tool_sections[0].held and result.tool_sections[0].description is None
+        assert "| a | No description |" in to_markdown(report)
+
+
+def test_a_stored_report_whose_tool_entries_hold_only_a_name_shows_a_dash():
+    from vetlayer.render import to_markdown
+
+    stored = Report.model_validate(
+        {
+            "server": "s",
+            "server_version": None,
+            "tools": [{"name": "a"}],
+            "findings": [fnd("R5", "warning", "a").model_dump()],
+            "summary": {"tools": 1, "findings": 1, "critical": 0, "warning": 1, "info": 0},
+        }
+    )
+    result = summarize(stored)
+    assert section(result, "R5").rows[0].served.kind == "none"
+    assert result.tool_sections[0].held is False
+    assert "| a | - |" in to_markdown(stored)
