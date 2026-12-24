@@ -2,7 +2,7 @@
 
 ## What is here
 
-One directory per server host. Each holds `report.json`, the same report `vetlayer lint --format json` prints, and `report.md`, the same report as Markdown. `report.json` holds the server's name and version as the server reported them; for each tool its name, description, parameters and annotation hints as served, cut to fixed limits; and Vetlayer's findings, each once, in `findings`, naming its tool, with its fix and its evidence. It holds no raw schemas. `report.md` shows the findings and the tools they name; it does not repeat the descriptions.
+One directory per server host. Each holds `report.json`, the same report `vetlayer lint --format json` prints, and `report.md`, the same report as Markdown. `report.json` holds the server's name and version as the server reported them; for each tool its name, description, parameters and annotation hints as served, cut to fixed limits; and Vetlayer's findings, each once, in `findings`, naming its tool, with its fix and its evidence. It holds no raw schemas. `report.md` opens with the counts, a table of the fourteen rules and where to start, then lists what each rule found; each row shows the start of the tool's description, cut at 160 characters, next to what the linter saw.
 
 ## How they were made
 

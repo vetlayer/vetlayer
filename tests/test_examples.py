@@ -151,6 +151,7 @@ def test_what_is_here_says_what_the_reports_hold():
     text = _what_is_here()
     assert "no tool descriptions" not in text
     assert "no schemas" not in text
+    assert "does not repeat the descriptions" not in text
     for phrase in [
         "the same report `vetlayer lint --format json` prints",
         "name and version as the server reported them",
@@ -158,6 +159,8 @@ def test_what_is_here_says_what_the_reports_hold():
         "cut to fixed limits",
         "each once, in `findings`, naming its tool, with its fix and its evidence",
         "no raw schemas",
+        "`report.md` opens with the counts, a table of the fourteen rules and where to start",
+        "each row shows the start of the tool's description, cut at 160 characters",
     ]:
         assert phrase in text, phrase
 

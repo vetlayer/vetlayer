@@ -8,7 +8,9 @@ renderers, because the model may come back from the stored JSON of a hostile ser
 
 Pure functions: no I/O, no clock. Server-supplied text (server name and version, tool names,
 finding messages) goes through `one_line` and then through the format's escaping, always
-together, in `_md` and `_html`. Nothing here may put server text anywhere else.
+together: in `_md` and its helpers in `vetlayer.markdown_report` (which also holds
+`to_markdown`, re-exported here), and in `_html` for the HTML page. Nothing here may put server
+text anywhere else.
 """
 
 import html
@@ -20,6 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from vetlayer.markdown_report import to_markdown  # noqa: F401  (re-exported)
 from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, Rule, doc_url
 from vetlayer.surface import Surface, Tool, one_line
 
@@ -41,8 +44,6 @@ ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
 TEXT_BUDGET = 160_000  # all definition text of one report
 _INT_LIMIT = 2**63
 _WHOLE_SERVER = "Whole server"
-_MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
-_WWW = re.compile(r"www\.", re.IGNORECASE)
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 _CSS = """\
@@ -482,16 +483,6 @@ def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
     )
 
 
-def _md(text: str | None, limit: int = 200) -> str:
-    """Server text for Markdown: one line, then escaped so it stays plain text."""
-    escaped = _MD_SPECIAL.sub(lambda m: "\\" + m.group(0), one_line(text or "", limit))
-    escaped = escaped.replace("://", ":\\//")
-    escaped = _WWW.sub(lambda m: m.group(0)[:3] + "\\.", escaped)
-    # GFM finds email autolinks after escapes are resolved, so `\@` does nothing: split the
-    # address with an empty comment instead.
-    return escaped.replace("@", "@<!-- -->")
-
-
 def _html(text: str | None, limit: int = 200) -> str:
     """Server text for HTML: one line, then escaped so it stays plain text."""
     return html.escape(one_line(text or "", limit), quote=True)
@@ -534,42 +525,6 @@ def _sections(report: Report) -> list[tuple[str | None, list[Finding]]]:
 def _fmt_version(report: Report, fmt: Callable[[str | None], str]) -> tuple[str, str]:
     name = fmt(report.server) or "server"
     return name, fmt(report.server_version)
-
-
-def to_markdown(report: Report, rules: Sequence[Rule] | None = None) -> str:
-    """The report as GitHub-flavored Markdown, ending in one newline."""
-    rules = RULES if rules is None else rules
-    name, version = _fmt_version(report, _md)
-    out = [f"# {name} {version}".rstrip(), "", _summary(report), "", "## Findings", ""]
-    if report.findings:
-        out += ["| Rule | Severity | Tool | Message |", "| --- | --- | --- | --- |"]
-        for f in report.findings:
-            out.append(
-                f"| [{_md(f.rule)}]({f.doc}) | {_md(f.severity)} | {_md(f.tool) or '-'} "
-                f"| {_md(f.message, MESSAGE_LIMIT)} |"
-            )
-    else:
-        out.append("No findings.")
-    out += ["", "## Tools", ""]
-    sections = _sections(report)
-    if not sections:
-        out += ["No tools.", ""]
-    for raw, group in sections:
-        out += [f"### {_WHOLE_SERVER if raw is None else _md(raw) or '-'}", ""]
-        if group:
-            out += [
-                f"- {_md(f.rule)} ({_md(f.severity)}): {_md(f.message, MESSAGE_LIMIT)}"
-                for f in group
-            ]
-        else:
-            out.append("No findings.")
-        out.append("")
-    out += ["## Rules", "", "| Rule | Severity | Title |", "| --- | --- | --- |"]
-    for rule in rules:
-        out.append(
-            f"| [{_md(rule.id)}]({doc_url(rule.id)}) | {_md(rule.severity)} | {_md(rule.title)} |"
-        )
-    return "\n".join(out) + "\n"
 
 
 def _cls(severity: str) -> str:

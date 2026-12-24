@@ -238,6 +238,11 @@ R5_ONLY_INFO = "{i} descriptions are long enough but say nothing about when to u
 R5_ONLY_INFO_ONE = "{i} description is long enough but says nothing about when to use the tool"
 R4_ONE_PAIR = "Two tools do the same thing under different names."
 
+NO_FINDINGS = "No findings"
+NO_DESCRIPTION = "No description"
+FIX_LABEL = "Fix"
+R1_MATCHING = "Named like an endpoint"
+R1_OTHERS = "Not named like an endpoint"
 WHOLE_SURFACE = "The whole surface"
 WHOLE_SURFACE_CHIP = "whole surface"
 ONE_PAIR = "1 pair"
@@ -279,6 +284,11 @@ def _collect_wording() -> tuple[str, ...]:
             R5_ONLY_INFO,
             R5_ONLY_INFO_ONE,
             R4_ONE_PAIR,
+            NO_FINDINGS,
+            NO_DESCRIPTION,
+            FIX_LABEL,
+            R1_MATCHING,
+            R1_OTHERS,
             WHOLE_SURFACE,
             WHOLE_SURFACE_CHIP,
             ONE_PAIR,
