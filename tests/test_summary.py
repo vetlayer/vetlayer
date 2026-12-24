@@ -1689,3 +1689,35 @@ def test_what_was_read_says_how_many_names_and_lists_the_distinct_ones(
 def test_a_cut_name_keeps_its_mark_in_the_list_of_names():
     tool = ToolReport(name="a", description="d", capped=["name"])
     assert summarize(defined_report(tool)).read_names == ("a\u2026",)
+
+
+# ---------------------------------------------------------------- fixes 3: look-ups and keys
+
+
+def two_parameters(first: str, second: str, d1: str, d2: str) -> ToolReport:
+    def make(name, text):
+        return ParameterReport(
+            name=name, required=False, type="object", description=text, enum=None, capped=[]
+        )
+
+    return ToolReport(name="a", description="d", parameters=[make(first, d1), make(second, d2)])
+
+
+def served_texts(tool: ToolReport, *parameters: str) -> list[str]:
+    found = [
+        fnd("R6", "warning", "a", evidence=[Evidence(field="parameter", parameter=p, note="x")])
+        for p in parameters
+    ]
+    rows = section(summarize(held_with(tool, findings=found)), "R6").rows
+    return [r.served.text.plain for r in rows]
+
+
+def test_two_free_form_objects_of_one_tool_each_show_their_own_description():
+    tool = two_parameters("p1", "p2", "the first object", "the second object")
+    assert served_texts(tool, "p1", "p2") == ["the first object", "the second object"]
+    assert served_texts(tool, "p2", "p1") == ["the second object", "the first object"]
+
+
+def test_the_first_of_two_parameters_with_one_name_is_the_one_shown():
+    tool = two_parameters("p", "p", "from the first", "from the second")
+    assert served_texts(tool, "p", "p") == ["from the first", "from the first"]
