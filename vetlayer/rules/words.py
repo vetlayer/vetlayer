@@ -301,6 +301,18 @@ def _classify(
     return ("read", base, "description", first[0][1], first[0][2]) if base else None
 
 
+def tool_class(
+    name: str, description: str, annotations: object = None
+) -> Literal["read", "write"] | None:
+    """`"read"`, `"write"` or None: the kind of tool that `_classify` decides, without the evidence.
+
+    It is the one decision behind `read_indicator` and `write_indicator`, so the three never
+    disagree.
+    """
+    result = _classify(name, description, annotations)
+    return result[0] if result else None
+
+
 def write_indicator(
     name: str, description: str, annotations: object = None
 ) -> tuple[str, str] | None:
