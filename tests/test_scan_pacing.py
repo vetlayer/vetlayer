@@ -5,7 +5,7 @@ Time is virtual and the servers are replaced by functions; nothing here touches 
 
 import csv
 import heapq
-import time
+import sys
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
@@ -25,6 +25,7 @@ from vetlayer.scan import (
 from vetlayer.surface import Surface, SurfaceError, Tool
 
 PAUSE = DOMAIN_PAUSE_S
+LINES_PER_ENTRY_BOUND = 220
 
 pytestmark = pytest.mark.usefixtures("no_outside_lookup")
 
@@ -306,17 +307,72 @@ class InstantTime:
         await anyio.sleep(0)
 
 
-@pytest.mark.parametrize("domains", [3, 60_000])
-def test_sixty_thousand_entries_are_scheduled_in_a_few_seconds(domains, tmp_path):
-    entries = [Entry(n, "s", f"https://h{n}.d{n % domains}.example/mcp") for n in range(60_000)]
+SCAN_SOURCE = scan_module.__file__
+
+
+def lines_run(count: int, domains: int, out: Path) -> int:
+    """The number of source lines of `vetlayer/scan.py` that run to scan `count` entries.
+
+    The count does not depend on the speed of the machine, so a scheduler whose work grows
+    faster than the list shows as a ratio, not as a time.
+    """
+    entries = [Entry(n, "s", f"https://h{n}.d{n % domains}.example/mcp") for n in range(count)]
     instant = InstantTime()
-    calls = []
+    seen = [0]
+
+    def trace_lines(frame, event, arg):
+        if event == "line":
+            seen[0] += 1
+        return trace_lines
+
+    def trace_calls(frame, event, arg):
+        return trace_lines if frame.f_code.co_filename == SCAN_SOURCE else None
 
     async def reader(entry):
-        calls.append(entry.index)
         return Outcome("error", message="x")
 
-    started = time.process_time()
+    previous = sys.gettrace()
+    sys.settrace(trace_calls)
+    try:
+        anyio.run(
+            partial(
+                scan_servers,
+                entries,
+                out,
+                environ={},
+                lint_entry=reader,
+                monotonic=instant.monotonic,
+                sleep=instant.sleep,
+            )
+        )
+    finally:
+        sys.settrace(previous)
+    return seen[0]
+
+
+@pytest.mark.parametrize("domains", ["three", "one_per_entry"])
+def test_the_work_of_scheduling_grows_in_step_with_the_list(domains, tmp_path):
+    shape = (lambda n: 3) if domains == "three" else (lambda n: n)
+    small = lines_run(5_000, shape(5_000), tmp_path / "small")
+    large = lines_run(20_000, shape(20_000), tmp_path / "large")
+    assert large <= 4.5 * small
+    assert large <= LINES_PER_ENTRY_BOUND * 20_000
+
+
+def test_sixty_thousand_entries_are_each_scanned_once_with_four_in_flight_at_most(tmp_path):
+    entries = [Entry(n, "s", f"https://h{n}.d{n % 3}.example/mcp") for n in range(60_000)]
+    instant = InstantTime()
+    calls = []
+    live = {"now": 0, "peak": 0}
+
+    async def reader(entry):
+        live["now"] += 1
+        live["peak"] = max(live["peak"], live["now"])
+        calls.append(entry.index)
+        await anyio.sleep(0)
+        live["now"] -= 1
+        return Outcome("error", message="x")
+
     results = anyio.run(
         partial(
             scan_servers,
@@ -328,7 +384,8 @@ def test_sixty_thousand_entries_are_scheduled_in_a_few_seconds(domains, tmp_path
             sleep=instant.sleep,
         )
     )
-    assert time.process_time() - started < 5
-    assert len(results) == len(calls) == 60_000
+    assert sorted(calls) == list(range(60_000))
+    assert len(results) == 60_000
+    assert live["peak"] <= CONCURRENCY
     with open(tmp_path / "summary.csv", encoding="utf-8", newline="") as handle:
         assert sum(1 for _ in csv.reader(handle)) == 60_001

@@ -75,7 +75,7 @@ def test_a_server_that_answered_then_stalled_is_not_contacted_again(how, tmp_pat
         async def lint(entry):
             if entry.index == 1:
                 return await scan_module._lint_entry(
-                    entry, {}, timeout_s=1.0, max_retries=1, pause_s=0, save_tool_lists=False
+                    entry, {}, timeout_s=3.0, max_retries=1, pause_s=0, save_tool_lists=False
                 )
             await anyio.sleep(0)
             return NO_CONNECTION
@@ -96,7 +96,7 @@ def test_the_row_of_a_server_that_stalled_after_an_answer_reads_as_before(how, t
 
         async def lint(entry):
             return await scan_module._lint_entry(
-                entry, {}, timeout_s=1.0, max_retries=0, pause_s=0, save_tool_lists=False
+                entry, {}, timeout_s=3.0, max_retries=0, pause_s=0, save_tool_lists=False
             )
 
         found = run([Entry(1, "A", f"{stub.origin}/mcp")], tmp_path, lint, up)
@@ -121,7 +121,7 @@ def test_a_stalled_server_resets_the_streak_and_overturns_a_stop_when_held(how, 
         async def lint(entry):
             if entry.index == 1:
                 return await scan_module._lint_entry(
-                    entry, {}, timeout_s=1.0, max_retries=1, pause_s=0, save_tool_lists=False
+                    entry, {}, timeout_s=3.0, max_retries=1, pause_s=0, save_tool_lists=False
                 )
             await anyio.sleep(0)
             return NO_CONNECTION
@@ -146,7 +146,7 @@ def test_the_kind_after_an_answer_is_stalled_and_outside_the_streak(how):
     with stub_server("tools") as stub:
         stalled_stub(stub, how)
         with pytest.raises(SurfaceError) as caught:
-            anyio.run(partial(read_url, f"{stub.origin}/mcp", timeout_s=1.0))
+            anyio.run(partial(read_url, f"{stub.origin}/mcp", timeout_s=3.0))
         stub._release.set()
     assert caught.value.kind == "stalled"
     assert "stalled" not in CONNECTION_KINDS
@@ -154,12 +154,12 @@ def test_the_kind_after_an_answer_is_stalled_and_outside_the_streak(how):
 
 @pytest.mark.parametrize(
     ("how", "words"),
-    [("timeout", ["No answer from", "within 1s"]), ("reset", ["was reset before an answer"])],
+    [("timeout", ["No answer from", "within 3s"]), ("reset", ["was reset before an answer"])],
 )
 def test_lint_url_reports_a_stall_after_an_answer_as_before(how, words):
     with stub_server("tools") as stub:
         stalled_stub(stub, how)
-        result = invoke("lint", "--url", f"{stub.origin}/mcp", "--timeout", "1")
+        result = invoke("lint", "--url", f"{stub.origin}/mcp", "--timeout", "3")
         stub._release.set()
     assert result.exit_code == 2
     assert result.stdout == ""

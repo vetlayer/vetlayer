@@ -354,23 +354,25 @@ def test_the_check_gives_each_host_a_bounded_time(monkeypatch):
 
 
 class SlowReader:
-    """Entry `slow` answers with `word` after `delay` seconds; every other entry gets `rest`."""
+    """Entry `slow` answers with `word` once the check has started; the others get `rest`."""
 
-    def __init__(self, slow=1, word="ok", delay=0.2, rest="unreachable") -> None:
-        self.slow, self.word, self.delay, self.rest = slow, word, delay, rest
+    def __init__(self, slow=1, word="ok", rest="unreachable") -> None:
+        self.slow, self.word, self.rest = slow, word, rest
+        self.released = False
         self.calls: list[int] = []
 
     async def __call__(self, entry: Entry) -> Outcome:
         self.calls.append(entry.index)
         if entry.index == self.slow:
-            await anyio.sleep(self.delay)
+            while not self.released:
+                await anyio.sleep(0)
             return outcome(self.word)
         await anyio.sleep(0)
         return outcome(self.rest)
 
 
 class SlowCheck:
-    def __init__(self, up: bool, delay: float = 0.5, reader=None) -> None:
+    def __init__(self, up: bool, delay: float = 0.05, reader=None) -> None:
         self.up, self.delay, self.reader = up, delay, reader
         self.calls = 0
         self.started_before = self.started_after = None
@@ -378,6 +380,8 @@ class SlowCheck:
     async def __call__(self) -> bool:
         self.calls += 1
         self.started_before = len(self.reader.calls) if self.reader else None
+        if self.reader:
+            self.reader.released = True
         await anyio.sleep(self.delay)
         self.started_after = len(self.reader.calls) if self.reader else None
         return self.up
@@ -405,7 +409,7 @@ def test_a_server_that_answers_during_the_check_keeps_its_row_and_overturns_the_
 
 
 def test_an_answer_that_was_in_flight_is_not_contacted_again_after_a_stop_that_stands(tmp_path):
-    reader = SlowReader(word="ok", delay=0.2)
+    reader = SlowReader(word="ok")
     go(long_entries(), tmp_path, reader, SlowCheck(up=False, reader=reader))
     after = SlowReader(slow=0, rest="ok")
     go(long_entries(), tmp_path, after, Check(up=True), resume=True)
@@ -414,7 +418,7 @@ def test_an_answer_that_was_in_flight_is_not_contacted_again_after_a_stop_that_s
 
 
 def test_a_stop_with_everything_in_flight_also_failing_leaves_those_without_a_row(tmp_path):
-    reader = SlowReader(word="unreachable", delay=0.2)
+    reader = SlowReader(word="unreachable")
     check = SlowCheck(up=False, reader=reader)
     with pytest.raises(ConnectionDownError) as stopped:
         go(long_entries(), tmp_path, reader, check)
@@ -430,7 +434,7 @@ def test_a_stop_with_everything_in_flight_also_failing_leaves_those_without_a_ro
 
 
 def test_nothing_new_starts_between_the_streak_and_the_verdict(tmp_path):
-    reader = SlowReader(word="unreachable", delay=0.2)
+    reader = SlowReader(word="unreachable")
     check = SlowCheck(up=False, reader=reader)
     with pytest.raises(ConnectionDownError):
         go(long_entries(), tmp_path, reader, check)
