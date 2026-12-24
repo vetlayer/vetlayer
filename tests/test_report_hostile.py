@@ -137,3 +137,9 @@ def test_an_index_with_the_right_version_and_no_tables_is_refused(tmp_path):
         result = invoke("report", "--dir", str(tmp_path), *args)
         assert result.exit_code == 2 and result.stdout == ""
         assert result.stderr == f"vetlayer: {UNUSABLE}\n"
+
+
+def test_a_start_with_an_escape_sequence_is_printed_as_question_marks(tmp_path):
+    write(tmp_path / "index.db", sessions=[("s1", "2026\x1b[2J\nx")])
+    out = invoke("report", "--dir", str(tmp_path)).stdout
+    assert "First session start: 2026?[2J?x\n" in out
