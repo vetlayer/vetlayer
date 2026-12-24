@@ -44,8 +44,7 @@
         "destructive_hint": false,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "send_stripe_feedback",
@@ -104,61 +103,7 @@
         "destructive_hint": false,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "send_stripe_feedback",
-          "message": "looks like a write (\"send\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 4,
-              "note": "write verb \"send\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "send_stripe_feedback",
-          "message": "looks like a write (\"send\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 4,
-              "note": "write verb \"send\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 5 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "search_stripe_documentation",
@@ -203,27 +148,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "search_stripe_documentation",
-          "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "19 words"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "stripe_search",
@@ -243,8 +168,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "get_stripe_account_info",
@@ -255,27 +179,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_stripe_account_info",
-          "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "12 words"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "stripe_api_search",
@@ -311,35 +215,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R4",
-          "severity": "warning",
-          "tool": "stripe_api_search",
-          "message": "same action as \"stripe_api_read\" (same verb and object in the name): keep one tool and remove or rename the other",
-          "fix": "keep one tool and remove or rename the other",
-          "doc": "https://vetlayer.dev/rules#r4",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            },
-            {
-              "tool": "stripe_api_read",
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "stripe_api_details",
@@ -359,8 +235,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "stripe_api_read",
@@ -388,27 +263,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R6",
-          "severity": "warning",
-          "tool": "stripe_api_read",
-          "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
-          "fix": "replace it with a few typed parameters",
-          "doc": "https://vetlayer.dev/rules#r6",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": "parameters",
-              "start": null,
-              "end": null,
-              "note": "object type with no properties and no schema"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "stripe_api_write",
@@ -446,53 +301,7 @@
         "destructive_hint": true,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R6",
-          "severity": "warning",
-          "tool": "stripe_api_write",
-          "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
-          "fix": "replace it with a few typed parameters",
-          "doc": "https://vetlayer.dev/rules#r6",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": "parameters",
-              "start": null,
-              "end": null,
-              "note": "object type with no properties and no schema"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "stripe_api_write",
-          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "annotations",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "destructiveHint is true"
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 3 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_balance_summary",
@@ -503,8 +312,7 @@
         "destructive_hint": false,
         "idempotent_hint": true
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "stripe_analytics",
@@ -543,8 +351,7 @@
       },
       "capped": [
         "description"
-      ],
-      "findings": []
+      ]
     }
   ],
   "findings": [

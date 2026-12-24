@@ -581,7 +581,7 @@ def test_the_clean_bike_shop_json_holds_no_evidence_key_and_every_tool_its_defin
     assert result.exit_code == 0, result.stderr
     document = json.loads(result.stdout)
     assert document["findings"] == []
-    assert all(t["findings"] == [] for t in document["tools"])
+    assert all("findings" not in t for t in document["tools"])
     assert '"evidence"' not in result.stdout
     for t in document["tools"]:
         assert {"description", "parameters", "annotations", "capped"} <= t.keys()
@@ -756,7 +756,7 @@ def test_info_in_json(tmp_path):
         "info": 1,
     }
     [entry] = document["tools"]
-    assert entry["findings"] == [finding]
+    assert "findings" not in entry
 
 
 def test_info_in_markdown(tmp_path):

@@ -13,11 +13,7 @@ from vetlayer.rules import run
 SITE_LIMIT = 262_144
 
 
-def compressed_size(surf, findings) -> int:
-    return len(zlib.compress(report_json(build_report(surf, findings)).encode(), 6))
-
-
-def test_a_report_of_2000_tools_fits_the_site_limit_only_with_the_tool_charge(monkeypatch):
+def test_a_report_of_2000_tools_fits_the_site_limit_and_holds_no_definition_text():
     surf = surface(11, 2000, 600, 1.0, 12)
     findings = run(surf)
     assert render.TOOL_CHARGE == 80
@@ -34,8 +30,6 @@ def test_a_report_of_2000_tools_fits_the_site_limit_only_with_the_tool_charge(mo
         assert held.parameters == []
         assert ("description" in held.capped) == (served.description != "")
         assert ("parameters" in held.capped) == bool(served.parameters)
-    monkeypatch.setattr(render, "TOOL_CHARGE", 0)
-    assert compressed_size(surf, findings) > SITE_LIMIT
 
 
 def test_the_synthetic_surface_is_the_same_for_the_same_seed():

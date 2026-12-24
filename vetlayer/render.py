@@ -18,7 +18,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, Rule, doc_url
 from vetlayer.surface import Surface, Tool, one_line
@@ -33,13 +33,11 @@ TYPE_LIMIT = 80  # a parameter type
 ENUM_LIMIT = 20  # enum values held per parameter
 ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
 # The text budget. Each distinct tool is charged TOOL_CHARGE characters against TEXT_BUDGET before
-# any of its text, because every tool costs a report about as much in findings and entries as
-# that much text. The budget applies when the text plus the charges pass TEXT_BUDGET, and then
+# any of its text. The budget applies when the text plus the charges pass TEXT_BUDGET, and then
 # each tool may hold TEXT_BUDGET // tools - TOOL_CHARGE characters (none when that is not
-# positive). From 2000 tools on the report holds no definition text. This keeps a report of 2000
-# tools with about 2.5 findings a tool within the 262,144 compressed bytes the site keeps
-# (measured by tests/test_report_size.py); a surface of 139 tools holding 110,000 characters
-# is not cut.
+# positive). From 2000 tools on the report holds no definition text. A surface of 139 tools
+# holding 110,000 characters is not cut. A report of 2000 tools with about 2.5 findings a tool
+# fits the 262,144 compressed bytes the site keeps (measured by tests/test_report_size.py).
 TEXT_BUDGET = 160_000  # all definition text of one report, with the charges
 TOOL_CHARGE = 80  # characters charged for each distinct tool
 _INT_LIMIT = 2**63
@@ -101,9 +99,11 @@ class ParameterReport(_Model):
 
 
 class ToolReport(_Model):
-    """One tool name the server listed, its served definition and the findings that name it.
+    """One tool name the server listed and its served definition.
 
-    The definition fields default to empty so a report stored without them still loads.
+    The definition fields default to empty so a report stored without them still loads. The
+    findings that name a tool are held once, in `Report.findings`; a stored report whose tool
+    entries carry a `findings` list loads, and the list is dropped.
     """
 
     name: str
@@ -111,7 +111,13 @@ class ToolReport(_Model):
     parameters: list[ParameterReport] = []
     annotations: Annotations | None = None
     capped: list[Literal["description", "parameters"]] = []
-    findings: list[Finding]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_stored_findings(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "findings" in data:
+            return {key: value for key, value in data.items() if key != "findings"}
+        return data
 
 
 class Summary(_Model):
@@ -127,9 +133,9 @@ class Summary(_Model):
 class Report(_Model):
     """The full report. Field order is the order of the JSON output.
 
-    `tools` has one entry per distinct tool name, in surface order. `findings` is the whole
-    sorted list, including those with no tool and those naming a tool the server did not list;
-    those two kinds appear only there.
+    `tools` has one entry per distinct tool name, in surface order. `findings` holds every
+    finding once, sorted, each naming its tool (or none for the whole server); it includes
+    findings that name a tool the server did not list.
     """
 
     server: str | None
@@ -326,7 +332,7 @@ def _annotations(raw: dict[str, Any] | None) -> Annotations | None:
 
 
 def _define(tool: Tool) -> ToolReport:
-    """The held definition of a tool after the per-field caps; findings are filled in later."""
+    """The held definition of a tool after the per-field caps."""
     description, description_capped = _cut(_text(tool.description), DESCRIPTION_LIMIT)
     properties = tool.input_schema.get("properties")
     listed = tool.input_schema.get("required")
@@ -348,7 +354,6 @@ def _define(tool: Tool) -> ToolReport:
         parameters=parameters,
         annotations=_annotations(tool.annotations),
         capped=_marks(("description", description_capped), ("parameters", parameters_capped)),
-        findings=[],
     )
 
 
@@ -425,25 +430,18 @@ def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
 
 
 def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
-    """Group `findings` (already sorted) by tool and count them; inputs are not changed."""
+    """The report of `surface` and `findings` (already sorted); inputs are not changed."""
     raw: dict[str, list[Tool]] = {}
     for t in surface.tools:
         raw.setdefault(_text(t.name), []).append(t)
     defined = {name: _define(tools[0]) for name, tools in raw.items()}
     held = {t.name: t for t in _budgeted(list(defined.values()))}
     cleaned = [_clean(f, held, raw) for f in findings]
-    by_tool: dict[str, list[Finding]] = {}
-    for f in cleaned:
-        if f.tool is not None:
-            by_tool.setdefault(f.tool, []).append(f)
-    tools = {
-        name: t.model_copy(update={"findings": by_tool.get(name, [])}) for name, t in held.items()
-    }
     counts = {sev: sum(1 for f in cleaned if f.severity == sev) for sev in SEVERITY_ORDER}
     return Report(
         server=_opt(surface.server_name),
         server_version=_opt(surface.server_version),
-        tools=list(tools.values()),
+        tools=list(held.values()),
         findings=cleaned,
         summary=Summary(tools=len(surface.tools), findings=len(cleaned), **counts),
     )
@@ -480,19 +478,21 @@ def _summary(report: Report) -> str:
 def _sections(report: Report) -> list[tuple[str | None, list[Finding]]]:
     """Per-tool groups: whole-server first, then surface order, then unknown tools.
 
-    Grouping is by exact raw name; the first element is the raw name (None: whole server).
+    Grouping is by exact raw name, each group in the order of `report.findings`; the first
+    element is the raw name (None: whole server).
     """
     out: list[tuple[str | None, list[Finding]]] = []
-    whole = [f for f in report.findings if f.tool is None]
+    whole: list[Finding] = []
+    named: dict[str, list[Finding]] = {}
+    for f in report.findings:
+        if f.tool is None:
+            whole.append(f)
+        else:
+            named.setdefault(f.tool, []).append(f)
     if whole:
         out.append((None, whole))
-    known = {t.name for t in report.tools}
-    out.extend((t.name, t.findings) for t in report.tools)
-    unknown: dict[str, list[Finding]] = {}
-    for f in report.findings:
-        if f.tool is not None and f.tool not in known:
-            unknown.setdefault(f.tool, []).append(f)
-    out.extend(unknown.items())
+    out.extend((t.name, named.pop(t.name, [])) for t in report.tools)
+    out.extend(named.items())
     return out
 
 

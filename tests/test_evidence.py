@@ -377,11 +377,11 @@ def test_a_name_with_a_lone_surrogate_before_the_span_nulls_it():
     assert span(held) == [(0, 1)]
 
 
-def test_the_two_copies_of_a_finding_are_equal():
+def test_a_finding_is_held_once_with_its_resolved_evidence():
     surf = surface(tool(description="hello"))
     report, held = resolved(surf, item(start=0, end=3), item(start=0, end=99))
-    assert report.tools[0].findings == report.findings
-    assert report.tools[0].findings[0].evidence == held
+    assert not hasattr(report.tools[0], "findings")
+    assert report.findings[0].evidence == held
 
 
 def test_the_text_cut_by_the_budget_nulls_a_span_past_it(monkeypatch):

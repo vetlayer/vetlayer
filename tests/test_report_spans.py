@@ -196,7 +196,7 @@ def test_every_span_of_a_report_indexes_the_text_the_report_holds(monkeypatch):
                     assert item.field != "parameter" or item.parameter is not None
                     assert 0 <= item.start < item.end
         report = build_report(surf, findings)
-        for found in [*report.findings, *(f for t in report.tools for f in t.findings)]:
+        for found in report.findings:
             for item in found.evidence:
                 if item.field in ("required", "annotations", "surface") or (
                     item.field == "parameter" and item.parameter is None

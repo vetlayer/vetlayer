@@ -74,9 +74,7 @@ def test_the_bikeshop_get_tickets_entry():
         "parameters",
         "annotations",
         "capped",
-        "findings",
     ]
-    findings = entry.pop("findings")
     assert entry == {
         "name": "get_tickets",
         "description": "Get tickets.",
@@ -101,7 +99,7 @@ def test_the_bikeshop_get_tickets_entry():
         "annotations": None,
         "capped": [],
     }
-    assert findings == [f for f in document["findings"] if f["tool"] == "get_tickets"]
+    assert any(f["tool"] == "get_tickets" for f in document["findings"])
 
 
 def test_a_report_stored_with_only_name_and_findings_still_loads():

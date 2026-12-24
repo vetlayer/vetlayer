@@ -305,4 +305,4 @@ def test_json_carries_each_tools_served_definition_and_an_evidence_list():
         assert len(found["evidence"]) >= 1
         if found["rule"] in ("R9", "R11"):
             assert len(found["evidence"]) == 2
-    assert all("evidence" in f for t in document["tools"] for f in t["findings"])
+    assert all("findings" not in t for t in document["tools"])

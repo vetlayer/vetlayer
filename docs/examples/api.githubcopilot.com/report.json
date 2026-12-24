@@ -101,79 +101,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "add_comment_to_pending_review",
-          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 3,
-              "note": "write verb \"add\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 10 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "add_comment_to_pending_review",
-          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 3,
-              "note": "write verb \"add\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 10 parameters"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "info",
-          "tool": "add_comment_to_pending_review",
-          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
-          "fix": "say when to reach for the tool and what to use instead in near cases",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "28 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "add_issue_comment",
@@ -242,61 +170,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "add_issue_comment",
-          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 3,
-              "note": "write verb \"add\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 6 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "add_issue_comment",
-          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 3,
-              "note": "write verb \"add\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 6 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "add_reply_to_pull_request_comment",
@@ -365,79 +239,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "add_reply_to_pull_request_comment",
-          "message": "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 3,
-              "note": "write verb \"add\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 6 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "add_reply_to_pull_request_comment",
-          "message": "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 3,
-              "note": "write verb \"add\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 6 parameters"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "info",
-          "tool": "add_reply_to_pull_request_comment",
-          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
-          "fix": "say when to reach for the tool and what to use instead in near cases",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "45 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "create_branch",
@@ -481,79 +283,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "create_branch",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 4 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "create_branch",
-          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "8 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "create_branch",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 4 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "create_or_update_file",
@@ -629,61 +359,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "create_or_update_file",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 8 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "create_or_update_file",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 8 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "create_pull_request",
@@ -767,79 +443,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "create_pull_request",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 9 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "create_pull_request",
-          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "9 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "create_pull_request",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 9 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "create_repository",
@@ -891,79 +495,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "create_repository",
-          "message": "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "create_repository",
-          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "11 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "create_repository",
-          "message": "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"create\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 5 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "delete_file",
@@ -1015,79 +547,7 @@
         "destructive_hint": true,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "delete_file",
-          "message": "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "annotations",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "destructiveHint is true"
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "delete_file",
-          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "7 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "delete_file",
-          "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "annotations",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "destructiveHint is true"
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 5 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "fork_repository",
@@ -1123,27 +583,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "fork_repository",
-          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "10 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_commit",
@@ -1207,27 +647,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_commit",
-          "message": "description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "9 words"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_file_contents",
@@ -1287,27 +707,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_file_contents",
-          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "12 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_label",
@@ -1343,27 +743,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_label",
-          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "7 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_latest_release",
@@ -1391,27 +771,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_latest_release",
-          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "8 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_me",
@@ -1422,8 +782,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "get_release_by_tag",
@@ -1459,27 +818,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_release_by_tag",
-          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "12 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_tag",
@@ -1515,27 +854,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_tag",
-          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "11 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_team_members",
@@ -1563,27 +882,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_team_members",
-          "message": "description is thin (only 17 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "17 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "get_teams",
@@ -1603,27 +902,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "get_teams",
-          "message": "description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "18 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "issue_read",
@@ -1691,27 +970,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "issue_read",
-          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "10 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "issue_write",
@@ -1883,79 +1142,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "issue_write",
-          "message": "looks like a write (\"write\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 6,
-              "end": 11,
-              "note": "write verb \"write\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 18 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "issue_write",
-          "message": "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "12 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "issue_write",
-          "message": "looks like a write (\"write\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 6,
-              "end": 11,
-              "note": "write verb \"write\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 18 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "list_branches",
@@ -1999,27 +1186,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "list_branches",
-          "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "6 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "list_commits",
@@ -2111,53 +1278,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R4",
-          "severity": "warning",
-          "tool": "list_commits",
-          "message": "same action as \"search_commits\" (same verb and object in the name): keep one tool and remove or rename the other",
-          "fix": "keep one tool and remove or rename the other",
-          "doc": "https://vetlayer.dev/rules#r4",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            },
-            {
-              "tool": "search_commits",
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "info",
-          "tool": "list_commits",
-          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
-          "fix": "say when to reach for the tool and what to use instead in near cases",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "33 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "list_issue_fields",
@@ -2185,8 +1306,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "list_issue_types",
@@ -2214,8 +1334,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "list_issues",
@@ -2325,35 +1444,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R4",
-          "severity": "warning",
-          "tool": "list_issues",
-          "message": "same action as \"search_issues\" (same verb and object in the name): keep one tool and remove or rename the other",
-          "fix": "keep one tool and remove or rename the other",
-          "doc": "https://vetlayer.dev/rules#r4",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            },
-            {
-              "tool": "search_issues",
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "list_pull_requests",
@@ -2457,35 +1548,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R4",
-          "severity": "warning",
-          "tool": "list_pull_requests",
-          "message": "same action as \"search_pull_requests\" (same verb and object in the name): keep one tool and remove or rename the other",
-          "fix": "keep one tool and remove or rename the other",
-          "doc": "https://vetlayer.dev/rules#r4",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            },
-            {
-              "tool": "search_pull_requests",
-              "field": "name",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "same verb and object in the name"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "list_releases",
@@ -2537,27 +1600,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "list_releases",
-          "message": "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "6 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "list_repository_collaborators",
@@ -2613,8 +1656,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "list_tags",
@@ -2658,27 +1700,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "list_tags",
-          "message": "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "7 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "merge_pull_request",
@@ -2750,79 +1772,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "merge_pull_request",
-          "message": "looks like a write (\"merge\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 5,
-              "note": "write verb \"merge\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 7 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "merge_pull_request",
-          "message": "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "8 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "merge_pull_request",
-          "message": "looks like a write (\"merge\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 5,
-              "note": "write verb \"merge\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 7 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "pull_request_read",
@@ -2902,27 +1852,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "pull_request_read",
-          "message": "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "10 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "pull_request_review_write",
@@ -3020,61 +1950,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "pull_request_review_write",
-          "message": "looks like a write (\"write\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 20,
-              "end": 25,
-              "note": "write verb \"write\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 9 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "pull_request_review_write",
-          "message": "looks like a write (\"write\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 20,
-              "end": 25,
-              "note": "write verb \"write\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 9 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "push_files",
@@ -3126,79 +2002,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "push_files",
-          "message": "looks like a write (\"push\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 4,
-              "note": "write verb \"push\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "push_files",
-          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "11 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "push_files",
-          "message": "looks like a write (\"push\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 4,
-              "note": "write verb \"push\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 5 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "request_copilot_review",
@@ -3234,8 +2038,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "run_secret_scanning",
@@ -3271,8 +2074,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "search_code",
@@ -3335,8 +2137,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "search_commits",
@@ -3396,8 +2197,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "search_issues",
@@ -3488,8 +2288,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "search_pull_requests",
@@ -3580,27 +2379,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "search_pull_requests",
-          "message": "description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "15 words"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "search_repositories",
@@ -3668,8 +2447,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": []
+      "capped": []
     },
     {
       "name": "search_users",
@@ -3728,27 +2506,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "search_users",
-          "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "19 words"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "sub_issue_write",
@@ -3824,79 +2582,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "sub_issue_write",
-          "message": "looks like a write (\"write\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 10,
-              "end": 15,
-              "note": "write verb \"write\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 8 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "sub_issue_write",
-          "message": "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "11 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "sub_issue_write",
-          "message": "looks like a write (\"write\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 10,
-              "end": 15,
-              "note": "write verb \"write\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 8 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "ui_get",
@@ -3940,27 +2626,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "ui_get",
-          "message": "description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "15 words"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "update_issue_comment",
@@ -4004,79 +2670,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "update_issue_comment",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 4 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "update_issue_comment",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 4 parameters"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "info",
-          "tool": "update_issue_comment",
-          "message": "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
-          "fix": "say when to reach for the tool and what to use instead in near cases",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "20 words, no when-to-use word"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "update_issue_status",
@@ -4137,61 +2731,7 @@
         "destructive_hint": false,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "update_issue_status",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "update_issue_status",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 5 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "update_pull_request",
@@ -4286,79 +2826,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "update_pull_request",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 10 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "update_pull_request",
-          "message": "description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "9 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "update_pull_request",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 10 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     },
     {
       "name": "update_pull_request_branch",
@@ -4402,79 +2870,7 @@
         "destructive_hint": null,
         "idempotent_hint": false
       },
-      "capped": [],
-      "findings": [
-        {
-          "rule": "R9",
-          "severity": "critical",
-          "tool": "update_pull_request_branch",
-          "message": "looks like a write (\"update\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no confirmation parameter among 4 parameters, and no propose or confirm tool for it"
-            }
-          ]
-        },
-        {
-          "rule": "R5",
-          "severity": "warning",
-          "tool": "update_pull_request_branch",
-          "message": "description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "description",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "15 words, no when-to-use word"
-            }
-          ]
-        },
-        {
-          "rule": "R11",
-          "severity": "warning",
-          "tool": "update_pull_request_branch",
-          "message": "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11",
-          "evidence": [
-            {
-              "tool": null,
-              "field": "name",
-              "parameter": null,
-              "start": 0,
-              "end": 6,
-              "note": "write verb \"update\""
-            },
-            {
-              "tool": null,
-              "field": "parameter",
-              "parameter": null,
-              "start": null,
-              "end": null,
-              "note": "no idempotency key among 4 parameters"
-            }
-          ]
-        }
-      ]
+      "capped": []
     }
   ],
   "findings": [
