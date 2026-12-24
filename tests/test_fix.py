@@ -1,4 +1,4 @@
-"""Every finding carries its fix as a field of its own, and the message still ends with it."""
+"""Every finding carries its fix as a field of its own, and the message ends with it."""
 
 import json
 from pathlib import Path
@@ -46,13 +46,13 @@ def test_a_fix_the_message_does_not_end_with_is_refused():
         Finding(rule="R4", severity="info", message="a: b", fix="c", doc=doc_url("R4"))
 
 
-def test_a_finding_without_a_fix_still_loads():
+def test_a_finding_without_a_fix_loads_with_an_empty_fix():
     old = {"rule": "R4", "severity": "info", "tool": None, "message": "m", "doc": doc_url("R4")}
     found = Finding.model_validate_json(json.dumps(old))
     assert found.fix == ""
 
 
-def test_a_report_written_without_fix_still_loads():
+def test_a_report_without_fix_keys_loads_with_empty_fixes():
     surface = load_file(FIXTURES / "bikeshop.json")
     document = json.loads(report_json(build_report(surface, run(surface))))
     for f in document["findings"]:

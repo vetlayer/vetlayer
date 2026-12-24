@@ -62,8 +62,9 @@ class Evidence(BaseModel):
 class Finding(BaseModel):
     """One problem a rule found. Field order is the order of the JSON output.
 
-    `fix` is the advice the message ends with, kept as a field of its own; it is empty only on a
-    finding written before the field existed. When it is not empty the message ends with it.
+    `fix` is the advice the message ends with, kept as a field of its own. It may be empty, and a
+    finding loaded without the key gets the empty string. When it is not empty the message ends
+    with it.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
