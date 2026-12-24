@@ -478,7 +478,7 @@ def test_the_steps_of_the_bike_shop():
 def test_the_steps_of_the_linear_example():
     report = Report.model_validate_json(LINEAR.read_text(encoding="utf-8"))
     result = summarize(report, server="linear-agent")
-    assert chips(result) == ["R9, 93 tools", "R3, whole surface", "R11, 93 tools"]
+    assert chips(result) == ["R9, 93 tools", "R3, whole surface", "R11, 90 tools"]
     assert by_id(result, "R5").where == "62 tools, 26 info"
     r5_step = step_of(result, "R5")
     assert r5_step.sentence == "62 descriptions are under 20 words."

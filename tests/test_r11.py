@@ -143,6 +143,7 @@ def test_fixtures():
         ("ticket_note", "warning", message("add", "description")),
         ("send_estimate", "warning", message("send")),
         ("workshop_cleanup", "warning", ANNOTATION_MESSAGE),
+        ("archive_ticket", "warning", message("archive")),
     ]
     for name in ("r11/clean.json", "bikeshop_clean.json"):
         assert RULE.check(load_file(FIXTURES / name)) == []
@@ -183,6 +184,14 @@ def test_each_calibrated_verb_in_a_name_is_flagged_quoting_the_verb(word):
 )
 def test_a_name_containing_write_is_flagged_as_write(name, word):
     assert found(tool(name)) == [(name, message(word))]
+
+
+def test_export_is_not_a_write_verb_but_a_destructive_hint_still_makes_it_one():
+    assert found(tool("export_tickets")) == []
+    assert found(tool("ticket_tool", "Exports tickets to a file.")) == []
+    assert found(tool("export_tickets", annotations={"destructiveHint": True})) == [
+        ("export_tickets", ANNOTATION_MESSAGE)
+    ]
 
 
 @pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
@@ -231,6 +240,61 @@ ANNOTATION_ROWS = [
 @pytest.mark.parametrize(("name", "annotations", "expected"), ANNOTATION_ROWS)
 def test_annotations_decide_first(name, annotations, expected):
     assert found(tool(name, annotations=annotations)) == expected
+
+
+IDEMPOTENT_ROWS = [
+    pytest.param("delete_order", {"idempotentHint": True}, [], id="idempotent-hint-clears-a-write"),
+    pytest.param(
+        "order_tool",
+        {"destructiveHint": True, "idempotentHint": True},
+        [],
+        id="destructive-and-idempotent-is-quiet",
+    ),
+    pytest.param(
+        "delete_order",
+        {"idempotentHint": False},
+        [("delete_order", message("delete"))],
+        id="idempotent-false-no-signal",
+    ),
+    pytest.param(
+        "delete_order",
+        {"idempotentHint": "true"},
+        [("delete_order", message("delete"))],
+        id="idempotent-string-no-signal",
+    ),
+    pytest.param(
+        "delete_order",
+        {"idempotentHint": 1},
+        [("delete_order", message("delete"))],
+        id="idempotent-int-no-signal",
+    ),
+    pytest.param(
+        "delete_order",
+        {"openWorldHint": True},
+        [("delete_order", message("delete"))],
+        id="idempotent-key-missing-among-other-hints",
+    ),
+    pytest.param(
+        "delete_order", None, [("delete_order", message("delete"))], id="idempotent-no-annotations"
+    ),
+    pytest.param("get_order", {"idempotentHint": True}, [], id="idempotent-read-is-unchanged"),
+    pytest.param(
+        "propose_delete_order",
+        {"idempotentHint": True},
+        [],
+        id="idempotent-protocol-tool-is-neither",
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "annotations", "expected"), IDEMPOTENT_ROWS)
+def test_idempotent_hint_is_read_only_as_the_boolean_true(name, annotations, expected):
+    assert found(tool(name, annotations=annotations)) == expected
+
+
+def test_a_false_hint_does_not_override_a_key_parameter():
+    t = tool("delete_order", "", {"request_id": text()}, annotations={"idempotentHint": False})
+    assert found(t) == []
 
 
 def test_idempotency_parameter_clears_a_destructive_annotated_tool():

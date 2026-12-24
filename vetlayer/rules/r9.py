@@ -8,6 +8,7 @@ from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.rules.words import (
     GENERIC_CONFIRM_OBJECTS,
     PROTOCOL_WORDS,
+    WEAK_WRITE_WORDS,
     is_confirmation_parameter,
     is_protocol_tool,
     tokens,
@@ -22,7 +23,11 @@ FIX = (
 
 
 class WritesNeedConfirmation:
-    """Flag a tool that looks like a write but has no confirmation of any kind."""
+    """Flag a tool that looks like a write but has no confirmation of any kind.
+
+    The rule's `severity` is the most severe level it reports. A write found only by one of
+    WEAK_WRITE_WORDS in its name or description is reported as a warning.
+    """
 
     id = "R9"
     title = "Every write proposes, then confirms, then executes"
@@ -41,7 +46,7 @@ class WritesNeedConfirmation:
             findings.append(
                 Finding(
                     rule=self.id,
-                    severity=self.severity,
+                    severity=_severity(word, where),
                     tool=tool.name,
                     message=(
                         f'looks like a write ("{word}" in its {where}) with no confirmation: {FIX}'
@@ -55,6 +60,13 @@ class WritesNeedConfirmation:
                 )
             )
         return findings
+
+
+def _severity(word: str, where: str) -> Severity:
+    """A warning for a write found only by a weak word in its name or description, else critical."""
+    if where in ("name", "description") and word in WEAK_WRITE_WORDS:
+        return "warning"
+    return "critical"
 
 
 def _no_confirmation_note(count: int) -> str:

@@ -11217,32 +11217,6 @@
     {
       "rule": "R11",
       "severity": "warning",
-      "tool": "DeleteReviewCriterion",
-      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-      "doc": "https://vetlayer.dev/rules#r11",
-      "evidence": [
-        {
-          "tool": null,
-          "field": "annotations",
-          "parameter": null,
-          "start": null,
-          "end": null,
-          "note": "destructiveHint is true"
-        },
-        {
-          "tool": null,
-          "field": "parameter",
-          "parameter": null,
-          "start": null,
-          "end": null,
-          "note": "no idempotency key among 1 parameter"
-        }
-      ]
-    },
-    {
-      "rule": "R11",
-      "severity": "warning",
       "tool": "DeleteTeamResource",
       "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
@@ -11967,32 +11941,6 @@
           "start": null,
           "end": null,
           "note": "19 words"
-        }
-      ]
-    },
-    {
-      "rule": "R11",
-      "severity": "warning",
-      "tool": "ResolveComment",
-      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-      "doc": "https://vetlayer.dev/rules#r11",
-      "evidence": [
-        {
-          "tool": null,
-          "field": "annotations",
-          "parameter": null,
-          "start": null,
-          "end": null,
-          "note": "destructiveHint is true"
-        },
-        {
-          "tool": null,
-          "field": "parameter",
-          "parameter": null,
-          "start": null,
-          "end": null,
-          "note": "no idempotency key among 2 parameters"
         }
       ]
     },
@@ -13383,32 +13331,6 @@
     {
       "rule": "R11",
       "severity": "warning",
-      "tool": "UpdatePullRequestReviewFinding",
-      "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
-      "doc": "https://vetlayer.dev/rules#r11",
-      "evidence": [
-        {
-          "tool": null,
-          "field": "annotations",
-          "parameter": null,
-          "start": null,
-          "end": null,
-          "note": "destructiveHint is true"
-        },
-        {
-          "tool": null,
-          "field": "parameter",
-          "parameter": null,
-          "start": null,
-          "end": null,
-          "note": "no idempotency key among 3 parameters"
-        }
-      ]
-    },
-    {
-      "rule": "R11",
-      "severity": "warning",
       "tool": "UpdateRiskAssessment",
       "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
       "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
@@ -14095,9 +14017,9 @@
   ],
   "summary": {
     "tools": 139,
-    "findings": 295,
+    "findings": 292,
     "critical": 94,
-    "warning": 175,
+    "warning": 172,
     "info": 26
   }
 }

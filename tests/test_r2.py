@@ -173,6 +173,12 @@ def test_annotations_can_trigger_the_ratio():
     assert found.message == message(3, 1)
 
 
+def test_idempotent_hint_leaves_a_write_found_by_its_name_counted():
+    tools = reads(3) + [tool("delete_order", annotations={"idempotentHint": True})]
+    (found,) = RULE.check(surface(*tools))
+    assert found.message.startswith("3 tools look like reads and 1 looks like a write")
+
+
 def test_protocol_tools_count_only_through_their_annotations():
     read_hinted = tool("propose_x", annotations={"readOnlyHint": True})
     write_hinted = tool("confirm_x", annotations={"destructiveHint": True})
@@ -186,6 +192,14 @@ def test_protocol_tools_count_only_through_their_annotations():
 @pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
 def test_each_calibrated_verb_counts_as_a_write(word):
     (found,) = RULE.check(surface(*reads(3), tool(f"{word}_thing")))
+    assert found.message == message(3, 1)
+
+
+def test_export_does_not_count_unless_a_destructive_hint_makes_it_a_write():
+    assert RULE.check(surface(*reads(3), tool("export_tickets"))) == []
+    assert RULE.check(surface(*reads(3), tool("ticket_tool", "Exports tickets."))) == []
+    hinted = tool("export_tickets", annotations={"destructiveHint": True})
+    (found,) = RULE.check(surface(*reads(3), hinted))
     assert found.message == message(3, 1)
 
 

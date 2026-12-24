@@ -141,6 +141,23 @@ def test_examples_readme_content():
         assert not re.search(rf"\$?{name}\s*=", text)
 
 
+def test_examples_readme_says_how_the_reports_follow_the_rules():
+    text = _read(EXAMPLES / "README.md")
+    for phrase in [
+        "a sample of the public MCP registry",
+        "recomputed on 2026-12-24",
+        "reported by R9 as a warning",
+    ]:
+        assert phrase in text
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_no_r11_finding_on_a_tool_whose_idempotent_hint_is_true(host):
+    r = _report(host)
+    idempotent = {t.name for t in r.tools if t.annotations and t.annotations.idempotent_hint}
+    assert {f.tool for f in r.findings if f.rule == "R11"}.isdisjoint(idempotent)
+
+
 def _what_is_here() -> str:
     m = re.search(r"^## What is here\n(.*?)(?=^## )", _read(EXAMPLES / "README.md"), re.M | re.S)
     assert m, "docs/examples/README.md has no '## What is here' section"
@@ -256,7 +273,8 @@ def _tools_with(report: Report, rule: str) -> set[str | None]:
 @pytest.mark.parametrize("host", ["api.githubcopilot.com", "mcp.linear.app"])
 def test_tools_without_confirmation_are_the_tools_without_idempotency_key(host):
     r = _report(host)
-    assert _tools_with(r, "R9") == _tools_with(r, "R11")
+    idempotent = {t.name for t in r.tools if t.annotations and t.annotations.idempotent_hint}
+    assert _tools_with(r, "R9") - idempotent == _tools_with(r, "R11")
 
 
 def test_linear_write_findings_name_the_destructive_hint():

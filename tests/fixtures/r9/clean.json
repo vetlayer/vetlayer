@@ -220,6 +220,22 @@
       "annotations": {
         "readOnlyHint": true
       }
+    },
+    {
+      "name": "export_stock_levels",
+      "description": "Saves the spare parts on the shelf to a CSV file in the shop's reports folder, one line per part. Use this for the monthly stock review; it changes no repair ticket or order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shelf": {
+            "type": "string",
+            "description": "Shelf label, for example A3."
+          }
+        },
+        "required": [
+          "shelf"
+        ]
+      }
     }
   ]
 }

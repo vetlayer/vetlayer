@@ -1,6 +1,6 @@
 # linear-agent 0.1.0
 
-139 tools, 94 critical, 175 warnings, 26 info.
+139 tools, 94 critical, 172 warnings, 26 info.
 
 6 found something, 3 are clean, and 5 need a recorded session.
 
@@ -18,7 +18,7 @@
 | [R8](https://vetlayer.dev/rules#r8) | Errors are instructions | Needs a session | - |
 | [R9](https://vetlayer.dev/rules#r9) | Every write proposes, then confirms, then executes | Critical | 93 tools |
 | [R10](https://vetlayer.dev/rules#r10) | The agent can never do more than the person behind it | Needs a session | - |
-| [R11](https://vetlayer.dev/rules#r11) | Writes are idempotent | Warning | 93 tools |
+| [R11](https://vetlayer.dev/rules#r11) | Writes are idempotent | Warning | 90 tools |
 | [R12](https://vetlayer.dev/rules#r12) | Cap tool calls per session | Needs a session | - |
 | [R13](https://vetlayer.dev/rules#r13) | A playbook ships only if the plain-text version works | Needs your playbooks | - |
 | [R14](https://vetlayer.dev/rules#r14) | Bound every result | Needs a session | - |
@@ -31,7 +31,7 @@
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Cut the always-on surface** (R3, whole surface)
    139 tools, over the budget of 25.
-3. **Make the 93 tools that look like writes safe to retry** (R11, 93 tools)
+3. **Make the 90 tools that look like writes safe to retry** (R11, 90 tools)
    None takes an idempotency key, so a retried call may repeat the write.
 
 ## Findings
@@ -289,7 +289,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 ### [R11](https://vetlayer.dev/rules#r11) Writes are idempotent
 
-Warning, 93 tools
+Warning, 90 tools
 
 Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.
 
@@ -333,7 +333,6 @@ Each of these looks like a write and takes no idempotency key, so a retried call
 | CreateIssueTemplate | “Create an issue template with default issue properties such as title, description, assignee, labels, state, project, milestone, and sub-issues. Add form fields …” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | UpdateIssueTemplate | “Update an issue template, including template metadata, default issue properties such as assignee, labels, state, project, and sub-issues, and form fields.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | UpdateCycle | “Update an existing cycle's safe editable fields, including name, description, and external links.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
-| UpdatePullRequestReviewFinding | “Reject a finding of a Linear Review, or restore a rejected one.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | RerunPullRequestReview | “Request another full Linear review of a pull request (or the first review of a skipped draft or failed review), only when the user explicitly asks to request or…” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | CreateDocumentTemplate | “Create a document template with default document properties such as title, content, icon, and project.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | UpdateDocumentTemplate | “Update a document template, including template metadata and default document properties such as title, content, icon, and project.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
@@ -359,7 +358,6 @@ Each of these looks like a write and takes no idempotency key, so a retried call
 | UpdateProjectUpdate | “Update an existing project update. You can modify the body content, health status, or diff visibility. Note: Only the author of a project update can modify it, …” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | DeleteProjectUpdate | “Delete an existing project update.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | SaveReviewCriterion | “Create or update a Linear Review criterion, a custom review category whose instructions Linear checks in pull request reviews. With \`id\`, updates that criterion…” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
-| DeleteReviewCriterion | “Delete a Linear Review criterion. Linear stops checking it in reviews; findings it already posted stay. To pause a criterion instead, save it with \`enabled\` fal…” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | UpdateRiskAssessment | “Turn Linear Review's risk assessment on or off, or change the instructions Linear follows when it rates the risk of each pull request it reviews. Keeps omitted …” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | CreateAutomation | “Create and publish an automation or triage automation from clarified user intent, enabled by default, including scopes and an agent prompt.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | UpdateAutomation | “Enable or disable an existing automation or triage automation, or add or remove users subscribed to its new run results.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
@@ -369,7 +367,6 @@ Each of these looks like a write and takes no idempotency key, so a retried call
 | PostComment | “Post or reply to a comment on a Linear entity or GitHub pull request. Linear syncs pull request comments to GitHub. When the result reports \`syncsToSlack\`, the …” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | EditComment | “Edit a comment.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | DeleteComment | “Delete a comment.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
-| ResolveComment | “Resolve or unresolve a comment thread. Only top-level comments can be resolved; pass the root comment of the thread.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | CreateDocument | “Create a document.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | UpdateDocument | “Update a document.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
 | DeleteDocument | “Delete (trash) a document.” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
