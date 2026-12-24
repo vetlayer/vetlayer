@@ -10,3 +10,11 @@ def bikeshop():
     server = BikeshopServer().start()
     yield server
     server.stop()
+
+
+@pytest.fixture
+def no_domain_pause(monkeypatch):
+    """Scan tests that run many entries on 127.0.0.1 do not wait between them."""
+    from vetlayer import scan
+
+    monkeypatch.setattr(scan, "DOMAIN_PAUSE_S", 0, raising=False)

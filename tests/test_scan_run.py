@@ -337,6 +337,7 @@ def test_a_later_scan_overwrites_the_report(shops, tmp_path):
     path = tmp_path / f"127.0.0.1_{shops[0].port}" / "report.json"
     good = path.read_bytes()
     path.write_text("stale")
+    (tmp_path / "summary.csv").unlink()
     go(entries_for(shops[0].url), tmp_path)
     assert path.read_bytes() == good
 
@@ -607,9 +608,9 @@ def test_an_unreachable_row(tmp_path):
 
 def test_rows_are_appended_as_servers_finish_and_over_runs(tmp_path):
     with closed_port() as port:
-        entries = entries_for(f"http://127.0.0.1:{port}/a")
-        go(entries, tmp_path)
-        go(entries, tmp_path)
+        entries = entries_for(f"http://127.0.0.1:{port}/a", f"http://127.0.0.1:{port}/b")
+        go(entries[:1], tmp_path)
+        go(entries, tmp_path, resume=True)
     text = (tmp_path / "summary.csv").read_text(encoding="utf-8")
     assert text.count("server,url,status") == 1
     assert len(rows(tmp_path)) == 2
@@ -710,15 +711,12 @@ def test_the_header_only_summary_without_a_newline_does_not_merge_with_the_next_
     assert (tmp_path / "summary.csv").read_text().splitlines()[0] == ",".join(HEADER)
 
 
-def test_a_torn_last_row_does_not_swallow_the_next_one(tmp_path):
-    (tmp_path / "summary.csv").write_text(
-        ",".join(HEADER) + "\nold,https://x.example/m,ok,3", "utf-8"
-    )
+def test_a_header_without_its_newline_does_not_swallow_the_first_row(tmp_path):
+    (tmp_path / "summary.csv").write_text(",".join(HEADER), "utf-8")
     with closed_port() as port:
         go(entries_for(f"http://127.0.0.1:{port}/a"), tmp_path)
-    first, second = rows(tmp_path)
-    assert first["server"] == "old"
-    assert second["server"] == "Server 1" and second["status"] == "unreachable"
+    [only] = rows(tmp_path)
+    assert only["server"] == "Server 1" and only["status"] == "unreachable"
 
 
 def test_a_summary_that_ends_with_a_newline_gains_no_blank_line(tmp_path):

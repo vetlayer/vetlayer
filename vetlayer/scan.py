@@ -8,12 +8,14 @@ to the listed servers.
 """
 
 import csv
+import io
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -85,6 +87,7 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENTRY_KEYS = ("name", "url", "header_env")
 _UNSAFE = re.compile(r"[^a-z0-9._-]")
 _MAX_DIRECTORY = 100
+_DIRECTORY_COLUMN = CSV_COLUMNS.index("directory")
 
 
 class ScanFileError(Exception):
@@ -476,35 +479,114 @@ def cell(text: str) -> str:
     return "'" + clean if clean[:1] in ("=", "+", "-", "@") else clean
 
 
-def prepare_output(out_dir: Path) -> None:
-    """Make the output directory and the summary file; refuse a summary with another header."""
+REFUSED_MESSAGE = (
+    "The output directory already holds results; run the same command with --resume to go on "
+    "from them, or use a new --out directory."
+)
+
+
+@dataclass(frozen=True)
+class Existing:
+    """What an earlier run left in the summary: the `url` cells and the directories it names."""
+
+    urls: frozenset[str] = frozenset()
+    directories: frozenset[str] = frozenset()
+
+
+def prepare_output(out_dir: Path, resume: bool = False) -> Existing:
+    """Make the output directory and the summary file, and read what an earlier run left.
+
+    A summary with another header is refused. A summary that already holds a result row is
+    refused unless `resume` is set; with it, a last row that was cut short (no end of line, the
+    wrong number of columns or an open quote) is dropped from the file and every complete row
+    stays as it was. A missing, empty or header-only summary is a fresh start either way.
+    """
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         summary = out_dir / "summary.csv"
         if summary.exists() and summary.stat().st_size > 0:
-            with open(summary, encoding="utf-8", newline="") as handle:
-                header = next(csv.reader(handle), [])
-            if header != list(CSV_COLUMNS):
-                raise ScanOutputError(
-                    "The summary.csv in the output directory has different columns; "
-                    "use a new --out directory or move that file away."
-                )
-            _end_with_newline(summary)
-            return
+            return _read_summary(summary, resume)
         with open(summary, "w", encoding="utf-8", newline="") as handle:
             csv.writer(handle, lineterminator="\n").writerow(CSV_COLUMNS)
+        return Existing()
     except (OSError, UnicodeDecodeError, csv.Error):
         raise ScanOutputError(
             "Could not create or read the output directory; check the --out path."
         ) from None
 
 
-def _end_with_newline(path: Path) -> None:
-    """Make the file end a line, so an appended row never joins the last one."""
-    with open(path, "rb+") as handle:
-        handle.seek(-1, 2)
-        if handle.read(1) != b"\n":
+def _records(text: str) -> list[tuple[list[str], int, bool]]:
+    """Each CSV record of `text` with the byte offset where it ends and whether it is whole."""
+    stream = io.StringIO(text, newline="")
+    records: list[tuple[list[str], int, bool]] = []
+    position = end_byte = 0
+    for fields in csv.reader(stream):
+        end = stream.tell()
+        chunk = text[position:end]
+        position = end
+        end_byte += len(chunk.encode("utf-8"))
+        records.append((fields, end_byte, chunk.endswith("\n") and chunk.count('"') % 2 == 0))
+    return records
+
+
+def _read_summary(summary: Path, resume: bool) -> Existing:
+    data = summary.read_bytes()
+    records = _records(data.decode("utf-8"))
+    if not records or records[0][0] != list(CSV_COLUMNS):
+        raise ScanOutputError(
+            "The summary.csv in the output directory has different columns; "
+            "use a new --out directory or move that file away."
+        )
+    body = records[1:]
+    if body and not resume:
+        raise ScanOutputError(REFUSED_MESSAGE)
+    if body and not (body[-1][2] and len(body[-1][0]) == len(CSV_COLUMNS)):
+        body.pop()
+        data = data[: (body[-1] if body else records[0])[1]]
+        with open(summary, "rb+") as handle:
+            handle.truncate(len(data))
+    if not data.endswith(b"\n"):
+        with open(summary, "ab") as handle:
             handle.write(b"\n")
+    urls = frozenset(fields[1] for fields, _, _ in body if len(fields) > 1)
+    directories = frozenset(
+        fields[_DIRECTORY_COLUMN] for fields, _, _ in body if len(fields) == len(CSV_COLUMNS)
+    ) - {""}
+    return Existing(urls, directories)
+
+
+def summary_status_counts(out_dir: Path) -> Counter[str]:
+    """How many rows of `summary.csv` have each status."""
+    try:
+        with open(out_dir / "summary.csv", encoding="utf-8", newline="") as handle:
+            return Counter(row["status"] for row in csv.DictReader(handle))
+    except (OSError, UnicodeDecodeError, csv.Error, KeyError):
+        raise ScanOutputError(
+            "Could not create or read the output directory; check the --out path."
+        ) from None
+
+
+def _free_directories(
+    names: Sequence[str], entries: Sequence[Entry], existing: Existing
+) -> list[str]:
+    """`names` with every name that a row of an earlier run holds replaced for a new entry.
+
+    Entries whose URL already has a row are not scanned and keep their name; the others get
+    a name no row and no other entry uses, by a `_<n>` suffix.
+    """
+    taken = set(names) | existing.directories
+    result = list(names)
+    for position, (entry, name) in enumerate(zip(entries, names, strict=True)):
+        if cell(entry.url) in existing.urls or name not in existing.directories:
+            continue
+        for number in range(1, len(taken) + 2):
+            suffix = f"_{number}"
+            candidate = name[: _MAX_DIRECTORY - len(suffix)] + suffix
+            if candidate not in taken:
+                break
+        taken.add(candidate)
+        result[position] = candidate
+    return result
 
 
 def _write_failure() -> ScanOutputError:
@@ -564,6 +646,8 @@ async def scan_servers(
     save_tool_lists: bool = False,
     clock: Callable[[], datetime] = _utc_now,
     on_result: Callable[[Result], None] | None = None,
+    resume: bool = False,
+    lint_entry: Callable[[Entry], Awaitable[Outcome]] | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
@@ -573,19 +657,37 @@ async def scan_servers(
     appended as each server finishes; the results come back in that order. Raises
     ScanOutputError when the output cannot be written. Nothing a server or a failure says is
     recorded.
+
+    With `resume`, an entry whose URL already has a row in `summary.csv` is skipped and the
+    results are those of this run only. Without it, a summary that holds a row is refused.
+    `lint_entry` replaces the step that contacts one server.
     """
     pause = RETRY_PAUSE_S if pause_s is None else pause_s
-    prepare_output(out_dir)
-    directories = directory_names([entry.url for entry in entries])
+    existing = prepare_output(out_dir, resume)
+    directories = _free_directories(
+        directory_names([entry.url for entry in entries]), entries, existing
+    )
+    pending = [
+        (entry, directory)
+        for entry, directory in zip(entries, directories, strict=True)
+        if cell(entry.url) not in existing.urls
+    ]
+    read_one = lint_entry or partial(
+        _lint_entry,
+        environ=environ,
+        timeout_s=timeout_s,
+        max_retries=max_retries,
+        pause_s=pause,
+        save_tool_lists=save_tool_lists,
+    )
+
     limiter = anyio.CapacityLimiter(CONCURRENCY)
     writer = anyio.Lock()
     results: list[Result] = []
 
     async def work(entry: Entry, directory: str) -> None:
         async with limiter:
-            outcome = await _lint_entry(
-                entry, environ, timeout_s, max_retries, pause, save_tool_lists
-            )
+            outcome = await read_one(entry)
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         async with writer:
             _store(outcome, out_dir / directory)
@@ -598,7 +700,7 @@ async def scan_servers(
 
     try:
         async with anyio.create_task_group() as group:
-            for entry, directory in zip(entries, directories, strict=True):
+            for entry, directory in pending:
                 group.start_soon(work, entry, directory)
     except BaseExceptionGroup as failure:
         for leaf in failure.exceptions:

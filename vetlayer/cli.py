@@ -23,7 +23,14 @@ from vetlayer.rules import (
     rule_number,
     run,
 )
-from vetlayer.scan import Result, ScanFileError, ScanOutputError, load_servers, scan_servers
+from vetlayer.scan import (
+    Result,
+    ScanFileError,
+    ScanOutputError,
+    load_servers,
+    scan_servers,
+    summary_status_counts,
+)
 from vetlayer.surface import (
     Surface,
     SurfaceError,
@@ -373,6 +380,18 @@ def scan(
             help="Also save each tool list as served to <DIR>/<host>/tools-list.json.",
         ),
     ] = False,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume",
+            help=(
+                "Go on from the summary.csv in DIR: a server that already has a row is not "
+                "contacted again. Without it, a DIR that already holds results is refused; "
+                "use a new --out directory or add --resume. An empty or missing DIR is a "
+                "normal first run."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Lint every server of a YAML file over streamable HTTP and keep a summary.
 
@@ -393,12 +412,13 @@ def scan(
                 Path(out),
                 environ=os.environ,
                 save_tool_lists=save_tool_lists,
+                resume=resume,
                 on_result=lambda result: typer.echo(_result_line(result)),
             )
         )
+        counts = summary_status_counts(Path(out))
     except (ScanFileError, ScanOutputError) as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
-    counts = Counter(result.status for result in results)
     tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
-    typer.echo(f"{len(results)} servers: {tally}")
+    typer.echo(f"{counts.total()} servers: {tally} ({len(results)} in this run)")
