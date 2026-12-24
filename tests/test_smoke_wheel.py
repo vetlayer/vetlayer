@@ -25,6 +25,11 @@ def load_script():
 smoke = load_script()
 
 
+@pytest.fixture(autouse=True)
+def no_proxy_from_the_shell():
+    """These tests run the package tools, which reach the index the way the shell does."""
+
+
 def proc(stdout: bytes = b"", code: int = 0, stderr: bytes = b""):
     return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
 

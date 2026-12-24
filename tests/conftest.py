@@ -58,7 +58,8 @@ PROXY_VARIABLES = {"HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY", "NO_PROXY"}
 @pytest.fixture(autouse=True)
 def no_proxy_from_the_shell(monkeypatch):
     """No test depends on the proxy variables of the shell that runs the suite, in any letter
-    case; a test that wants one sets it itself."""
+    case; a test that wants one sets it itself. A module that runs the package tools (`uv`,
+    `pip`) overrides this fixture with one that does nothing."""
     for name in [name for name in os.environ if name.upper() in PROXY_VARIABLES]:
         monkeypatch.delenv(name)
 
