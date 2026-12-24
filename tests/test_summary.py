@@ -9,7 +9,7 @@ import pytest
 
 from vetlayer import summary
 from vetlayer.render import ParameterReport, Report, ToolReport, build_report
-from vetlayer.rules import RULES, Evidence, Finding, doc_url, r5, run
+from vetlayer.rules import NOT_RUN, RULES, Evidence, Finding, doc_url, r5, run
 from vetlayer.summary import ALL_WORDING, summarize
 from vetlayer.surface import Surface, Tool, load_file
 
@@ -87,13 +87,13 @@ def test_the_catalogue_is_fourteen_rules_in_four_groups_in_order():
     ]
 
 
-def test_titles_of_the_registered_rules_come_from_the_registry():
+def test_titles_come_from_the_lists_of_rules_the_tool_runs_and_does_not_run():
     result = summarize(rep([], []))
-    for rule in RULES:
+    for rule in (*RULES, *NOT_RUN):
         assert by_id(result, rule.id).title == rule.title
 
 
-def test_the_five_other_titles_are_written_here():
+def test_the_titles_of_the_five_rules_that_are_not_run():
     result = summarize(rep([], []))
     assert {r: by_id(result, r).title for r in ("R8", "R10", "R12", "R13", "R14")} == {
         "R8": "Errors are instructions",

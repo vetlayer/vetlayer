@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any, Literal
 
-from vetlayer.rules import RULES, SEVERITY_ORDER, Finding
+from vetlayer.rules import NOT_RUN, RULES, SEVERITY_ORDER, Finding
 from vetlayer.rules.r5 import MIN_WORDS
 from vetlayer.surface import one_line
 
@@ -43,14 +43,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Writes and safety", ("R9", "R10", "R11", "R12")),
     ("Workflows and results", ("R13", "R14")),
 )
-_WRITTEN_TITLES = {
-    "R8": "Errors are instructions",
-    "R10": "The agent can never do more than the person behind it",
-    "R12": "Cap tool calls per session",
-    "R13": "A playbook ships only if the plain-text version works",
-    "R14": "Bound every result",
-}
-TITLES: dict[str, str] = {**{rule.id: rule.title for rule in RULES}, **_WRITTEN_TITLES}
+TITLES: dict[str, str] = {rule.id: rule.title for rule in (*RULES, *NOT_RUN)}
 REGISTERED = frozenset(rule.id for rule in RULES)
 CATALOGUE_IDS = tuple(rule_id for _, ids in GROUPS for rule_id in ids)
 

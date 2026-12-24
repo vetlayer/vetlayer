@@ -1424,6 +1424,18 @@ def test_the_wide_digest_cell_keeps_room_between_the_breakpoint_and_the_full_wid
         assert rule_css(selector)["grid-template-columns"].endswith("minmax(220px, 1fr)")
 
 
+def test_the_labels_of_the_numbers_stay_whole_on_a_phone_with_an_info_count():
+    # at 390px the four cells left 61px for "Warnings", which broke before its last letter
+    narrow = "@media (max-width: 640px)"
+    assert rule_css(".digest dt")["white-space"] == "nowrap"
+    columns = rule_css(".digest.five", narrow)["grid-template-columns"]
+    assert columns == "repeat(4, minmax(min-content, 1fr))"
+    assert rule_css(".digest.five > div + div", narrow)["padding"] == "14px 10px"
+    # the first number and the sentence keep the edge the tiles under them have
+    assert rule_css(".digest > div", narrow)["padding"] == "14px"
+    assert rule_css(".digest.five > div.wide", narrow)["padding"] == "14px"
+
+
 # ---------------------------------------------------------------- fixes 2: links and options
 
 REFUSED_FIRST = [
