@@ -1,0 +1,351 @@
+"""`vetlayer report`: the full output against goldens, `--since`, freshness and the exit codes."""
+
+import json
+import os
+import re
+import sqlite3
+import time
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from report_sessions import hand_index, run, shop_sessions, started
+from test_cli import invoke
+
+import vetlayer.cli as cli_module
+import vetlayer.report as report_module
+from vetlayer.index import CANNOT_READ, CANNOT_WRITE, UNUSABLE, ReindexError, reindex
+from vetlayer.report import _ascii
+
+GOLDEN = Path(__file__).parent / "fixtures" / "report"
+NOW = datetime(2026, 3, 4, 9, 30, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(cli_module, "_now", lambda: NOW)
+
+
+@pytest.fixture
+def shop(tmp_path):
+    shop_sessions(tmp_path)
+    return tmp_path
+
+
+def report(directory, *args):
+    return invoke("report", "--dir", str(directory), *args)
+
+
+def test_the_text_report_matches_its_golden_byte_for_byte(shop):
+    result = report(shop)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout == (GOLDEN / "expected.txt").read_text()
+
+
+def test_the_json_report_matches_its_golden_byte_for_byte(shop):
+    result = report(shop, "--json")
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout == (GOLDEN / "expected.json").read_text()
+
+
+def test_the_json_has_the_pinned_keys_in_order(shop):
+    data = json.loads(report(shop, "--json").stdout)
+    assert list(data) == [
+        "schema",
+        "since",
+        "totals",
+        "tools",
+        "pairs",
+        "triples",
+        "sessions_ending_in_error",
+        "writes_without_prior_read",
+        "never_called",
+        "repeated_calls",
+    ]
+    assert data["schema"] == 1 and data["since"] is None
+    assert list(data["totals"]) == [
+        "sessions",
+        "tool_calls",
+        "errors",
+        "no_response",
+        "first_session_start",
+        "last_session_start",
+    ]
+
+
+def numbers(value, found=None):
+    """Every number of a JSON value as the text prints it; the schema number is left out."""
+    found = [] if found is None else found
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key != "schema":
+                numbers(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            numbers(item, found)
+    elif isinstance(value, float):
+        found.append(f"{value:.1f}%")
+    elif isinstance(value, int) and not isinstance(value, bool):
+        found.append(str(value))
+    return found
+
+
+def test_every_number_in_the_text_is_in_the_json_and_the_other_way_round(shop):
+    text = report(shop).stdout
+    data = json.loads(report(shop, "--json").stdout)
+    text = re.sub(r"^[0-9]\. ", "", text, flags=re.M)
+    text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z", "", text)
+    printed = Counter(re.findall(r"[0-9]+(?:\.[0-9]%|)", text))
+    assert printed == Counter(numbers(data))
+
+
+def test_two_runs_print_identical_bytes(shop):
+    assert report(shop).stdout == report(shop).stdout
+    assert report(shop, "--json").stdout == report(shop, "--json").stdout
+
+
+def test_the_text_is_ascii_without_control_bytes_and_within_100_columns(shop):
+    text = report(shop).stdout
+    assert text.isascii() and "\x1b" not in text and "\r" not in text and "\t" not in text
+    assert max(len(line) for line in text.splitlines()) <= 100
+    assert text.endswith("\n") and not text.endswith("\n\n")
+
+
+def test_the_json_ends_with_a_newline_and_is_ascii(shop):
+    out = report(shop, "--json").stdout
+    assert out.endswith("}\n") and out.isascii()
+
+
+def test_an_index_with_no_sessions_says_so(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    folder = (tmp_path / "sessions").resolve()
+    assert report(tmp_path).stdout == f"No recorded sessions in {folder}.\n"
+    data = json.loads(report(tmp_path, "--json").stdout)
+    assert data["directory"] == str(folder)
+    assert data["totals"]["sessions"] == 0
+    assert data["tools"] == data["pairs"] == data["triples"] == []
+    assert data["writes_without_prior_read"] == data["repeated_calls"] == []
+    assert data["never_called"] == {"listed": 0, "tools": []}
+    assert data["sessions_ending_in_error"]["tools"] == []
+
+
+def test_a_window_with_no_sessions_says_so(shop):
+    result = report(shop, "--since", "2030-01-01")
+    folder = (shop / "sessions").resolve()
+    assert result.exit_code == 0
+    assert result.stdout == (
+        f"No recorded session in {folder} has a last recorded event at or after "
+        "2030-01-01T00:00:00.000Z.\n"
+    )
+    data = json.loads(report(shop, "--since", "2030-01-01", "--json").stdout)
+    assert data["since"] == "2030-01-01T00:00:00.000Z" and data["totals"]["sessions"] == 0
+
+
+def test_a_section_with_nothing_prints_its_fixed_sentence(tmp_path):
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
+    run(session, "get_customers", {})
+    session.close("close")
+    text = report(tmp_path).stdout
+    assert "Fewer than two calls" not in text
+    for sentence in (
+        "No session has two tool calls.",
+        "No session has three tool calls.",
+        "No session has a last recorded tool call that returned an error.",
+        "No call to a tool the list marks as a write came without an earlier call to a tool "
+        "the list marks as a read.",
+        "No call was repeated with the same tool and the same arguments in a session.",
+    ):
+        assert sentence in text.replace("\n", " ")
+    assert "Listed and never called: 8" in text
+
+
+def test_a_list_with_every_tool_called_says_none_was_left(tmp_path):
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC), listed=False)
+    session.list_tools([])
+    run(session, "x")
+    session.close("close")
+    assert "No tool was listed and never called." in report(tmp_path).stdout
+
+
+def test_since_takes_a_day_a_moment_and_a_span(shop):
+    def sessions(*args):
+        return json.loads(report(shop, "--json", *args).stdout)["totals"]["sessions"]
+
+    assert sessions("--since", "2026-03-03") == 4
+    assert sessions("--since", "2026-03-03T09:30:00Z") == 4
+    assert sessions("--since", "2026-03-03T09:30:01Z") == 3
+    assert sessions("--since", "2d") == 3
+    assert sessions("--since", "24h") == 2
+    assert sessions("--since", "1h") == 1
+
+
+def test_the_window_start_is_printed_when_there_is_one(shop):
+    text = report(shop, "--since", "2026-03-05").stdout
+    assert (
+        "Window: sessions whose last recorded event is at or after 2026-03-05T00:00:00.000Z; "
+        "each is counted whole."
+    ) in text
+    assert "Window:" not in report(shop).stdout
+    assert json.loads(report(shop, "--since", "2026-03-05", "--json").stdout)["since"] == (
+        "2026-03-05T00:00:00.000Z"
+    )
+
+
+@pytest.mark.parametrize(
+    "value", ["", "7x", "2026-13-40", "-3d", "0d", "x" * 300, "plantedmark9921"]
+)
+def test_a_bad_since_is_refused_without_echo(shop, value):
+    result = report(shop, "--since", value)
+    assert result.exit_code == 2 and result.stdout == ""
+    assert "--since must be" in result.stderr
+    assert "plantedmark" not in result.stderr and "xxxx" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+# Freshness
+
+
+def age(directory, seconds=10):
+    """Make the index and every session file older than the next thing written."""
+    past = time.time_ns() - seconds * 10**9
+    for path in [directory / "sessions", *(directory / "sessions").glob("*.jsonl")]:
+        os.utime(path, ns=(past - 10**9, past - 10**9))
+    os.utime(directory / "index.db", ns=(past, past))
+
+
+def test_a_missing_index_is_built(shop):
+    assert not (shop / "index.db").exists()
+    assert report(shop).exit_code == 0
+    assert (shop / "index.db").is_file()
+
+
+def test_an_index_older_than_a_new_session_file_is_rebuilt(shop):
+    report(shop)
+    age(shop)
+    session = started(shop, datetime(2026, 3, 7, tzinfo=UTC))
+    run(session, "get_customers", {})
+    session.close("close")
+    data = json.loads(report(shop, "--json").stdout)
+    assert data["totals"]["sessions"] == 7
+
+
+def test_an_index_older_than_an_edited_session_file_is_rebuilt(shop):
+    report(shop)
+    age(shop)
+    victim = next((shop / "sessions").glob("*.jsonl"))
+    os.utime(victim, None)
+    before = os.stat(shop / "index.db").st_mtime_ns
+    report(shop)
+    assert os.stat(shop / "index.db").st_mtime_ns > before
+
+
+def test_an_untouched_index_is_not_rebuilt(shop):
+    report(shop)
+    age(shop)
+    before = os.stat(shop / "index.db")
+    first = report(shop).stdout
+    after = os.stat(shop / "index.db")
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert first == (GOLDEN / "expected.txt").read_text()
+
+
+def test_an_index_of_another_version_is_rebuilt_when_sessions_exist(shop):
+    hand_index(shop / "index.db", version=99)
+    assert report(shop).stdout == (GOLDEN / "expected.txt").read_text()
+
+
+def test_an_index_that_is_not_sqlite_is_rebuilt_when_sessions_exist(shop):
+    (shop / "index.db").write_bytes(b"not a database" * 100)
+    age(shop, seconds=-10)
+    assert report(shop).stdout == (GOLDEN / "expected.txt").read_text()
+
+
+def test_an_index_of_another_version_without_sessions_is_refused(tmp_path):
+    hand_index(tmp_path / "index.db", version=99)
+    result = report(tmp_path)
+    assert result.exit_code == 2 and result.stdout == ""
+    assert result.stderr == f"vetlayer: {UNUSABLE}\n"
+
+
+def test_a_missing_directory_is_refused(tmp_path):
+    result = report(tmp_path / "plantedmark5531")
+    assert result.exit_code == 2 and result.stdout == ""
+    assert result.stderr == f"vetlayer: {CANNOT_READ}\n"
+
+
+def test_a_directory_that_is_a_file_is_refused(tmp_path):
+    (tmp_path / "plantedmark5532").write_text("x")
+    result = report(tmp_path / "plantedmark5532", "--json")
+    assert result.exit_code == 2 and result.stdout == ""
+    assert "plantedmark" not in result.stderr
+
+
+def test_a_rebuild_that_fails_is_one_sentence(shop, monkeypatch):
+    def refuse(directory):
+        raise ReindexError(CANNOT_WRITE)
+
+    monkeypatch.setattr(report_module, "reindex", refuse)
+    result = report(shop, "--json")
+    assert result.exit_code == 2 and result.stdout == ""
+    assert result.stderr == f"vetlayer: {CANNOT_WRITE}\n"
+
+
+def test_an_index_locked_by_another_connection_is_one_sentence(shop):
+    reindex(shop)
+    age(shop)
+    other = sqlite3.connect(shop / "index.db", isolation_level=None)
+    try:
+        other.execute("BEGIN EXCLUSIVE")
+        began = time.monotonic()
+        result = report(shop, "--json")
+        waited = time.monotonic() - began
+    finally:
+        other.close()
+    assert result.exit_code == 2 and result.stdout == ""
+    assert result.stderr == f"vetlayer: {report_module.LOCKED}\n"
+    assert waited < 4
+
+
+def test_report_is_hidden_and_has_help():
+    assert "report" not in invoke("--help").stdout
+    helped = invoke("report", "--help")
+    assert helped.exit_code == 0
+    for option in ("--dir", "--since", "--json"):
+        assert option in helped.stdout
+
+
+def test_the_default_directory_is_dot_vetlayer(tmp_path, monkeypatch):
+    shop_sessions(tmp_path / ".vetlayer")
+    monkeypatch.chdir(tmp_path)
+    assert invoke("report").stdout == (GOLDEN / "expected.txt").read_text()
+
+
+def test_the_directory_path_is_never_echoed(tmp_path):
+    weird = tmp_path / "plantedmark7714"
+    weird.mkdir()
+    shop_sessions(weird)
+    result = report(weird)
+    assert "plantedmark" not in result.stdout + result.stderr
+
+
+def test_the_folder_of_the_empty_sentence_is_printable_ascii_in_text_and_real_in_json(tmp_path):
+    odd = tmp_path / "a\nb\x1b[31mc"
+    (odd / "sessions").mkdir(parents=True)
+    out = report(odd).stdout
+    assert out.count("\n") == 1 and "\x1b" not in out
+    assert out == f"No recorded sessions in {_ascii(str((odd / 'sessions').resolve()))}.\n"
+    assert json.loads(report(odd, "--json").stdout)["directory"] == str(
+        (odd / "sessions").resolve()
+    )
+
+
+def test_a_session_open_for_days_is_in_a_short_window_with_all_its_calls(tmp_path):
+    session = started(tmp_path, datetime(2026, 2, 20, tzinfo=UTC))
+    run(session, "get_customers", {})
+    session.clock.now = datetime(2026, 3, 4, 8, 0, tzinfo=UTC)
+    run(session, "list_tickets", {})
+    session.close("close")
+    data = json.loads(report(tmp_path, "--since", "1d", "--json").stdout)
+    assert data["totals"]["sessions"] == 1 and data["totals"]["tool_calls"] == 2
+    assert data["pairs"] == [{"tools": ["get_customers", "list_tickets"], "count": 1}]

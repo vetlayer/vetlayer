@@ -9,11 +9,12 @@ where a value is needed, or a negative count is skipped and counted, and the cou
 reported to the caller. No content of the database is ever raised as an error.
 
 Each section is a function over a `Source` (a connection and an optional window) that returns
-plain data. The window selects whole sessions with `sessions.started >= since`; timestamps
-compare as text in the recorder's format. A session whose start is NULL is outside every
-window and inside the report without one. The tools of section 6 use the index's granularity:
-a tool is listed in a window when `tools_seen.listed` is 1 and its `last_seen` is at or after
-the window's start, because the table keeps no per-session listing.
+plain data. The window selects whole sessions with `sessions.last_event >= since`, so a
+session kept open for days is in a window its last event falls in, with every call it made.
+Timestamps compare as text in the recorder's format. A session whose `last_event` is NULL is
+outside every window and inside the report without one. The tools of section 6 use the
+index's granularity: a tool is listed in a window when `tools_seen.listed` is 1 and its
+`last_seen` is at or after the window's start, because the table keeps no per-session listing.
 """
 
 import re
@@ -78,7 +79,7 @@ def parse_since(value: str, now: datetime) -> str:
 
 # Reading the index
 
-_IN_WINDOW = "(?1 IS NULL OR started >= ?1)"
+_IN_WINDOW = "(?1 IS NULL OR last_event >= ?1)"
 _SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
 _SESSION_SPAN = (
     "SELECT MIN(started), MAX(started) FROM sessions "
@@ -313,3 +314,13 @@ def repeated_calls(source: Source) -> list[dict[str, Any]]:
         for name, n in repeats.items()
     ]
     return sorted(rows, key=lambda row: (-row["repeated_calls"], row["tool"]))
+
+
+# The whole report
+
+LOCKED = "the index is locked by another process; try again in a moment"
+BUSY_WAIT_SECONDS = 1.0
+_BUSY_CODES = (5, 6)  # SQLITE_BUSY, SQLITE_LOCKED
+EMPTY_SENTENCE = "No recorded sessions."
+EMPTY_WINDOW_SENTENCE = "No recorded session started in this window."
+SCHEMA_NUMBER = 1

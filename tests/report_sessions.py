@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import recording
 from index_sessions import OK, initialize
 from recording import Session, tool
 
@@ -28,8 +29,12 @@ FAILED = {"isError": True, "content": []}
 
 def started(directory: Path, moment: datetime, listed: bool = True) -> Session:
     """A session whose first event is stamped `moment`, with the shop's tool list."""
-    session = Session(directory)
-    session.clock.now = moment - timedelta(milliseconds=1)
+    saved = recording.START
+    recording.START = moment - timedelta(milliseconds=1)
+    try:
+        session = Session(directory)
+    finally:
+        recording.START = saved
     initialize(session)
     if listed:
         session.list_tools(SHOP_TOOLS)
@@ -102,17 +107,23 @@ def hand_index(
 ) -> Path:
     """An index written by hand.
 
-    A session is `(id, started)`, a call `(session, seq, tool, ok, is_write, args_hash)` and a
+    A session is `(id, started)` or `(id, started, last_event)` (the last event defaults to the
+    start), a call `(session, seq, tool, ok, is_write, args_hash)` and a
     tool `(name, last_seen, calls, listed)`.
     """
     connection = sqlite3.connect(path)
     try:
         for statement in SCHEMA:
             connection.execute(statement)
-        for sid, begun in sessions:
+        if "last_event" not in [
+            row[1] for row in connection.execute("PRAGMA table_info(sessions)")
+        ]:
+            connection.execute("ALTER TABLE sessions ADD COLUMN last_event TEXT")
+        for sid, begun, *last in sessions:
             connection.execute(
-                "INSERT INTO sessions VALUES (?, ?, NULL, NULL, NULL, NULL, 0, 0, NULL)",
-                (sid, begun),
+                "INSERT INTO sessions (id, started, tool_calls, errors, last_event)"
+                " VALUES (?, ?, 0, 0, ?)",
+                (sid, begun, last[0] if last else begun),
             )
         for sid, seq, name, ok, is_write, args in calls:
             connection.execute(

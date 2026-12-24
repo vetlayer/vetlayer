@@ -266,3 +266,23 @@ def test_calls_without_an_argument_hash_never_match(tmp_path):
 def test_the_same_arguments_in_two_sessions_are_not_a_repeat(tmp_path):
     calls = [c("a", 1, "x", args="h"), c("b", 1, "x", args="h")]
     assert repeated_calls(source(tmp_path, sessions=s("a", "b"), calls=calls)) == []
+
+
+def test_a_session_is_chosen_by_its_last_event_and_kept_whole(tmp_path):
+    sessions = [
+        ("long", "2026-03-01T00:00:00.000Z", "2026-03-05T00:00:00.000Z"),
+        ("old", "2026-03-01T00:00:00.000Z", "2026-03-02T23:59:59.999Z"),
+        ("edge", "2026-03-01T00:00:00.000Z", "2026-03-03T00:00:00.000Z"),
+        ("open", "2026-03-04T00:00:00.000Z", None),
+    ]
+    calls = [
+        c("long", 1, "x"), c("long", 2, "y"), c("long", 3, "z"),
+        c("old", 1, "x"), c("edge", 1, "q"), c("open", 1, "x"),
+    ]  # fmt: skip
+    window = "2026-03-03T00:00:00.000Z"
+    inside = source(tmp_path, window, sessions=sessions, calls=calls)
+    assert totals(inside)["sessions"] == 2 and totals(inside)["tool_calls"] == 4
+    assert sequences(inside, 3) == [{"tools": ["x", "y", "z"], "count": 1}]
+    (tmp_path / "index.db").unlink()
+    everything = source(tmp_path, sessions=sessions, calls=calls)
+    assert totals(everything)["sessions"] == 4
