@@ -1200,7 +1200,17 @@ def test_every_class_in_the_markup_has_a_rule_and_every_rule_is_used():
         ],
     )
     used: set[str] = set()
-    undescribed = mini("a", findings=[finding("a", "x: y", "R5")])
+    undescribed = build_report(
+        Surface(
+            server_name="s",
+            server_version=None,
+            tools=[
+                Tool(name="a", input_schema={}),
+                Tool(name="b", description="d", input_schema={}),
+            ],
+        ),
+        [finding("a", "x: y", "R5")],
+    )
     pages = [bikeshop_report(), clean_report(), linear_report(), report_ext, undescribed, mini()]
     for report in pages:
         for node in page_of(report).walk():

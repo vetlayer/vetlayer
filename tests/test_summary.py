@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from vetlayer import summary
-from vetlayer.render import Report, build_report
+from vetlayer.render import ParameterReport, Report, ToolReport, build_report
 from vetlayer.rules import RULES, Evidence, Finding, doc_url, r5, run
 from vetlayer.summary import ALL_WORDING, summarize
 from vetlayer.surface import Surface, Tool, load_file
@@ -774,8 +774,8 @@ def tab(rule, k, n, w=None) -> summary.ReportSummary:
 WORDING_ROWS = {
     "R4": (
         "Keep one tool per action",
-        "3 tools share an action with another tool.",
-        "Three of shop’s nine tools do the same thing as another tool.",
+        "3 tools look like the same action as another tool.",
+        "Three of shop’s nine tools look like the same action as another tool.",
     ),
     "R5": (
         "Say when to use each tool",
@@ -783,7 +783,7 @@ WORDING_ROWS = {
         "Four of shop’s nine tools have a description too thin to choose from.",
     ),
     "R6": (
-        "Cut the required parameters",
+        "Cut the required parameters and give objects a shape",
         "4 tools ask for more than six required parameters or take a free-form object.",
         "Four of shop’s nine tools leave an agent guessing at parameters.",
     ),
@@ -799,8 +799,8 @@ WORDING_ROWS = {
     ),
     "R11": (
         "Make the 4 writes safe to retry",
-        "None takes an idempotency key, so a retried call repeats the write.",
-        "Four of shop’s nine tools repeat a write when a call is retried.",
+        "None takes an idempotency key, so a retried call may repeat the write.",
+        "Four of shop’s nine tools may repeat a write when a call is retried.",
     ),
 }
 WORDING_ONE = {
@@ -811,7 +811,7 @@ WORDING_ONE = {
         "shop’s only tool has a description too thin to choose from.",
     ),
     "R6": (
-        "Cut the required parameters",
+        "Cut the required parameters and give objects a shape",
         "1 tool asks for more than six required parameters or takes a free-form object.",
         "One of shop’s nine tools leaves an agent guessing at parameters.",
         "shop’s only tool leaves an agent guessing at parameters.",
@@ -830,9 +830,9 @@ WORDING_ONE = {
     ),
     "R11": (
         "Make the write safe to retry",
-        "It takes no idempotency key, so a retried call repeats the write.",
-        "One of shop’s nine tools repeats a write when a call is retried.",
-        "shop’s only tool repeats a write when a call is retried.",
+        "It takes no idempotency key, so a retried call may repeat the write.",
+        "One of shop’s nine tools may repeat a write when a call is retried.",
+        "shop’s only tool may repeat a write when a call is retried.",
     ),
 }
 
@@ -901,15 +901,15 @@ def test_the_server_is_this_server_when_nothing_is_printable():
     )
     r4 = [fnd("R4", "warning", "a", evidence=[ev("s", "name"), ev("s", "name", "b")])]
     assert summarize(rep(["a", "b"], r4), server=None).lead == (
-        "Two of this server’s two tools do the same thing as another tool."
+        "Two of this server’s two tools look like the same action as another tool."
     )
 
 
 def test_the_sentence_inside_r4_for_one_pair_and_many():
     one = tab("R4", 2, 9)
-    assert section(one, "R4").sentence == "Two tools do the same thing under different names."
+    assert section(one, "R4").sentence == "Two tools look like the same action."
     many_ = tab("R4", 3, 9)
-    assert section(many_, "R4").sentence == "3 tools share an action with another tool."
+    assert section(many_, "R4").sentence == "3 tools look like the same action as another tool."
 
 
 @pytest.mark.parametrize(
@@ -969,10 +969,11 @@ def test_the_sentences_inside_r9_and_r11():
     )
     assert section(tab("R11", 4, 9), "R11").sentence == (
         "Each of these looks like a write and takes no idempotency key, "
-        "so a retried call repeats the write."
+        "so a retried call may repeat the write."
     )
     assert section(tab("R11", 1, 9), "R11").sentence == (
-        "It looks like a write and takes no idempotency key, so a retried call repeats the write."
+        "It looks like a write and takes no idempotency key, "
+        "so a retried call may repeat the write."
     )
     assert section(tab("R6", 4, 9), "R6").sentence == step_of(tab("R6", 4, 9), "R6").sentence
     assert section(tab("R7", 1, 9), "R7").sentence == step_of(tab("R7", 1, 9), "R7").sentence
@@ -1216,3 +1217,136 @@ def test_a_row_says_whether_it_is_the_whole_surface():
     assert section(result, "R1").rows == ()
     two = [fnd("R3", "critical", None), fnd("R3", "warning", "t0")]
     assert [r.whole for r in section(summarize(rep(["t0"], two)), "R3").rows] == [True, False]
+
+
+# ---------------------------------------------------------------- fixes 1, section A
+
+
+def test_r4_says_looks_like_never_does_the_same_thing():
+    pair = fnd("R4", "warning", "a", evidence=[ev("s", "name"), ev("s", "name", "a")])
+    only = summarize(rep(["a"], [pair]), server="shop")
+    assert only.lead == "shop’s only tool looks like the same action as another tool."
+    assert summarize(rep(["a"], [pair]), server=None).lead == (
+        "This server’s only tool looks like the same action as another tool."
+    )
+    assert summary.WORDING["R4"].lead_one == (
+        "{K} of {s}’s {N} tools looks like the same action as another tool."
+    )
+    two = summarize(rep(["a", "a", "b"], [pair]), server="shop")
+    assert section(two, "R4").sentence == "Two tools look like the same action."
+    for text in summary.ALL_WORDING:
+        assert "do the same thing" not in text and "share an action" not in text
+
+
+def test_r11_says_may_repeat_everywhere():
+    row = summary.WORDING["R11"]
+    for text in (row.sentence, row.sentence_one, row.section, row.section_one):
+        assert "may repeat the write" in text
+    for text in (row.lead, row.lead_one, row.lead_only):
+        assert "may repeat a write when a call is retried" in text
+
+
+def r6_evidence(kind):
+    if kind == "required":
+        return [Evidence(field="required", note="7 required parameters")]
+    if kind == "object":
+        return [Evidence(field="parameter", parameter="p", note="object type")]
+    return []
+
+
+@pytest.mark.parametrize(
+    ("kinds", "heading"),
+    [
+        (["required"], "Cut the required parameters"),
+        (["required", "required"], "Cut the required parameters"),
+        (["object"], "Give object parameters a shape"),
+        (["object", "object"], "Give object parameters a shape"),
+        (["required", "object"], "Cut the required parameters and give objects a shape"),
+        ([None], "Cut the required parameters and give objects a shape"),
+        (["required", None], "Cut the required parameters and give objects a shape"),
+    ],
+)
+def test_the_r6_heading_follows_the_evidence_of_its_findings(kinds, heading):
+    found = [fnd("R6", "warning", f"t{i}", evidence=r6_evidence(k)) for i, k in enumerate(kinds)]
+    result = summarize(rep(names(len(kinds)), found))
+    assert step_of(result, "R6").heading == heading
+
+
+def test_the_r6_heading_ignores_info_findings():
+    found = [
+        fnd("R6", "warning", "t0", evidence=r6_evidence("required")),
+        fnd("R6", "info", "t1", evidence=r6_evidence("object")),
+    ]
+    assert step_of(summarize(rep(names(2), found)), "R6").heading == "Cut the required parameters"
+
+
+def test_the_r6_heading_matches_what_the_rule_really_writes():
+    from vetlayer.rules import r6
+
+    big = Tool(
+        name="big",
+        input_schema={"required": list("abcdefg"), "properties": {}},
+    )
+    loose = Tool(name="loose", input_schema={"properties": {"o": {"type": "object"}}})
+    surf = Surface(server_name="s", server_version=None, tools=[big])
+    assert step_of(summarize(build_report(surf, r6.RULE.check(surf))), "R6").heading == (
+        "Cut the required parameters"
+    )
+    surf = Surface(server_name="s", server_version=None, tools=[loose])
+    assert step_of(summarize(build_report(surf, r6.RULE.check(surf))), "R6").heading == (
+        "Give object parameters a shape"
+    )
+    surf = Surface(server_name="s", server_version=None, tools=[big, loose])
+    assert step_of(summarize(build_report(surf, r6.RULE.check(surf))), "R6").heading == (
+        "Cut the required parameters and give objects a shape"
+    )
+
+
+# ---------------------------------------------------------------- fixes 1, section B
+
+
+def defined_report(*tools: "ToolReport", findings=()) -> Report:
+    base = rep([t.name for t in tools], list(findings))
+    return base.model_copy(update={"tools": list(tools)})
+
+
+def test_an_empty_description_that_was_cut_shows_the_cut_mark_not_no_description():
+    cut = ToolReport(name="a", description="", capped=["description"])
+    param = ParameterReport(
+        name="p", required=False, type="string", description="", enum=None, capped=["description"]
+    )
+    withp = ToolReport(name="b", description="Has one.", parameters=[param])
+    found = [
+        fnd("R5", "warning", "a"),
+        fnd("R7", "warning", "b", evidence=[Evidence(field="parameter", parameter="p", note="x")]),
+    ]
+    result = summarize(defined_report(cut, withp, findings=found))
+    [row] = section(result, "R5").rows
+    assert row.served.kind == "description" and row.served.text.plain == "\u2026"
+    [prow] = section(result, "R7").rows
+    assert prow.served.text.plain == "\u2026"
+    tool_a = next(t for t in result.tool_sections if t.tool.plain == "a")
+    assert tool_a.description.plain == "\u2026"
+
+
+def test_a_report_with_no_definition_text_anywhere_shows_a_dash_not_no_description():
+    older = defined_report(
+        ToolReport(name="a"), ToolReport(name="b"), findings=[fnd("R5", "warning", "a")]
+    )
+    result = summarize(older)
+    [row] = section(result, "R5").rows
+    assert row.served.kind == "none"
+    assert next(t for t in result.tool_sections if t.tool.plain == "a").held is False
+
+
+def test_a_tool_whose_description_really_is_empty_in_a_current_report_says_so():
+    current = defined_report(
+        ToolReport(name="a"),
+        ToolReport(name="b", description="Has one."),
+        findings=[fnd("R5", "warning", "a")],
+    )
+    result = summarize(current)
+    [row] = section(result, "R5").rows
+    assert row.served.kind == "description" and row.served.text is None
+    tool_a = next(t for t in result.tool_sections if t.tool.plain == "a")
+    assert tool_a.held and tool_a.description is None

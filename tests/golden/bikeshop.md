@@ -52,7 +52,7 @@ Fix: Design tools around the tasks an agent carries out, not one per endpoint.
 
 Warning, 1 pair
 
-Two tools do the same thing under different names.
+Two tools look like the same action.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 Warning, 4 tools
 
-Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
+Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |

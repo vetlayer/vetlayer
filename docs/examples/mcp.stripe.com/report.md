@@ -30,7 +30,7 @@ One of stripe-mcp’s 11 tools writes without asking a person.
 1. **Put a confirmation step in front of the write** (R9, 1 tool)
    It has no confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Keep one tool per action** (R4, 1 pair)
-   2 tools share an action with another tool.
+   2 tools look like the same action as another tool.
 3. **Say when to use each tool** (R5, 2 tools)
    2 descriptions are too thin to choose from.
 
@@ -48,7 +48,7 @@ Fix: Fold the reads into a few broad search tools with filters, and keep one too
 
 Warning, 1 pair
 
-Two tools do the same thing under different names.
+Two tools look like the same action.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 Warning, 2 tools
 
-Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
+Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |

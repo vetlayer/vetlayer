@@ -93,7 +93,10 @@ _R6_STEP = "{k} tools ask for more than six required parameters or take a free-f
 _R6_STEP_ONE = "1 tool asks for more than six required parameters or takes a free-form object."
 _R7_STEP = "{k} tools list the allowed values in a description, with no enum in the schema."
 _R7_STEP_ONE = "1 tool lists the allowed values in a description, with no enum in the schema."
-_R4_STEP = "{k} tools share an action with another tool."
+R6_HEADING_REQUIRED = "Cut the required parameters"
+R6_HEADING_OBJECTS = "Give object parameters a shape"
+R6_HEADING_BOTH = "Cut the required parameters and give objects a shape"
+_R4_STEP = "{k} tools look like the same action as another tool."
 
 WORDING: dict[str, Wording] = {
     "R1": Wording(
@@ -150,9 +153,9 @@ WORDING: dict[str, Wording] = {
         sentence_one=_R4_STEP,
         section=_R4_STEP,
         section_one=_R4_STEP,
-        lead="{K} of {s}’s {N} tools do the same thing as another tool.",
-        lead_one="{K} of {s}’s {N} tools does the same thing as another tool.",
-        lead_only="{S}’s only tool does the same thing as another tool.",
+        lead="{K} of {s}’s {N} tools look like the same action as another tool.",
+        lead_one="{K} of {s}’s {N} tools looks like the same action as another tool.",
+        lead_only="{S}’s only tool looks like the same action as another tool.",
     ),
     "R5": Wording(
         heading="Say when to use each tool",
@@ -166,8 +169,8 @@ WORDING: dict[str, Wording] = {
         lead_only="{S}’s only tool has a description too thin to choose from.",
     ),
     "R6": Wording(
-        heading="Cut the required parameters",
-        heading_one="Cut the required parameters",
+        heading=R6_HEADING_BOTH,
+        heading_one=R6_HEADING_BOTH,
         sentence=_R6_STEP,
         sentence_one=_R6_STEP_ONE,
         section=_R6_STEP,
@@ -211,19 +214,19 @@ WORDING: dict[str, Wording] = {
     "R11": Wording(
         heading="Make the {k} writes safe to retry",
         heading_one="Make the write safe to retry",
-        sentence="None takes an idempotency key, so a retried call repeats the write.",
-        sentence_one="It takes no idempotency key, so a retried call repeats the write.",
+        sentence="None takes an idempotency key, so a retried call may repeat the write.",
+        sentence_one="It takes no idempotency key, so a retried call may repeat the write.",
         section=(
             "Each of these looks like a write and takes no idempotency key, "
-            "so a retried call repeats the write."
+            "so a retried call may repeat the write."
         ),
         section_one=(
             "It looks like a write and takes no idempotency key, "
-            "so a retried call repeats the write."
+            "so a retried call may repeat the write."
         ),
-        lead="{K} of {s}’s {N} tools repeat a write when a call is retried.",
-        lead_one="{K} of {s}’s {N} tools repeats a write when a call is retried.",
-        lead_only="{S}’s only tool repeats a write when a call is retried.",
+        lead="{K} of {s}’s {N} tools may repeat a write when a call is retried.",
+        lead_one="{K} of {s}’s {N} tools may repeat a write when a call is retried.",
+        lead_only="{S}’s only tool may repeat a write when a call is retried.",
     ),
 }
 
@@ -237,7 +240,7 @@ R5_MORE = "{i} more are long enough but say nothing about when to use the tool"
 R5_MORE_ONE = "{i} more is long enough but says nothing about when to use the tool"
 R5_ONLY_INFO = "{i} descriptions are long enough but say nothing about when to use the tool"
 R5_ONLY_INFO_ONE = "{i} description is long enough but says nothing about when to use the tool"
-R4_ONE_PAIR = "Two tools do the same thing under different names."
+R4_ONE_PAIR = "Two tools look like the same action."
 
 NO_FINDINGS = "No findings"
 NO_DESCRIPTION = "No description"
@@ -285,6 +288,9 @@ def _collect_wording() -> tuple[str, ...]:
             R5_ONLY_INFO,
             R5_ONLY_INFO_ONE,
             R4_ONE_PAIR,
+            R6_HEADING_REQUIRED,
+            R6_HEADING_OBJECTS,
+            R6_HEADING_BOTH,
             NO_FINDINGS,
             NO_DESCRIPTION,
             FIX_LABEL,
@@ -617,7 +623,8 @@ def _make_text(
         start, end = span
     full, a, b = _flatten(raw, start, end, collapse)
     if not full:
-        return None
+        # A description that was cut to nothing still shows the cut.
+        return Text(before=ELLIPSIS) if capped and collapse else None
     return _window(full, a, b, limit, capped)
 
 
@@ -637,9 +644,15 @@ def _span_of(found: Finding, field: str, parameter: str | None = None) -> tuple[
     return None
 
 
-def _served(found: Finding, tools: dict[str, "ToolReport"]) -> Served:
+def _holds_definitions(tools: "list[ToolReport]") -> bool:
+    """False for a report stored before it held definitions: no tool has a description,
+    parameters or a cut. Such a report does not say what any tool looked like."""
+    return any(t.description or t.parameters or t.capped for t in tools)
+
+
+def _served(found: Finding, tools: dict[str, "ToolReport"], defined: bool = True) -> Served:
     held = tools.get(found.tool) if found.tool is not None else None
-    if held is None:
+    if held is None or not defined:
         return Served("none")
     first = found.evidence[0] if found.evidence else None
     own = first is not None and (first.tool is None or first.tool == found.tool)
@@ -694,6 +707,7 @@ class _Facts:
     n: int = 0  # the number of tools its wording means
     silent: bool = False
     empty: int = 0
+    heading: str = ""  # a heading the evidence chose, over the table's
 
 
 def _touched(found: tuple[Finding, ...]) -> int:
@@ -776,9 +790,27 @@ def _specific(facts: _Facts, found: tuple[Finding, ...]) -> _Facts:
             any(any(s in e.note for s in _SILENT_NOTES) for e in f.evidence) for f in facts.main
         )
         values = {"silent": silent}
+    elif rule_id == "R6":
+        values = {"heading": _r6_heading(facts.main)}
     elif rule_id not in WORDING:
         values = {"ok": False}
     return _replace(facts, values)
+
+
+def _r6_heading(main: tuple[Finding, ...]) -> str:
+    """The step heading for R6 from what its critical and warning findings were about.
+
+    The rule writes a `required` item for a count of required parameters and a `parameter` item
+    for a free-form object. A finding with neither (a stored report without evidence) leaves
+    the heading that covers both.
+    """
+    kinds = {e.field for f in main for e in f.evidence[:1]}
+    if all(f.evidence for f in main):
+        if kinds == {"required"}:
+            return R6_HEADING_REQUIRED
+        if kinds == {"parameter"}:
+            return R6_HEADING_OBJECTS
+    return R6_HEADING_BOTH
 
 
 def _replace(facts: _Facts, values: dict[str, object]) -> _Facts:
@@ -837,7 +869,8 @@ def _make_step(facts: _Facts, tools: int, server: str | None) -> Step:
         lead = FALLBACK_LEAD.format(id=facts.rule_id, title=heading)
     else:
         row = WORDING[facts.rule_id]
-        heading = (row.heading_one if _single(facts) else row.heading).format(**args)
+        heading = facts.heading or (row.heading_one if _single(facts) else row.heading)
+        heading = heading.format(**args)
         if tools == 1:
             template = row.lead_only
         else:
@@ -908,6 +941,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     tools = report.summary.tools
     held = {t.name: t for t in report.tools}
     order = {name: index for index, name in enumerate(held)}
+    defined = _holds_definitions(report.tools)
 
     grouped: dict[str, list[Finding]] = {}
     for found in report.findings:
@@ -1007,7 +1041,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
             name = tool_text(found.tool)
         else:
             name = _name_text(known.name, _span_of(found, "name"), "name" in known.capped)
-        return Row(found.severity, name, seen, fix, _served(found, held))
+        return Row(found.severity, name, seen, fix, _served(found, held, defined))
 
     sections: list[RuleSection] = []
     ids = [r for r in CATALOGUE_IDS if r in facts]
@@ -1082,7 +1116,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
             items.append(ToolFinding(found.rule, _title(found.rule), found.severity, seen, fix))
         known = held.get(name) if name is not None else None
         line = None
-        if known is not None:
+        if known is not None and defined:
             line = _make_text(
                 known.description,
                 None,
@@ -1095,7 +1129,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
                 None if name is None else tool_text(name),
                 tuple(items),
                 line,
-                name is None or known is not None,
+                name is None or (known is not None and defined),
             )
         )
     without = sum(1 for name in held if name not in by_tool)

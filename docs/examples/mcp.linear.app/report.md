@@ -32,7 +32,7 @@
 2. **Cut the always-on surface** (R3, whole surface)
    139 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
 3. **Make the 93 writes safe to retry** (R11, 93 tools)
-   None takes an idempotency key, so a retried call repeats the write.
+   None takes an idempotency key, so a retried call may repeat the write.
 
 ## Findings
 
@@ -48,7 +48,7 @@ Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface
 
 Warning, 13 tools
 
-13 tools share an action with another tool.
+13 tools look like the same action as another tool.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
@@ -291,7 +291,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 Warning, 93 tools
 
-Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
+Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |

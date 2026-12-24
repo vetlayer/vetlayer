@@ -48,7 +48,7 @@ Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface
 
 Warning, 6 tools
 
-6 tools share an action with another tool.
+6 tools look like the same action as another tool.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 Warning, 17 tools
 
-Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
+Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
