@@ -168,6 +168,7 @@ def test_what_is_here_says_what_the_reports_hold():
     text = _what_is_here()
     assert "no tool descriptions" not in text
     assert "no schemas" not in text
+    assert "does not repeat the descriptions" not in text
     for phrase in [
         "the same report `vetlayer lint --format json` prints",
         "name and version as the server reported them",
@@ -175,6 +176,9 @@ def test_what_is_here_says_what_the_reports_hold():
         "cut to fixed limits",
         "each once, in `findings`, naming its tool, with its fix and its evidence",
         "no raw schemas",
+        "`report.md` opens with the counts, a table of the fourteen rules and where to start",
+        "each row shows the start of the tool's description, or the parameter for R6 and R7, "
+        "cut at 160 characters",
     ]:
         assert phrase in text, phrase
 
@@ -452,7 +456,9 @@ def test_uncounted_tools_named_on_the_page_are_listed_and_have_no_write_finding(
 
 def test_quoted_read_write_counts_appear_in_an_r2_message():
     text = _read(EXAMPLES / "README.md")
-    quoted = re.findall(r"\b\d+ read tools? for \d+ write tools?\b", text)
+    quoted = re.findall(
+        r"\b\d+ tools look like reads and \d+ (?:looks? like a write|look like writes)\b", text
+    )
     assert quoted
     messages = [f.message for h in HOSTS for f in _report(h).findings if f.rule == "R2"]
     for q in quoted:
@@ -468,9 +474,9 @@ def test_examples_readme_does_not_say_annotations_are_unread():
     assert "calibrated on these three servers" in text
 
 
-def test_examples_readme_dates_the_run_by_the_commit_that_last_changed_the_files():
+def test_examples_readme_names_the_commit_the_runs_were_made_at():
     text = _read(EXAMPLES / "README.md")
-    assert "at the commit that last changed these files" in text
+    assert "at commit `e7f60d1`" in text
     assert "added these files" not in text
 
 
@@ -521,3 +527,23 @@ def test_report_json_is_byte_for_byte_what_the_tool_writes(host):
 @pytest.mark.parametrize("host", HOSTS)
 def test_every_finding_has_a_fix_and_evidence_that_indexes_the_held_text(host):
     check_findings_carry_fix_and_evidence(_report(host))
+
+
+def test_the_readmes_say_that_linears_report_was_recomputed_and_not_that_nothing_changed():
+    examples, top = _read(EXAMPLES / "README.md"), _read(ROOT / "README.md")
+    assert "the findings are the same" not in top
+    assert "Linear's report was recomputed from its saved tool list" in top
+    first, _, rest = examples.partition("The findings follow the rules at commit `d6f40b3`")
+    assert "public MCP registry" not in first and "public MCP registry" in rest
+
+
+def test_the_readmes_say_the_wording_was_changed_after_the_runs_and_use_the_new_words():
+    examples = _read(EXAMPLES / "README.md")
+    words = "(the messages of R2, R3 and R4, and the evidence note of R2)"
+    assert f"the wording of some findings {words} was changed" in examples
+    assert "no new run and no change in what was found" in examples
+    top = _read(ROOT / "README.md")
+    assert "17 tools that look like writes have no confirmation parameter" in top
+    assert "17 write tools" not in top and "The general write tool" not in top
+    assert "nothing was edited" not in top
+    assert "wording of some findings was changed" in top

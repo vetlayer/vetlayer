@@ -61,7 +61,7 @@ class SameActionTwoNames:
             rule=self.id,
             severity=self.severity,
             tool=first.name,
-            message=f'same action as "{other}" ({"; ".join(reasons)}): {FIX}',
+            message=f'looks like the same action as "{other}" ({"; ".join(reasons)}): {FIX}',
             fix=FIX,
             doc=doc_url(self.id),
             evidence=_evidence(second.name, reasons),

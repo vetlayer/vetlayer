@@ -690,23 +690,33 @@ def test_info_in_json(tmp_path):
 
 def test_info_in_markdown(tmp_path):
     lines = lint_file(info_only_file(tmp_path), "--format", "markdown").stdout.splitlines()
-    assert INFO_SUMMARY in lines
-    rows = [line for line in lines if line.startswith("| [R5]")]
-    assert len(rows) == 2  # the finding, then the rule's own row in the rules table
-    finding_row = next(row for row in rows if "search\\_tickets" in row)
-    cells = [cell.strip() for cell in finding_row.strip("|").split("|")]
-    assert cells[1] == "info"
-    assert cells[2] == "search\\_tickets"  # Markdown escapes the underscore
-    assert f"- R5 (info): {R5_INFO}" in lines
-    assert lines[lines.index("### search\\_tickets") + 2].startswith("- R5 (info):")
+    assert "1 tool, 0 critical, 0 warnings, 1 info." in lines
+    assert "Nothing to fix first. What was found is for information only." in lines
+    assert "1 found something, 8 are clean, and 5 need a recorded session." in lines
+    assert lines[lines.index("## Findings") + 2].startswith("### [R5](")
+    assert "Info, 1 tool" in lines
+    assert "1 description is long enough but says nothing about when to use the tool." in lines
+    rows = [line for line in lines if line.startswith("| search\\_tickets")]
+    assert len(rows) == 1
+    cells = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    assert cells[0] == "search\\_tickets"  # Markdown escapes the underscore
+    assert cells[1].startswith("\u201cSearches the support tickets")
+    assert cells[2] == (
+        'Description has no "when to use" language (use, when, for, instead, before, after, only).'
+    )
+    assert "Fix: Say when to reach for the tool and what to use instead in near cases." in lines
+    assert not any(line.startswith("1. ") for line in lines)  # info alone makes no step
 
 
 def test_info_in_html(tmp_path):
     page = lint_file(info_only_file(tmp_path), "--format", "html").stdout
-    assert f"<p>{INFO_SUMMARY}</p>" in page
-    assert '<td class="sev-info">info</td><td>search_tickets</td>' in page
-    item = f'<li>R5 (<span class="sev-info">info</span>): {html.escape(R5_INFO, quote=True)}</li>'
-    assert item in page.splitlines()
+    assert "Nothing to fix first. What was found is for information only." in page
+    assert '<a class="tile s-info"' in page
+    assert '<span class="tl s-info">' in page and "1 info</span>" in page
+    seen = (
+        'Description has no "when to use" language (use, when, for, instead, before, after, only).'
+    )
+    assert f"<p>{html.escape(seen, quote=True)}</p>" in page
 
 
 def ordering_tools() -> dict[str, dict]:

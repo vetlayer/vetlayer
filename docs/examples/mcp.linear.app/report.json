@@ -7210,7 +7210,7 @@
       "rule": "R3",
       "severity": "critical",
       "tool": null,
-      "message": "139 tools, over the budget of 25: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
+      "message": "139 tools, over the budget of 25: keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
       "fix": "keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
       "doc": "https://vetlayer.dev/rules#r3",
       "evidence": [
@@ -11456,7 +11456,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "ListDocumentTemplates",
-      "message": "same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -11518,7 +11518,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "ListIssueTemplates",
-      "message": "same action as \"ListDocumentTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"ListDocumentTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -11544,7 +11544,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "ListIssueTemplates",
-      "message": "same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"ListProjectTemplates\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -11606,7 +11606,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "ListProjectViews",
-      "message": "same action as \"ListIssueViews\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"ListIssueViews\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12080,7 +12080,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "RestoreIssueLabel",
-      "message": "same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12106,7 +12106,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "RestoreIssueLabel",
-      "message": "same action as \"RestoreProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RestoreProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12220,7 +12220,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "RestoreProjectLabel",
-      "message": "same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RestoreInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12316,7 +12316,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "RetireIssueLabel",
-      "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12342,7 +12342,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "RetireIssueLabel",
-      "message": "same action as \"RetireProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RetireProjectLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12394,7 +12394,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "RetireProjectLabel",
-      "message": "same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RetireInitiativeLabel\" (near-identical descriptions): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -12498,7 +12498,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "SearchEntities",
-      "message": "same action as \"RetrieveEntities\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"RetrieveEntities\" (same verb and object in the name): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [

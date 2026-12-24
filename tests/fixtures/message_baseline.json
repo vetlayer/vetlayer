@@ -74,7 +74,7 @@
    "R4",
    "warning",
    "get_tickets",
-   "same action as \"list_tickets\" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"list_tickets\" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -95,7 +95,7 @@
    "R7",
    "warning",
    "get_tickets",
-   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
@@ -116,7 +116,7 @@
    "R7",
    "warning",
    "list_tickets",
-   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
@@ -144,7 +144,7 @@
    "R6",
    "warning",
    "post_tickets",
-   "has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "has 7 required parameters, over the limit of six: make some optional with defaults, or split the tool by task",
    "https://vetlayer.dev/rules#r6"
   ],
   [
@@ -165,14 +165,14 @@
    "R6",
    "warning",
    "put_ticket_by_id",
-   "has 9 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "has 9 required parameters, over the limit of six: make some optional with defaults, or split the tool by task",
    "https://vetlayer.dev/rules#r6"
   ],
   [
    "R7",
    "warning",
    "put_ticket_by_id",
-   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
@@ -248,7 +248,7 @@
    "R2",
    "warning",
    null,
-   "6 read tools for 2 write tools, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write",
+   "6 tools look like reads and 2 look like writes, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write",
    "https://vetlayer.dev/rules#r2"
   ]
  ],
@@ -257,112 +257,112 @@
    "R3",
    "warning",
    null,
-   "16 tools, over the budget of 15: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
+   "16 tools, over the budget of 15: keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
    "https://vetlayer.dev/rules#r3"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_1\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_1\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_2\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_2\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_0",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -376,98 +376,98 @@
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_2\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_2\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_1",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -481,35 +481,35 @@
    "R4",
    "warning",
    "tool_10",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_10",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_10",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_10",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_10",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -523,28 +523,28 @@
    "R4",
    "warning",
    "tool_11",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_11",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_11",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_11",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -558,21 +558,21 @@
    "R4",
    "warning",
    "tool_12",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_12",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_12",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -586,14 +586,14 @@
    "R4",
    "warning",
    "tool_13",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_13",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -607,7 +607,7 @@
    "R4",
    "warning",
    "tool_14",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -628,91 +628,91 @@
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_2",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -726,84 +726,84 @@
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_3",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -817,77 +817,77 @@
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_4",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -901,70 +901,70 @@
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_5",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -978,63 +978,63 @@
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_6",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1048,56 +1048,56 @@
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_7",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1111,49 +1111,49 @@
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_8",
-   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1167,42 +1167,42 @@
    "R4",
    "warning",
    "tool_9",
-   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_9",
-   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_9",
-   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_9",
-   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_9",
-   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
    "R4",
    "warning",
    "tool_9",
-   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1246,7 +1246,7 @@
    "R4",
    "warning",
    "add_ticket_note",
-   "same action as \"create_ticket_note\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "looks like the same action as \"create_ticket_note\" (same verb and object in the name): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1316,7 +1316,7 @@
    "R4",
    "warning",
    "find_parts",
-   "same action as \"search_parts\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "looks like the same action as \"search_parts\" (same verb and object in the name): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1330,7 +1330,7 @@
    "R4",
    "warning",
    "get_tickets",
-   "same action as \"list_tickets\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "looks like the same action as \"list_tickets\" (same verb and object in the name): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1351,7 +1351,7 @@
    "R4",
    "warning",
    "remove_customer",
-   "same action as \"delete_customer\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "looks like the same action as \"delete_customer\" (same verb and object in the name): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1372,7 +1372,7 @@
    "R4",
    "warning",
    "run_stock_report",
-   "same action as \"execute_stock_report\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "looks like the same action as \"execute_stock_report\" (same verb and object in the name): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1407,7 +1407,7 @@
    "R4",
    "warning",
    "ticket_overview",
-   "same action as \"ticket_summary\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "looks like the same action as \"ticket_summary\" (near-identical descriptions): keep one tool and remove or rename the other",
    "https://vetlayer.dev/rules#r4"
   ],
   [
@@ -1481,7 +1481,7 @@
    "R6",
    "warning",
    "order_parts",
-   "has 8 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "has 8 required parameters, over the limit of six: make some optional with defaults, or split the tool by task",
    "https://vetlayer.dev/rules#r6"
   ],
   [
@@ -1502,7 +1502,7 @@
    "R6",
    "warning",
    "register_bike",
-   "has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "has 7 required parameters, over the limit of six: make some optional with defaults, or split the tool by task",
    "https://vetlayer.dev/rules#r6"
   ],
   [
@@ -1546,42 +1546,42 @@
    "R7",
    "warning",
    "cancel_ticket",
-   "parameter \"reason\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"reason\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
    "R7",
    "warning",
    "create_ticket",
-   "parameter \"priority\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"priority\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
    "R7",
    "warning",
    "find_customer",
-   "parameter \"kind\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"kind\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
    "R7",
    "warning",
    "search_tickets",
-   "parameter \"sort\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"sort\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
    "R7",
    "warning",
    "search_tickets",
-   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ],
   [
    "R7",
    "warning",
    "show_estimate",
-   "parameter \"format\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "parameter \"format\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
    "https://vetlayer.dev/rules#r7"
   ]
  ],

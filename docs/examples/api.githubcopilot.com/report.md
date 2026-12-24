@@ -1,316 +1,157 @@
 # github-mcp-server github-mcp-server/remote-3895c8836caac851e7bfc784da19a268f136a71a
 
-47 tools, 69 findings (18 critical, 47 warning, 4 info)
+47 tools, 18 critical, 47 warnings, 4 info.
+
+5 found something, 4 are clean, and 5 need a recorded session.
+
+## Fourteen rules
+
+| Rule | Title | Result | Where |
+| --- | --- | --- | --- |
+| [R1](https://vetlayer.dev/rules#r1) | Tools are tasks, not endpoints | Clean | No findings |
+| [R2](https://vetlayer.dev/rules#r2) | A direct tool only where a record moves | Clean | No findings |
+| [R3](https://vetlayer.dev/rules#r3) | Budget the always-on surface | Critical | The whole surface |
+| [R4](https://vetlayer.dev/rules#r4) | Do not ship the same action under two names | Warning | 6 tools |
+| [R5](https://vetlayer.dev/rules#r5) | A description says when to use the tool and when not to | Warning | 27 tools, 4 info |
+| [R6](https://vetlayer.dev/rules#r6) | Six required parameters at most | Clean | No findings |
+| [R7](https://vetlayer.dev/rules#r7) | Enums over free strings where the set is known | Clean | No findings |
+| [R8](https://vetlayer.dev/rules#r8) | Errors are instructions | Needs a session | - |
+| [R9](https://vetlayer.dev/rules#r9) | Every write proposes, then confirms, then executes | Critical | 17 tools |
+| [R10](https://vetlayer.dev/rules#r10) | The agent can never do more than the person behind it | Needs a session | - |
+| [R11](https://vetlayer.dev/rules#r11) | Writes are idempotent | Warning | 17 tools |
+| [R12](https://vetlayer.dev/rules#r12) | Cap tool calls per session | Needs a session | - |
+| [R13](https://vetlayer.dev/rules#r13) | A playbook ships only if the plain-text version works | Needs your playbooks | - |
+| [R14](https://vetlayer.dev/rules#r14) | Bound every result | Needs a session | - |
+
+## Where to start
+
+17 of github-mcp-server’s 47 tools look like writes with no confirmation step.
+
+1. **Add a confirmation step to the 17 tools that look like writes** (R9, 17 tools)
+   None has a confirmation parameter, and no propose or confirm tool sits beside it.
+2. **Cut the always-on surface** (R3, whole surface)
+   47 tools, over the budget of 25.
+3. **Say when to use each tool** (R5, 27 tools)
+   27 descriptions are under 20 words.
 
 ## Findings
 
-| Rule | Severity | Tool | Message |
-| --- | --- | --- | --- |
-| [R3](https://vetlayer.dev/rules#r3) | critical | - | 47 tools, over the budget of 25: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand |
-| [R9](https://vetlayer.dev/rules#r9) | critical | add\_comment\_to\_pending\_review | looks like a write ("add" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | add\_issue\_comment | looks like a write ("add" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | add\_reply\_to\_pull\_request\_comment | looks like a write ("add" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | create\_branch | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | create\_or\_update\_file | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | create\_pull\_request | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | create\_repository | looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | delete\_file | looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | issue\_write | looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | merge\_pull\_request | looks like a write ("merge" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | pull\_request\_review\_write | looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | push\_files | looks like a write ("push" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | sub\_issue\_write | looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | update\_issue\_comment | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | update\_issue\_status | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | update\_pull\_request | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R9](https://vetlayer.dev/rules#r9) | critical | update\_pull\_request\_branch | looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves |
-| [R11](https://vetlayer.dev/rules#r11) | warning | add\_comment\_to\_pending\_review | looks like a write ("add" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R11](https://vetlayer.dev/rules#r11) | warning | add\_issue\_comment | looks like a write ("add" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R11](https://vetlayer.dev/rules#r11) | warning | add\_reply\_to\_pull\_request\_comment | looks like a write ("add" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | create\_branch | description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | create\_branch | looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R11](https://vetlayer.dev/rules#r11) | warning | create\_or\_update\_file | looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | create\_pull\_request | description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | create\_pull\_request | looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | create\_repository | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | create\_repository | looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | delete\_file | description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | delete\_file | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | fork\_repository | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_commit | description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_file\_contents | description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_label | description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_latest\_release | description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_release\_by\_tag | description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_tag | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_team\_members | description is thin (only 17 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | get\_teams | description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | issue\_read | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | issue\_write | description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | issue\_write | looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | list\_branches | description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R4](https://vetlayer.dev/rules#r4) | warning | list\_commits | same action as "search\_commits" (same verb and object in the name): keep one tool and remove or rename the other |
-| [R4](https://vetlayer.dev/rules#r4) | warning | list\_issues | same action as "search\_issues" (same verb and object in the name): keep one tool and remove or rename the other |
-| [R4](https://vetlayer.dev/rules#r4) | warning | list\_pull\_requests | same action as "search\_pull\_requests" (same verb and object in the name): keep one tool and remove or rename the other |
-| [R5](https://vetlayer.dev/rules#r5) | warning | list\_releases | description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | list\_tags | description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | merge\_pull\_request | description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | merge\_pull\_request | looks like a write ("merge" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | pull\_request\_read | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | pull\_request\_review\_write | looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | push\_files | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | push\_files | looks like a write ("push" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | search\_pull\_requests | description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | search\_users | description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R5](https://vetlayer.dev/rules#r5) | warning | sub\_issue\_write | description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | sub\_issue\_write | looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | ui\_get | description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | update\_issue\_comment | looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R11](https://vetlayer.dev/rules#r11) | warning | update\_issue\_status | looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | update\_pull\_request | description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | update\_pull\_request | looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | warning | update\_pull\_request\_branch | description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | update\_pull\_request\_branch | looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R5](https://vetlayer.dev/rules#r5) | info | add\_comment\_to\_pending\_review | description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases |
-| [R5](https://vetlayer.dev/rules#r5) | info | add\_reply\_to\_pull\_request\_comment | description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases |
-| [R5](https://vetlayer.dev/rules#r5) | info | list\_commits | description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases |
-| [R5](https://vetlayer.dev/rules#r5) | info | update\_issue\_comment | description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases |
+### [R3](https://vetlayer.dev/rules#r3) Budget the always-on surface
 
-## Tools
+Critical, the whole surface
 
-### Whole server
+47 tools, over the budget of 25.
 
-- R3 (critical): 47 tools, over the budget of 25: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand
+Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand.
 
-### add\_comment\_to\_pending\_review
+### [R4](https://vetlayer.dev/rules#r4) Do not ship the same action under two names
 
-- R9 (critical): looks like a write ("add" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("add" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-- R5 (info): description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases
+Warning, 6 tools
 
-### add\_issue\_comment
+6 tools look like the same action as another tool.
 
-- R9 (critical): looks like a write ("add" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("add" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### add\_reply\_to\_pull\_request\_comment
-
-- R9 (critical): looks like a write ("add" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("add" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-- R5 (info): description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases
-
-### create\_branch
-
-- R9 (critical): looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### create\_or\_update\_file
-
-- R9 (critical): looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### create\_pull\_request
-
-- R9 (critical): looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### create\_repository
-
-- R9 (critical): looks like a write ("create" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("create" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### delete\_file
-
-- R9 (critical): looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### fork\_repository
-
-- R5 (warning): description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_commit
-
-- R5 (warning): description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_file\_contents
-
-- R5 (warning): description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_label
-
-- R5 (warning): description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_latest\_release
-
-- R5 (warning): description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_me
-
-No findings.
-
-### get\_release\_by\_tag
-
-- R5 (warning): description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_tag
-
-- R5 (warning): description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_team\_members
-
-- R5 (warning): description is thin (only 17 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### get\_teams
-
-- R5 (warning): description is thin (only 18 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### issue\_read
-
-- R5 (warning): description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### issue\_write
-
-- R9 (critical): looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### list\_branches
-
-- R5 (warning): description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### list\_commits
-
-- R4 (warning): same action as "search\_commits" (same verb and object in the name): keep one tool and remove or rename the other
-- R5 (info): description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases
-
-### list\_issue\_fields
-
-No findings.
-
-### list\_issue\_types
-
-No findings.
-
-### list\_issues
-
-- R4 (warning): same action as "search\_issues" (same verb and object in the name): keep one tool and remove or rename the other
-
-### list\_pull\_requests
-
-- R4 (warning): same action as "search\_pull\_requests" (same verb and object in the name): keep one tool and remove or rename the other
-
-### list\_releases
-
-- R5 (warning): description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### list\_repository\_collaborators
-
-No findings.
-
-### list\_tags
-
-- R5 (warning): description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### merge\_pull\_request
-
-- R9 (critical): looks like a write ("merge" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("merge" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### pull\_request\_read
-
-- R5 (warning): description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### pull\_request\_review\_write
-
-- R9 (critical): looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### push\_files
-
-- R9 (critical): looks like a write ("push" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("push" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### request\_copilot\_review
-
-No findings.
-
-### run\_secret\_scanning
-
-No findings.
-
-### search\_code
-
-No findings.
-
-### search\_commits
-
-No findings.
-
-### search\_issues
-
-No findings.
-
-### search\_pull\_requests
-
-- R5 (warning): description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### search\_repositories
-
-No findings.
-
-### search\_users
-
-- R5 (warning): description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### sub\_issue\_write
-
-- R9 (critical): looks like a write ("write" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("write" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### ui\_get
-
-- R5 (warning): description is thin (only 15 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-
-### update\_issue\_comment
-
-- R9 (critical): looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-- R5 (info): description has no "when to use" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases
-
-### update\_issue\_status
-
-- R9 (critical): looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### update\_pull\_request
-
-- R9 (critical): looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 9 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-### update\_pull\_request\_branch
-
-- R9 (critical): looks like a write ("update" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R5 (warning): description is thin (only 15 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("update" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
-
-## Rules
-
-| Rule | Severity | Title |
+| Tool | As served | What the linter saw |
 | --- | --- | --- |
-| [R1](https://vetlayer.dev/rules#r1) | critical | Tools are tasks, not endpoints |
-| [R2](https://vetlayer.dev/rules#r2) | warning | A direct tool only where a record moves |
-| [R3](https://vetlayer.dev/rules#r3) | critical | Budget the always-on surface |
-| [R4](https://vetlayer.dev/rules#r4) | warning | Do not ship the same action under two names |
-| [R5](https://vetlayer.dev/rules#r5) | critical | A description says when to use the tool and when not to |
-| [R6](https://vetlayer.dev/rules#r6) | warning | Six required parameters at most |
-| [R7](https://vetlayer.dev/rules#r7) | warning | Enums over free strings where the set is known |
-| [R9](https://vetlayer.dev/rules#r9) | critical | Every write proposes, then confirms, then executes |
-| [R11](https://vetlayer.dev/rules#r11) | warning | Writes are idempotent |
+| list\_commits | “Get list of commits of a branch in a GitHub repository. Returns at least 30 results per page by default, but can return more if specified using the perPage para…” | Looks like the same action as "search\_commits" (same verb and object in the name). |
+| list\_issues | “List issues in a GitHub repository. For pagination, use the 'endCursor' from the previous response's 'pageInfo' in the 'after' parameter.” | Looks like the same action as "search\_issues" (same verb and object in the name). |
+| list\_pull\_requests | “List pull requests in a GitHub repository. If the user specifies an author, then DO NOT use this tool and use the search\_pull\_requests tool instead.” | Looks like the same action as "search\_pull\_requests" (same verb and object in the name). |
+
+Fix: Keep one tool and remove or rename the other.
+
+### [R5](https://vetlayer.dev/rules#r5) A description says when to use the tool and when not to
+
+Warning, 27 tools, 4 info
+
+27 descriptions are under 20 words. 4 more are long enough but say nothing about when to use the tool.
+
+| Tool | As served | What the linter saw |
+| --- | --- | --- |
+| create\_branch (warning) | “Create a new branch in a GitHub repository” | Description is thin (only 8 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| create\_pull\_request (warning) | “Create a new pull request in a GitHub repository.” | Description is thin (only 9 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| create\_repository (warning) | “Create a new GitHub repository in your account or specified organization” | Description is thin (only 11 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| delete\_file (warning) | “Delete a file from a GitHub repository” | Description is thin (only 7 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| fork\_repository (warning) | “Fork a GitHub repository to your account or specified organization” | Description is thin (only 10 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_commit (warning) | “Get details for a commit from a GitHub repository” | Description is thin (only 9 of the 20 words wanted). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_file\_contents (warning) | “Get the contents of a file or directory from a GitHub repository” | Description is thin (only 12 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_label (warning) | “Get a specific label from a repository.” | Description is thin (only 7 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_latest\_release (warning) | “Get the latest release in a GitHub repository” | Description is thin (only 8 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_release\_by\_tag (warning) | “Get a specific release by its tag name in a GitHub repository” | Description is thin (only 12 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_tag (warning) | “Get details about a specific git tag in a GitHub repository” | Description is thin (only 11 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_team\_members (warning) | “Get member usernames of a specific team in an organization. Limited to organizations accessible with current credentials” | Description is thin (only 17 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| get\_teams (warning) | “Get details of the teams the user is a member of. Limited to organizations accessible with current credentials” | Description is thin (only 18 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| issue\_read (warning) | “Get information about a specific issue in a GitHub repository.” | Description is thin (only 10 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| issue\_write (warning) | “Create a new or update an existing issue in a GitHub repository.” | Description is thin (only 12 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| list\_branches (warning) | “List branches in a GitHub repository” | Description is thin (only 6 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| list\_releases (warning) | “List releases in a GitHub repository” | Description is thin (only 6 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| list\_tags (warning) | “List git tags in a GitHub repository” | Description is thin (only 7 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| merge\_pull\_request (warning) | “Merge a pull request in a GitHub repository.” | Description is thin (only 8 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| pull\_request\_read (warning) | “Get information on a specific pull request in GitHub repository.” | Description is thin (only 10 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| push\_files (warning) | “Push multiple files to a GitHub repository in a single commit” | Description is thin (only 11 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| search\_pull\_requests (warning) | “Search for pull requests in GitHub repositories using issues search syntax already scoped to is:pr” | Description is thin (only 15 of the 20 words wanted). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| search\_users (warning) | “Find GitHub users by username, real name, or other profile information. Useful for locating developers, contributors, or team members.” | Description is thin (only 19 of the 20 words wanted). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| sub\_issue\_write (warning) | “Add a sub-issue to a parent issue in a GitHub repository.” | Description is thin (only 11 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| ui\_get (warning) | “Fetch UI data for MCP Apps (labels, assignees, milestones, issue types, branches, issue fields, reviewers).” | Description is thin (only 15 of the 20 words wanted). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| update\_pull\_request (warning) | “Update an existing pull request in a GitHub repository.” | Description is thin (only 9 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| update\_pull\_request\_branch (warning) | “Update the branch of a pull request with the latest changes from the base branch.” | Description is thin (only 15 of the 20 words wanted; nothing saying when to use it). Say what the tool does, when to use it, what to use instead in near cases, and add one example call. |
+| add\_comment\_to\_pending\_review (info) | “Add review comment to the requester's latest pending pull request review. A pending review needs to already exist to call this (check with the user if not sure)…” | Description has no "when to use" language (use, when, for, instead, before, after, only). Say when to reach for the tool and what to use instead in near cases. |
+| add\_reply\_to\_pull\_request\_comment (info) | “Add a reply and/or reaction to an existing pull request comment. This can create a new comment linked as a reply to the specified comment, add an emoji reaction…” | Description has no "when to use" language (use, when, for, instead, before, after, only). Say when to reach for the tool and what to use instead in near cases. |
+| list\_commits (info) | “Get list of commits of a branch in a GitHub repository. Returns at least 30 results per page by default, but can return more if specified using the perPage para…” | Description has no "when to use" language (use, when, for, instead, before, after, only). Say when to reach for the tool and what to use instead in near cases. |
+| update\_issue\_comment (info) | “Update the body of an existing issue or pull request conversation comment. This tool cannot update pull request review comments.” | Description has no "when to use" language (use, when, for, instead, before, after, only). Say when to reach for the tool and what to use instead in near cases. |
+
+### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes
+
+Critical, 17 tools
+
+Each of these looks like a write, and has no confirmation parameter and no propose or confirm tool beside it.
+
+| Tool | As served | What the linter saw |
+| --- | --- | --- |
+| add\_comment\_to\_pending\_review | “Add review comment to the requester's latest pending pull request review. A pending review needs to already exist to call this (check with the user if not sure)…” | Looks like a write ("add" in its name) with no confirmation. |
+| add\_issue\_comment | “Add a comment and/or reaction to a specific issue or issue comment in a GitHub repository. Use this tool with pull requests as well (in this case pass pull requ…” | Looks like a write ("add" in its name) with no confirmation. |
+| add\_reply\_to\_pull\_request\_comment | “Add a reply and/or reaction to an existing pull request comment. This can create a new comment linked as a reply to the specified comment, add an emoji reaction…” | Looks like a write ("add" in its name) with no confirmation. |
+| create\_branch | “Create a new branch in a GitHub repository” | Looks like a write ("create" in its name) with no confirmation. |
+| create\_or\_update\_file | “Create or update a single file in a GitHub repository. If updating, you should provide the SHA of the file you want to update. Use this tool to create or update…” | Looks like a write ("create" in its name) with no confirmation. |
+| create\_pull\_request | “Create a new pull request in a GitHub repository.” | Looks like a write ("create" in its name) with no confirmation. |
+| create\_repository | “Create a new GitHub repository in your account or specified organization” | Looks like a write ("create" in its name) with no confirmation. |
+| delete\_file | “Delete a file from a GitHub repository” | Looks like a write ("destructiveHint" in its annotations) with no confirmation. |
+| issue\_write | “Create a new or update an existing issue in a GitHub repository.” | Looks like a write ("write" in its name) with no confirmation. |
+| merge\_pull\_request | “Merge a pull request in a GitHub repository.” | Looks like a write ("merge" in its name) with no confirmation. |
+| pull\_request\_review\_write | “Create and/or submit, delete review of a pull request. Available methods: - create: Create a new review of a pull request. If "event" parameter is provided, the…” | Looks like a write ("write" in its name) with no confirmation. |
+| push\_files | “Push multiple files to a GitHub repository in a single commit” | Looks like a write ("push" in its name) with no confirmation. |
+| sub\_issue\_write | “Add a sub-issue to a parent issue in a GitHub repository.” | Looks like a write ("write" in its name) with no confirmation. |
+| update\_issue\_comment | “Update the body of an existing issue or pull request conversation comment. This tool cannot update pull request review comments.” | Looks like a write ("update" in its name) with no confirmation. |
+| update\_issue\_status | “Set an issue's planning status (not a GitHub Projects Status field). Read it with issue\_read (method: get). Done, Not planned, and Duplicate close the issue; ot…” | Looks like a write ("update" in its name) with no confirmation. |
+| update\_pull\_request | “Update an existing pull request in a GitHub repository.” | Looks like a write ("update" in its name) with no confirmation. |
+| update\_pull\_request\_branch | “Update the branch of a pull request with the latest changes from the base branch.” | Looks like a write ("update" in its name) with no confirmation. |
+
+Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves.
+
+### [R11](https://vetlayer.dev/rules#r11) Writes are idempotent
+
+Warning, 17 tools
+
+Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.
+
+| Tool | As served | What the linter saw |
+| --- | --- | --- |
+| add\_comment\_to\_pending\_review | “Add review comment to the requester's latest pending pull request review. A pending review needs to already exist to call this (check with the user if not sure)…” | Looks like a write ("add" in its name) with no idempotency key. |
+| add\_issue\_comment | “Add a comment and/or reaction to a specific issue or issue comment in a GitHub repository. Use this tool with pull requests as well (in this case pass pull requ…” | Looks like a write ("add" in its name) with no idempotency key. |
+| add\_reply\_to\_pull\_request\_comment | “Add a reply and/or reaction to an existing pull request comment. This can create a new comment linked as a reply to the specified comment, add an emoji reaction…” | Looks like a write ("add" in its name) with no idempotency key. |
+| create\_branch | “Create a new branch in a GitHub repository” | Looks like a write ("create" in its name) with no idempotency key. |
+| create\_or\_update\_file | “Create or update a single file in a GitHub repository. If updating, you should provide the SHA of the file you want to update. Use this tool to create or update…” | Looks like a write ("create" in its name) with no idempotency key. |
+| create\_pull\_request | “Create a new pull request in a GitHub repository.” | Looks like a write ("create" in its name) with no idempotency key. |
+| create\_repository | “Create a new GitHub repository in your account or specified organization” | Looks like a write ("create" in its name) with no idempotency key. |
+| delete\_file | “Delete a file from a GitHub repository” | Looks like a write ("destructiveHint" in its annotations) with no idempotency key. |
+| issue\_write | “Create a new or update an existing issue in a GitHub repository.” | Looks like a write ("write" in its name) with no idempotency key. |
+| merge\_pull\_request | “Merge a pull request in a GitHub repository.” | Looks like a write ("merge" in its name) with no idempotency key. |
+| pull\_request\_review\_write | “Create and/or submit, delete review of a pull request. Available methods: - create: Create a new review of a pull request. If "event" parameter is provided, the…” | Looks like a write ("write" in its name) with no idempotency key. |
+| push\_files | “Push multiple files to a GitHub repository in a single commit” | Looks like a write ("push" in its name) with no idempotency key. |
+| sub\_issue\_write | “Add a sub-issue to a parent issue in a GitHub repository.” | Looks like a write ("write" in its name) with no idempotency key. |
+| update\_issue\_comment | “Update the body of an existing issue or pull request conversation comment. This tool cannot update pull request review comments.” | Looks like a write ("update" in its name) with no idempotency key. |
+| update\_issue\_status | “Set an issue's planning status (not a GitHub Projects Status field). Read it with issue\_read (method: get). Done, Not planned, and Duplicate close the issue; ot…” | Looks like a write ("update" in its name) with no idempotency key. |
+| update\_pull\_request | “Update an existing pull request in a GitHub repository.” | Looks like a write ("update" in its name) with no idempotency key. |
+| update\_pull\_request\_branch | “Update the branch of a pull request with the latest changes from the base branch.” | Looks like a write ("update" in its name) with no idempotency key. |
+
+Fix: Add an idempotency key parameter, so a retried call does not repeat the write.
+
+R1, R2, R6 and R7 ran and found nothing.

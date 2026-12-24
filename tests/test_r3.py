@@ -36,9 +36,8 @@ def test_tool_count_table(count, expected):
 def test_message_is_fixed_text_plus_counts():
     (found,) = RULE.check(surface(*(tool(f"t{n}") for n in range(16))))
     assert found.message == (
-        "16 tools, over the budget of 15: agents choose worse and context fills as tools "
-        "grow; keep the always-on set small, move the rest into playbooks or a sub-surface "
-        "the agent enables on demand"
+        "16 tools, over the budget of 15: keep the always-on set small, move the rest into "
+        "playbooks or a sub-surface the agent enables on demand"
     )
 
 

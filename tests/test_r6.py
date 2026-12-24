@@ -33,7 +33,7 @@ def many(count):
 
 def count_message(n):
     return (
-        f"has {n} required parameters; past six, agents guess: "
+        f"has {n} required parameters, over the limit of six: "
         "make some optional with defaults, or split the tool by task"
     )
 

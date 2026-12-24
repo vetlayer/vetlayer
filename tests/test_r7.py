@@ -11,8 +11,9 @@ from vetlayer.surface import load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 LISTING = "Status: open, in_progress, done"
-TAIL = " lists its allowed values in the description but has no enum: add an enum, " + (
-    "so an agent cannot pass a value the server will reject"
+TAIL = (
+    " lists its allowed values in the description but has no enum: "
+    "add an enum that lists the allowed values"
 )
 
 
@@ -246,6 +247,4 @@ def test_evidence_carries_the_property_name_as_served():
 def test_the_fix_is_the_exact_text_of_the_message_tail():
     found = RULE.check(load_file(FIXTURES / "r7" / "bad.json"))
     assert found
-    assert {f.fix for f in found} == {
-        "add an enum, so an agent cannot pass a value the server will reject"
-    }
+    assert {f.fix for f in found} == {"add an enum that lists the allowed values"}

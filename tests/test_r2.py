@@ -22,9 +22,9 @@ def writes(count):
 
 
 def message(read_count, write_count):
-    noun = "write tool" if write_count == 1 else "write tools"
+    looks = "1 looks like a write" if write_count == 1 else f"{write_count} look like writes"
     return (
-        f"{read_count} read tools for {write_count} {noun}, three to one or more: fold the "
+        f"{read_count} tools look like reads and {looks}, three to one or more: fold the "
         "reads into a few broad search tools with filters, and keep one tool per write"
     )
 
@@ -94,14 +94,14 @@ def test_ratio_is_three():
 def test_message_is_fixed_text_plus_counts():
     (found,) = RULE.check(surface(*reads(6), *writes(2)))
     assert found.message == (
-        "6 read tools for 2 write tools, three to one or more: fold the reads into a few "
-        "broad search tools with filters, and keep one tool per write"
+        "6 tools look like reads and 2 look like writes, three to one or more: fold the reads "
+        "into a few broad search tools with filters, and keep one tool per write"
     )
 
 
 def test_message_is_singular_for_one_write_tool():
     (found,) = RULE.check(surface(*reads(3), *writes(1)))
-    assert found.message.startswith("3 read tools for 1 write tool, ")
+    assert found.message.startswith("3 tools look like reads and 1 looks like a write, ")
 
 
 def test_message_stays_short_for_any_counts():
@@ -176,7 +176,7 @@ def test_annotations_can_trigger_the_ratio():
 def test_idempotent_hint_leaves_a_write_found_by_its_name_counted():
     tools = reads(3) + [tool("delete_order", annotations={"idempotentHint": True})]
     (found,) = RULE.check(surface(*tools))
-    assert found.message.startswith("3 read tools for 1 write tool")
+    assert found.message.startswith("3 tools look like reads and 1 looks like a write")
 
 
 def test_protocol_tools_count_only_through_their_annotations():
@@ -216,12 +216,16 @@ def test_odd_annotation_values_give_no_signal():
 
 def test_evidence_counts_reads_and_writes_on_the_bad_fixture():
     (found,) = RULE.check(load_file(FIXTURES / "r2" / "bad.json"))
-    assert found.evidence == [Evidence(field="surface", note="6 read tools and 2 write tools")]
+    assert found.evidence == [
+        Evidence(field="surface", note="6 tools look like reads and 2 look like writes")
+    ]
 
 
 def test_evidence_uses_the_singular_for_one_write_tool():
     (found,) = RULE.check(surface(*reads(3), *writes(1)))
-    assert found.evidence == [Evidence(field="surface", note="3 read tools and 1 write tool")]
+    assert found.evidence == [
+        Evidence(field="surface", note="3 tools look like reads and 1 looks like a write")
+    ]
 
 
 def test_the_fix_is_the_exact_text_of_the_message_tail():

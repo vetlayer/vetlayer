@@ -27,7 +27,7 @@ def surface(*tools):
 
 def message(other, *reasons):
     return (
-        f'same action as "{other}" ({"; ".join(reasons)}): '
+        f'looks like the same action as "{other}" ({"; ".join(reasons)}): '
         "keep one tool and remove or rename the other"
     )
 

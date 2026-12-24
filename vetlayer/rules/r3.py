@@ -31,10 +31,7 @@ class BudgetTheSurface:
         return Finding(
             rule=self.id,
             severity=severity,
-            message=(
-                f"{count} tools, over the budget of {limit}: agents choose worse and context "
-                f"fills as tools grow; {FIX}"
-            ),
+            message=f"{count} tools, over the budget of {limit}: {FIX}",
             fix=FIX,
             doc=doc_url(self.id),
             evidence=[surface_evidence(f"{count} tools; the budget is {limit}")],
