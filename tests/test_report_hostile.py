@@ -93,6 +93,8 @@ def test_rows_with_values_of_the_wrong_type_are_skipped_and_counted(tmp_path):
         ("s1", 6, "list_tickets", 1, "yes", None),
         ("s1", 7, "list_tickets", 1, 0, 12345),
         (None, 8, "list_tickets", 1, 0, None),
+        ("s1", 9, 5, 1, 0, None),
+        ("s1", 10, b"blob", 1, 0, None),
     ]
     write(
         tmp_path / "index.db",
@@ -103,7 +105,7 @@ def test_rows_with_values_of_the_wrong_type_are_skipped_and_counted(tmp_path):
     result = invoke("report", "--dir", str(tmp_path), "--json")
     assert result.exit_code == 0
     assert result.stderr == (
-        "vetlayer: 8 rows of the index held values the report cannot use and were left out.\n"
+        "vetlayer: Rows of the index left out because a value cannot be used: 10.\n"
     )
     data = json.loads(result.stdout)
     assert data["totals"]["tool_calls"] == 2
@@ -143,3 +145,19 @@ def test_a_start_with_an_escape_sequence_is_printed_as_question_marks(tmp_path):
     write(tmp_path / "index.db", sessions=[("s1", "2026\x1b[2J\nx")])
     out = invoke("report", "--dir", str(tmp_path)).stdout
     assert "First session start: 2026?[2J?x\n" in out
+
+
+def test_names_that_are_cut_to_the_same_text_print_in_full_and_the_others_are_cut(tmp_path):
+    first, second = "a" * 70 + "one", "a" * 70 + "two"
+    lone = "b" * 80
+    calls = [
+        ("s1", 1, first, 1, 0, None),
+        ("s1", 2, second, 1, 0, None),
+        ("s1", 3, lone, 1, 0, None),
+    ]
+    write(tmp_path / "index.db", sessions=[("s1", "2026-03-01T00:00:00.000Z")], calls=calls)
+    out = invoke("report", "--dir", str(tmp_path)).stdout
+    assert first in out and second in out
+    assert lone not in out and "b" * 57 + "..." in out
+    shown = [line.split()[0] for line in out.splitlines() if line.startswith("  aaa")]
+    assert len(set(shown)) == len(shown) >= 2

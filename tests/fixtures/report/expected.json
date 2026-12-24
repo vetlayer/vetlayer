@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "since": null,
+  "directory": "<directory>",
   "totals": {
     "sessions": 6,
     "tool_calls": 23,
@@ -221,6 +222,7 @@
       "count": 1
     }
   ],
+  "sequence_limit_reached": false,
   "sessions_ending_in_error": {
     "sessions_with_calls": 6,
     "ending_in_error": 2,

@@ -1,14 +1,17 @@
 """The report's sections, each on small hand-made indexes, and `--since`."""
 
+import re
 import sqlite3
 from datetime import UTC, datetime
 
 import pytest
 from report_sessions import hand_index
 
+import vetlayer.report as report_module
 from vetlayer.report import (
     SinceError,
     Source,
+    build_data,
     last_call_errors,
     never_called,
     parse_since,
@@ -47,9 +50,23 @@ def test_since_of_a_naive_clock_is_taken_as_utc():
     assert parse_since("1h", NOW.replace(tzinfo=None)) == "2026-03-10T11:30:45.678Z"
 
 
+OPENED: list = []
+
+
+@pytest.fixture(autouse=True)
+def close_connections():
+    """The connections a test opens through `source` are closed when it ends."""
+    yield
+    for connection in OPENED:
+        connection.close()
+    OPENED.clear()
+
+
 def source(tmp_path, since=None, **tables):
-    path = hand_index(tmp_path / "index.db", **tables)
-    return Source(sqlite3.connect(path), since)
+    path = hand_index(tmp_path / f"index{len(OPENED)}.db", **tables)
+    connection = sqlite3.connect(path)
+    OPENED.append(connection)
+    return Source(connection, since)
 
 
 def s(*ids):
@@ -89,7 +106,6 @@ def test_a_session_with_no_start_is_in_the_report_and_outside_every_window(tmp_p
     everything = totals(source(tmp_path, sessions=sessions, calls=calls))
     assert (everything["sessions"], everything["tool_calls"]) == (2, 2)
     assert everything["first_session_start"] == "2026-03-02T00:00:00.000Z"
-    (tmp_path / "index.db").unlink()
     inside = totals(source(tmp_path, "2000-01-01T00:00:00.000Z", sessions=sessions, calls=calls))
     assert (inside["sessions"], inside["tool_calls"]) == (1, 1)
 
@@ -98,7 +114,6 @@ def test_the_window_start_is_inclusive(tmp_path):
     calls = [c("a", 1, "x"), c("b", 1, "x"), c("b", 2, "x")]
     kept = totals(source(tmp_path, "2026-03-02T00:00:00.000Z", sessions=s("a", "b"), calls=calls))
     assert (kept["sessions"], kept["tool_calls"]) == (1, 2)
-    (tmp_path / "index.db").unlink()
     later = totals(source(tmp_path, "2026-03-02T00:00:00.001Z", sessions=s("a", "b"), calls=calls))
     assert later["sessions"] == 0
 
@@ -141,7 +156,6 @@ def test_triples_need_three_calls_and_unlisted_is_a_name_like_any_other(tmp_path
     ]  # fmt: skip
     found = sequences(source(tmp_path, sessions=s("a", "b"), calls=calls), 3)
     assert found == [{"tools": ["x", "<unlisted>", "x"], "count": 1}]
-    (tmp_path / "index.db").unlink()
     assert sequences(source(tmp_path, sessions=s("a"), calls=calls[3:]), 3) == []
 
 
@@ -196,7 +210,6 @@ def test_a_write_counts_only_when_no_read_came_before_it(tmp_path):
 def test_a_read_after_the_write_does_not_excuse_it_and_nothing_is_empty(tmp_path):
     calls = [c("a", 1, "w", 1, 1), c("a", 2, "r", 1, 0)]
     assert len(writes_without_read(source(tmp_path, sessions=s("a"), calls=calls))) == 1
-    (tmp_path / "index.db").unlink()
     assert writes_without_read(source(tmp_path, sessions=s("a"))) == []
 
 
@@ -283,15 +296,70 @@ def test_a_session_is_chosen_by_its_last_event_and_kept_whole(tmp_path):
     inside = source(tmp_path, window, sessions=sessions, calls=calls)
     assert totals(inside)["sessions"] == 2 and totals(inside)["tool_calls"] == 4
     assert sequences(inside, 3) == [{"tools": ["x", "y", "z"], "count": 1}]
-    (tmp_path / "index.db").unlink()
     everything = source(tmp_path, sessions=sessions, calls=calls)
     assert totals(everything)["sessions"] == 4
 
 
+def test_a_call_belongs_to_the_report_only_through_a_session_row(tmp_path):
+    calls = [c("a", 1, "x", 0), c("ghost", 1, "x"), c("ghost", 2, "y")]
+    inside = source(tmp_path, sessions=s("a"), calls=calls)
+    assert totals(inside)["tool_calls"] == 1
+    assert last_call_errors(inside)["sessions_with_calls"] == 1
+    build_data(inside, "/somewhere")
+    assert inside.skipped == 2
+    windowed = source(tmp_path, "2000-01-01T00:00:00.000Z", sessions=s("a"), calls=calls)
+    assert totals(windowed)["tool_calls"] == 1
+    build_data(windowed, "/somewhere")
+    assert windowed.skipped == 2
+
+
+def test_the_calls_are_read_once_for_all_sections(tmp_path):
+    calls = [c("a", 1, "x", 1, 0, "h"), c("a", 2, "y", 0, 1, "h"), c("a", 3, "y", 0, 1, "h")]
+    reading = source(tmp_path, sessions=s("a"), calls=calls, tools=[("z", None, 0, 1)])
+    statements = []
+    reading.connection.set_trace_callback(statements.append)
+    build_data(reading, "/somewhere")
+    assert sum("FROM calls AS c" in text and "ORDER BY" in text for text in statements) == 1
+
+
+def test_only_the_first_distinct_sequences_are_counted_when_the_limit_is_reached(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(report_module, "MAX_SEQUENCES", 3)
+    first = [c("a", n, f"t{n}") for n in range(1, 7)]
+    second = [c("b", 1, "t1"), c("b", 2, "t2"), c("b", 3, "other")]
+    limited = source(tmp_path, sessions=s("a", "b"), calls=first + second)
+    data = build_data(limited, "/somewhere")
+    assert data["sequence_limit_reached"] is True
+    assert data["pairs"] == [
+        {"tools": ["t1", "t2"], "count": 2},
+        {"tools": ["t2", "t3"], "count": 1},
+        {"tools": ["t3", "t4"], "count": 1},
+    ]
+    assert [row["tools"] for row in data["triples"]] == [
+        ["t1", "t2", "t3"],
+        ["t2", "t3", "t4"],
+        ["t3", "t4", "t5"],
+    ]
+    assert data["triples"][0]["count"] == 1
+
+
+def test_the_limit_is_not_reached_by_a_report_under_it(tmp_path):
+    calls = [c("a", 1, "x"), c("a", 2, "y")]
+    data = build_data(source(tmp_path, sessions=s("a"), calls=calls), "/somewhere")
+    assert data["sequence_limit_reached"] is False
+
+
 BANNED = (
-    "agent", "model", "user", "gave up", "struggl", "confus", "frustrat", "tried", "wanted",
-    "intend", "experience", "fail to understand", "hallucinat",
+    "agent", "model", "user", "gave up", "struggl", "confus", "frustrat", "tried", "tries",
+    "wanted", "want", "need", "intend", "experience", "fail to understand", "hallucinat",
+    "server", "attempt",
 )  # fmt: skip
+
+
+def banned_in(text):
+    """The banned words that start a word of `text`."""
+    return [word for word in BANNED if re.search(r"\b" + re.escape(word), text.lower())]
 
 
 def fixed_strings():
@@ -320,6 +388,18 @@ def fixed_strings():
     ]
 
 
+def test_the_checker_catches_sentences_about_what_a_program_does_or_wants():
+    for sentence in (
+        "The server does not report the tool.",
+        "It tries again.",
+        "More entries are needed.",
+        "The agent wanted a list.",
+        "An attempt was made.",
+    ):
+        assert banned_in(sentence), sentence
+    assert banned_in("Calls per tool. Entries of the index left out.") == []
+
+
 def test_the_report_says_only_what_the_recordings_show():
     from pathlib import Path
 
@@ -328,5 +408,4 @@ def test_the_report_says_only_what_the_recordings_show():
     texts.append((golden / "expected.json").read_text())
     assert len(texts) > 50
     for text in texts:
-        for word in BANNED:
-            assert word not in text.lower(), (word, text)
+        assert banned_in(text) == [], text

@@ -17,14 +17,14 @@ index's granularity: a tool is listed in a window when `tools_seen.listed` is 1 
 `last_seen` is at or after the window's start, because the table keeps no per-session listing.
 """
 
+import heapq
 import json
 import os
 import re
 import sqlite3
 import textwrap
-from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -45,6 +45,7 @@ __all__ = [
     "SinceError",
     "Source",
     "build_data",
+    "empty_data",
     "last_call_errors",
     "make_report",
     "never_called",
@@ -79,7 +80,11 @@ class SinceError(ReportError):
 def _stamp(moment: datetime) -> str:
     """A moment in the recorder's timestamp format, to the millisecond."""
     moment = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
-    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+    return (
+        f"{moment.year:04d}-{moment.month:02d}-{moment.day:02d}"
+        f"T{moment.hour:02d}:{moment.minute:02d}:{moment.second:02d}"
+        f".{moment.microsecond // 1000:03d}Z"
+    )
 
 
 def parse_since(value: str, now: datetime) -> str:
@@ -110,16 +115,20 @@ _SESSION_SPAN = (
     "SELECT MIN(started), MAX(started) FROM sessions "
     f"WHERE {_IN_WINDOW} AND typeof(started) = 'text'"
 )
+# `calls` is the outer loop so that its primary key (session, seq) gives the order without a sort.
 _CALLS = (
-    "SELECT session, seq, tool, ok, is_write, args_hash FROM calls "
-    f"WHERE (?1 IS NULL OR session IN (SELECT id FROM sessions WHERE {_IN_WINDOW})) "
-    "ORDER BY session, seq"
+    "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash FROM calls AS c "
+    "CROSS JOIN sessions AS s ON s.id = c.session "
+    "WHERE (?1 IS NULL OR s.last_event >= ?1) ORDER BY c.session, c.seq"
 )
-_CALLED = (
-    "SELECT DISTINCT tool FROM calls WHERE typeof(tool) = 'text' "
-    f"AND (?1 IS NULL OR session IN (SELECT id FROM sessions WHERE {_IN_WINDOW}))"
+_ORPHANS = (
+    "SELECT COUNT(*) FROM calls AS c "
+    "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = c.session)"
 )
 _LISTED = "SELECT name FROM tools_seen WHERE listed = 1 AND (?1 IS NULL OR last_seen >= ?1)"
+
+MAX_SEQUENCES = 1_000_000
+_SHIFT = 32
 
 
 class Call(NamedTuple):
@@ -157,7 +166,8 @@ def _name(row: tuple[Any, ...]) -> str | None:
 class Source:
     """An open index and the window start (a timestamp, or None for every session).
 
-    `skipped` is the number of rows the report could not use, each counted once however many
+    `skipped` is the number of rows the report could not use: rows with a value of the wrong
+    type, and calls whose session has no row in `sessions`. Each is counted once however many
     sections read it.
     """
 
@@ -166,6 +176,7 @@ class Source:
         self.connection = connection
         self.since = since
         self._bad: dict[str, int] = {}
+        self._scan: Scan | None = None
 
     @property
     def skipped(self) -> int:
@@ -185,16 +196,117 @@ class Source:
         """Every usable call of the window, ordered by session and `seq`."""
         return self.rows("calls", _CALLS, _call)
 
-    def sessions(self) -> Iterator[tuple[str, list[Call]]]:
-        """The calls of one session at a time, in `seq` order."""
-        group: list[Call] = []
-        for call in self.calls():
-            if group and group[0].session != call.session:
-                yield group[0].session, group
-                group = []
-            group.append(call)
-        if group:
-            yield group[0].session, group
+    def result(self) -> "Scan":
+        """What one pass over the calls adds up to (made once)."""
+        if self._scan is None:
+            self._scan = _scan(self)
+        return self._scan
+
+
+# One pass over the calls
+
+
+@dataclass
+class Scan:
+    """The counts of every call-based section."""
+
+    calls: int = 0
+    errors: int = 0
+    no_response: int = 0
+    names: list[str] = field(default_factory=list)
+    stats: list[list[int]] = field(default_factory=list)  # per name: calls, errors, no response
+    pairs: dict[int, int] = field(default_factory=dict)
+    triples: dict[int, int] = field(default_factory=dict)
+    limit_reached: bool = False
+    sessions_with_calls: int = 0
+    ending: dict[int, int] = field(default_factory=dict)
+    write_calls: dict[int, int] = field(default_factory=dict)
+    write_sessions: dict[int, int] = field(default_factory=dict)
+    repeat_calls: dict[int, int] = field(default_factory=dict)
+    repeat_sessions: dict[int, int] = field(default_factory=dict)
+    longest_run: dict[int, int] = field(default_factory=dict)
+
+
+def _bump(counts: dict[int, int], key: int) -> None:
+    counts[key] = counts.get(key, 0) + 1
+
+
+def _count_sequence(counts: dict[int, int], key: int, scan: Scan) -> None:
+    if key in counts:
+        counts[key] += 1
+    elif len(counts) < MAX_SEQUENCES:
+        counts[key] = 1
+    else:
+        scan.limit_reached = True
+
+
+def _scan(source: Source) -> Scan:
+    scan = Scan()
+    ids: dict[str, int] = {}
+    session: str | None = None
+    one = two = -1  # the tool ids of the previous call and the one before it
+    last_ok: int | None = None
+    read = False
+    seen: dict[tuple[int, str], int] = {}
+    wrote: set[int] = set()
+    repeated: set[int] = set()
+    previous: tuple[int, str] | None = None
+    run = 0
+
+    def end_session() -> None:
+        scan.sessions_with_calls += 1
+        if last_ok == 0:
+            _bump(scan.ending, one)
+        for tool in wrote:
+            _bump(scan.write_sessions, tool)
+        for tool in repeated:
+            _bump(scan.repeat_sessions, tool)
+
+    for call in source.calls():
+        if call.session != session:
+            if session is not None:
+                end_session()
+            session, one, two, read, previous, run = call.session, -1, -1, False, None, 0
+            seen.clear()
+            wrote.clear()
+            repeated.clear()
+        tool = ids.get(call.tool)
+        if tool is None:
+            tool = ids[call.tool] = len(scan.names)
+            scan.names.append(call.tool)
+            scan.stats.append([0, 0, 0])
+        stat = scan.stats[tool]
+        stat[0] += 1
+        scan.calls += 1
+        if call.ok == 0:
+            stat[1] += 1
+            scan.errors += 1
+        elif call.ok is None:
+            stat[2] += 1
+            scan.no_response += 1
+        if one >= 0:
+            _count_sequence(scan.pairs, one << _SHIFT | tool, scan)
+            if two >= 0:
+                _count_sequence(scan.triples, (two << _SHIFT | one) << _SHIFT | tool, scan)
+        if call.is_write == 1 and not read:
+            _bump(scan.write_calls, tool)
+            wrote.add(tool)
+        read = read or call.is_write == 0
+        if call.args_hash is None:
+            previous, run = None, 0
+        else:
+            key = (tool, call.args_hash)
+            run = run + 1 if key == previous else 1
+            previous = key
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] >= 2:
+                _bump(scan.repeat_calls, tool)
+                repeated.add(tool)
+                scan.longest_run[tool] = max(scan.longest_run.get(tool, 1), run)
+        two, one, last_ok = one, tool, call.ok
+    if session is not None:
+        end_session()
+    return scan
 
 
 # Sections
@@ -204,16 +316,12 @@ def totals(source: Source) -> dict[str, Any]:
     """Section 1: sessions, calls, calls that returned an error, calls with no response."""
     (count,) = source.connection.execute(_SESSION_COUNT, (source.since,)).fetchone()
     first, last = source.connection.execute(_SESSION_SPAN, (source.since,)).fetchone()
-    calls = errors = silent = 0
-    for call in source.calls():
-        calls += 1
-        errors += call.ok == 0
-        silent += call.ok is None
+    scan = source.result()
     return {
         "sessions": count,
-        "tool_calls": calls,
-        "errors": errors,
-        "no_response": silent,
+        "tool_calls": scan.calls,
+        "errors": scan.errors,
+        "no_response": scan.no_response,
         "first_session_start": first if isinstance(first, str) else None,
         "last_session_start": last if isinstance(last, str) else None,
     }
@@ -229,12 +337,7 @@ def _tenths(errors: int, answered: int) -> float | None:
 def tool_rows(source: Source) -> list[dict[str, Any]]:
     """Section 2: per tool, calls, errors, calls with no response and the error rate (errors
     over the calls that have a response). Most calls first, then by name."""
-    counts: dict[str, list[int]] = {}
-    for call in source.calls():
-        row = counts.setdefault(call.tool, [0, 0, 0])
-        row[0] += 1
-        row[1] += call.ok == 0
-        row[2] += call.ok is None
+    scan = source.result()
     rows = [
         {
             "tool": name,
@@ -243,112 +346,82 @@ def tool_rows(source: Source) -> list[dict[str, Any]]:
             "no_response": silent,
             "error_rate_percent": _tenths(errors, n - silent),
         }
-        for name, (n, errors, silent) in counts.items()
+        for name, (n, errors, silent) in zip(scan.names, scan.stats, strict=True)
     ]
     return sorted(rows, key=lambda row: (-row["calls"], row["tool"]))
 
 
+def _names_of(scan: Scan, key: int, length: int) -> tuple[str, ...]:
+    mask = (1 << _SHIFT) - 1
+    return tuple(scan.names[(key >> (_SHIFT * place)) & mask] for place in reversed(range(length)))
+
+
 def sequences(source: Source, length: int) -> list[dict[str, Any]]:
     """Section 3: the ten most frequent runs of `length` calls that follow one another in a
-    session, counted over all sessions; ties by name."""
-    found: Counter[tuple[str, ...]] = Counter()
-    for _, calls in source.sessions():
-        names = [call.tool for call in calls]
-        for start in range(len(names) - length + 1):
-            found[tuple(names[start : start + length])] += 1
-    best = sorted(found.items(), key=lambda item: (-item[1], item[0]))[:TOP]
-    return [{"tools": list(names), "count": count} for names, count in best]
+    session, counted over all sessions; ties by name. At most MAX_SEQUENCES distinct runs are
+    counted; later new ones are left out (`Scan.limit_reached`)."""
+    scan = source.result()
+    counts = scan.pairs if length == 2 else scan.triples
+    if not counts:
+        return []
+    cut = heapq.nlargest(TOP, counts.values())[-1]
+    best = heapq.nsmallest(
+        TOP,
+        ((_names_of(scan, key, length), n) for key, n in counts.items() if n >= cut),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return [{"tools": list(names), "count": n} for names, n in best]
 
 
 def last_call_errors(source: Source) -> dict[str, Any]:
     """Section 4: sessions whose last recorded tool call returned an error, of the sessions
     with a recorded call, and how often each tool was that last call."""
-    with_calls = 0
-    by_tool: Counter[str] = Counter()
-    for _, calls in source.sessions():
-        with_calls += 1
-        if calls[-1].ok == 0:
-            by_tool[calls[-1].tool] += 1
-    ordered = sorted(by_tool.items(), key=lambda item: (-item[1], item[0]))
+    scan = source.result()
+    ordered = sorted(
+        ((scan.names[tool], n) for tool, n in scan.ending.items()),
+        key=lambda item: (-item[1], item[0]),
+    )
     return {
-        "sessions_with_calls": with_calls,
-        "ending_in_error": sum(by_tool.values()),
-        "tools": [{"tool": name, "count": count} for name, count in ordered],
+        "sessions_with_calls": scan.sessions_with_calls,
+        "ending_in_error": sum(scan.ending.values()),
+        "tools": [{"tool": name, "count": n} for name, n in ordered],
     }
 
 
 def writes_without_read(source: Source) -> list[dict[str, Any]]:
-    """Section 5: per tool, calls to a tool the list marks as a write that have no earlier call
-    in the session to a tool the list marks as a read, and the sessions they fall in. A call
+    """Section 5: per tool, calls to a tool the index classes as a write that have no earlier
+    call in the session to a tool it classes as a read, and the sessions they fall in. A call
     whose class is unknown is neither."""
-    calls: Counter[str] = Counter()
-    sessions: Counter[str] = Counter()
-    for _, session_calls in source.sessions():
-        read = False
-        hit: set[str] = set()
-        for call in session_calls:
-            if call.is_write == 1 and not read:
-                calls[call.tool] += 1
-                hit.add(call.tool)
-            read = read or call.is_write == 0
-        sessions.update(hit)
-    rows = [{"tool": name, "calls": n, "sessions": sessions[name]} for name, n in calls.items()]
+    scan = source.result()
+    rows = [
+        {"tool": scan.names[tool], "calls": n, "sessions": scan.write_sessions[tool]}
+        for tool, n in scan.write_calls.items()
+    ]
     return sorted(rows, key=lambda row: (-row["calls"], row["tool"]))
 
 
 def never_called(source: Source) -> dict[str, Any]:
     """Section 6: the number of tools listed in the window and the names, in name order, of
     those with no call in it."""
-    listed = {name for name in source.rows("listed", _LISTED, _name)}
-    called = set(source.rows("called", _CALLED, _name))
-    return {"listed": len(listed), "tools": sorted(listed - called)}
+    listed = set(source.rows("listed", _LISTED, _name))
+    return {"listed": len(listed), "tools": sorted(listed - set(source.result().names))}
 
 
 def repeated_calls(source: Source) -> list[dict[str, Any]]:
     """Section 7: per tool, the repeated calls (every call after the first of a group of calls
     to the same tool with the same `args_hash` in one session), the sessions it happened in and
     the longest run of directly consecutive identical calls. A NULL hash never matches."""
-    repeats: Counter[str] = Counter()
-    sessions: Counter[str] = Counter()
-    longest: dict[str, int] = {}
-    for _, calls in source.sessions():
-        seen: Counter[tuple[str, str]] = Counter()
-        hit: set[str] = set()
-        previous: tuple[str, str] | None = None
-        run = 0
-        for call in calls:
-            if call.args_hash is None:
-                previous, run = None, 0
-                continue
-            key = (call.tool, call.args_hash)
-            run = run + 1 if key == previous else 1
-            previous = key
-            seen[key] += 1
-            if seen[key] >= 2:
-                repeats[call.tool] += 1
-                hit.add(call.tool)
-                longest[call.tool] = max(longest.get(call.tool, 1), run)
-        sessions.update(hit)
+    scan = source.result()
     rows = [
         {
-            "tool": name,
+            "tool": scan.names[tool],
             "repeated_calls": n,
-            "sessions": sessions[name],
-            "longest_run": longest[name],
+            "sessions": scan.repeat_sessions[tool],
+            "longest_run": scan.longest_run[tool],
         }
-        for name, n in repeats.items()
+        for tool, n in scan.repeat_calls.items()
     ]
     return sorted(rows, key=lambda row: (-row["repeated_calls"], row["tool"]))
-
-
-# The whole report
-
-LOCKED = "the index is locked by another process; try again in a moment"
-BUSY_WAIT_SECONDS = 1.0
-_BUSY_CODES = (5, 6)  # SQLITE_BUSY, SQLITE_LOCKED
-EMPTY_SENTENCE = "No recorded sessions."
-EMPTY_WINDOW_SENTENCE = "No recorded session started in this window."
-SCHEMA_NUMBER = 1
 
 
 # The whole report
@@ -367,38 +440,57 @@ class Report:
     skipped: int = 0
 
 
-def build_data(source: Source, folder: Path | None = None) -> dict[str, Any]:
+def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
+    """The report of no sessions: zeros and empty lists."""
+    return {
+        "schema": SCHEMA_NUMBER,
+        "since": since,
+        "directory": str(folder),
+        "totals": {
+            "sessions": 0,
+            "tool_calls": 0,
+            "errors": 0,
+            "no_response": 0,
+            "first_session_start": None,
+            "last_session_start": None,
+        },
+        "tools": [],
+        "pairs": [],
+        "triples": [],
+        "sequence_limit_reached": False,
+        "sessions_ending_in_error": {"sessions_with_calls": 0, "ending_in_error": 0, "tools": []},
+        "writes_without_prior_read": [],
+        "never_called": {"listed": 0, "tools": []},
+        "repeated_calls": [],
+    }
+
+
+def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
     """Every section, in the order the report prints them, under the keys of the JSON output.
 
-    With no session in the window the report holds zeros and empty lists and, when `folder` is
-    given, a `directory` key with it.
+    `folder` is the sessions folder the report was made for. With no session in the window the
+    report holds zeros and empty lists.
     """
     head = totals(source)
-    data: dict[str, Any] = {"schema": SCHEMA_NUMBER, "since": source.since, "totals": head}
     if head["sessions"] == 0:
-        data["totals"] = {**head, "tool_calls": 0, "errors": 0, "no_response": 0}
-        if folder is not None:
-            data["directory"] = str(folder)
-        data.update(
-            tools=[],
-            pairs=[],
-            triples=[],
-            sessions_ending_in_error={"sessions_with_calls": 0, "ending_in_error": 0, "tools": []},
-            writes_without_prior_read=[],
-            never_called={"listed": 0, "tools": []},
-            repeated_calls=[],
-        )
-        return data
-    data.update(
-        tools=tool_rows(source),
-        pairs=sequences(source, 2),
-        triples=sequences(source, 3),
-        sessions_ending_in_error=last_call_errors(source),
-        writes_without_prior_read=writes_without_read(source),
-        never_called=never_called(source),
-        repeated_calls=repeated_calls(source),
-    )
-    return data
+        return empty_data(source.since, Path(folder))
+    scan = source.result()
+    (orphans,) = source.connection.execute(_ORPHANS).fetchone()
+    source._bad["orphans"] = orphans
+    return {
+        "schema": SCHEMA_NUMBER,
+        "since": source.since,
+        "directory": str(folder),
+        "totals": head,
+        "tools": tool_rows(source),
+        "pairs": sequences(source, 2),
+        "triples": sequences(source, 3),
+        "sequence_limit_reached": scan.limit_reached,
+        "sessions_ending_in_error": last_call_errors(source),
+        "writes_without_prior_read": writes_without_read(source),
+        "never_called": never_called(source),
+        "repeated_calls": repeated_calls(source),
+    }
 
 
 # Opening the index
@@ -461,18 +553,20 @@ def _connect(path: Path) -> sqlite3.Connection:
     raise ReportError(message)
 
 
-def _open(directory: Path) -> sqlite3.Connection:
+def _open(directory: Path) -> sqlite3.Connection | None:
     """The index of `directory`, rebuilt first when it is missing, older than the sessions
     directory or any session file (an equal time counts as older), or not usable while session
-    files exist."""
+    files exist. None when there is no index and no sessions directory: nothing is built then."""
     if not directory.is_dir():
         raise ReportError(CANNOT_READ)
     path = directory / "index.db"
     newest, files = _session_files_newest(directory)
     try:
-        built = os.stat(path).st_mtime_ns
+        built: int | None = os.stat(path).st_mtime_ns
     except OSError:
         built = None
+    if built is None and not (directory / "sessions").is_dir():
+        return None
     if built is None or built <= newest:
         _rebuild(directory)
     try:
@@ -489,14 +583,18 @@ def make_report(directory: Path, since: str | None = None, now: datetime | None 
     after `since` (see `parse_since`; `now` is the clock it counts back from).
 
     Raises `ReportError` with a fixed sentence when `since` is not accepted, the directory
-    cannot be read, the index cannot be rebuilt or used, or the index is locked.
+    cannot be read, the index cannot be rebuilt or used, or the index is locked. A directory
+    with no `sessions` folder and no index gives the empty report and writes nothing.
     """
     start = None if since is None else parse_since(since, now or datetime.now(UTC))
     directory = Path(directory)
+    folder = directory.resolve() / "sessions"
     connection = _open(directory)
+    if connection is None:
+        return Report(empty_data(start, folder))
     try:
         source = Source(connection, start)
-        data = build_data(source, directory.resolve() / "sessions")
+        data = build_data(source, folder)
         return Report(data, source.skipped)
     except sqlite3.Error as exc:
         raise ReportError(LOCKED if _busy(exc) else UNUSABLE) from None
@@ -515,24 +613,29 @@ SENTENCES = {
         "No resp is the calls with no recorded response."
     ),
     "tools_empty": "No tool calls are recorded.",
-    "pairs": "Two tool calls that follow one another in a session, the ten most frequent.",
-    "pairs_empty": "No session has two tool calls.",
-    "triples": "Three tool calls that follow one another in a session, the ten most frequent.",
-    "triples_empty": "No session has three tool calls.",
-    "ending": (
-        "Sessions whose last recorded tool call returned an error, and how often each tool "
-        "was that last call."
+    "pairs": (
+        "Two tool calls that follow one another in a session: most frequent first, at most ten; "
+        "equal counts in name order."
     ),
+    "pairs_empty": "No session has two tool calls.",
+    "triples": (
+        "Three tool calls that follow one another in a session: most frequent first, at most "
+        "ten; equal counts in name order."
+    ),
+    "triples_empty": "No session has three tool calls.",
+    "limit": "The counts of pairs and triples cover only the first million distinct sequences.",
+    "ending": "How often each tool was the last recorded tool call of such a session.",
     "ending_empty": "No session has a last recorded tool call that returned an error.",
     "writes": (
-        "Calls to a tool the list marks as a write, with no call to a tool the list marks as a "
-        "read earlier in the same session."
+        "Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a "
+        "tool it classes as a read earlier in the same session."
     ),
     "writes_empty": (
-        "No call to a tool the list marks as a write came without an earlier call to a tool "
-        "the list marks as a read."
+        "No call to a tool vetlayer classes as a write came without an earlier call to a tool "
+        "it classes as a read."
     ),
-    "never": "Tools the list names that no call in the window used.",
+    "never": "Tools a tool list named that no recorded call used.",
+    "never_window": "Tools listed in the window that no call in it used.",
     "never_empty": "No tool was listed and never called.",
     "repeats": (
         "Identical means the same tool and the same arguments. Repeated is every call after "
@@ -545,8 +648,8 @@ HEADINGS = (
     "Totals",
     "Tools",
     "Pairs and triples of calls",
-    "Sessions whose last tool call returned an error",
-    "Writes with no earlier read",
+    "Sessions whose last recorded tool call returned an error",
+    "Calls to write tools with no earlier read call",
     "Tools listed and never called",
     "Repeated identical calls",
 )
@@ -561,6 +664,16 @@ def _show(value: object) -> str:
     """A name for printing: printable ASCII only, cut to 60 characters."""
     text = _ascii(value)
     return text if len(text) <= NAME_LIMIT else text[: NAME_LIMIT - 3] + "..."
+
+
+def _namer(names: list[str]) -> Callable[[str], str]:
+    """How to print the names of one table: cut to 60 characters, except names that the cut
+    would make equal to another name of the table, which print in full."""
+    sources: dict[str, set[str]] = {}
+    for name in names:
+        sources.setdefault(_show(name), set()).add(name)
+    clashing = {name for group in sources.values() if len(group) > 1 for name in group}
+    return lambda name: _ascii(name) if name in clashing else _show(name)
 
 
 def _table(headers: list[str], rows: list[list[str]]) -> list[str]:
@@ -580,12 +693,12 @@ def _percent(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}%"
 
 
-def _sequence_lines(items: list[dict[str, Any]]) -> list[str]:
+def _sequence_lines(items: list[dict[str, Any]], show: Callable[[str], str]) -> list[str]:
     """One line per sequence when it fits in the width; else the names one under another."""
     width = max(len(str(item["count"])) for item in items)
     lines = []
     for item in items:
-        names = [_show(name) for name in item["tools"]]
+        names = [show(name) for name in item["tools"]]
         count = str(item["count"]).rjust(width)
         one = f"  {count}  " + " > ".join(names)
         if len(one) <= WIDTH:
@@ -606,7 +719,7 @@ def _section(number: int, body: list[str]) -> list[str]:
 
 
 def _empty_sentence(data: dict[str, Any]) -> str:
-    folder = _ascii(data.get("directory", ""))
+    folder = _ascii(data["directory"])
     if data["since"] is None:
         return f"No recorded sessions in {folder}.\n"
     return (
@@ -639,9 +752,10 @@ def render_text(data: dict[str, Any]) -> str:
         ],
     )
     if data["tools"]:
+        show = _namer([row["tool"] for row in data["tools"]])
         rows = [
             [
-                _show(row["tool"]),
+                show(row["tool"]),
                 str(row["calls"]),
                 str(row["errors"]),
                 str(row["no_response"]),
@@ -664,25 +778,33 @@ def render_text(data: dict[str, Any]) -> str:
             body.append("")
         body += _paragraph(SENTENCES[key] if items else SENTENCES[key + "_empty"])
         if items:
-            body += ["", *_sequence_lines(items)]
+            show = _namer([name for item in items for name in item["tools"]])
+            body += ["", *_sequence_lines(items, show)]
+    if data["sequence_limit_reached"]:
+        body += ["", *_paragraph(SENTENCES["limit"])]
     lines += _section(3, body)
     ending = data["sessions_ending_in_error"]
+    figure = (
+        f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
+        "with a recorded tool call."
+    )
     if ending["ending_in_error"]:
-        rows = [[_show(row["tool"]), str(row["count"])] for row in ending["tools"]]
+        show = _namer([row["tool"] for row in ending["tools"]])
+        rows = [[show(row["tool"]), str(row["count"])] for row in ending["tools"]]
         body = [
-            *_paragraph(SENTENCES["ending"]),
+            figure,
             "",
-            f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
-            "with a recorded tool call.",
+            *_paragraph(SENTENCES["ending"]),
             "",
             *_table(["Tool", "Times last"], rows),
         ]
     else:
-        body = _paragraph(SENTENCES["ending_empty"])
+        body = [figure, "", *_paragraph(SENTENCES["ending_empty"])]
     lines += _section(4, body)
     if data["writes_without_prior_read"]:
+        show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
         rows = [
-            [_show(row["tool"]), str(row["calls"]), str(row["sessions"])]
+            [show(row["tool"]), str(row["calls"]), str(row["sessions"])]
             for row in data["writes_without_prior_read"]
         ]
         body = [*_paragraph(SENTENCES["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
@@ -690,22 +812,26 @@ def render_text(data: dict[str, Any]) -> str:
         body = _paragraph(SENTENCES["writes_empty"])
     lines += _section(5, body)
     never = data["never_called"]
+    listed = f"  Tools listed: {never['listed']}"
     if never["tools"]:
+        show = _namer(never["tools"])
+        sentence = SENTENCES["never" if data["since"] is None else "never_window"]
         body = [
-            *_paragraph(SENTENCES["never"]),
+            *_paragraph(sentence),
             "",
-            f"  Tools listed: {never['listed']}",
+            listed,
             f"  Listed and never called: {len(never['tools'])}",
             "",
-            *(f"  {_show(name)}" for name in never["tools"]),
+            *(f"  {show(name)}" for name in never["tools"]),
         ]
     else:
-        body = _paragraph(SENTENCES["never_empty"])
+        body = [listed, "", *_paragraph(SENTENCES["never_empty"])]
     lines += _section(6, body)
     if data["repeated_calls"]:
+        show = _namer([row["tool"] for row in data["repeated_calls"]])
         rows = [
             [
-                _show(row["tool"]),
+                show(row["tool"]),
                 str(row["repeated_calls"]),
                 str(row["sessions"]),
                 str(row["longest_run"]),
@@ -725,5 +851,4 @@ def render_text(data: dict[str, Any]) -> str:
 
 def render_json(data: dict[str, Any]) -> str:
     """The report as one JSON object, indented by two spaces, ASCII only, ending in a newline."""
-    text = json.dumps(data, indent=2, ensure_ascii=True)
-    return text.replace("\x7f", "\\u007f") + "\n"
+    return json.dumps(data, indent=2, ensure_ascii=True) + "\n"

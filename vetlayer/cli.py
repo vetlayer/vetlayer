@@ -513,8 +513,8 @@ def report(
         raise typer.Exit(2) from None
     if result.skipped:
         typer.echo(
-            f"vetlayer: {result.skipped} rows of the index held values the report cannot use "
-            "and were left out.",
+            "vetlayer: Rows of the index left out because a value cannot be used: "
+            f"{result.skipped}.",
             err=True,
         )
     typer.echo(render_json(result.data) if as_json else render_text(result.data), nl=False)

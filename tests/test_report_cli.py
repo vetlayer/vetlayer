@@ -46,7 +46,8 @@ def test_the_text_report_matches_its_golden_byte_for_byte(shop):
 def test_the_json_report_matches_its_golden_byte_for_byte(shop):
     result = report(shop, "--json")
     assert result.exit_code == 0 and result.stderr == ""
-    assert result.stdout == (GOLDEN / "expected.json").read_text()
+    folder = json.dumps(str((shop / "sessions").resolve()))
+    assert result.stdout.replace(folder, '"<directory>"') == (GOLDEN / "expected.json").read_text()
 
 
 def test_the_json_has_the_pinned_keys_in_order(shop):
@@ -54,10 +55,12 @@ def test_the_json_has_the_pinned_keys_in_order(shop):
     assert list(data) == [
         "schema",
         "since",
+        "directory",
         "totals",
         "tools",
         "pairs",
         "triples",
+        "sequence_limit_reached",
         "sessions_ending_in_error",
         "writes_without_prior_read",
         "never_called",
@@ -143,18 +146,34 @@ def test_a_window_with_no_sessions_says_so(shop):
     assert data["since"] == "2030-01-01T00:00:00.000Z" and data["totals"]["sessions"] == 0
 
 
+def test_the_stderr_line_counts_rows_left_out(tmp_path):
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
+    run(session, "get_customers", {})
+    session.close("close")
+    report(tmp_path)
+    connection = sqlite3.connect(tmp_path / "index.db")
+    connection.execute("INSERT INTO calls (session, seq, tool) VALUES ('ghost', 1, 'x')")
+    connection.commit()
+    connection.close()
+    result = report(tmp_path)
+    assert (
+        result.stderr == "vetlayer: Rows of the index left out because a value cannot be used: 1.\n"
+    )
+
+
 def test_a_section_with_nothing_prints_its_fixed_sentence(tmp_path):
     session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
     run(session, "get_customers", {})
     session.close("close")
     text = report(tmp_path).stdout
-    assert "Fewer than two calls" not in text
+    assert " > " not in text
     for sentence in (
         "No session has two tool calls.",
         "No session has three tool calls.",
+        "0 of 1 sessions with a recorded tool call.",
         "No session has a last recorded tool call that returned an error.",
-        "No call to a tool the list marks as a write came without an earlier call to a tool "
-        "the list marks as a read.",
+        "No call to a tool vetlayer classes as a write came without an earlier call to a tool "
+        "it classes as a read.",
         "No call was repeated with the same tool and the same arguments in a session.",
     ):
         assert sentence in " ".join(text.split())
@@ -166,7 +185,8 @@ def test_a_list_with_every_tool_called_says_none_was_left(tmp_path):
     session.list_tools([])
     run(session, "x")
     session.close("close")
-    assert "No tool was listed and never called." in report(tmp_path).stdout
+    text = " ".join(report(tmp_path).stdout.split())
+    assert "Tools listed: 0 No tool was listed and never called." in text
 
 
 def test_since_takes_a_day_a_moment_and_a_span(shop):
@@ -292,20 +312,18 @@ def test_a_rebuild_that_fails_is_one_sentence(shop, monkeypatch):
     assert result.stderr == f"vetlayer: {CANNOT_WRITE}\n"
 
 
-def test_an_index_locked_by_another_connection_is_one_sentence(shop):
+def test_an_index_locked_by_another_connection_is_one_sentence(shop, monkeypatch):
     reindex(shop)
     age(shop)
+    monkeypatch.setattr(report_module, "BUSY_WAIT_SECONDS", 0.05)
     other = sqlite3.connect(shop / "index.db", isolation_level=None)
     try:
         other.execute("BEGIN EXCLUSIVE")
-        began = time.monotonic()
         result = report(shop, "--json")
-        waited = time.monotonic() - began
     finally:
         other.close()
     assert result.exit_code == 2 and result.stdout == ""
     assert result.stderr == f"vetlayer: {report_module.LOCKED}\n"
-    assert waited < 4
 
 
 def test_report_is_hidden_and_has_help():
@@ -350,3 +368,56 @@ def test_a_session_open_for_days_is_in_a_short_window_with_all_its_calls(tmp_pat
     data = json.loads(report(tmp_path, "--since", "1d", "--json").stdout)
     assert data["totals"]["sessions"] == 1 and data["totals"]["tool_calls"] == 2
     assert data["pairs"] == [{"tools": ["get_customers", "list_tickets"], "count": 1}]
+
+
+def test_a_folder_without_sessions_gives_the_empty_report_and_no_index(tmp_path):
+    result = report(tmp_path)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout == f"No recorded sessions in {(tmp_path / 'sessions').resolve()}.\n"
+    assert list(tmp_path.iterdir()) == []
+    data = json.loads(report(tmp_path, "--json").stdout)
+    assert data["totals"]["sessions"] == 0 and list(tmp_path.iterdir()) == []
+
+
+def test_a_sessions_entry_that_is_a_file_gives_the_empty_report_and_no_index(tmp_path):
+    (tmp_path / "sessions").write_text("x")
+    assert report(tmp_path).exit_code == 0
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["sessions"]
+
+
+def test_since_in_the_first_millennium_is_padded_to_four_digits(shop):
+    data = json.loads(report(shop, "--since", "0999-01-01", "--json").stdout)
+    assert data["since"] == "0999-01-01T00:00:00.000Z"
+
+
+def test_an_index_as_old_as_a_session_file_is_rebuilt(shop):
+    report(shop)
+    moment = time.time_ns() - 10 * 10**9
+    for path in [shop / "sessions", *(shop / "sessions").glob("*.jsonl"), shop / "index.db"]:
+        os.utime(path, ns=(moment, moment))
+    report(shop)
+    assert (shop / "index.db").stat().st_mtime_ns > moment
+
+
+def test_a_deleted_session_file_makes_the_index_stale_through_the_directory(shop):
+    report(shop)
+    age(shop)
+    next((shop / "sessions").glob("*.jsonl")).unlink()
+    data = json.loads(report(shop, "--json").stdout)
+    assert data["totals"]["sessions"] == 5
+
+
+def test_the_index_is_opened_read_only(shop, monkeypatch):
+    seen = []
+
+    def write_through(source, folder):
+        try:
+            source.connection.execute("CREATE TABLE planted (a)")
+        except sqlite3.OperationalError as exc:
+            seen.append(str(exc))
+        return real(source, folder)
+
+    real = report_module.build_data
+    monkeypatch.setattr(report_module, "build_data", write_through)
+    assert report(shop).exit_code == 0
+    assert seen == ["attempt to write a readonly database"]

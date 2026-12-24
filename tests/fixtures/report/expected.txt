@@ -23,7 +23,8 @@ Vetlayer report
   post_ticket_comments      1       0        0      0.0%
 
 3. Pairs and triples of calls
-  Two tool calls that follow one another in a session, the ten most frequent.
+  Two tool calls that follow one another in a session: most frequent first, at most ten; equal
+  counts in name order.
 
   3  list_tickets > get_ticket_by_id
   2  get_ticket_by_id > get_ticket_by_id
@@ -36,7 +37,8 @@ Vetlayer report
   1  get_ticket_by_id > put_ticket_by_id
   1  list_tickets > post_ticket_comments
 
-  Three tool calls that follow one another in a session, the ten most frequent.
+  Three tool calls that follow one another in a session: most frequent first, at most ten; equal
+  counts in name order.
 
   1  <unlisted> > list_tickets > get_ticket_by_id
   1  delete_ticket > list_tickets > post_tickets
@@ -49,26 +51,25 @@ Vetlayer report
   1  list_tickets > get_ticket_by_id > get_ticket_by_id
   1  list_tickets > get_ticket_by_id > list_tickets
 
-4. Sessions whose last tool call returned an error
-  Sessions whose last recorded tool call returned an error, and how often each tool was that last
-  call.
-
+4. Sessions whose last recorded tool call returned an error
   2 of 6 sessions with a recorded tool call.
+
+  How often each tool was the last recorded tool call of such a session.
 
   Tool              Times last
   delete_ticket              1
   get_ticket_by_id           1
 
-5. Writes with no earlier read
-  Calls to a tool the list marks as a write, with no call to a tool the list marks as a read
-  earlier in the same session.
+5. Calls to write tools with no earlier read call
+  Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a tool it
+  classes as a read earlier in the same session.
 
   Tool              Calls  Sessions
   delete_ticket         1         1
   put_ticket_by_id      1         1
 
 6. Tools listed and never called
-  Tools the list names that no call in the window used.
+  Tools a tool list named that no recorded call used.
 
   Tools listed: 9
   Listed and never called: 2
