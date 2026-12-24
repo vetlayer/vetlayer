@@ -399,3 +399,56 @@ def test_evidence_round_trips_through_the_json():
     surf = surface(tool(description="hello"))
     report, _ = resolved(surf, item(start=0, end=3), item(field="surface", note="n"))
     assert Report.model_validate_json(report_json(report)) == report
+
+
+def test_every_rule_finding_on_the_bike_shop_resolves_against_the_held_report():
+    from pathlib import Path
+
+    from vetlayer.rules import run
+    from vetlayer.surface import load_file
+
+    shop = load_file(Path(__file__).resolve().parent / "fixtures" / "bikeshop.json")
+    report = build_report(shop, run(shop))
+    held = {t.name: t for t in report.tools}
+    raw = {t.name: t for t in shop.tools}
+    assert {f.rule for f in report.findings} >= {"R1", "R4", "R5", "R6", "R7", "R9", "R11"}
+    for found in report.findings:
+        assert found.evidence
+        for e in found.evidence:
+            target = e.tool if e.tool is not None else found.tool
+            if e.tool is not None:
+                assert e.tool in held
+            if e.field == "parameter" and e.parameter is not None:
+                assert e.parameter in [p.name for p in held[target].parameters]
+            if found.rule == "R7":
+                param = next(p for p in held[target].parameters if p.name == e.parameter)
+                text = raw[target].input_schema["properties"][e.parameter]["description"]
+                assert param.description[e.start : e.end] == text[e.start : e.end]
+                assert param.description[e.start : e.end] == "open, in_progress, done"
+
+
+def test_evidence_tool_and_parameter_are_the_cleaned_names_the_report_holds():
+    from vetlayer.rules import r6, r7
+
+    name = "t\ud800"
+    prop = "p\ud800"
+    surf = surface(
+        tool(
+            name=name,
+            properties={
+                prop: {"type": "string", "description": "Mode: fast, slow"},
+                "o": {"type": "object"},
+            },
+        ),
+        tool(name="get_a"),
+    )
+    found = [*r7.RULE.check(surf), *r6.RULE.check(surf)]
+    report = build_report(surf, found)
+    cleaned = report.tools[0]
+    assert cleaned.name == "t\ufffd" and cleaned.parameters[0].name == "p\ufffd"
+    assert [(f.tool, f.evidence[0].parameter) for f in report.findings] == [
+        ("t\ufffd", "p\ufffd"),
+        ("t\ufffd", "o"),
+    ]
+    first = report.findings[0].evidence[0]
+    assert cleaned.parameters[0].description[first.start : first.end] == "fast, slow"

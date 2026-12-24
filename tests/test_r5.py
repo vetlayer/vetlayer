@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r5 import RULE, WHEN_WORDS_SHOWN
 from vetlayer.rules.words import WHEN_WORDS
 from vetlayer.surface import load_file
@@ -145,3 +146,30 @@ def test_fixtures():
     assert len(shop) == 9
     assert {f.severity for f in shop} == {"warning"}
     assert all("nothing saying when" in f.message for f in shop)
+
+
+def words_note(*notes):
+    return [Evidence(field="description", note=note) for note in notes]
+
+
+def test_evidence_on_the_bike_shop_is_one_description_item_per_finding():
+    found = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert len(found) == 9
+    assert all(f.evidence == words_note("2 words, no when-to-use word") for f in found)
+
+
+def test_evidence_on_the_bad_fixture_follows_the_severity():
+    found = RULE.check(load_file(FIXTURES / "r5" / "bad.json"))
+    assert [(f.tool, f.severity, f.evidence) for f in found] == [
+        ("register_bike", "critical", words_note("no words")),
+        ("get_ticket", "warning", words_note("19 words")),
+        ("get_ticket_history", "info", words_note("21 words, no when-to-use word")),
+        ("list_bikes", "warning", words_note("4 words, no when-to-use word")),
+    ]
+
+
+def test_evidence_uses_the_singular_for_one_word():
+    (with_when,) = RULE.check(surface(tool("t", "Use.")))
+    assert with_when.evidence == words_note("1 word")
+    (without,) = RULE.check(surface(tool("t", "Registers")))
+    assert without.evidence == words_note("1 word, no when-to-use word")

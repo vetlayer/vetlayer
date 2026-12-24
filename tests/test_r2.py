@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r2 import RATIO, RULE
 from vetlayer.rules.words import CALIBRATED_WRITE_WORDS, read_indicator, write_indicator
 from vetlayer.surface import load_file
@@ -197,3 +198,13 @@ def test_odd_annotation_values_give_no_signal():
     odd = {"readOnlyHint": "true", "destructiveHint": 1}
     assert RULE.check(surface(*reads(3), tool("create_x", annotations=odd))) != []
     assert RULE.check(surface(*reads(3), tool("item_tool", annotations=odd))) == []
+
+
+def test_evidence_counts_reads_and_writes_on_the_bad_fixture():
+    (found,) = RULE.check(load_file(FIXTURES / "r2" / "bad.json"))
+    assert found.evidence == [Evidence(field="surface", note="6 read tools and 2 write tools")]
+
+
+def test_evidence_uses_the_singular_for_one_write_tool():
+    (found,) = RULE.check(surface(*reads(3), *writes(1)))
+    assert found.evidence == [Evidence(field="surface", note="3 read tools and 1 write tool")]

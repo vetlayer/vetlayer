@@ -1,5 +1,6 @@
 """R3: budget the always-on surface."""
 
+from vetlayer.rules.evidence import surface_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.surface import Surface
 
@@ -32,6 +33,7 @@ class BudgetTheSurface:
                 "playbooks or a sub-surface the agent enables on demand"
             ),
             doc=doc_url(self.id),
+            evidence=[surface_evidence(f"{count} tools; the budget is {limit}")],
         )
 
 

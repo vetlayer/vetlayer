@@ -29,3 +29,23 @@ def test_the_word_lists_module_does_not_build_evidence():
     assert not hasattr(words, "Evidence")
     assert not hasattr(words, "write_evidence")
     assert not hasattr(words, "parameter_count")
+
+
+def test_counted_uses_the_singular_for_one():
+    assert evidence.counted(1, "word") == "1 word"
+    assert evidence.counted(0, "word") == "0 words"
+    assert evidence.counted(2, "word") == "2 words"
+
+
+def test_item_builders():
+    assert evidence.surface_evidence("n") == Evidence(field="surface", note="n")
+    assert evidence.text_evidence("name", "n", "other") == Evidence(
+        tool="other", field="name", note="n"
+    )
+    assert evidence.parameter_evidence("p", "n", 1, 4) == Evidence(
+        field="parameter", parameter="p", start=1, end=4, note="n"
+    )
+    assert evidence.parameter_evidence("p", "n") == Evidence(
+        field="parameter", parameter="p", note="n"
+    )
+    assert evidence.required_evidence(7) == Evidence(field="required", note="7 required parameters")

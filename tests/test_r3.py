@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r3 import RULE
 from vetlayer.surface import load_file
 
@@ -48,3 +49,11 @@ def test_fixtures():
     assert len(load_file(FIXTURES / "r3" / "clean.json").tools) == 15
     assert RULE.check(load_file(FIXTURES / "bikeshop.json")) == []
     assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []
+
+
+def test_evidence_states_the_count_and_the_budget():
+    (found,) = RULE.check(load_file(FIXTURES / "r3" / "bad.json"))
+    assert found.evidence == [Evidence(field="surface", note="16 tools; the budget is 15")]
+    (found,) = RULE.check(surface(*(tool(f"t{n}") for n in range(26))))
+    assert found.severity == "critical"
+    assert found.evidence == [Evidence(field="surface", note="26 tools; the budget is 25")]

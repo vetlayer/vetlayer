@@ -9,6 +9,7 @@ One finding per tool at most, at one of three levels:
 A description of `MIN_WORDS` words or more with a when word is not flagged.
 """
 
+from vetlayer.rules.evidence import counted, text_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import WHEN_WORDS, tokens
 from vetlayer.surface import Surface, Tool
@@ -45,28 +46,31 @@ class DescriptionSaysWhen:
     def _finding(self, tool: Tool) -> Finding | None:
         description_tokens = tokens(tool.description)
         if not description_tokens:
-            return self._build(tool, "critical", f"description is empty: {_ADVICE}")
+            return self._build(tool, "critical", f"description is empty: {_ADVICE}", "no words")
         reasons: list[str] = []
         count = len(tool.description.split())
         if count < MIN_WORDS:
             reasons.append(f"only {count} of the {MIN_WORDS} words wanted")
-        if not any(token in WHEN_WORDS for token in description_tokens):
+        silent = not any(token in WHEN_WORDS for token in description_tokens)
+        if silent:
             reasons.append("nothing saying when to use it")
+        note = counted(count, "word") + (", no when-to-use word" if silent else "")
         if count < MIN_WORDS:
             return self._build(
-                tool, "warning", f"description is thin ({'; '.join(reasons)}): {_ADVICE}"
+                tool, "warning", f"description is thin ({'; '.join(reasons)}): {_ADVICE}", note
             )
         if reasons:
-            return self._build(tool, "info", _NO_WHEN_MESSAGE)
+            return self._build(tool, "info", _NO_WHEN_MESSAGE, note)
         return None
 
-    def _build(self, tool: Tool, severity: Severity, message: str) -> Finding:
+    def _build(self, tool: Tool, severity: Severity, message: str, note: str) -> Finding:
         return Finding(
             rule=self.id,
             severity=severity,
             tool=tool.name,
             message=message,
             doc=doc_url(self.id),
+            evidence=[text_evidence("description", note)],
         )
 
 

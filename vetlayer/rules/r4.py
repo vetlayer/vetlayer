@@ -1,8 +1,10 @@
 """R4: do not ship the same action under two names."""
 
 from dataclasses import dataclass
+from typing import Literal
 
-from vetlayer.rules.finding import Finding, Severity, doc_url
+from vetlayer.rules.evidence import text_evidence
+from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.rules.words import (
     DESCRIPTION_DUPLICATE_THRESHOLD,
     is_protocol_tool,
@@ -11,6 +13,9 @@ from vetlayer.rules.words import (
     verb_group,
 )
 from vetlayer.surface import Surface, Tool, one_line
+
+_SAME_NAME = "same verb and object in the name"
+_SAME_DESCRIPTION = "near-identical descriptions"
 
 
 @dataclass(frozen=True)
@@ -60,15 +65,27 @@ class SameActionTwoNames:
                 "keep one tool and remove or rename the other"
             ),
             doc=doc_url(self.id),
+            evidence=_evidence(second.name, reasons),
         )
+
+
+def _evidence(other: str, reasons: list[str]) -> list[Evidence]:
+    """For each reason, an item on the finding's own tool and one on `other`, as served."""
+    items: list[Evidence] = []
+    for reason in reasons:
+        field: Literal["name", "description"] = "name" if reason == _SAME_NAME else "description"
+        note = _SAME_NAME if reason == _SAME_NAME else "near-identical description"
+        items.append(text_evidence(field, note))
+        items.append(text_evidence(field, note, other))
+    return items
 
 
 def _reasons(first: _Profile, second: _Profile) -> list[str]:
     reasons: list[str] = []
     if _same_name_signal(first, second):
-        reasons.append("same verb and object in the name")
+        reasons.append(_SAME_NAME)
     if _same_description_signal(first, second):
-        reasons.append("near-identical descriptions")
+        reasons.append(_SAME_DESCRIPTION)
     return reasons
 
 

@@ -1,5 +1,6 @@
 """R2: a direct tool only where a record moves."""
 
+from vetlayer.rules.evidence import counted, surface_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import read_indicator, write_indicator
 from vetlayer.surface import Surface
@@ -34,6 +35,11 @@ class DirectToolOnlyWhereARecordMoves:
                     "write"
                 ),
                 doc=doc_url(self.id),
+                evidence=[
+                    surface_evidence(
+                        f"{counted(reads, 'read tool')} and {counted(writes, 'write tool')}"
+                    )
+                ],
             )
         ]
 
