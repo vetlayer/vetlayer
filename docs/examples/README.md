@@ -6,7 +6,7 @@ One directory per server host. Each holds `report.json`, the same report `vetlay
 
 ## How they were made
 
-On 2026-12-23, with Vetlayer 0.0.1 at the commit that last changed these files. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers, so these reports are the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
+On 2026-12-23, with Vetlayer 0.0.1 at the commit that last changed these files. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers and on a sample of the public MCP registry, so these reports are among the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
 
 ```
 vetlayer lint --url https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer $GITHUB_MCP_TOKEN" --format json --output docs/examples/api.githubcopilot.com/report.json
@@ -15,6 +15,8 @@ vetlayer lint --url https://mcp.stripe.com --header "Authorization: Bearer $STRI
 ```
 
 All three servers accepted `Authorization: Bearer <key>`; no other header scheme was needed.
+
+The findings follow the rules of the commit that last changed each file. The Linear report was recomputed on 2026-12-24 from the tool list saved on the 2026-12-23 run, with `vetlayer lint --file`; the server was not contacted again. The GitHub and Stripe reports did not change.
 
 To render the Markdown from the saved JSON without calling the server again:
 
@@ -42,7 +44,7 @@ A server can list different tools for different keys (scopes on a GitHub token, 
 ## What a lint report cannot see
 
 - Lint reads only the tool list: names, descriptions, input schemas and annotations. It does not call tools, so it knows nothing of results, errors, or how a client asks the person before a call.
-- The write rules (R9, R11 and the ratio in R2) decide what is a write from the annotations a server sets, then from a fixed list of verbs in the tool's name, or as the first word of its description (the list is in `vetlayer/rules/words.py`). A tool with neither hint set to true and no listed verb is not counted either way. In these reports that leaves out, for example, `fork_repository` and `request_copilot_review` (GitHub). The Stripe report's "8 read tools for 2 write tools" is counted the same way.
+- The write rules (R9, R11 and the ratio in R2) decide what is a write from the annotations a server sets, then from a fixed list of verbs in the tool's name, or as the first word of its description (the list is in `vetlayer/rules/words.py`). A write found only by `run`, `execute` or `resolve` is reported by R9 as a warning, because those verbs often name a computation or a lookup. R11 is quiet for a write whose annotations set `idempotentHint` to true. A tool with neither hint set to true and no listed verb is not counted either way. In these reports that leaves out, for example, `fork_repository` and `request_copilot_review` (GitHub). The Stripe report's "8 read tools for 2 write tools" is counted the same way.
 - Lint reads what the annotations say; it cannot check that a tool marked `readOnlyHint` changes nothing, and it cannot tell whether a server confirms a write in some way the tool list does not show.
 - R4 compares names and descriptions, not behaviour. Two tools it pairs (a `list_` and a `search_` tool for the same object, or tools with templated descriptions) may be different on purpose.
 - Five more rules (R8, R10, R12, R13 and R14) need recorded sessions or server configuration, and are not in these reports.

@@ -1,6 +1,6 @@
 # linear-agent 0.1.0
 
-139 tools, 295 findings (94 critical, 175 warning, 26 info)
+139 tools, 292 findings (94 critical, 172 warning, 26 info)
 
 ## Findings
 
@@ -170,7 +170,6 @@
 | [R11](https://vetlayer.dev/rules#r11) | warning | DeleteProjectUpdateDraft | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | DeleteProjectView | description is thin (only 5 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | DeleteProjectView | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
-| [R11](https://vetlayer.dev/rules#r11) | warning | DeleteReviewCriterion | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R11](https://vetlayer.dev/rules#r11) | warning | DeleteTeamResource | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | DeleteUserSkill | description is thin (only 18 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | DeleteUserSkill | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
@@ -204,7 +203,6 @@
 | [R11](https://vetlayer.dev/rules#r11) | warning | RemoveTeamMember | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R11](https://vetlayer.dev/rules#r11) | warning | RerunPullRequestReview | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | ResolveComment | description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | ResolveComment | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | RestoreDocument | description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | RestoreDocument | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | RestoreInitiativeLabel | description is thin (only 17 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
@@ -265,7 +263,6 @@
 | [R6](https://vetlayer.dev/rules#r6) | warning | UpdateProjectView | parameter "filter" is a free-form object with no schema: replace it with a few typed parameters |
 | [R11](https://vetlayer.dev/rules#r11) | warning | UpdateProjectView | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | UpdatePullRequestReviewFinding | description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
-| [R11](https://vetlayer.dev/rules#r11) | warning | UpdatePullRequestReviewFinding | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R11](https://vetlayer.dev/rules#r11) | warning | UpdateRiskAssessment | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
 | [R5](https://vetlayer.dev/rules#r5) | warning | UpdateTeam | description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call |
 | [R11](https://vetlayer.dev/rules#r11) | warning | UpdateTeam | looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write |
@@ -630,7 +627,6 @@ No findings.
 
 - R9 (critical): looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### RerunPullRequestReview
 
@@ -826,7 +822,6 @@ No findings.
 ### DeleteReviewCriterion
 
 - R9 (critical): looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
-- R11 (warning): looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### GetRiskAssessment
 
@@ -897,7 +892,6 @@ No findings.
 
 - R9 (critical): looks like a write ("destructiveHint" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
 - R5 (warning): description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call
-- R11 (warning): looks like a write ("destructiveHint" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
 ### ListDocuments
 
