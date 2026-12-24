@@ -23,7 +23,16 @@ from vetlayer.rules import (
     rule_number,
     run,
 )
-from vetlayer.scan import Result, ScanFileError, ScanOutputError, load_servers, scan_servers
+from vetlayer.scan import (
+    STATUSES,
+    ConnectionDownError,
+    Result,
+    ScanFileError,
+    ScanOutputError,
+    load_servers,
+    scan_servers,
+    summary_status_counts,
+)
 from vetlayer.surface import (
     Surface,
     SurfaceError,
@@ -337,9 +346,6 @@ def _report(
     return text_report(surface, findings, fail_on, verbose)
 
 
-STATUSES = ("ok", "auth_required", "unreachable", "compressed", "error")
-
-
 def _result_line(result: Result) -> str:
     line = f"{result.status}  {one_line(result.entry.name) or '-'}"
     if result.status == "ok":
@@ -373,6 +379,18 @@ def scan(
             help="Also save each tool list as served to <DIR>/<host>/tools-list.json.",
         ),
     ] = False,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume",
+            help=(
+                "Go on from the summary.csv in DIR: a server that already has a row is not "
+                "contacted again. Without it, a DIR that already holds results is refused; "
+                "use a new --out directory or add --resume. An empty or missing DIR is a "
+                "normal first run."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Lint every server of a YAML file over streamable HTTP and keep a summary.
 
@@ -380,8 +398,18 @@ def scan(
     to <DIR>/summary.csv. With --save-tool-lists each such server also gets
     <DIR>/<host>/tools-list.json, its tool list as served, in the shape `lint --file` reads;
     nothing from the request is written. `header_env` names an environment variable whose
-    value is sent as a bearer token to that server only. Exits 0 when the scan ran to the
-    end, whatever the servers answered, and 2 when the file or the output directory cannot be used.
+    value is sent as a bearer token to that server only.
+
+    A scan makes one connection at a time to a domain (the last two labels of the host) and
+    waits a second between two of them. It prints one line per server on stdout and, on stderr,
+    a progress line every 500 results. After 20 results in a row that never reached their
+    server, it checks this machine's own connection (not behind a proxy). If that is down and no
+    entry in flight reaches its server, it stops, takes those 20 rows back out of the summary
+    and exits 3; those entries have no row, and the same command with --resume scans them. A
+    server that answered is never contacted again.
+
+    Exits 0 when the scan ran to the end, whatever the servers answered, 2 when the file or
+    the output directory cannot be used, and 3 when the connection of this machine is down.
     """
     if ctx.args:
         raise typer.BadParameter("unexpected extra arguments or an unknown option.")
@@ -393,12 +421,22 @@ def scan(
                 Path(out),
                 environ=os.environ,
                 save_tool_lists=save_tool_lists,
+                resume=resume,
                 on_result=lambda result: typer.echo(_result_line(result)),
+                on_progress=lambda line: typer.echo(line, err=True),
             )
         )
+        counts = summary_status_counts(Path(out))
     except (ScanFileError, ScanOutputError) as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
-    counts = Counter(result.status for result in results)
+    except ConnectionDownError as down:
+        typer.echo(
+            "vetlayer: the connection of this machine looks down: "
+            f"stopped after {down.added} results; the last {down.taken_back} were taken back. "
+            "Run the same command with --resume.",
+            err=True,
+        )
+        raise typer.Exit(3) from None
     tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
-    typer.echo(f"{len(results)} servers: {tally}")
+    typer.echo(f"{counts.total()} servers: {tally} ({len(results)} in this run)")

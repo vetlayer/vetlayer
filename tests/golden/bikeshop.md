@@ -27,7 +27,7 @@
 
 Four of bikeshop’s nine tools look like writes with no confirmation step.
 
-1. **Add a confirmation step to the 4 tools that look like writes** (R9, 4 tools)
+1. **Add a confirmation step to 4 tools that look like writes** (R9, 4 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Name tools for tasks, not endpoints** (R1, whole surface)
    8 of the 9 names are a verb and a noun in the shape of a REST endpoint.

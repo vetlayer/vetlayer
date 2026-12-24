@@ -187,8 +187,8 @@ WORDING: dict[str, Wording] = {
         lead_only="{S}’s only tool takes free text where the allowed values are known.",
     ),
     "R9": Wording(
-        heading="Add a confirmation step to the {k} tools that look like writes",
-        heading_one="Add a confirmation step to the tool that looks like a write",
+        heading="Add a confirmation step to {k} tools that look like writes",
+        heading_one="Add a confirmation step to one tool that looks like a write",
         sentence=(
             "None has a confirmation parameter, and no propose or confirm tool sits beside it."
         ),
@@ -208,8 +208,8 @@ WORDING: dict[str, Wording] = {
         lead_only="{S}’s only tool looks like a write with no confirmation step.",
     ),
     "R11": Wording(
-        heading="Make the {k} tools that look like writes safe to retry",
-        heading_one="Make the tool that looks like a write safe to retry",
+        heading="Make {k} tools that look like writes safe to retry",
+        heading_one="Make one tool that looks like a write safe to retry",
         sentence="None takes an idempotency key, so a retried call may repeat the write.",
         sentence_one="It takes no idempotency key, so a retried call may repeat the write.",
         section=(
