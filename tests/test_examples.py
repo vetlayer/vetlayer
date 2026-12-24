@@ -220,6 +220,19 @@ def _paragraph_numbers(host: str) -> list[int]:
     return [int(n) for n in re.findall(r"\b\d+\b", text)]
 
 
+def _linear_destructive_tools(r: Report) -> list[str | None]:
+    return [
+        f.tool
+        for f in r.findings
+        if f.rule == "R9" and '"destructiveHint" in its annotations' in f.message
+    ]
+
+
+def _linear_destructive_idempotent(r: Report) -> int:
+    idempotent = {t.name for t in r.tools if t.annotations and t.annotations.idempotent_hint}
+    return sum(tool in idempotent for tool in _linear_destructive_tools(r))
+
+
 def _expected_numbers(host: str) -> list[int]:
     from vetlayer.rules import r3, r5
 
@@ -232,12 +245,10 @@ def _expected_numbers(host: str) -> list[int]:
         return [
             tools,
             budget,
-            sum(
-                '"destructiveHint" in its annotations' in f.message
-                for f in r.findings
-                if f.rule == "R9"
-            ),
+            len(_linear_destructive_tools(r)),
             _count(r, "R9"),
+            _linear_destructive_idempotent(r),
+            len(_linear_destructive_tools(r)),
             _count(r, "R5", "warning"),
             r5.MIN_WORDS,
             _count(r, "R6"),
@@ -275,6 +286,12 @@ def test_tools_without_confirmation_are_the_tools_without_idempotency_key(host):
     r = _report(host)
     idempotent = {t.name for t in r.tools if t.annotations and t.annotations.idempotent_hint}
     assert _tools_with(r, "R9") - idempotent == _tools_with(r, "R11")
+
+
+def test_linear_paragraph_ties_idempotent_hint_to_the_r11_findings():
+    r = _report("mcp.linear.app")
+    assert "`idempotentHint`" in _paragraph("mcp.linear.app")
+    assert _count(r, "R11") == _count(r, "R9") - _linear_destructive_idempotent(r)
 
 
 def test_linear_write_findings_name_the_destructive_hint():
