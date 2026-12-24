@@ -31,7 +31,7 @@ One of stripe-mcp’s 11 tools looks like a write with no confirmation step.
    It has no confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Keep one tool per action** (R4, 1 pair)
    2 tools look like the same action as another tool.
-3. **Say when to use each tool** (R5, 2 tools)
+3. **Write fuller descriptions for 2 tools** (R5, 2 tools)
    2 descriptions are under 20 words.
 
 ## Findings
