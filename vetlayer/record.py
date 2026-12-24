@@ -70,6 +70,8 @@ MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
 MAX_LINE_BYTES = 64 * 1024
+TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
+_SHRINKABLE = ("args", "result", "tools", "params")
 SAFE_INTEGER = 2**53 - 1
 UNLISTED = "<unlisted>"
 KEY_MARKER = "<redacted:key>"
@@ -446,11 +448,17 @@ class Recorder:
         self._dropped = 0
         self._closed = False
         self._last_stamp = ""
+        self._next_stamp = ""
+        self._failed = False
+        self._truncated = False
+        self._file: Any = None
         directory = Path(directory)
-        sessions = directory / "sessions"
-        _make_private_directory(directory)
-        _make_private_directory(sessions)
-        self.session_id, self.path, self._file = self._create(sessions)
+        self.session_id = "s_" + _ulid(self._milliseconds())
+        self.path = directory / "sessions" / f"{self.session_id}.jsonl"
+        try:
+            self._open(directory)
+        except OSError:
+            self._failed = True
         self._write(
             "session_start",
             {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": "stdio"},
@@ -461,24 +469,34 @@ class Recorder:
         """How many events were not written."""
         return self._dropped
 
-    def _create(self, sessions: Path) -> tuple[str, Path, Any]:
+    def _milliseconds(self) -> int:
+        try:
+            return int(self._clock().timestamp() * 1000)
+        except Exception:
+            return int(time.time() * 1000)
+
+    def _open(self, directory: Path) -> None:
+        """Create the directories and the session file; raise OSError when that is not possible."""
+        sessions = directory / "sessions"
+        _make_private_directory(directory)
+        _make_private_directory(sessions)
         for _ in range(8):
-            session_id = "s_" + _ulid(int(self._clock().timestamp() * 1000))
-            path = sessions / f"{session_id}.jsonl"
             try:
                 descriptor = os.open(
-                    path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, _PRIVATE_FILE
+                    self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, _PRIVATE_FILE
                 )
             except FileExistsError:
+                self.session_id = "s_" + _ulid(self._milliseconds())
+                self.path = sessions / f"{self.session_id}.jsonl"
                 continue
-            return session_id, path, os.fdopen(descriptor, "ab", buffering=0)
+            self._file = os.fdopen(descriptor, "ab", buffering=0)
+            return
         raise FileExistsError("could not find an unused session id")
 
     # Writing
 
-    def _write(self, kind: str, fields: dict[str, object]) -> None:
-        stamp = max(_stamp(self._clock()), self._last_stamp)
-        self._last_stamp = stamp
+    def _line(self, kind: str, fields: dict[str, object]) -> bytes:
+        stamp = self._next_stamp = max(_stamp(self._clock()), self._last_stamp)
         event: dict[str, object] = {
             "t": stamp,
             "session": self.session_id,
@@ -487,38 +505,92 @@ class Recorder:
             **fields,
         }
         line = json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n"
-        data = line.encode("ascii")
-        self._file.write(data)
+        return line.encode("ascii")
+
+    def _emit(self, data: bytes) -> None:
+        """Write one whole line; any error marks the file as failed and is raised."""
+        try:
+            if self._file is None:
+                raise OSError("no session file")
+            view = memoryview(data)
+            while view:
+                count = self._file.write(view)
+                if not count:
+                    raise OSError("short write")
+                view = view[count:]
+        except Exception:
+            self._failed = True
+            raise
         self._seq += 1
         self._written += len(data)
+        self._last_stamp = self._next_stamp
+
+    def _write(self, kind: str, fields: dict[str, object], *, final: bool = False) -> None:
+        """Write one event, or count it as dropped; never raises.
+
+        After the first failed write, or once the file is full, events are only counted. The
+        closing event (`final`) is always tried once.
+        """
+        if not final and (self._failed or self._truncated):
+            self._dropped += 1
+            return
+        try:
+            data = self._line(kind, fields)
+            if len(data) > MAX_LINE_BYTES:
+                shrunk = {k: TOO_LARGE if k in _SHRINKABLE else v for k, v in fields.items()}
+                data = self._line(kind, shrunk)
+                if len(data) > MAX_LINE_BYTES:
+                    self._dropped += 1
+                    return
+            if not final and self._written + len(data) + TAIL_RESERVE > self._max_file_bytes:
+                self._truncated = True
+                self._dropped += 1
+                data = self._line("truncated", {})
+            self._emit(data)
+        except Exception:
+            self._dropped += 1
 
     # Entry points
 
     def message(self, sender: Literal["client", "server"], message: object) -> None:
-        """Record one parsed JSON-RPC message, or each item of a batch."""
-        if self._closed:
+        """Record one parsed JSON-RPC message, or each item of a batch. Never raises."""
+        try:
+            if self._closed:
+                self._dropped += 1
+                return
+            items = message if isinstance(message, list) and message else [message]
+            for item in items[:MAX_BATCH]:
+                try:
+                    self._handle(sender, item)
+                except Exception:
+                    self._dropped += 1
+            self._dropped += max(0, len(items) - MAX_BATCH)
+        except Exception:
             self._dropped += 1
-            return
-        items = message if isinstance(message, list) and message else [message]
-        for item in items[:MAX_BATCH]:
-            self._handle(sender, item)
-        self._dropped += max(0, len(items) - MAX_BATCH)
 
     def close(self, reason: Literal["close", "timeout", "error"] = "close") -> None:
-        """Write the closing event and release the file; later calls do nothing."""
+        """Write the closing event and release the file. Never raises; later calls do nothing."""
         if self._closed:
             return
         self._closed = True
-        self._write(
-            "session_end",
-            {
-                "reason": reason if reason in _REASONS else "error",
-                "requests": self._requests,
-                "responses": self._responses,
-                "dropped": self._dropped,
-            },
-        )
-        self._file.close()
+        try:
+            self._write(
+                "session_end",
+                {
+                    "reason": reason if reason in _REASONS else "error",
+                    "requests": self._requests,
+                    "responses": self._responses,
+                    "dropped": self._dropped,
+                },
+                final=True,
+            )
+        except Exception:
+            self._dropped += 1
+        try:
+            if self._file is not None:
+                self._file.close()
+        except Exception:
+            pass
 
     # Classifying a message
 
