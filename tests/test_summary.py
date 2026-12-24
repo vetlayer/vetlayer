@@ -9,7 +9,14 @@ from pathlib import Path
 import pytest
 
 from vetlayer import summary
-from vetlayer.render import ParameterReport, Report, ToolReport, build_report
+from vetlayer.render import (
+    ParameterReport,
+    Report,
+    ToolReport,
+    build_report,
+    to_html,
+    to_markdown,
+)
 from vetlayer.rules import NOT_RUN, RULES, Evidence, Finding, doc_url, r5, run
 from vetlayer.summary import ALL_WORDING, summarize
 from vetlayer.surface import Surface, Tool, load_file
@@ -1757,6 +1764,96 @@ def test_two_free_form_objects_of_one_tool_each_show_their_own_description():
 def test_the_first_of_two_parameters_with_one_name_is_the_one_shown():
     tool = two_parameters("p", "p", "from the first", "from the second")
     assert served_texts(tool, "p", "p") == ["from the first", "from the first"]
+
+
+# ---------------------------------------------------------------- R9 as a warning, and mixed
+
+
+def r9_report(*tool_names: str) -> Report:
+    """What the real R9 finds on tools with these names (and a good description)."""
+    text = "Use this when the customer asks for it at the counter. " * 3
+    listed = Surface(
+        server_name="bikeshop",
+        server_version="1",
+        tools=[Tool(name=n, description=text, input_schema={}) for n in tool_names],
+    )
+    return build_report(listed, [f for f in run(listed) if f.rule == "R9"])
+
+
+def test_r9_with_only_warnings_is_a_warning_step_in_the_same_words():
+    result = summarize(r9_report("run_stock_report", "resolve_part", "get_bike"), server="bikeshop")
+    assert (result.numbers.critical, result.numbers.warnings) == (0, 2)
+    tile = by_id(result, "R9")
+    assert (tile.result, tile.result_word, tile.where) == ("warning", "Warning", "2 tools")
+    step = step_of(result, "R9")
+    assert (step.severity, step.chip) == ("warning", "R9, 2 tools")
+    assert step.heading == "Add a confirmation step to the 2 tools that look like writes"
+    assert (
+        result.lead == "Two of bikeshop’s three tools look like writes with no confirmation step."
+    )
+    assert not section(result, "R9").mixed
+
+
+def test_r9_with_both_severities_says_how_many_of_each():
+    result = summarize(
+        r9_report("delete_ticket", "run_stock_report", "resolve_part", "get_bike"),
+        server="bikeshop",
+    )
+    assert (result.numbers.critical, result.numbers.warnings) == (1, 2)
+    tile, part = by_id(result, "R9"), section(result, "R9")
+    assert tile.result == "critical" and tile.where == part.where == "3 tools, 1 of them critical"
+    step = step_of(result, "R9")
+    assert (step.severity, step.chip) == ("critical", "R9, 3 tools, 1 of them critical")
+    assert step.heading == "Add a confirmation step to the 3 tools that look like writes"
+    assert (
+        result.lead == "Three of bikeshop’s four tools look like writes with no confirmation step."
+    )
+    assert part.mixed
+    assert [(r.tool.plain, r.severity) for r in part.rows] == [
+        ("delete_ticket", "critical"),
+        ("run_stock_report", "warning"),
+        ("resolve_part", "warning"),
+    ]
+
+
+def test_one_critical_and_one_warning():
+    result = summarize(r9_report("delete_ticket", "run_stock_report"), server="bikeshop")
+    assert by_id(result, "R9").where == "2 tools, 1 of them critical"
+
+
+def test_a_warning_r9_comes_after_every_critical_rule():
+    found = [
+        *r9_report("run_a", "run_b", "run_c").findings,
+        fnd("R5", "critical", "run_a", evidence=[ev("no words")]),
+    ]
+    result = summarize(rep(["run_a", "run_b", "run_c"], found), server="s")
+    assert [(st.rule_id, st.severity) for st in result.ranked] == [
+        ("R5", "critical"),
+        ("R9", "warning"),
+    ]
+
+
+def test_r5_with_empty_thin_and_silent_descriptions_says_how_many_of_each():
+    found = [
+        fnd("R5", "critical", "a", evidence=[ev("no words")]),
+        fnd("R5", "warning", "b", evidence=[ev("2 words")]),
+        fnd("R5", "warning", "c", evidence=[ev("3 words")]),
+        fnd("R5", "info", "d", evidence=[ev("30 words, no when-to-use word")]),
+    ]
+    result = summarize(rep(["a", "b", "c", "d"], found))
+    assert by_id(result, "R5").where == "3 tools, 1 of them critical, 1 info"
+    assert step_of(result, "R5").chip == "R5, 3 tools, 1 of them critical"
+
+
+def test_both_formats_show_a_mixed_r9_the_same_way():
+    report = r9_report("delete_ticket", "run_stock_report", "resolve_part")
+    md, page = to_markdown(report), to_html(report)
+    said = "3 tools, 1 of them critical"
+    assert f"(R9, {said})" in md and f"| Critical | {said} |" in md
+    assert f"\nCritical, {said}\n" in md
+    rows = [line.split(" | ")[0] for line in md.splitlines() if "Looks like a write" in line]
+    assert [row.rsplit(" ", 1)[1] for row in rows] == ["(critical)", "(warning)", "(warning)"]
+    assert f"R9, {said}</span>" in page and f'<span class="scope">{said}</span>' in page
 
 
 # ---------------------------------------------------------------- only what the list shows

@@ -246,6 +246,7 @@ R1_OTHERS = "Not named like an endpoint"
 WHOLE_SURFACE = "The whole surface"
 WHOLE_SURFACE_CHIP = "whole surface"
 ONE_PAIR = "1 pair"
+SOME_CRITICAL = ", {c} of them critical"
 FALLBACK_LEAD = "Start with {id}: {title}."
 UNKNOWN_LEAD = "Start with {id}."
 NOTHING_TO_FIX = "Nothing to fix. Every rule that reads a tool list came back clean."
@@ -304,6 +305,7 @@ def _collect_wording() -> tuple[str, ...]:
             WHOLE_SURFACE,
             WHOLE_SURFACE_CHIP,
             ONE_PAIR,
+            SOME_CRITICAL,
             FALLBACK_LEAD,
             UNKNOWN_LEAD,
             NOTHING_TO_FIX,
@@ -843,13 +845,18 @@ def _facts(rule_id: str, found: tuple[Finding, ...], tools: int) -> _Facts:
     if whole:
         where, chip = WHOLE_SURFACE, f"{rule_id}, {WHOLE_SURFACE_CHIP}"
     else:
+        # the result shown beside it is the worst one, so a mix says how many have it
+        critical = tuple(f for f in main if f.severity == "critical")
+        split = ""
+        if critical and len(critical) < len(main):
+            split = SOME_CRITICAL.format(c=_count(rule_id, critical, named))
         if main and info:
-            where = f"{_unit(rule_id, main, k, named)}, {ki} info"
+            where = f"{_unit(rule_id, main, k, named)}{split}, {ki} info"
         elif main:
-            where = _unit(rule_id, main, k, named)
+            where = _unit(rule_id, main, k, named) + split
         else:
             where = _unit(rule_id, info, ki, named)
-        chip = f"{rule_id}, {_unit(rule_id, main, k, named)}" if main else ""
+        chip = f"{rule_id}, {_unit(rule_id, main, k, named)}{split}" if main else ""
     facts = _Facts(
         rule_id, found, main, info, worst, whole, k, ki, where, chip, ok=True, n=tools,
         empty=sum(f.severity == "critical" for f in found),
