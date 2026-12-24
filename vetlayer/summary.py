@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 Result = Literal["critical", "warning", "info", "clean", "needs"]
 
 DESCRIPTION_SHOWN = 160  # characters of a description a report shows
+TOOL_LINE_SHOWN = 90  # characters of it on a tool's line in the By tool list
 NAME_SHOWN = 200
 MESSAGE_SHOWN = 400
 MAX_STEPS = 3
@@ -409,6 +410,7 @@ class Row:
     seen: str
     fix: str
     served: Served
+    whole: bool = False
 
 
 @dataclass(frozen=True)
@@ -442,10 +444,17 @@ class ToolFinding:
 
 @dataclass(frozen=True)
 class ToolSection:
-    """A tool and its findings; `tool` is None for the whole surface."""
+    """A tool and its findings; `tool` is None for the whole surface.
+
+    `description` is the tool's description as one line cut at `TOOL_LINE_SHOWN` characters (None
+    when it has none, and for the whole surface); `held` is false for a tool the report does not
+    hold.
+    """
 
     tool: Text | None
     findings: tuple[ToolFinding, ...]
+    description: Text | None = None
+    held: bool = True
 
 
 @dataclass(frozen=True)
@@ -992,7 +1001,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     def row_of(found: Finding) -> Row:
         seen, fix = seen_and_fix(found)
         if found.tool is None:
-            return Row(found.severity, Text(before=WHOLE_SURFACE), seen, fix, Served("none"))
+            return Row(found.severity, Text(before=WHOLE_SURFACE), seen, fix, Served("none"), True)
         known = held.get(found.tool)
         if known is None:
             name = tool_text(found.tool)
@@ -1071,7 +1080,24 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         for _, _, _, found in entries:
             seen, fix = seen_and_fix(found)
             items.append(ToolFinding(found.rule, _title(found.rule), found.severity, seen, fix))
-        tool_sections.append(ToolSection(None if name is None else tool_text(name), tuple(items)))
+        known = held.get(name) if name is not None else None
+        line = None
+        if known is not None:
+            line = _make_text(
+                known.description,
+                None,
+                collapse=True,
+                limit=TOOL_LINE_SHOWN,
+                capped="description" in known.capped,
+            )
+        tool_sections.append(
+            ToolSection(
+                None if name is None else tool_text(name),
+                tuple(items),
+                line,
+                name is None or known is not None,
+            )
+        )
     without = sum(1 for name in held if name not in by_tool)
     line = None
     if without:

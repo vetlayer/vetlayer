@@ -1179,3 +1179,40 @@ def test_a_stored_rule_id_of_thousands_of_digits_does_not_stop_the_summary():
     result = summarize(rep(["a", "b", "c", "d"], found))
     assert [s.id for s in result.sections][-4:] == ["R9", "R010", "R100", huge]
     assert [t.rule_id for t in result.ranked] == ["R9", "R010", "R100", huge]
+
+
+def test_a_tool_section_holds_the_description_cut_for_one_line_and_whether_the_tool_is_held():
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[
+            Tool(name="a", description="x" * 120, input_schema={}),
+            Tool(name="b", input_schema={}),
+            Tool(name="c", description="Line one.\n\n  line   two.", input_schema={}),
+        ],
+    )
+    found = [
+        fnd("R5", "warning", "a"),
+        fnd("R5", "warning", "b"),
+        fnd("R5", "warning", "c"),
+        fnd("R5", "warning", "ghost"),
+        fnd("R2", "warning", None, evidence=[ev("8 read tools and 2 write tools", "surface")]),
+    ]
+    whole, a, b, c, ghost = summarize(build_report(surf, found)).tool_sections
+    assert whole.tool is None and whole.description is None and whole.held
+    assert a.description.plain == "x" * summary.TOOL_LINE_SHOWN + "\u2026" and a.held
+    assert b.description is None and b.held
+    assert c.description.plain == "Line one. line two." and c.held
+    assert ghost.description is None and not ghost.held
+
+
+def test_a_row_says_whether_it_is_the_whole_surface():
+    found = [
+        fnd("R1", "critical", None, evidence=[ev("n", "name", "t0")]),
+        fnd("R5", "warning", "t0"),
+    ]
+    result = summarize(rep(["t0", "t1"], found))
+    assert [r.whole for r in section(result, "R5").rows] == [False]
+    assert section(result, "R1").rows == ()
+    two = [fnd("R3", "critical", None), fnd("R3", "warning", "t0")]
+    assert [r.whole for r in section(summarize(rep(["t0"], two)), "R3").rows] == [True, False]
