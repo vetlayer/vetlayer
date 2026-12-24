@@ -122,9 +122,11 @@ a.tile.t-need { background: transparent; border: 1.5px dashed var(--line2); }
 .seg { display: none; background: var(--sheet2); border: 1.5px solid var(--line); border-radius: 8px; padding: 3px; }
 .seg label { cursor: pointer; position: relative; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg span { display: block; padding: 7.5px 14.5px; border: 1.5px solid transparent; border-radius: 5px; font-size: 15px; font-weight: 500; }
+.seg span { display: block; padding: 9px 16px; border-radius: 5px; font-size: 15px; font-weight: 500; }
 .seg input:checked + span { background: var(--accent); color: var(--on-accent); font-weight: 700; }
-/* the transparent border is drawn in forced-colors mode, which marks the chosen side there */
+/* a transparent outline is drawn in forced-colors mode, which marks the chosen side there and
+   nothing else; the focused side keeps its own ring */
+.seg input:checked:not(:focus-visible) + span { outline: 2px solid transparent; outline-offset: -2px; }
 .seg input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 /* without :has() both lists show, one after the other, and there is no switch */
 .view + .view { margin-top: 44px; }
@@ -186,10 +188,10 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
 .finds p.fix { color: var(--soft); }
 
 /* print: a closed row stays closed on paper (a print rule cannot open a details element), so the
-   page prints as the reader left it; the chosen side of the switch is told by its border, since
+   page prints as the reader left it; the chosen side of the switch is told by an outline, since
    a background is not printed */
 @media print {
-  .seg input:checked + span { border-color: var(--ink); color: var(--ink); background: none; }
+  .seg input:checked:not(:focus-visible) + span { outline: 1.5px solid var(--ink); outline-offset: -1.5px; color: var(--ink); background: none; }
 }
 
 /* narrow screens */

@@ -1388,6 +1388,9 @@ def test_the_line_that_opens_the_rest_is_singular_for_one_and_plural_for_more():
     assert many.find("summary")[0].text() == "Show the other 2 names"
 
 
+CHOSEN_NOT_FOCUSED = ".seg input:checked:not(:focus-visible) + span"
+
+
 def rule_css(selector: str, context: str = "") -> dict[str, str]:
     [body] = [d for c, s, d in RULES_CSS if s == selector and c == context]
     return declarations(body)
@@ -1572,19 +1575,21 @@ def test_the_hidden_label_of_an_r1_list_is_not_turned_into_a_box_that_shows():
 
 
 def test_print_gives_the_chosen_side_of_the_switch_an_ink_border_and_ink_text():
-    chosen = rule_css(".seg input:checked + span", "@media print")
-    assert chosen["border-color"] == "var(--ink)" and chosen["color"] == "var(--ink)"
+    chosen = rule_css(CHOSEN_NOT_FOCUSED, "@media print")
+    assert chosen["outline"] == "1.5px solid var(--ink)" and chosen["color"] == "var(--ink)"
     assert chosen["background"] == "none"
     # the print rules hold nothing else: closed rows stay closed on paper (see the comment)
-    assert {s for c, s, _ in RULES_CSS if c == "@media print"} == {".seg input:checked + span"}
+    assert {s for c, s, _ in RULES_CSS if c == "@media print"} == {CHOSEN_NOT_FOCUSED}
     assert "stays closed" in REPORT_CSS
 
 
-def test_the_chosen_side_has_a_border_in_forced_colors_that_moves_nothing():
+def test_only_the_chosen_side_is_marked_in_forced_colors_and_the_focus_ring_is_untouched():
     plain = rule_css(".seg span")
-    assert plain["border"] == "1.5px solid transparent"
-    assert plain["padding"] == "7.5px 14.5px"  # the old 9px 16px less the border
-    assert "border" not in rule_css(".seg input:checked + span")
+    assert "border" not in plain and plain["padding"] == "9px 16px"  # nothing on the other side
+    marked = rule_css(CHOSEN_NOT_FOCUSED)
+    assert marked["outline"] == "2px solid transparent" and marked["outline-offset"] == "-2px"
+    focus = rule_css(".seg input:focus-visible + span")
+    assert focus["outline"] == "3px solid var(--accent)" and focus["outline-offset"] == "2px"
 
 
 def test_the_clean_lead_has_room_for_its_sentence_and_the_others_do_not():
