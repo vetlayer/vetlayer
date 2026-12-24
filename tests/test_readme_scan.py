@@ -241,3 +241,93 @@ def test_it_says_what_happens_when_a_reply_repeats_the_key():
         "If a server's reply repeats the key sent to it, or any 12 characters in a row of it, "
         "nothing is written for that server and its row is `error`."
     ) in text
+
+
+# --- long runs ------------------------------------------------------------------------------------
+
+
+def test_it_describes_resume_and_the_refusal_without_it():
+    text = " ".join(section().split())
+    assert "vetlayer scan --servers servers.yaml --out scan-out --resume" in text
+    assert (
+        "skips every server whose URL already has a row in `scan-out/summary.csv` and contacts "
+        "nobody twice"
+    ) in text
+    assert "A last row that was cut short is dropped and its server is scanned again." in text
+    assert (
+        "Without `--resume`, an output directory whose `summary.csv` already holds a result row "
+        "is refused before any server is contacted (exit code 2): use `--resume` or a new "
+        "`--out` directory."
+    ) in text
+    assert (
+        "With an empty or missing directory `--resume` is a normal first run, so one command "
+        "line serves the first start and every restart."
+    ) in text
+
+
+def test_it_states_the_pacing_the_module_enforces():
+    text = " ".join(section().split())
+    assert (
+        f"at most one connection at a time to a domain, and waits {scan.DOMAIN_PAUSE_S:g} "
+        "second between the end of one connection and the start of the next"
+    ) in text
+    assert scan.DOMAIN_PAUSE_S == 1.0
+    assert (
+        "A domain is the last two labels of the host, lowercased (`api.shop.example.com` is "
+        "`example.com`; an IP address or a host of one label is its own domain)."
+    ) in text
+    assert scan.domain_of("https://api.shop.example.com/mcp") == "example.com"
+    assert "does not hold one of the four places" in text
+    assert "The retry after a failure to connect is part of the same turn" in text
+    assert f"{NUMBER_WORDS[scan.CONCURRENCY]} servers at a time" in text
+
+
+def test_it_states_the_outage_stop_the_module_enforces():
+    text = " ".join(section().split())
+    assert f"If {scan.OUTAGE_STREAK} results in a row never reached their server" in text
+    for host in scan.CHECK_HOSTS:
+        assert f"`{host}`" in text
+    assert f"port {scan.CHECK_PORT} of" in text
+    assert (
+        "If neither connects, the scan stops with exit code 3, takes the rows of those "
+        f"{scan.OUTAGE_STREAK} back out of `summary.csv`"
+    ) in text
+    assert "If one connects, the scan goes on and counts again from zero." in text
+    assert (
+        "Exit codes: 0 when the scan ran to the end, 2 when the file or the output directory "
+        "cannot be used, 3 when the scan stopped because the connection of this machine is down."
+    ) in text
+
+
+def test_it_states_the_progress_line_and_the_tally_the_command_prints():
+    text = " ".join(section().split())
+    assert f"Every {scan.PROGRESS_EVERY} results of a run, and once more at the end" in text
+    assert "500 of 53444 done in this run: 280 ok, 170 auth_required" in text
+    assert scan.PROGRESS_EVERY == 500
+    assert (
+        "The last line on stdout counts every row of `summary.csv`, earlier runs included, and "
+        "says how many this run added: `3000 servers: 1694 ok, 998 auth_required, "
+        "91 unreachable, 2 compressed, 215 error (1200 in this run)`."
+    ) in text
+
+
+def test_the_servers_file_comment_says_the_same():
+    text = " ".join(
+        line.removeprefix("#").strip()
+        for line in (ROOT / "servers.yaml").read_text(encoding="utf-8").splitlines()
+        if line.startswith("#")
+    )
+    assert "--resume" in text
+    assert f"{scan.DOMAIN_PAUSE_S:g} second" in text
+    assert f"{scan.OUTAGE_STREAK} results in a row" in text
+    assert "exit code 3" in text
+    assert f"every {scan.PROGRESS_EVERY} results" in text
+    assert "last two labels" in text
+
+
+def test_the_help_text_names_the_stop_and_the_progress_line():
+    text = " ".join(invoke("scan", "--help").stdout.split())
+    assert f"{scan.OUTAGE_STREAK} results in a row" in text
+    assert "--resume" in text
+    assert f"every {scan.PROGRESS_EVERY} results" in text
+    assert "one connection at a time to a domain" in text

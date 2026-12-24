@@ -292,7 +292,7 @@ def test_the_command_stops_with_exit_3_and_one_line_and_resumes(tmp_path, monkey
 def test_the_help_text_documents_exit_code_3():
     result = invoke("scan", "--help")
     text = " ".join(result.stdout.split())
-    assert "and 3 when 20 results in a row" in text
+    assert "and 3 when the connection of this machine is down" in text
 
 
 # --- the real check, against this machine only ----------------------------------------------------

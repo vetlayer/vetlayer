@@ -34,6 +34,12 @@ def scan(tmp_path: Path, *entries, env: dict[str, str] | None = None, out: str =
     )
 
 
+def assert_only_progress(stderr: str) -> None:
+    """The one line a scan prints on stderr when it ran: how many of this run's servers are done."""
+    [line] = stderr.splitlines()
+    assert " done in this run: " in line and line.endswith(" elapsed")
+
+
 def tool(name):
     return {"name": name, "description": "", "inputSchema": {"type": "object"}}
 
@@ -184,7 +190,7 @@ def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path
                 ("Broken shop", f"{broken.origin}/mcp"),
             )
     assert result.exit_code == 0, result.stderr
-    assert result.stderr == ""
+    assert_only_progress(result.stderr)
     lines = result.stdout.splitlines()
     assert len(lines) == 5
     by_status = {line.split("  ")[0]: line for line in lines[:4]}
@@ -270,7 +276,7 @@ def test_an_unexpected_failure_is_recorded_without_text_or_traceback(tmp_path, m
         good.tools = [tool("list_tickets")]
         result = scan(tmp_path, ("A", f"{good.origin}/mcp"), ("B", f"{good.origin}/other"))
     assert result.exit_code == 0
-    assert result.stderr == ""
+    assert_only_progress(result.stderr)
     assert "Traceback" not in result.stdout
     assert TOKEN_MARK not in result.stdout
     assert (
@@ -313,7 +319,7 @@ def test_the_console_script_scans_a_loopback_server(tmp_path):
         )
         agents = {dict(h).get("User-Agent") for _, _, h in good.requests}
     assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
+    assert_only_progress(result.stderr)
     assert result.stdout.splitlines()[0].startswith("ok  Good shop  2 tools, ")
     assert (
         result.stdout.splitlines()[-1]

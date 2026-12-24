@@ -58,6 +58,10 @@ CHECK_HOSTS = ("one.one.one.one", "dns.google")
 CHECK_PORT = 443
 CHECK_TIMEOUT_S = 5.0
 
+# One progress line goes out every `PROGRESS_EVERY` results of a run, and one at its end.
+PROGRESS_EVERY = 500
+STATUSES = ("ok", "auth_required", "unreachable", "compressed", "error")
+
 CSV_COLUMNS = (
     "server",
     "url",
@@ -761,6 +765,14 @@ class _Summary:
         self._handle.close()
 
 
+def progress_line(done: int, total: int, counts: Mapping[str, int], elapsed_s: float) -> str:
+    """`500 of 53444 done in this run: 280 ok, ...; 0:02:15 elapsed`, with whole seconds."""
+    seconds = int(elapsed_s)
+    clock = f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+    tally = ", ".join(f"{counts.get(status, 0)} {status}" for status in STATUSES)
+    return f"{done} of {total} done in this run: {tally}; {clock} elapsed"
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -782,6 +794,7 @@ async def scan_servers(
     sleep: Callable[[float], Awaitable[None]] | None = None,
     domain_pause_s: float | None = None,
     check_connection: Callable[[], Awaitable[bool]] | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
@@ -834,6 +847,12 @@ async def scan_servers(
     results: list[Result] = []
     summary = _Summary(out_dir)
     streak: deque[int] = deque()
+    tally: Counter[str] = Counter()
+    started = now()
+
+    def report_progress() -> None:
+        if on_progress is not None:
+            on_progress(progress_line(len(results), len(pending), tally, now() - started))
 
     # Each domain's entries in list order; `ready` holds the free domains by the list position
     # of their first entry, `waiting` the domains in their pause by the time it ends.
@@ -863,8 +882,11 @@ async def scan_servers(
         offset = summary.append(row)
         result = Result(entry, outcome.status, row)
         results.append(result)
+        tally[outcome.status] += 1
         if on_result is not None:
             on_result(result)
+        if len(results) % PROGRESS_EVERY == 0:
+            report_progress()
         if outcome.kind not in CONNECTION_KINDS:
             streak.clear()
             return
@@ -915,6 +937,8 @@ async def scan_servers(
                     await record(entry, directory, outcome)
                 if alarm_scope is not None:
                     alarm_scope.cancel()
+                if len(results) % PROGRESS_EVERY:
+                    report_progress()
     except BaseExceptionGroup as failure:
         for leaf in failure.exceptions:
             if isinstance(leaf, ScanOutputError | ConnectionDownError):

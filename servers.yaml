@@ -19,6 +19,16 @@
 # answer in time is not tried again; at most 2000 tools and 16 MiB in all from a server; and a
 # user agent of vetlayer-scan/<version>.
 #
+# Long runs. A scan keeps at most one connection at a time to a domain (the last two labels of
+# the host, so `api.shop.example.com` is `example.com`) and waits 1 second between two of them;
+# a server that waits for its domain does not hold one of the four places. Rows are written as
+# servers finish. If a run stops, the same command with --resume goes on from summary.csv and
+# contacts nobody twice; without --resume an --out directory that already holds results is
+# refused, so use --resume or a new --out directory. If 20 results in a row never reached
+# their server and this machine's own connection is down (a check on one.one.one.one and
+# dns.google, port 443), the scan stops with exit code 3 and takes those 20 rows back; run
+# the same command with --resume. A progress line goes to stderr every 500 results.
+#
 # The official MCP registry lists public servers. To scan them, save its export by hand
 # (one file per page; follow metadata.nextCursor with &cursor=... until there is none):
 #

@@ -24,6 +24,7 @@ from vetlayer.rules import (
     run,
 )
 from vetlayer.scan import (
+    STATUSES,
     ConnectionDownError,
     Result,
     ScanFileError,
@@ -345,9 +346,6 @@ def _report(
     return text_report(surface, findings, fail_on, verbose)
 
 
-STATUSES = ("ok", "auth_required", "unreachable", "compressed", "error")
-
-
 def _result_line(result: Result) -> str:
     line = f"{result.status}  {one_line(result.entry.name) or '-'}"
     if result.status == "ok":
@@ -400,11 +398,16 @@ def scan(
     to <DIR>/summary.csv. With --save-tool-lists each such server also gets
     <DIR>/<host>/tools-list.json, its tool list as served, in the shape `lint --file` reads;
     nothing from the request is written. `header_env` names an environment variable whose
-    value is sent as a bearer token to that server only. Exits 0 when the scan ran to the
-    end, whatever the servers answered, 2 when the file or the output directory cannot be
-    used, and 3 when 20 results in a row never reached their server and a check of this
-    machine's own connection failed: the scan stops, the rows of those 20 are taken back, and
-    the same command with --resume goes on.
+    value is sent as a bearer token to that server only.
+
+    A scan makes one connection at a time to a domain (the last two labels of the host) and
+    waits a second between two of them. It prints one line per server on stdout and, on stderr,
+    a progress line every 500 results. After 20 results in a row that never reached their
+    server, it checks this machine's own connection; if that is down it stops, takes those 20
+    rows back out of the summary and exits 3, and the same command with --resume goes on.
+
+    Exits 0 when the scan ran to the end, whatever the servers answered, 2 when the file or
+    the output directory cannot be used, and 3 when the connection of this machine is down.
     """
     if ctx.args:
         raise typer.BadParameter("unexpected extra arguments or an unknown option.")
@@ -418,6 +421,7 @@ def scan(
                 save_tool_lists=save_tool_lists,
                 resume=resume,
                 on_result=lambda result: typer.echo(_result_line(result)),
+                on_progress=lambda line: typer.echo(line, err=True),
             )
         )
         counts = summary_status_counts(Path(out))
