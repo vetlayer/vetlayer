@@ -183,7 +183,7 @@ def test_lint_bad_fixture_prints_eight_r9_findings():
     assert all(line.startswith("  critical  ") for line in lines[start + 1 : start + 9])
     assert lines[start + 9] == ""
     assert sum(1 for line in lines if line.startswith("R9  ")) == 1
-    assert lines[-1].startswith("24 findings: 8 critical, 16 warning, 0 info. ")
+    assert lines[-1].startswith("24 findings: 8 critical, 16 warning. ")
     for line in lines:
         if line.startswith("  "):
             assert FINDING_LINE.fullmatch(line), line
@@ -210,7 +210,7 @@ def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
     assert lines[0] == "shop: 1 tool"
     assert lines[2].startswith("R9  ")
     assert lines[3].startswith("  critical  delete_ticket  ")
-    assert lines[5].startswith("1 finding: 1 critical, 0 warning, 0 info. ")
+    assert lines[5].startswith("1 finding: 1 critical. ")
     assert not any(ch in result.stdout.replace("\n", "") for ch in "\r\x07\x00")
 
 
@@ -602,7 +602,7 @@ R5_TITLE = "A description says when to use the tool and when not to"
 R5_INFO_HEADER = f"R5  {R5_TITLE}  (1 info)\n"
 R5_INFO_LINE = f"  info  search_tickets  {R5_INFO}\n"
 INFO_EXIT_LINE = (
-    "1 finding: 0 critical, 0 warning, 1 info. 9 of the 14 rules ran (--verbose lists the "
+    "1 finding: 1 info. 9 of the 14 rules ran (--verbose lists the "
     "rest). Exit code 0: no finding is critical.\n"
 )
 INFO_COUNT_LINE = "shop: 1 tool\n"

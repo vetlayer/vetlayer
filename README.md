@@ -50,7 +50,7 @@ bikeshop: 9 tools
 R1  Tools are tasks, not endpoints  (1 critical)
   critical  -  8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint
 ...
-26 findings: 5 critical, 21 warning, 0 info. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.
+26 findings: 5 critical, 21 warning. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.
 ```
 
 The fourteen rules are explained in the post at https://vetlayer.dev/posts/design-rules, and each rule has its own section at https://vetlayer.dev/rules.

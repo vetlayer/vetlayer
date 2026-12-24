@@ -40,4 +40,4 @@ R11  Writes are idempotent  (4 warning)
   warning  post_tickets  looks like a write ("post" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
   warning  put_ticket_by_id  looks like a write ("put" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
 
-26 findings: 5 critical, 21 warning, 0 info. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.
+26 findings: 5 critical, 21 warning. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.

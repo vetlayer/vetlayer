@@ -47,4 +47,4 @@ Not run: 5 of the 14 rules need more than a tool list.
   R13  A playbook ships only if the plain-text version works: needs a playbook and recorded sessions to run it against
   R14  Bound every result: needs recorded sessions, to measure result sizes
 
-26 findings: 5 critical, 21 warning, 0 info. 9 of the 14 rules ran. Exit code 1: at least one finding is critical.
+26 findings: 5 critical, 21 warning. 9 of the 14 rules ran. Exit code 1: at least one finding is critical.

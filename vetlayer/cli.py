@@ -108,11 +108,16 @@ def _finding_line(found: Finding) -> str:
     return "  " + "  ".join([found.severity, tool or "-", message])
 
 
+def _tally(findings: list[Finding]) -> str:
+    """The counts by severity, critical first, leaving out a severity with none."""
+    counts = Counter(found.severity for found in findings)
+    return ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER if counts[sev])
+
+
 def _group_header(rule_id: str, group: list[Finding]) -> str:
     """The rule id, its title (none for an id the registry lacks) and the counts by severity."""
     titles = {rule.id: rule.title for rule in RULES}
-    counts = Counter(found.severity for found in group)
-    tally = ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER if counts[sev])
+    tally = _tally(group)
     return "  ".join(part for part in (rule_id, titles.get(rule_id), f"({tally})") if part)
 
 
@@ -125,11 +130,9 @@ EXIT_REASONS = {
 
 
 def _summary_line(findings: list[Finding], fail_on: str, verbose: bool) -> str:
-    counts = Counter(found.severity for found in findings)
     if findings:
         noun = "finding" if len(findings) == 1 else "findings"
-        tally = ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER)
-        head = f"{len(findings)} {noun}: {tally}."
+        head = f"{len(findings)} {noun}: {_tally(findings)}."
     else:
         head = "No findings."
     code = exit_code(findings, fail_on)

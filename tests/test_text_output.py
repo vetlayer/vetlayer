@@ -64,13 +64,28 @@ def test_a_surface_with_only_info_findings():
         "  info  a  x\n"
         "  info  b  y\n"
         "\n"
-        f"2 findings: 0 critical, 0 warning, 2 info. {RAN} Exit code 0: no finding is critical.\n"
+        f"2 findings: 2 info. {RAN} Exit code 0: no finding is critical.\n"
     )
 
 
 def test_one_finding_is_singular():
     out = text([found("R6", "warning")])
-    assert out.splitlines()[-1].startswith("1 finding: 0 critical, 1 warning, 0 info. ")
+    assert out.splitlines()[-1].startswith("1 finding: 1 warning. ")
+
+
+@pytest.mark.parametrize(
+    ("severities", "tally"),
+    [
+        (["critical", "critical"], "2 findings: 2 critical."),
+        (["warning", "warning", "warning"], "3 findings: 3 warning."),
+        (["info"], "1 finding: 1 info."),
+        (["critical", "info"], "2 findings: 1 critical, 1 info."),
+        (["info", "warning", "critical", "warning"], "4 findings: 1 critical, 2 warning, 1 info."),
+    ],
+)
+def test_the_summary_leaves_out_a_count_that_is_zero(severities, tally):
+    findings = [found("R5", sev, f"t{i}") for i, sev in enumerate(severities)]
+    assert text(findings).splitlines()[-1].startswith(f"{tally} {RAN}")
 
 
 # ------------------------------------------------------------------ --fail-on
