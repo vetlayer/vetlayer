@@ -6,7 +6,7 @@ Every list lives here so a change to one is a single, visible edit.
 import re
 from typing import Literal
 
-# The write verbs that mark a tool as a write whatever else a corpus shows of them.
+# The plain write verbs: each names a change to a record in every sense it is used in.
 CORE_WRITE_WORDS = frozenset(
     {
         "create",
@@ -262,7 +262,7 @@ def _classify(
        (False, a string, a number, a missing key, annotations that are not a dict) is no signal;
     2. a protocol tool (see `is_protocol_tool`) with no deciding hint is neither;
     3. the first token of the name that is in READ_WORDS, in WRITE_WORDS, or contains the
-       substring `write` decides, so `get_export` is a read, `export_get` is a write and
+       substring `write` decides, so `get_sync` is a read, `sync_get` is a write and
        `overwrite_list` is a write with the word `write`;
     4. a name containing `write`, in any case, that no token shows (`wRite` splits into `w` and
        `rite`) is a write with the word `write`;
