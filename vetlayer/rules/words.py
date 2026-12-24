@@ -200,6 +200,7 @@ def _first_word_base(description: str, words: frozenset[str]) -> str | None:
 
 _READ_HINT = "readOnlyHint"
 _WRITE_HINT = "destructiveHint"
+_IDEMPOTENT_HINT = "idempotentHint"
 # A name token containing this, such as `overwrite` or `filewriter`, is a write word.
 _WRITE_SUBSTRING = "write"
 
@@ -207,6 +208,15 @@ _WRITE_SUBSTRING = "write"
 def _hint_is_true(annotations: object, key: str) -> bool:
     """True only when `annotations` is a dict whose `key` is exactly the boolean True."""
     return isinstance(annotations, dict) and annotations.get(key) is True
+
+
+def declares_idempotent(annotations: object) -> bool:
+    """True when the annotations carry `idempotentHint` exactly as the boolean True.
+
+    The server declares that repeating the call has no further effect. Any other value (False,
+    a string, a number, a missing key) and annotations that are not a dict are no signal.
+    """
+    return _hint_is_true(annotations, _IDEMPOTENT_HINT)
 
 
 def _find_lowered(

@@ -539,3 +539,8 @@ def test_the_fix_is_the_exact_text_of_the_message_tail():
         "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only "
         "after a person approves"
     }
+
+
+def test_a_destructive_tool_declared_idempotent_is_still_flagged_without_a_confirmation():
+    t = tool("order_tool", annotations={"destructiveHint": True, "idempotentHint": True})
+    assert [f.message for f in RULE.check(surface(t))] == [ANNOTATION_MESSAGE]

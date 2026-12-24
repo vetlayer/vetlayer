@@ -17,6 +17,7 @@ from vetlayer.rules.words import (
     TOKEN_QUALIFIER_WORDS,
     VERB_GROUPS,
     WRITE_WORDS,
+    declares_idempotent,
     description_similarity,
     is_confirmation_parameter,
     is_idempotency_parameter,
@@ -940,3 +941,21 @@ def test_write_indicator_span_agrees_with_write_indicator(name, description, ann
         return
     text = name if where == "name" else description
     assert 0 <= start < end <= len(text)
+
+
+@pytest.mark.parametrize(
+    ("annotations", "expected"),
+    [
+        ({"idempotentHint": True}, True),
+        ({"idempotentHint": False}, False),
+        ({"idempotentHint": "true"}, False),
+        ({"idempotentHint": 1}, False),
+        ({"readOnlyHint": True}, False),
+        ({}, False),
+        (None, False),
+        (["idempotentHint"], False),
+        ("idempotentHint", False),
+    ],
+)
+def test_declares_idempotent_only_for_the_boolean_true(annotations, expected):
+    assert declares_idempotent(annotations) is expected

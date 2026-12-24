@@ -1,10 +1,15 @@
-"""R11: a write takes an idempotency key, so a retried call does not repeat it."""
+"""R11: a write takes an idempotency key or is declared idempotent, so a retry repeats nothing.
+
+A tool that looks like a write is flagged unless it has an idempotency key parameter or its
+annotations carry `idempotentHint` exactly True.
+"""
 
 from typing import Any
 
 from vetlayer.rules.evidence import parameter_count, write_evidence
 from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.rules.words import (
+    declares_idempotent,
     is_idempotency_parameter,
     write_indicator_span,
 )
@@ -14,7 +19,8 @@ FIX = "add an idempotency key parameter, so a retried call does not repeat the w
 
 
 class WritesAreIdempotent:
-    """Flag a tool that looks like a write but has no idempotency key parameter."""
+    """Flag a tool that looks like a write, has no idempotency key parameter and is not
+    declared idempotent by `idempotentHint`."""
 
     id = "R11"
     title = "Writes are idempotent"
@@ -24,7 +30,11 @@ class WritesAreIdempotent:
         findings: list[Finding] = []
         for tool in surface.tools:
             indicator = write_indicator_span(tool.name, tool.description, tool.annotations)
-            if indicator is None or _has_idempotency_parameter(tool):
+            if (
+                indicator is None
+                or declares_idempotent(tool.annotations)
+                or _has_idempotency_parameter(tool)
+            ):
                 continue
             word, where, start, end = indicator
             count = parameter_count(tool.input_schema)

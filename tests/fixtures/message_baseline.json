@@ -196,6 +196,13 @@
   [
    "R11",
    "warning",
+   "archive_ticket",
+   "looks like a write (\"archive\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R11",
+   "warning",
    "create_ticket",
    "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
    "https://vetlayer.dev/rules#r11"
