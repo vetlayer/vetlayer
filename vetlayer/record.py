@@ -246,16 +246,21 @@ class _Walk:
         self._view = view
         self._nodes = 0
 
-    def arguments(self, value: object, declared: frozenset[str]) -> object:
-        """The arguments of a tool call: only declared top-level keys are written."""
+    def arguments(self, value: object, declared: dict[bytes, str]) -> object:
+        """The arguments of a tool call: only declared top-level keys are written.
+
+        A key counts as declared when its exact characters are those of a property name the
+        tool listed; it is written, and looked up in the allowlist, as the cleaned name.
+        """
         self._nodes += 1
         if not isinstance(value, dict):
             return _marker(value)
         written: dict[str, object] = {}
         counted = 0
         for key, item in value.items():
-            if isinstance(key, str) and key in declared:
-                written[key] = self.value(item, (_ARGS, key), 1)
+            cleaned = declared.get(_digest(key) or b"")
+            if cleaned is not None:
+                written[cleaned] = self.value(item, (_ARGS, cleaned), 1)
             else:
                 counted += 1
         if counted:
@@ -312,6 +317,21 @@ class _Walk:
         return _marker(value)
 
 
+def _digest(text: object) -> bytes | None:
+    """A fingerprint of the exact characters of `text`, so names match without being stored."""
+    if not isinstance(text, str) or len(text) > MAX_TOOL_NAME_INPUT:
+        return None
+    return hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """A tool as a `tools/list` result of this session listed it."""
+
+    name: str  # cleaned
+    declared: dict[bytes, str]  # fingerprint of a raw property name -> its cleaned name
+
+
 def _clean_name(name: object) -> str | None:
     """A tool or property name as the report shows it, or None when nothing is left."""
     if not isinstance(name, str) or len(name) > MAX_TOOL_NAME_INPUT:
@@ -353,18 +373,23 @@ def _encoded_size(member: object) -> int | None:
         return None
 
 
-def _declared_properties(schema: object) -> list[str]:
-    """The cleaned top-level property names of an input schema, at most MAX_PARAMS."""
+def _declared_properties(schema: object) -> dict[bytes, str]:
+    """The top-level property names of an input schema, at most MAX_PARAMS.
+
+    Maps the fingerprint of each raw name to its cleaned name; a name that cleans to nothing,
+    or to the key marker, is left out.
+    """
     properties = schema.get("properties") if isinstance(schema, dict) else None
-    names: list[str] = []
+    declared: dict[bytes, str] = {}
     if isinstance(properties, dict):
         for raw in properties:
             name = _clean_name(raw)
-            if name is not None and name != KEY_MARKER and name not in names:
-                names.append(name)
-                if len(names) == MAX_PARAMS:
+            digest = _digest(raw)
+            if name is not None and digest is not None and name != KEY_MARKER:
+                declared[digest] = name
+                if len(declared) == MAX_PARAMS:
                     break
-    return names
+    return declared
 
 
 def _content_summary(result: dict[Any, Any]) -> tuple[list[dict[str, object]], int]:
@@ -438,7 +463,7 @@ class Recorder:
         self._monotonic = monotonic
         self._max_file_bytes = max_file_bytes
         self._views: dict[str | None, _View] = {}
-        self._tools: dict[str, frozenset[str]] = {}
+        self._tools: dict[bytes, _Listed] = {}
         self._pending: OrderedDict[tuple[str, object], _Pending] = OrderedDict()
         self._id_numbers: dict[bytes, int] = {}
         self._seq = 0
@@ -616,10 +641,10 @@ class Recorder:
             view = self._views[tool] = _view_of(self._allowlist.entries, tool)
         return view
 
-    def _listed(self, name: object) -> str | None:
-        """The cleaned name of a tool that this session listed, else None."""
-        cleaned = _clean_name(name)
-        return cleaned if cleaned is not None and cleaned in self._tools else None
+    def _listed(self, name: object) -> _Listed | None:
+        """The tool of this session whose raw name is exactly `name`, if one was listed."""
+        digest = _digest(name)
+        return self._tools.get(digest) if digest is not None else None
 
     def _door_id(self, value: object) -> object:
         if _safe_integer(value):
@@ -656,10 +681,11 @@ class Recorder:
         event: dict[str, object] = {"from": side, "method": method, "id": request_id}
         pending = _Pending(method, self._monotonic())
         if side == "client" and method == "tools/call":
-            tool = self._listed(params.get("name"))
+            listed = self._listed(params.get("name"))
+            tool = listed.name if listed is not None else None
             arguments = params.get("arguments", {})
             event["tool"] = tool if tool is not None else UNLISTED
-            declared = self._tools.get(tool, frozenset()) if tool is not None else frozenset()
+            declared = listed.declared if listed is not None else {}
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
             digest = self._args_hash(arguments)
             if digest is not None:
@@ -759,7 +785,8 @@ class Recorder:
             declared = _declared_properties(tool.input_schema)
             kind = tool_class(tool.name[:1000], tool.description[:1000], tool.annotations)
             tools.append({"name": name, "class": kind})
-            params[name] = declared
-            if name in self._tools or len(self._tools) < MAX_TOOLS:
-                self._tools[name] = frozenset(declared)
+            params[name] = list(declared.values())
+            digest = _digest(tool.name)
+            if digest is not None and (digest in self._tools or len(self._tools) < MAX_TOOLS):
+                self._tools[digest] = _Listed(name, declared)
         self._write("tools", {"tools": tools, "params": params})

@@ -157,7 +157,7 @@ def test_a_hostile_tool_name_is_cleaned_like_the_report(session):
     session.call("get\x1b[2K_bike\nsecond line", {})
     session.call("get_bike\nsecond line", {})
     calls = [e for e in session.of_kind("request") if e["method"] == "tools/call"]
-    assert [e["tool"] for e in calls] == ["get[2K_bike", "get_bike"]
+    assert [e["tool"] for e in calls] == ["get[2K_bike", "<unlisted>"]
     assert [t["name"] for t in session.of_kind("tools")[0]["tools"]] == ["get[2K_bike", "get_bike"]
 
 
@@ -241,10 +241,17 @@ def test_an_unlisted_tool_has_no_keys_at_all(session):
     assert session.of_kind("request")[-1]["args"] == {KEY: 2}
 
 
-def test_key_that_is_a_cleaned_form_of_a_declared_name_is_not_kept(session):
+def test_a_declared_key_is_matched_exactly_and_written_cleaned(session):
     session.list_tools([tool("get_bike", ["bike\nid"])])
-    session.call("get_bike", {"bike\nid": 1, "bike": 2})
-    assert session.of_kind("request")[-1]["args"] == {"bike": "<redacted:number>", KEY: 1}
+    session.call("get_bike", {"bike\nid": "xx", "bike": "yyy"})
+    assert session.of_kind("request")[-1]["args"] == {"bike": "<redacted:2>", KEY: 1}
+
+
+def test_a_declared_name_that_cleans_to_nothing_is_not_declared(session):
+    session.list_tools([tool("get_bike", ["\x00", "\n", "bike_id"])])
+    session.call("get_bike", {"\x00": "a", "\n": "b", "bike_id": "c"})
+    assert session.of_kind("request")[-1]["args"] == {"bike_id": "<redacted:1>", KEY: 2}
+    assert session.of_kind("tools")[0]["params"] == {"get_bike": ["bike_id"]}
 
 
 def test_no_declared_properties_means_no_keys(session):
