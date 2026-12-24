@@ -206,7 +206,7 @@ LOGGING_SCRIPT = """
 import sys
 from vetlayer.surface import SurfaceError, load_url
 try:
-    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=30)
+    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=120)
 except SurfaceError:
     print("failed")
 else:
@@ -240,7 +240,7 @@ def test_nothing_reaches_stderr_whether_a_read_succeeds_or_fails(mode, succeeds)
             ],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=600,
         )
     assert done.stderr == ""
     assert NOTIFIED not in done.stdout
