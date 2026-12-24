@@ -23,6 +23,7 @@ import anyio
 import yaml
 
 from vetlayer import __version__
+from vetlayer.echo import repeats
 from vetlayer.render import Report, build_report
 from vetlayer.report_json import report_json
 from vetlayer.rules import WriteFlag, finding_sort_key, r9, r11, run
@@ -398,29 +399,17 @@ def _ok(surface: Surface, served: str, save_tool_lists: bool) -> Outcome:
     )
 
 
-def _holds_key(key: str, *texts: str) -> bool:
-    """Whether `key` occurs in any of `texts`, as sent or as JSON writes it inside a string.
-
-    The two forms differ when the key holds `"` or `\\`. The match is exact and
-    case-sensitive. An empty key matches nothing.
-    """
-    if not key:
-        return False
-    forms = {key, json.dumps(key)[1:-1]}
-    return any(form in text for form in forms for text in texts)
-
-
 def _repeats_key(outcome: Outcome, served: str, key: str) -> bool:
-    """Whether `key` occurs in what the server served or in any text that would be written.
+    """Whether the server repeats `key` in what it served or in any text that would be written.
 
     `served` is the surface as `surface_json` writes it, so it holds every name, title,
     description, schema and annotation the server sent; the texts to be written, the row's
     message among them, are searched too, because a finding quotes the surface in its own
-    words. The match covers the whole value: a copy that is encoded, split or altered is not
-    caught. A very short key matches almost any server, which is then refused rather than
-    written.
+    words. The rule is `echo.repeats`: the whole key or any 12 characters in a row of it, as sent
+    or as JSON writes it; a copy that is encoded or altered is not caught. A very short key
+    matches almost any server, which is then refused rather than written.
     """
-    return _holds_key(
+    return repeats(
         key,
         served,
         outcome.message,

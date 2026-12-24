@@ -1229,6 +1229,42 @@ def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
     assert result.exit_code == 0
 
 
+PIECE_KEY = "q8Zr3vKx" + "m2Wc7NdJ" + "t5Bh9YpL" + "g4Fs6TeA" + "u1Vo0XiQ"
+PIECES = {"first": PIECE_KEY[:12], "middle": PIECE_KEY[14:26], "last": PIECE_KEY[-12:]}
+
+
+@pytest.mark.parametrize("flags", [(), ("--save-tool-lists",)], ids=["unsaved", "saved"])
+@pytest.mark.parametrize("where", ["description", "name", "parameter"])
+@pytest.mark.parametrize("part", sorted(PIECES))
+def test_a_server_that_repeats_twelve_characters_of_the_key_is_refused(
+    part, where, flags, tmp_path, monkeypatch
+):
+    piece = PIECES[part]
+    with stub_server("tools") as bad:
+        bad.tools = [echoing_tool(where, piece)]
+        result = run_scan_cli(tmp_path, monkeypatch, [f"{bad.origin}/mcp"], PIECE_KEY, *flags)
+        bad_port = bad.port
+    out = tmp_path / "out"
+    [refused] = rows(out)
+    assert refused["status"] == "error"
+    assert refused["message"] == scan_module.ECHOED_KEY_MESSAGE
+    assert refused["directory"] == "" and refused["tools"] == ""
+    assert not server_directory(out, bad_port).exists()
+    assert piece.encode() not in tree_bytes(out)
+    assert piece not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("where", ["description", "name", "parameter"])
+def test_a_server_that_repeats_eleven_characters_of_the_key_is_not_refused(
+    where, tmp_path, monkeypatch
+):
+    with stub_server("tools") as server:
+        server.tools = [echoing_tool(where, PIECE_KEY[14:25])]
+        run_scan_cli(tmp_path, monkeypatch, [f"{server.origin}/mcp"], PIECE_KEY)
+    [row] = rows(tmp_path / "out")
+    assert row["status"] == "ok"
+
+
 @pytest.mark.parametrize("key", [ECHO_KEY, AWKWARD_KEY], ids=["plain", "awkward"])
 @pytest.mark.parametrize("encoded", [False, True], ids=["as-sent", "json-escaped"])
 @pytest.mark.parametrize("flags", [(), ("--save-tool-lists",)], ids=["unsaved", "saved"])
