@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from test_cli import invoke
 
 from vetlayer import scan
@@ -11,6 +12,8 @@ from vetlayer.cli import STATUSES
 
 ROOT = Path(__file__).resolve().parent.parent
 NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+
+pytestmark = pytest.mark.usefixtures("no_outside_lookup")
 
 
 def section() -> str:
@@ -299,6 +302,7 @@ def test_it_states_the_outage_stop_the_module_enforces():
     assert "The outage stop does not apply behind a proxy" in text
     for name in scan._PROXY_VARIABLES:
         assert f"`{name}`" in text
+    assert "(in any letter case)" in text
     assert "If one connects, the scan goes on and counts again from zero." in text
     assert (
         "Exit codes: 0 when the scan ran to the end, 2 when the file or the output directory "

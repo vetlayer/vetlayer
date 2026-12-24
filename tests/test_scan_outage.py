@@ -6,6 +6,7 @@ against sockets on 127.0.0.1.
 
 import csv
 import socket
+import tempfile
 from functools import partial
 from pathlib import Path
 
@@ -468,7 +469,9 @@ def test_the_take_back_offset_is_exact_when_rows_finish_during_the_check(tmp_pat
 # --- behind a proxy -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"])
+@pytest.mark.parametrize(
+    "name", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "Https_Proxy", "All_proxy"]
+)
 def test_behind_a_proxy_the_guard_does_not_check_and_goes_on(name, tmp_path, monkeypatch):
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     check = Check(up=False)
@@ -526,3 +529,28 @@ def test_the_lookup_guard_records_a_name_outside_this_machine(no_outside_lookup)
         socket.getaddrinfo("outside-host.example", 443)
     assert no_outside_lookup.offenders == ["outside-host.example"]
     no_outside_lookup.offenders.clear()
+
+
+def test_the_lookup_guard_records_a_connection_to_an_address_outside_this_machine(
+    no_outside_lookup,
+):
+    with socket.socket() as outside:
+        assert outside.connect_ex(("192.0.2.1", 9)) != 0
+        with pytest.raises(OSError):
+            outside.connect(("192.0.2.2", 9))
+    assert no_outside_lookup.connections == ["192.0.2.1", "192.0.2.2"]
+    no_outside_lookup.connections.clear()
+
+
+def test_the_lookup_guard_lets_loopback_and_unix_sockets_through(no_outside_lookup):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        with socket.socket() as client:
+            client.connect(listener.getsockname())
+    with tempfile.TemporaryDirectory() as short, socket.socket(socket.AF_UNIX) as unix:
+        unix.bind(f"{short}/s")
+        unix.listen()
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(f"{short}/s")
+    assert no_outside_lookup.connections == []

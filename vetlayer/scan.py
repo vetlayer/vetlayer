@@ -98,6 +98,7 @@ _STATUS_OF_KIND = {
     "auth": "auth_required",
     "unreachable": "unreachable",
     "timeout": "unreachable",
+    "stalled": "unreachable",
     "compressed": "compressed",
     "error": "error",
 }
@@ -196,13 +197,25 @@ def _entry(number: int, raw: object) -> Entry:
 
 
 def server_key(url: str) -> tuple[str, str, int | None, str]:
-    """What identifies a URL: scheme and host in lower case, the port unless it is the default."""
+    """What identifies a URL: scheme, host and path as the HTTP client will send them, and the
+    port unless it is the default.
+
+    Host and path come from `httpx2.URL`, so spellings the client turns into one request are
+    one key (letter case, `bücher` and its `xn--` form, a dot written as `。`, `/a/../x` and
+    `/x`). A URL it cannot read keeps the plain `urlsplit` reading.
+    """
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     port = parts.port
     if port == {"http": 80, "https": 443}[scheme]:
         port = None
-    return scheme, (parts.hostname or "").lower(), port, parts.path or "/"
+    try:
+        parsed = httpx2.URL(url)
+        host = parsed.host.lower()
+        path = parsed.raw_path.split(b"?", 1)[0].decode("ascii")
+    except (ValueError, httpx2.InvalidURL):
+        host, path = (parts.hostname or "").lower(), parts.path or "/"
+    return scheme, host, port, path
 
 
 def url_identity(url: str) -> object:
@@ -816,12 +829,16 @@ def progress_line(done: int, total: int, counts: Mapping[str, int], elapsed_s: f
     return f"{done} of {total} done in this run: {tally}; {clock} elapsed"
 
 
-_PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
+_PROXY_VARIABLES = ("HTTPS_PROXY", "ALL_PROXY")
 
 
 def _proxy_for_https(environ: Mapping[str, str]) -> bool:
-    """Whether `environ` names a proxy the HTTP client would use for https."""
-    return any(environ.get(name, "").strip() for name in _PROXY_VARIABLES)
+    """Whether `environ` names a proxy the HTTP client would use for https.
+
+    The variable names are read in any letter case, as the client reads them; system proxy
+    settings and `NO_PROXY` are not consulted.
+    """
+    return any(value.strip() for name, value in environ.items() if name.upper() in _PROXY_VARIABLES)
 
 
 def _utc_now() -> datetime:
