@@ -1,0 +1,1160 @@
+"""The facts of a report, worked out once: catalogue, results, counts, steps and wording."""
+
+import html
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+from vetlayer import summary
+from vetlayer.render import Report, build_report
+from vetlayer.rules import RULES, Evidence, Finding, doc_url, r5, run
+from vetlayer.summary import ALL_WORDING, summarize
+from vetlayer.surface import Surface, Tool, load_file
+
+ROOT = Path(__file__).resolve().parent.parent
+BIKESHOP = ROOT / "tests" / "fixtures" / "bikeshop.json"
+LINEAR = ROOT / "docs" / "examples" / "mcp.linear.app" / "report.json"
+
+R5_THIN = "description is thin (only 2 of the 20 words wanted; nothing saying when to use it)"
+NO_WHEN = "2 words, no when-to-use word"
+
+
+def ev(note: str, field="description", tool=None) -> Evidence:
+    return Evidence(field=field, note=note, tool=tool)
+
+
+def fnd(rule, severity, tool, seen="seen", fix="do it", evidence=None) -> Finding:
+    message = f"{seen}: {fix}" if fix else seen
+    return Finding(
+        rule=rule,
+        severity=severity,
+        tool=tool,
+        message=message,
+        fix=fix,
+        doc=doc_url(rule),
+        evidence=[] if evidence is None else evidence,
+    )
+
+
+def rep(names: list[str], findings: list[Finding], server: str | None = "shop") -> Report:
+    tools = [Tool(name=n, input_schema={}) for n in names]
+    return build_report(Surface(server_name=server, server_version="1", tools=tools), findings)
+
+
+def names(n: int) -> list[str]:
+    return [f"t{i}" for i in range(n)]
+
+
+def many(rule: str, severity: str, count: int, **kwargs) -> list[Finding]:
+    return [fnd(rule, severity, f"t{i}", **kwargs) for i in range(count)]
+
+
+def bikeshop() -> Report:
+    surf = load_file(BIKESHOP)
+    return build_report(surf, run(surf))
+
+
+def by_id(result, rule_id: str):
+    return next(r for g in result.groups for r in g.rules if r.id == rule_id)
+
+
+def section(result, rule_id: str):
+    return next(s for s in result.sections if s.id == rule_id)
+
+
+def step_of(result, rule_id: str):
+    return next(s for s in result.ranked if s.rule_id == rule_id)
+
+
+# ---------------------------------------------------------------- the catalogue
+
+
+def test_the_catalogue_is_fourteen_rules_in_four_groups_in_order():
+    result = summarize(rep([], []))
+    assert [g.title for g in result.groups] == [
+        "The surface",
+        "Each tool",
+        "Writes and safety",
+        "Workflows and results",
+    ]
+    assert [[r.id for r in g.rules] for g in result.groups] == [
+        ["R1", "R2", "R3", "R4"],
+        ["R5", "R6", "R7", "R8"],
+        ["R9", "R10", "R11", "R12"],
+        ["R13", "R14"],
+    ]
+
+
+def test_titles_of_the_registered_rules_come_from_the_registry():
+    result = summarize(rep([], []))
+    for rule in RULES:
+        assert by_id(result, rule.id).title == rule.title
+
+
+def test_the_five_other_titles_are_written_here():
+    result = summarize(rep([], []))
+    assert {r: by_id(result, r).title for r in ("R8", "R10", "R12", "R13", "R14")} == {
+        "R8": "Errors are instructions",
+        "R10": "The agent can never do more than the person behind it",
+        "R12": "Cap tool calls per session",
+        "R13": "A playbook ships only if the plain-text version works",
+        "R14": "Bound every result",
+    }
+
+
+# ---------------------------------------------------------------- results
+
+
+def test_a_rule_without_findings_is_clean_when_registered_and_needs_a_session_when_not():
+    result = summarize(rep(["a"], []))
+    for rule_id in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11"):
+        r = by_id(result, rule_id)
+        assert (r.result, r.result_word, r.where) == ("clean", "Clean", None), rule_id
+    for rule_id in ("R8", "R10", "R12", "R14"):
+        r = by_id(result, rule_id)
+        assert (r.result, r.result_word, r.where) == ("needs", "Needs a session", None), rule_id
+    r13 = by_id(result, "R13")
+    assert (r13.result, r13.result_word) == ("needs", "Needs your playbooks")
+
+
+def test_the_result_is_the_worst_severity_among_the_findings():
+    found = [
+        fnd("R5", "info", "a"),
+        fnd("R5", "warning", "b"),
+        fnd("R6", "info", "a"),
+        fnd("R7", "critical", "a"),
+        fnd("R7", "warning", "b"),
+    ]
+    result = summarize(rep(["a", "b"], found))
+    assert by_id(result, "R5").result == "warning"
+    assert by_id(result, "R5").result_word == "Warning"
+    assert by_id(result, "R6").result == "info"
+    assert by_id(result, "R6").result_word == "Info"
+    assert by_id(result, "R7").result == "critical"
+    assert by_id(result, "R7").result_word == "Critical"
+
+
+def test_a_finding_for_a_rule_that_needs_a_session_gives_that_rule_a_result():
+    result = summarize(rep(["a"], [fnd("R8", "warning", "a", seen="an error says nothing")]))
+    assert by_id(result, "R8").result == "warning"
+    assert by_id(result, "R8").where == "1 tool"
+
+
+def test_a_finding_for_a_rule_outside_the_catalogue_has_no_tile_and_is_not_lost():
+    result = summarize(rep(["a"], [fnd("R99", "warning", "a", seen="odd thing")]))
+    assert all(r.id != "R99" for g in result.groups for r in g.rules)
+    assert sum(len(g.rules) for g in result.groups) == 14
+    [only] = result.sections
+    assert (only.id, only.title, only.result, only.where) == ("R99", "R99", "warning", "1 tool")
+    assert only.sentence == "Odd thing."
+    assert only.served
+    assert result.sentence == "9 are clean, and 5 need a recorded session."
+
+
+# ---------------------------------------------------------------- the numbers and the sentence
+
+
+@pytest.mark.parametrize(
+    ("counts", "line"),
+    [
+        ((9, 5, 21, 0), "9 tools, 5 critical, 21 warnings."),
+        ((1, 1, 1, 0), "1 tool, 1 critical, 1 warning."),
+        ((0, 0, 0, 0), "0 tools, 0 critical, 0 warnings."),
+        ((4, 0, 2, 1), "4 tools, 0 critical, 2 warnings, 1 info."),
+        ((4, 1, 0, 26), "4 tools, 1 critical, 0 warnings, 26 info."),
+    ],
+)
+def test_the_numbers_line(counts, line):
+    tools, crit, warn, info = counts
+    found = many("R5", "critical", crit) + many("R6", "warning", warn) + many("R7", "info", info)
+    result = summarize(rep(names(max(tools, 1))[:tools], found))
+    assert result.numbers_line == line
+    assert (result.numbers.critical, result.numbers.warnings, result.numbers.info) == (
+        crit,
+        warn,
+        info,
+    )
+
+
+def test_the_sentence_of_the_bike_shop():
+    result = summarize(bikeshop())
+    assert result.sentence == "7 found something, 2 are clean, and 5 need a recorded session."
+
+
+@pytest.mark.parametrize(
+    ("rules", "sentence"),
+    [
+        # nothing found: 9 clean, 5 need
+        ([], "9 are clean, and 5 need a recorded session."),
+        # one clean, one found: singular forms
+        (
+            ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9"],
+            "8 found something, 1 is clean, and 5 need a recorded session.",
+        ),
+        (
+            ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11", "R8", "R10", "R12", "R13"],
+            "13 found something, and 1 needs a recorded session.",
+        ),
+        (
+            [
+                "R1",
+                "R2",
+                "R3",
+                "R4",
+                "R5",
+                "R6",
+                "R7",
+                "R9",
+                "R11",
+                "R8",
+                "R10",
+                "R12",
+                "R13",
+                "R14",
+            ],
+            "14 found something.",
+        ),
+        (
+            ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11"],
+            "9 found something, and 5 need a recorded session.",
+        ),
+        (
+            ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R8", "R10", "R12", "R13", "R14"],
+            "13 found something, and 1 is clean.",
+        ),
+    ],
+)
+def test_the_sentence_drops_zero_parts_and_uses_singulars(rules, sentence):
+    result = summarize(rep(["a"], [fnd(r, "warning", None) for r in rules]))
+    assert result.sentence == sentence
+
+
+# ---------------------------------------------------------------- counting and where
+
+
+def test_where_for_the_bike_shop():
+    result = summarize(bikeshop())
+    assert by_id(result, "R1").where == "The whole surface"
+    assert by_id(result, "R4").where == "1 pair"
+    assert by_id(result, "R5").where == "9 tools"
+    assert by_id(result, "R6").where == "4 tools"
+    assert by_id(result, "R7").where == "3 tools"
+    assert by_id(result, "R9").where == "4 tools"
+    assert by_id(result, "R11").where == "4 tools"
+    assert by_id(result, "R2").where is None
+    assert result.clean_line == "R2 and R3 ran and found nothing."
+
+
+@pytest.mark.parametrize(
+    ("ids", "line"),
+    [
+        (["R1", "R2", "R7"], "R1, R2 and R7 ran and found nothing."),
+        (["R2"], "R2 ran and found nothing."),
+    ],
+)
+def test_the_clean_line(ids, line):
+    every = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11"]
+    found = [fnd(r, "warning", "a") for r in every if r not in ids]
+    assert summarize(rep(["a"], found)).clean_line == line
+
+
+def test_no_clean_line_when_every_registered_rule_found_something():
+    every = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11"]
+    assert summarize(rep(["a"], [fnd(r, "warning", "a") for r in every])).clean_line is None
+
+
+def test_r5_r9_and_r11_count_findings_and_other_rules_count_distinct_tool_names():
+    tools = ["a", "a", "b"]
+    found = [
+        fnd("R5", "warning", "a"),
+        fnd("R5", "warning", "a"),
+        fnd("R6", "warning", "a"),
+        fnd("R6", "warning", "a"),
+        fnd("R6", "warning", "b"),
+        fnd("R9", "critical", "a"),
+        fnd("R9", "critical", "a"),
+        fnd("R11", "warning", "a"),
+        fnd("R7", "warning", "ghost"),
+        fnd("R7", "warning", "ghost"),
+    ]
+    result = summarize(rep(tools, found))
+    assert by_id(result, "R5").where == "2 tools"
+    assert by_id(result, "R6").where == "2 tools"
+    assert by_id(result, "R9").where == "2 tools"
+    assert by_id(result, "R11").where == "1 tool"
+    assert by_id(result, "R7").where == "1 tool"
+
+
+def test_info_is_counted_apart():
+    found = (
+        many("R5", "warning", 62)
+        + [fnd("R5", "info", f"i{i}") for i in range(26)]
+        + [fnd("R6", "info", "x"), fnd("R6", "info", "y")]
+        + [fnd("R7", "warning", "x"), fnd("R7", "info", "y")]
+    )
+    result = summarize(rep(names(3), found))
+    assert by_id(result, "R5").where == "62 tools, 26 info"
+    assert by_id(result, "R6").where == "2 tools"
+    assert by_id(result, "R7").where == "1 tool, 1 info"
+
+
+def test_r4_counts_the_tools_the_pairs_touch():
+    def pair(a, b):
+        return fnd("R4", "warning", a, evidence=[ev("same", "name"), ev("same", "name", b)])
+
+    one = summarize(rep(["a", "b"], [pair("a", "b")]))
+    assert by_id(one, "R4").where == "1 pair"
+    three = summarize(rep(["a", "b", "c"], [pair("a", "b"), pair("a", "c")]))
+    assert by_id(three, "R4").where == "3 tools"
+    same_name = summarize(rep(["a", "a"], [pair("a", "a"), pair("a", "a")]))
+    assert by_id(same_name, "R4").where == "2 tools"
+    assert step_of(same_name, "R4").chip == "R4, 2 tools"
+    assert step_of(one, "R4").chip == "R4, 1 pair"
+
+
+def test_a_rule_whose_findings_name_no_tool_is_the_whole_surface_and_touches_none():
+    found = [fnd("R2", "warning", None, evidence=[ev("8 read tools and 2 write tools")])]
+    result = summarize(rep(["a"], found))
+    assert by_id(result, "R2").where == "The whole surface"
+    assert step_of(result, "R2").chip == "R2, whole surface"
+
+
+# ---------------------------------------------------------------- evidence facts
+
+
+def r1_finding(k: int) -> Finding:
+    return fnd(
+        "R1", "critical", None, evidence=[ev("named like", "name", f"t{i}") for i in range(k)]
+    )
+
+
+def r2_finding(note: str | None) -> Finding:
+    return fnd("R2", "warning", None, evidence=[] if note is None else [ev(note, "surface")])
+
+
+def r3_finding(note: str | None) -> Finding:
+    return fnd("R3", "critical", None, evidence=[] if note is None else [ev(note, "surface")])
+
+
+def test_r1_counts_its_name_evidence_items():
+    result = summarize(rep(names(5), [r1_finding(4)]))
+    step = step_of(result, "R1")
+    assert (
+        step.sentence == "4 of the 5 names are a verb and a noun in the shape of a REST endpoint."
+    )
+    assert section(result, "R1").sentence == (
+        "4 of the 5 tool names are a verb and a noun in the shape of a REST endpoint."
+    )
+
+
+def test_r2_reads_its_counts_from_the_note():
+    result = summarize(
+        rep(names(11), [r2_finding("8 read tools and 2 write tools")]), server="shop"
+    )
+    assert step_of(result, "R2").heading == "Fold the reads into fewer, broader tools"
+    assert step_of(result, "R2").sentence == (
+        "8 tools read and 2 write. Reads can be few and broad."
+    )
+    assert section(result, "R2").sentence == "8 tools read and 2 write."
+    assert result.lead == "shop has eight tools that read and two that write."
+    one = summarize(rep(names(11), [r2_finding("12 read tools and 1 write tool")]), server="shop")
+    assert step_of(one, "R2").sentence == "12 tools read and 1 writes. Reads can be few and broad."
+    assert section(one, "R2").sentence == "12 tools read and 1 writes."
+    assert one.lead == "shop has 12 tools that read and one that writes."
+
+
+def test_r3_reads_n_and_the_limit_from_the_note():
+    result = summarize(rep(names(3), [r3_finding("139 tools; the budget is 25")]), server="shop")
+    assert step_of(result, "R3").heading == "Cut the always-on surface"
+    expected = (
+        "139 tools, over the budget of 25. Agents choose worse and context fills as tools grow."
+    )
+    assert step_of(result, "R3").sentence == expected
+    assert section(result, "R3").sentence == expected
+    assert result.lead == "shop puts 139 tools in front of the agent on every turn."
+    assert summarize(
+        rep(names(3), [r3_finding("9 tools; the budget is 5")]), server="shop"
+    ).lead == ("shop puts nine tools in front of the agent on every turn.")
+
+
+# ---------------------------------------------------------------- fallbacks
+
+
+@pytest.mark.parametrize(
+    "finding",
+    [
+        r2_finding(None),
+        r2_finding("eight read tools and two write tools"),
+        r2_finding("+8 read tools and 2 write tools"),
+        r2_finding("8 read tools and 2 write tools "),
+        r2_finding("8 read tools and 2 write tools\n"),
+        r2_finding("\u0668 read tools and 2 write tools"),
+        r2_finding("1234567890 read tools and 2 write tools"),
+        r2_finding("8 read tools and 2 write tools, plus more"),
+        r3_finding(None),
+        r3_finding("a lot of tools; the budget is 25"),
+        r3_finding("139 tools; the budget is \u0662\u0665"),
+        r3_finding("139 tools; the budget is 25 "),
+        r3_finding("1234567890 tools; the budget is 25"),
+        r1_finding(0),
+    ],
+    ids=lambda f: f"{f.rule}-{f.evidence[0].note if f.evidence else 'none'}"[:40],
+)
+def test_facts_that_are_missing_or_do_not_parse_use_the_fallback_wording(finding):
+    result = summarize(rep(["a"], [finding]))
+    title = by_id(result, finding.rule).title
+    step = step_of(result, finding.rule)
+    assert step.heading == title
+    assert step.sentence == "Seen."
+    assert step.served
+    assert result.lead == f"Start with {finding.rule}: {title}."
+    assert section(result, finding.rule).sentence == "Seen."
+
+
+def test_a_nine_digit_number_still_parses():
+    result = summarize(rep(["a"], [r3_finding("123456789 tools; the budget is 25")]))
+    assert step_of(result, "R3").sentence.startswith("123456789 tools, over the budget of 25.")
+
+
+def test_r5_without_evidence_keeps_its_wording_but_does_not_claim_silence():
+    found = [fnd("R5", "warning", "a"), fnd("R5", "warning", "b")]
+    step = step_of(summarize(rep(["a", "b"], found)), "R5")
+    assert step.sentence == "2 descriptions are too thin to choose from."
+
+
+def test_the_fallback_step_sentence_is_the_first_findings_seen_as_a_sentence():
+    found = [fnd("R99", "warning", "b", seen="the thing: is odd"), fnd("R99", "warning", "a")]
+    result = summarize(rep(["a", "b"], found))
+    step = step_of(result, "R99")
+    assert (step.heading, step.sentence, step.chip) == ("R99", "The thing: is odd.", "R99, 2 tools")
+    assert step.served
+    assert result.lead == "Start with R99: R99."
+
+
+def test_a_finding_for_r8_is_a_step_with_the_catalogue_title_and_the_fallback_wording():
+    result = summarize(rep(["a"], [fnd("R8", "critical", "a", seen="an error says nothing")]))
+    [step] = result.steps
+    assert step.heading == "Errors are instructions"
+    assert step.sentence == "An error says nothing."
+    assert step.chip == "R8, 1 tool"
+    assert result.lead == "Start with R8: Errors are instructions."
+
+
+# ---------------------------------------------------------------- steps and their order
+
+
+def chips(result) -> list[str]:
+    return [s.chip for s in result.steps]
+
+
+def test_the_steps_of_the_bike_shop():
+    result = summarize(bikeshop(), server="bikeshop")
+    assert chips(result) == ["R9, 4 tools", "R1, whole surface", "R5, 9 tools"]
+    assert [s.heading for s in result.steps] == [
+        "Put a confirmation step in front of the 4 writes",
+        "Name tools for tasks, not endpoints",
+        "Say when to use each tool",
+    ]
+    assert [s.sentence for s in result.steps] == [
+        "None has a confirmation parameter, and no propose or confirm tool sits beside it.",
+        "8 of the 9 names are a verb and a noun in the shape of a REST endpoint.",
+        "9 descriptions are too thin to choose from. None of them says when to reach for the tool.",
+    ]
+    assert [s.severity for s in result.steps] == ["critical", "critical", "warning"]
+    assert result.lead == "Four of bikeshop’s nine tools write without asking a person."
+    assert [s.rule_id for s in result.ranked][:3] == ["R9", "R1", "R5"]
+    assert [s.rule_id for s in result.ranked] == ["R9", "R1", "R5", "R6", "R11", "R7", "R4"]
+
+
+def test_the_steps_of_the_linear_example():
+    report = Report.model_validate_json(LINEAR.read_text(encoding="utf-8"))
+    result = summarize(report, server="linear-agent")
+    assert chips(result) == ["R9, 93 tools", "R3, whole surface", "R11, 93 tools"]
+    assert by_id(result, "R5").where == "62 tools, 26 info"
+    r5_step = step_of(result, "R5")
+    assert r5_step.sentence == "62 descriptions are too thin to choose from."
+    assert "None of them says when" not in r5_step.sentence
+    assert result.lead == "93 of linear-agent’s 139 tools write without asking a person."
+
+
+def test_r5_says_none_says_when_only_if_every_finding_is_silent():
+    silent = [fnd("R5", "warning", "a", evidence=[ev(NO_WHEN)])]
+    empty = [fnd("R5", "critical", "b", evidence=[ev("no words")])]
+    heard = [fnd("R5", "warning", "c", evidence=[ev("2 words")])]
+    both = summarize(rep(["a", "b", "c"], silent + empty))
+    assert step_of(both, "R5").sentence == (
+        "2 descriptions are too thin to choose from. None of them says when to reach for the tool."
+    )
+    mixed = summarize(rep(["a", "b", "c"], silent + empty + heard))
+    assert step_of(mixed, "R5").sentence == "3 descriptions are too thin to choose from."
+    info_too = summarize(
+        rep(["a", "b", "c"], silent + [fnd("R5", "info", "c", evidence=[ev("x")])])
+    )
+    assert step_of(info_too, "R5").sentence.endswith("It does not say when to reach for the tool.")
+
+
+def test_critical_rules_come_first_then_more_tools_then_the_lower_rule_number():
+    found = (
+        many("R6", "warning", 5)
+        + many("R7", "warning", 5)
+        + many("R11", "warning", 7)
+        + [fnd("R9", "critical", "t0")]
+        + [r3_finding("139 tools; the budget is 25")]
+        + [fnd("R5", "critical", "t0")]
+    )
+    result = summarize(rep(names(8), found))
+    assert [s.rule_id for s in result.ranked] == ["R5", "R9", "R3", "R11", "R6", "R7"]
+    assert [s.rule_id for s in result.steps] == ["R5", "R9", "R3"]
+
+
+def test_a_whole_surface_rule_counts_as_touching_no_tool():
+    found = [
+        r1_finding(3),
+        fnd("R9", "critical", "t0"),
+        r2_finding("9 read tools and 3 write tools"),
+    ]
+    result = summarize(rep(names(4), found))
+    assert [s.rule_id for s in result.ranked] == ["R9", "R1", "R2"]
+
+
+def test_a_rule_number_is_compared_as_a_number():
+    found = [fnd("R11", "warning", "a"), fnd("R9", "warning", "a")]
+    assert [s.rule_id for s in summarize(rep(["a"], found)).ranked] == ["R9", "R11"]
+
+
+def test_at_most_three_steps():
+    found = [fnd(r, "warning", "a") for r in ("R5", "R6", "R7", "R9", "R11")]
+    result = summarize(rep(["a"], found))
+    assert len(result.steps) == 3
+    assert len(result.ranked) == 5
+
+
+def test_info_alone_never_makes_a_step():
+    result = summarize(rep(["a"], [fnd("R5", "info", "a")]))
+    assert result.steps == ()
+    assert result.ranked == ()
+
+
+# ---------------------------------------------------------------- the cases with no step
+
+
+CI_COMMAND = "vetlayer lint --url https://mcp.example.com/mcp --fail-on warning"
+
+
+def test_no_findings_at_all():
+    result = summarize(rep(["a", "b"], []))
+    assert result.steps == ()
+    assert result.clean
+    assert result.lead == "Nothing to fix. Every rule that reads a tool list came back clean."
+    assert result.ci_sentence == "Run the same check in CI so it stays that way."
+    assert result.ci_command == CI_COMMAND
+
+
+def test_only_info():
+    result = summarize(rep(["a"], [fnd("R5", "info", "a")]))
+    assert not result.clean
+    assert result.lead == "Nothing to fix first. What was found is for information only."
+    assert (result.ci_sentence, result.ci_command) == (None, None)
+
+
+def test_zero_tools_and_no_findings():
+    result = summarize(rep([], []))
+    assert result.clean
+    assert result.lead == "The server listed no tools, so there was nothing to check."
+    assert (result.ci_sentence, result.ci_command) == (None, None)
+
+
+def test_findings_present_means_a_lead_from_the_first_step_and_no_command():
+    result = summarize(rep(["a"], [fnd("R9", "critical", "a")]))
+    assert not result.clean
+    assert (result.ci_sentence, result.ci_command) == (None, None)
+
+
+# ---------------------------------------------------------------- seen and fix
+
+
+@pytest.mark.parametrize(
+    ("message", "fix", "seen", "fix_sentence"),
+    [
+        ("looks odd: do the thing", "do the thing", "Looks odd.", "Do the thing."),
+        ("looks odd; do the thing", "do the thing", "Looks odd.", "Do the thing."),
+        ("a: b: do it", "do it", "A: b.", "Do it."),
+        ("looks odd (a: b): fix a: b", "fix a: b", "Looks odd (a: b).", "Fix a: b."),
+        ("looks odd.: do it.", "do it.", "Looks odd.", "Do it."),
+        ("only a message", "", "Only a message.", ""),
+        ("odd: with a colon", "", "Odd: with a colon.", ""),
+        ("looks odddo it", "do it", "Looks odd.", "Do it."),
+        ("do it", "do it", "", "Do it."),
+        ("élan: do it", "do it", "Élan.", "Do it."),
+    ],
+)
+def test_seen_and_fix_of_a_finding(message, fix, seen, fix_sentence):
+    finding = Finding(rule="R6", severity="warning", tool="a", message=message, fix=fix, doc="d")
+    result = summarize(rep(["a", "b"], [finding, fnd("R6", "warning", "b")]))
+    row = section(result, "R6").rows[0]
+    assert (row.seen, row.fix) == (seen, fix_sentence)
+
+
+def test_seen_and_fix_are_never_split_at_a_colon():
+    finding = Finding(
+        rule="R6",
+        severity="warning",
+        tool="a",
+        message='parameter "a: b" is odd: fix it',
+        fix="fix it",
+        doc="d",
+    )
+    row = section(summarize(rep(["a"], [finding])), "R6").rows[0]
+    assert row.seen == 'Parameter "a: b" is odd.'
+
+
+# ---------------------------------------------------------------- rows
+
+
+def test_rows_are_worst_first_then_in_server_order_with_unknown_tools_last():
+    found = [
+        fnd("R6", "warning", "c"),
+        fnd("R6", "info", "a"),
+        fnd("R6", "warning", "ghost2"),
+        fnd("R6", "warning", "a"),
+        fnd("R6", "critical", "b"),
+        fnd("R6", "warning", "ghost1"),
+        fnd("R6", "warning", "ghost2"),
+    ]
+    rows = section(summarize(rep(["a", "b", "c"], found)), "R6").rows
+    assert [(r.severity, r.tool.plain) for r in rows] == [
+        ("critical", "b"),
+        ("warning", "a"),
+        ("warning", "c"),
+        ("warning", "ghost2"),
+        ("warning", "ghost2"),
+        ("warning", "ghost1"),
+        ("info", "a"),
+    ]
+    assert section(summarize(rep(["a", "b", "c"], found)), "R6").mixed
+
+
+def test_one_fix_line_when_the_fixes_agree_and_one_per_row_when_they_differ():
+    same = summarize(rep(["a", "b"], [fnd("R6", "warning", "a"), fnd("R6", "warning", "b")]))
+    s = section(same, "R6")
+    assert (s.fix, s.per_row_fix, s.mixed) == ("Do it.", False, False)
+    differ = summarize(
+        rep(["a", "b"], [fnd("R6", "warning", "a"), fnd("R6", "warning", "b", fix="do that")])
+    )
+    d = section(differ, "R6")
+    assert (d.fix, d.per_row_fix) == ("", True)
+    assert [r.fix for r in d.rows] == ["Do it.", "Do that."]
+    none = summarize(rep(["a"], [fnd("R6", "warning", "a", fix="")]))
+    n = section(none, "R6")
+    assert (n.fix, n.per_row_fix) == ("", False)
+
+
+def test_a_whole_surface_rule_has_no_rows_and_r1_lists_its_names_apart():
+    found = Finding(
+        rule="R1",
+        severity="critical",
+        message="3 of 4: fix it",
+        fix="fix it",
+        doc="d",
+        evidence=[ev("x", "name", "a"), ev("x", "name", "c"), ev("x", "name", "d")],
+    )
+    report = rep(["a", "b", "c", "d"], [found])
+    s = section(summarize(report), "R1")
+    assert s.rows == ()
+    assert s.whole
+    assert s.fix == "Fix it."
+    assert [t.plain for t in s.matching] == ["a", "c", "d"]
+    assert [t.plain for t in s.others] == ["b"]
+
+
+def test_a_rows_served_cell_is_the_parameter_or_the_description():
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[
+            Tool(
+                name="a",
+                description="Gets a thing.",
+                input_schema={
+                    "type": "object",
+                    "properties": {"status": {"type": "string", "description": "open, closed"}},
+                },
+            ),
+            Tool(name="b", input_schema={}),
+        ],
+    )
+    found = [
+        fnd(
+            "R7",
+            "warning",
+            "a",
+            evidence=[Evidence(field="parameter", parameter="status", start=0, end=4, note="x")],
+        ),
+        fnd("R5", "warning", "a", evidence=[ev("x")]),
+        fnd("R5", "warning", "b", evidence=[ev("x")]),
+        fnd("R5", "warning", "ghost", evidence=[ev("x")]),
+    ]
+    result = summarize(build_report(surf, found))
+    [r7] = section(result, "R7").rows
+    assert r7.served.kind == "parameter"
+    assert (r7.served.parameter, r7.served.type) == ("status", "string")
+    assert (r7.served.text.before, r7.served.text.span, r7.served.text.after) == (
+        "",
+        "open",
+        ", closed",
+    )
+    rows = {r.tool.plain: r.served for r in section(result, "R5").rows}
+    assert rows["a"].kind == "description"
+    assert rows["a"].text.plain == "Gets a thing."
+    assert rows["b"].kind == "description" and rows["b"].text is None
+    assert rows["ghost"].kind == "none"
+
+
+# ---------------------------------------------------------------- tools
+
+
+def test_tool_sections_whole_surface_first_then_server_order_then_unlisted_tools():
+    found = [
+        fnd("R6", "warning", "b"),
+        fnd("R5", "info", "b"),
+        fnd("R9", "critical", "b"),
+        fnd("R2", "warning", None, evidence=[ev("8 read tools and 2 write tools", "surface")]),
+        fnd("R7", "warning", "ghost"),
+        fnd("R5", "warning", "a"),
+    ]
+    result = summarize(rep(["a", "b", "c"], found))
+    assert [t.tool.plain if t.tool else None for t in result.tool_sections] == [
+        None,
+        "a",
+        "b",
+        "ghost",
+    ]
+    b = result.tool_sections[2]
+    assert [(f.rule_id, f.severity) for f in b.findings] == [
+        ("R9", "critical"),
+        ("R6", "warning"),
+        ("R5", "info"),
+    ]
+    assert result.tools_without_findings == 1
+    assert result.no_findings_line == "1 tool has no findings."
+
+
+@pytest.mark.parametrize(
+    ("unlisted", "line"),
+    [(0, None), (2, "2 tools have no findings.")],
+)
+def test_the_tools_without_findings_line(unlisted, line):
+    found = [fnd("R6", "warning", "t0")]
+    result = summarize(rep(names(1 + unlisted), found))
+    assert result.no_findings_line == line
+
+
+# ---------------------------------------------------------------- wording
+
+
+def tab(rule, k, n, w=None) -> summary.ReportSummary:
+    found = {
+        "R4": lambda i: (
+            [fnd("R4", "warning", "t0", evidence=[ev("s", "name"), ev("s", "name", f"t{i}")])]
+            if i
+            else []
+        ),
+        "R5": lambda i: [fnd("R5", "warning", f"t{i}", evidence=[ev(NO_WHEN)])],
+        "R6": lambda i: [fnd("R6", "warning", f"t{i}")],
+        "R7": lambda i: [fnd("R7", "warning", f"t{i}")],
+        "R9": lambda i: [fnd("R9", "critical", f"t{i}")],
+        "R11": lambda i: [fnd("R11", "warning", f"t{i}")],
+    }[rule]
+    findings = [f for i in range(k) for f in found(i)]
+    return summarize(rep(names(n), findings), server="shop")
+
+
+WORDING_ROWS = {
+    "R4": (
+        "Keep one tool per action",
+        "3 tools share an action with another tool.",
+        "Three of shop’s nine tools do the same thing as another tool.",
+    ),
+    "R5": (
+        "Say when to use each tool",
+        "4 descriptions are too thin to choose from. None of them says when to reach for the tool.",
+        "Four of shop’s nine tools have a description too thin to choose from.",
+    ),
+    "R6": (
+        "Cut the required parameters",
+        "4 tools ask for more than six required parameters or take a free-form object.",
+        "Four of shop’s nine tools leave an agent guessing at parameters.",
+    ),
+    "R7": (
+        "List allowed values as enums",
+        "4 tools list the allowed values in a description, with no enum in the schema.",
+        "Four of shop’s nine tools accept values the server will reject.",
+    ),
+    "R9": (
+        "Put a confirmation step in front of the 4 writes",
+        "None has a confirmation parameter, and no propose or confirm tool sits beside it.",
+        "Four of shop’s nine tools write without asking a person.",
+    ),
+    "R11": (
+        "Make the 4 writes safe to retry",
+        "None takes an idempotency key, so a retried call repeats the write.",
+        "Four of shop’s nine tools repeat a write when a call is retried.",
+    ),
+}
+WORDING_ONE = {
+    "R5": (
+        "Say when to use the tool",
+        "1 description is too thin to choose from. It does not say when to reach for the tool.",
+        "One of shop’s nine tools has a description too thin to choose from.",
+        "shop’s only tool has a description too thin to choose from.",
+    ),
+    "R6": (
+        "Cut the required parameters",
+        "1 tool asks for more than six required parameters or takes a free-form object.",
+        "One of shop’s nine tools leaves an agent guessing at parameters.",
+        "shop’s only tool leaves an agent guessing at parameters.",
+    ),
+    "R7": (
+        "List allowed values as enums",
+        "1 tool lists the allowed values in a description, with no enum in the schema.",
+        "One of shop’s nine tools accepts values the server will reject.",
+        "shop’s only tool accepts values the server will reject.",
+    ),
+    "R9": (
+        "Put a confirmation step in front of the write",
+        "It has no confirmation parameter, and no propose or confirm tool sits beside it.",
+        "One of shop’s nine tools writes without asking a person.",
+        "shop’s only tool writes without asking a person.",
+    ),
+    "R11": (
+        "Make the write safe to retry",
+        "It takes no idempotency key, so a retried call repeats the write.",
+        "One of shop’s nine tools repeats a write when a call is retried.",
+        "shop’s only tool repeats a write when a call is retried.",
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", sorted(WORDING_ROWS))
+def test_wording_rows_in_the_plural(rule):
+    heading, sentence, lead = WORDING_ROWS[rule]
+    k = 3 if rule == "R4" else 4
+    result = tab(rule, k, 9)
+    step = step_of(result, rule)
+    assert (step.heading, step.sentence) == (heading, sentence)
+    assert result.lead == lead
+
+
+@pytest.mark.parametrize("rule", sorted(WORDING_ONE))
+def test_wording_rows_in_the_singular_and_for_a_server_with_one_tool(rule):
+    heading, sentence, lead, only = WORDING_ONE[rule]
+    result = tab(rule, 1, 9)
+    step = step_of(result, rule)
+    assert (step.heading, step.sentence) == (heading, sentence)
+    assert result.lead == lead
+    assert step.chip == f"{rule}, 1 tool"
+    alone = tab(rule, 1, 1)
+    assert alone.lead == only
+    assert step_of(alone, rule).heading == heading
+
+
+def test_the_lead_for_a_server_with_one_tool_uses_the_name_as_given():
+    found = [fnd("R9", "critical", "t0")]
+    assert summarize(rep(["t0"], found), server="Acme Desk").lead == (
+        "Acme Desk’s only tool writes without asking a person."
+    )
+    assert summarize(rep(["t0"], found), server=None).lead == (
+        "This server’s only tool writes without asking a person."
+    )
+    assert summarize(rep(["t0", "t1"], found), server=None).lead == (
+        "One of this server’s two tools writes without asking a person."
+    )
+
+
+@pytest.mark.parametrize(
+    ("k", "n", "start"),
+    [
+        (1, 12, "One of"),
+        (2, 12, "Two of"),
+        (9, 12, "Nine of"),
+        (10, 12, "10 of"),
+        (12, 12, "12 of"),
+    ],
+)
+def test_numbers_one_to_nine_are_words_in_the_lead_and_numerals_elsewhere(k, n, start):
+    result = summarize(rep(names(n), many("R9", "critical", k)), server="s")
+    assert result.lead.startswith(start + " s’s 12 tools")
+    assert step_of(result, "R9").heading.endswith(f"in front of the {k} writes") or k == 1
+
+
+def test_the_lead_words_for_n():
+    result = summarize(rep(names(9), many("R9", "critical", 2)), server="s")
+    assert result.lead == "Two of s’s nine tools write without asking a person."
+
+
+def test_the_server_is_this_server_when_nothing_is_printable():
+    found = [r2_finding("8 read tools and 2 write tools")]
+    assert summarize(rep(["a"], found), server=None).lead == (
+        "This server has eight tools that read and two that write."
+    )
+    r4 = [fnd("R4", "warning", "a", evidence=[ev("s", "name"), ev("s", "name", "b")])]
+    assert summarize(rep(["a", "b"], r4), server=None).lead == (
+        "Two of this server’s two tools do the same thing as another tool."
+    )
+
+
+def test_the_sentence_inside_r4_for_one_pair_and_many():
+    one = tab("R4", 2, 9)
+    assert section(one, "R4").sentence == "Two tools do the same thing under different names."
+    many_ = tab("R4", 3, 9)
+    assert section(many_, "R4").sentence == "3 tools share an action with another tool."
+
+
+@pytest.mark.parametrize(
+    ("critical", "warning", "info", "sentence"),
+    [
+        (0, 4, 0, "4 descriptions are under 20 words."),
+        (1, 3, 0, "4 descriptions are under 20 words, 1 of them empty."),
+        (2, 2, 0, "4 descriptions are under 20 words, 2 of them empty."),
+        (4, 0, 0, "4 descriptions are empty."),
+        (0, 1, 0, "1 description is under 20 words."),
+        (1, 0, 0, "1 description is empty."),
+        (
+            0,
+            4,
+            1,
+            "4 descriptions are under 20 words. "
+            "1 more is long enough but says nothing about when to use the tool.",
+        ),
+        (
+            0,
+            4,
+            26,
+            "4 descriptions are under 20 words. "
+            "26 more are long enough but say nothing about when to use the tool.",
+        ),
+        (0, 0, 26, "26 descriptions are long enough but say nothing about when to use the tool."),
+        (0, 0, 1, "1 description is long enough but says nothing about when to use the tool."),
+        (
+            1,
+            3,
+            2,
+            "4 descriptions are under 20 words, 1 of them empty. "
+            "2 more are long enough but say nothing about when to use the tool.",
+        ),
+    ],
+)
+def test_the_sentence_inside_r5(critical, warning, info, sentence):
+    assert r5.MIN_WORDS == 20
+    found = (
+        [fnd("R5", "critical", f"c{i}") for i in range(critical)]
+        + [fnd("R5", "warning", f"w{i}") for i in range(warning)]
+        + [fnd("R5", "info", f"i{i}") for i in range(info)]
+    )
+    result = summarize(rep([f.tool for f in found], found))
+    assert section(result, "R5").sentence == sentence
+
+
+def test_the_sentences_inside_r9_and_r11():
+    many_r9 = tab("R9", 4, 9)
+    assert section(many_r9, "R9").sentence == (
+        "Each of these looks like a write, and has no confirmation parameter and "
+        "no propose or confirm tool beside it."
+    )
+    assert section(tab("R9", 1, 9), "R9").sentence == (
+        "It looks like a write, and has no confirmation parameter and "
+        "no propose or confirm tool beside it."
+    )
+    assert section(tab("R11", 4, 9), "R11").sentence == (
+        "Each of these looks like a write and takes no idempotency key, "
+        "so a retried call repeats the write."
+    )
+    assert section(tab("R11", 1, 9), "R11").sentence == (
+        "It looks like a write and takes no idempotency key, so a retried call repeats the write."
+    )
+    assert section(tab("R6", 4, 9), "R6").sentence == step_of(tab("R6", 4, 9), "R6").sentence
+    assert section(tab("R7", 1, 9), "R7").sentence == step_of(tab("R7", 1, 9), "R7").sentence
+
+
+def test_a_rules_result_line_inputs_are_on_its_section():
+    result = summarize(bikeshop(), server="bikeshop")
+    r9 = section(result, "R9")
+    assert (r9.result_word, r9.where, r9.mixed) == ("Critical", "4 tools", False)
+    r1 = section(result, "R1")
+    assert (r1.result_word, r1.where) == ("Critical", "The whole surface")
+    assert [s.id for s in result.sections] == ["R1", "R4", "R5", "R6", "R7", "R9", "R11"]
+
+
+# ---------------------------------------------------------------- our own wording needs no escaping
+
+HTML_SPECIAL = set("&<>\"'")
+MD_SPECIAL = set("\\`*_[]<>|#!&~$@")
+
+
+def test_our_wording_holds_nothing_that_needs_escaping_in_html_or_markdown():
+    assert ALL_WORDING
+    for text in ALL_WORDING:
+        assert html.escape(text, quote=True) == text, text
+        assert not MD_SPECIAL & set(text), text
+        assert "://" not in text and not re.search(r"www\.", text, re.I), text
+        assert text == text.strip() and "\n" not in text, text
+        assert text.isprintable(), text
+
+
+def test_every_wording_string_has_its_own_row_of_the_table():
+    flat = " ".join(ALL_WORDING)
+    for rule in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11"):
+        assert rule in summary.WORDING
+    for phrase in (
+        "Nothing to fix. Every rule that reads a tool list came back clean.",
+        "Needs your playbooks",
+        "Run the same check in CI so it stays that way.",
+    ):
+        assert phrase in flat
+    assert summary.CI_COMMAND == CI_COMMAND
+
+
+# ---------------------------------------------------------------- hostile and large reports
+
+
+def test_two_thousand_tools_work_out_in_well_under_a_second():
+    tools = names(2000)
+    found = (
+        [fnd("R5", "warning", t, evidence=[ev(NO_WHEN)]) for t in tools]
+        + [fnd("R9", "critical", t) for t in tools]
+        + [fnd("R6", "warning", t) for t in tools]
+        + [
+            fnd("R4", "warning", t, evidence=[ev("s", "name"), ev("s", "name", "t1")])
+            for t in tools
+        ]
+    )
+    report = rep(tools, found)
+    start = time.perf_counter()
+    result = summarize(report, server="big")
+    assert time.perf_counter() - start < 1.0
+    assert by_id(result, "R9").where == "2000 tools"
+    assert result.tools_without_findings == 0
+
+
+def test_summarize_does_not_change_the_report():
+    report = bikeshop()
+    before = report.model_dump()
+    summarize(report, server="x")
+    assert report.model_dump() == before
+    assert summarize(report, server="x") == summarize(report, server="x")
+
+
+def test_a_finding_whose_rule_is_unknown_and_has_no_tool_still_has_a_row():
+    found = [fnd("R99", "warning", None, seen="a"), fnd("R99", "warning", None, seen="b")]
+    s = section(summarize(rep(["a"], found)), "R99")
+    assert [r.seen for r in s.rows] == ["A.", "B."]
+    assert [r.tool.plain for r in s.rows] == ["The whole surface"] * 2
+    assert s.whole
+
+
+# ---------------------------------------------------------------- served text and spans
+
+make = summary._make_text
+
+
+def shown(raw, span=None, capped=False, collapse=True, limit=160):
+    text = make(raw, span, collapse=collapse, limit=limit, capped=capped)
+    return None if text is None else (text.before, text.span, text.after)
+
+
+def test_a_description_is_one_line_with_runs_of_white_space_made_one_space():
+    assert shown("  Gets\n\n a\t thing.  ") == ("Gets a thing.", "", "")
+    assert shown("") is None
+    assert shown(" \n\x1b\u2028 ") is None
+
+
+def test_a_cut_description_ends_in_an_ellipsis_and_a_capped_one_too():
+    assert shown("x" * 160) == ("x" * 160, "", "")
+    assert shown("x" * 161) == ("x" * 160 + "\u2026", "", "")
+    assert shown("short", capped=True) == ("short\u2026", "", "")
+
+
+def test_a_span_is_marked_and_the_text_around_it_kept():
+    assert shown("Gets open tickets.", (5, 9)) == ("Gets ", "open", " tickets.")
+    assert shown("Gets open tickets.", (0, 4)) == ("", "Gets", " open tickets.")
+    assert shown("Gets open tickets.", (5, 18)) == ("Gets ", "open tickets.", "")
+
+
+def test_a_span_past_the_cut_gets_a_window_that_holds_it():
+    raw = "a" * 300 + "SPAN" + "b" * 300
+    before, span, after = shown(raw, (300, 304))
+    assert span == "SPAN"
+    assert before.startswith("\u2026") and after.endswith("\u2026")
+    assert len(before) + len(span) + len(after) <= 160 + 2
+    assert before.count("a") + after.count("b") + 4 >= 150
+    tail = shown("a" * 300 + "SPAN" + "b" * 10, (300, 304))
+    assert tail[1:] == ("SPAN", "b" * 10)
+    assert tail[0].startswith("\u2026") and len(tail[0]) + 4 + 10 == 160 + 1
+    head = shown("a" * 300, (10, 14))
+    assert head == ("a" * 10, "aaaa", "a" * 146 + "\u2026")
+
+
+def test_a_span_longer_than_the_window_is_cut_to_it():
+    before, span, after = shown("z" * 500, (100, 400))
+    assert (before, span, after) == ("\u2026", "z" * 160, "\u2026")
+
+
+@pytest.mark.parametrize(
+    "span",
+    [(0, 99), (5, 4), (3, 3), (-1, 2), (10, 11), (0, 10**30), (2**70, 2**71), (4, 2**63)],
+)
+def test_offsets_that_do_not_fit_the_text_mean_no_mark(span):
+    assert shown("short text", span) == ("short text", "", "")
+
+
+def test_a_span_on_a_combining_character_or_on_dropped_characters_never_raises():
+    assert shown("e\u0301x", (1, 2)) == ("e", "\u0301", "x")
+    assert shown("a\x1b\x1bb", (1, 3)) == ("ab", "", "")
+    assert shown("a\n\n\nb", (1, 4)) == ("a", " ", "b")
+    assert shown("\n\nab", (0, 2)) == ("ab", "", "")
+
+
+def test_a_name_is_its_first_line_with_unprintable_characters_dropped():
+    assert shown("delete_\u202eticket\u2028x", None, collapse=False, limit=200) == (
+        "delete_ticket",
+        "",
+        "",
+    )
+    assert shown("delete_ticket", (0, 6), collapse=False, limit=200) == ("", "delete", "_ticket")
+    assert shown("ab\ncd", (3, 5), collapse=False, limit=200) == ("ab", "", "")
+    assert summary._name_text("\x1b\t", None, False).plain == "-"
+    assert summary._name_text("abc", None, True).plain == "abc\u2026"
+
+
+def test_a_rows_name_is_marked_where_the_evidence_says_and_the_text_where_it_says():
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[Tool(name="delete_ticket", description="Delete it now.", input_schema={})],
+    )
+    found = [
+        fnd(
+            "R9",
+            "critical",
+            "delete_ticket",
+            evidence=[
+                Evidence(field="name", start=0, end=6, note="write verb"),
+                Evidence(field="description", start=0, end=6, note="x"),
+            ],
+        ),
+        fnd(
+            "R5",
+            "warning",
+            "delete_ticket",
+            evidence=[Evidence(tool="other", field="description", start=0, end=3, note="x")],
+        ),
+    ]
+    result = summarize(build_report(surf, found))
+    [r9] = section(result, "R9").rows
+    assert (r9.tool.before, r9.tool.span, r9.tool.after) == ("", "delete", "_ticket")
+    assert r9.served.text.plain == "Delete it now."
+    assert r9.served.text.span == "Delete"  # any item on the tool with offsets marks its field
+    [r5] = section(result, "R5").rows
+    assert not r5.tool.marked and not r5.served.text.marked  # a span on another tool is not used
