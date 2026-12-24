@@ -307,7 +307,14 @@ def test_a_tiny_report_in_json():
     assert [t["name"] for t in document["tools"]] == ["a", "b"]
     assert document["tools"][0]["findings"] == []
     assert document["tools"][1]["findings"] == [document["findings"][1]]
-    assert list(document["findings"][0]) == ["rule", "severity", "tool", "message", "doc"]
+    assert list(document["findings"][0]) == [
+        "rule",
+        "severity",
+        "tool",
+        "message",
+        "doc",
+        "evidence",
+    ]
     assert document["summary"] == {
         "tools": 2, "findings": 2, "critical": 1, "warning": 1, "info": 0,
     }  # fmt: skip

@@ -58,7 +58,14 @@ def test_finding_is_frozen():
 
 
 def test_finding_dump_key_order():
-    assert list(finding().model_dump()) == ["rule", "severity", "tool", "message", "doc"]
+    assert list(finding().model_dump()) == [
+        "rule",
+        "severity",
+        "tool",
+        "message",
+        "doc",
+        "evidence",
+    ]
 
 
 def test_doc_url():

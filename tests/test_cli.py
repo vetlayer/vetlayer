@@ -509,7 +509,7 @@ def test_lint_timeout_is_passed_through():
     assert "No answer" in result.stderr
 
 
-FINDING_KEYS = ["rule", "severity", "tool", "message", "doc"]
+FINDING_KEYS = ["rule", "severity", "tool", "message", "doc", "evidence"]
 EXPECTED_FINDINGS = [
     ("R1", "critical", None),
     ("R9", "critical", "delete_ticket"),
