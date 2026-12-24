@@ -368,15 +368,13 @@ def _names(items: list[tuple[str, bool]]) -> str:
 
 
 def _name_list(label: str, names: Sequence[str], off: bool) -> str:
-    """One list of names for R1, with a label only a screen reader gets. The list and its items
+    """One list of names for R1, with a label only a screen reader gets (`aria-label`). The list and its items
     take no box of their own (`display: contents`), so both lists flow as one run of chips."""
     if not names:
         return ""
     cls = ' class="off"' if off else ""
     items = "".join(f'<li role="listitem"><code{cls}>{name}</code></li>' for name in names)
-    return (
-        f'<ul class="nl" role="list"><li class="vh" role="listitem">{_esc(label)}</li>{items}</ul>'
-    )
+    return f'<ul class="nl" role="list" aria-label="{_esc(label)}">{items}</ul>'
 
 
 def _r1_names(matching: Sequence[str], others: Sequence[str]) -> str:

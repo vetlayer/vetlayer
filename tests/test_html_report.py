@@ -1569,7 +1569,8 @@ def test_r1_has_two_lists_each_with_its_own_label_for_a_screen_reader():
     [names] = body.find("div", "names")
     lists = names.find("ul", "nl")
     assert len(lists) == 2
-    labels = [ul.find("li", "vh")[0].text() for ul in lists]
+    labels = [ul.attrs["aria-label"] for ul in lists]
+    assert not names.find("li", "vh")  # the label is the list's own, not an item
     assert labels == ["Named like an endpoint", "Not named like an endpoint"]
     assert [len(ul.find("code")) for ul in lists] == [5, 3]
     assert not any("off" in c.classes for c in lists[0].find("code"))
@@ -1594,9 +1595,9 @@ def test_r1_never_closes_the_names_that_do_not_match():
     assert len(many.find("code", "off")) == 300
 
 
-def test_the_hidden_label_of_an_r1_list_is_not_turned_into_a_box_that_shows():
+def test_the_items_of_an_r1_list_take_no_box_of_their_own():
     assert rule_css(".nl, .nl li")["display"] == "contents"
-    assert rule_css(".nl li.vh")["display"] == "block"  # beats `.nl li` for the label
+    assert not [s for _, s, _ in RULES_CSS if ".nl li.vh" in s]
 
 
 def test_print_gives_the_chosen_side_of_the_switch_an_ink_border_and_ink_text():
