@@ -82,7 +82,7 @@ def test_utf16_bytes_are_not_guessed_at():
 
 
 def test_a_str_that_cannot_be_utf8_is_ambiguous():
-    assert parse_message('{"a":"\\ud800"}') == {"a": "\ud800"}
+    assert parse_message('{"a":"\\ud83d\\ude00"}') == {"a": "\U0001f600"}
     assert parse_message('{"a":"\ud800"}') is AMBIGUOUS
 
 
@@ -128,3 +128,80 @@ def test_nothing_escapes_for_any_text():
 def test_the_sentinel_is_not_json_and_not_equal_to_anything_else():
     assert AMBIGUOUS != {} and AMBIGUOUS is not None and repr(AMBIGUOUS)
     assert not isinstance(AMBIGUOUS, dict | list | str | int)
+
+
+REQUEST = (
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call",'
+    '"params":{"name":"get_customer","arguments":{"customer_id":"c1"}}}'
+)
+HIDDEN = '{"jsonrpc":"2.0","method":"notifications/progress","params":\r' + REQUEST + "\r}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        HIDDEN,
+        "\r" + REQUEST,
+        REQUEST.replace(",", ",\r", 1),
+        '{"a":1}\r{"b":2}',
+        "\r\n" + REQUEST,
+        REQUEST.replace(":", ":\r", 1) + "\r\n",
+    ],
+    ids=[
+        "hidden request",
+        "leading CR",
+        "CR after a comma",
+        "two objects",
+        "leading CRLF",
+        "CR then CRLF",
+    ],
+)
+def test_a_carriage_return_anywhere_but_the_end_is_ambiguous(text):
+    assert parse_message(text) is AMBIGUOUS
+    assert parse_message(text.encode()) is AMBIGUOUS
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r", "\r\n", "\r\r\r", "\r\n\r\n", "\n\n"])
+def test_trailing_line_endings_stay_plain(ending):
+    assert parse_message(REQUEST + ending)["id"] == 5
+    assert parse_message((REQUEST + ending).encode())["id"] == 5
+
+
+@pytest.mark.parametrize("text", ["\r", "\r\n", "\n\r", " \r\r"])
+def test_a_line_of_only_line_endings_is_blank(text):
+    assert parse_message(text) is BLANK
+    assert parse_message(text.encode()) is BLANK
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"a":"\\ud800"}',
+        '{"\\ud800":1}',
+        '{"a":{"b":["x","\\udfff"]}}',
+        '{"a":"\\ud83d"}',
+        '{"a":"\\ude00\\ud83d"}',
+        '"\\ud800"',
+        '{"a":"\\u0041\\ud800"}',
+    ],
+)
+def test_a_lone_surrogate_escape_is_ambiguous(text):
+    assert parse_message(text) is AMBIGUOUS
+    assert parse_message(text.encode()) is AMBIGUOUS
+
+
+def test_a_surrogate_pair_escape_and_other_escapes_stay_plain():
+    assert parse_message('{"a":"\\ud83d\\ude00\\u0041\\n"}') == {"a": "\U0001f600A\n"}
+    assert parse_message('{"\\ud83d\\ude00":1}') == {"\U0001f600": 1}
+
+
+def test_a_line_without_escapes_is_not_scanned_for_surrogates(monkeypatch):
+    import vetlayer.record as record
+
+    calls = []
+    real = record._has_lone_surrogate
+    monkeypatch.setattr(record, "_has_lone_surrogate", lambda v: calls.append(v) or real(v))
+    parse_message('{"a":"plain"}')
+    assert calls == []
+    parse_message('{"a":"\\u0041"}')
+    assert len(calls) == 1

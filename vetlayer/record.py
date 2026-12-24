@@ -26,7 +26,8 @@ The doors:
 
    Plain, at the parse level (`parse_message`, which is given the raw line): strict UTF-8
    without a byte order mark; strict JSON with nothing after the value; no repeated key at any
-   depth (after escapes are decoded); no `NaN`, `Infinity` or number that overflows; nesting
+   depth (after escapes are decoded); no lone surrogate escape; no carriage return except in the
+   line's own ending; no `NaN`, `Infinity` or number that overflows; nesting
    within the parser's bound. Any other line is `AMBIGUOUS`, because a lenient reader somewhere
    may take a message out of it. A line that is empty or only JSON whitespace is `BLANK` and is
    ignored entirely.
@@ -45,7 +46,8 @@ The doors:
    a request (`method` a `str`, `id` canonical for the side, no `result`, no `error`), a
    notification (`method` a `str`, no `id` key at all, no `result`, no `error`) and a response
    (no `method`, an `id` key, exactly one of `result` and `error`). A canonical id is an exact
-   `int` with 0 <= id < 2**31, or an exact `str` of 1 to 128 characters all in U+0020..U+007E;
+   `int` with 0 <= id < 2**31, or an exact `str` of 1 to 128 characters all in U+0020..U+007E
+   with no space at either end;
    nothing else, not even `1.0`. A side's first tracked request fixes its id kind (int or
    str); a request of the other kind is not canonical for it. A response whose id is not
    canonical is plain and pairs with nothing. A request beyond MAX_PENDING outstanding ids is
@@ -56,7 +58,8 @@ The doors:
    but looks like one of them; likewise a client's `initialize` request against
    `protocolVersion`, `clientInfo` and `capabilities`, and its `clientInfo` against `name` and
    `version`. Other unknown keys are ignored, so newer protocol fields cost nothing. "Looks
-   like" has one definition, `_fold`: NFKC, then case folding, then removal of every character
+   like" has one definition, `_fold`: NFKC, then upper-casing and case folding, then removal of
+   every character
    that is not a letter, a digit or an underscore; two keys look alike when their folds are
    equal. A paired response whose `result` has a key that looks like one that chooses how it
    is read (`tools` in a `tools/list` result; `serverInfo` with its `name` and `version`,
@@ -602,8 +605,10 @@ def parse_message(text: str | bytes) -> object:
 
     The result is the parsed JSON value when the line is strict UTF-8 without a byte order
     mark, is strict JSON with nothing after the value, has no repeated key at any depth (after
-    escapes are decoded), no `NaN`, `Infinity` or `-Infinity`, no number that overflows to
-    infinity, and is nested no deeper than the parser can read. Every other line is `AMBIGUOUS`:
+    escapes are decoded), no lone surrogate escape, no carriage return except in the line's own
+    ending (a reader that splits on CR would see several lines), no `NaN`, `Infinity` or
+    `-Infinity`, no number that overflows to infinity, and is nested no deeper than the parser can
+    read. Every other line is `AMBIGUOUS`:
     a lenient reader somewhere may take a message out of it, so `Recorder.message` stops pairing
     for its sender. A line that is empty or only JSON whitespace is `BLANK`, which
     `Recorder.message` ignores. An argument that is neither `str` nor `bytes` raises
@@ -622,6 +627,8 @@ def parse_message(text: str | bytes) -> object:
         return AMBIGUOUS
     if not text.strip(_JSON_SPACE):
         return BLANK
+    if "\r" in text.rstrip("\r\n"):
+        return AMBIGUOUS
     ambiguous = False
 
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -648,18 +655,40 @@ def parse_message(text: str | bytes) -> object:
         )
     except (ValueError, RecursionError):
         return AMBIGUOUS
-    return AMBIGUOUS if ambiguous else value
+    if ambiguous or ("\\u" in text and _has_lone_surrogate(value)):
+        return AMBIGUOUS
+    return value
+
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _has_lone_surrogate(value: object) -> bool:
+    """True when a string or key anywhere in `value` holds a surrogate code point, which only a
+    lone surrogate escape can put there (a valid pair decodes to one character)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if type(item) is str:
+            if _SURROGATE.search(item):
+                return True
+        elif type(item) is dict:
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif type(item) is list:
+            stack.extend(item)
+    return False
 
 
 def _fold(text: str) -> str:
     """The one definition of "look-alike": two keys look alike when their folds are equal.
 
-    The fold is NFKC, then case folding, then removal of every character that is not a letter,
-    a digit or an underscore.
+    The fold is NFKC, then upper-casing and case folding (so a dotless i is an i), then removal
+    of every character that is not a letter, a digit or an underscore.
     """
     return "".join(
         char
-        for char in unicodedata.normalize("NFKC", text).casefold()
+        for char in unicodedata.normalize("NFKC", text).upper().casefold()
         if char.isalnum() or char == "_"
     )
 
@@ -720,14 +749,15 @@ _NO_ALLOWLIST = Allowlist.empty()
 _NO_VIEW = _View(frozenset(), frozenset(), frozenset())
 
 
-_CANONICAL_ID_TEXT = re.compile(r"[ -~]{1,128}")
+_CANONICAL_ID_TEXT = re.compile(r"[!-~]|[!-~][ -~]{0,126}[!-~]")
 
 
 def _id_kind(raw: object) -> str | None:
     """ "int" or "str" for an id that pairing accepts, else None.
 
     A canonical id is an integer with 0 <= id < 2**31 (not a bool) or a string of 1 to 128
-    characters in U+0020..U+007E. Nothing else is canonical: peers disagree on floats, on
+    characters in U+0020..U+007E that neither starts nor ends with a space. Nothing else is
+    canonical: peers disagree on floats, on
     out-of-range integers, and on every other string.
     """
     if type(raw) is bool:
@@ -928,6 +958,9 @@ class Recorder:
             if self._closed:
                 self._dropped += 1
                 return
+            if type(sender) is not str:
+                self._dropped += 1
+                return
             side = sender if sender in _SIDES else "other"
             if message is BLANK:
                 return
@@ -998,7 +1031,7 @@ class Recorder:
             self._write(
                 "session_end",
                 {
-                    "reason": reason if reason in _REASONS else "error",
+                    "reason": reason if type(reason) is str and reason in _REASONS else "error",
                     "requests": self._requests,
                     "responses": self._responses,
                     "dropped": self._dropped,

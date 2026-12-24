@@ -537,3 +537,171 @@ def test_parse_message_takes_only_text(tmp_path):
     for bad in (None, 5, [], bytearray(b"{}"), memoryview(b"{}")):
         with pytest.raises(TypeError):
             parse_message(bad)
+
+
+HIDDEN = (
+    '{"jsonrpc":"2.0","method":"notifications/progress","params":\r'
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call",'
+    '"params":{"name":"get_customer","arguments":{"customer_id":"c1"}}}\r}'
+)
+
+
+def test_a_request_hidden_behind_a_carriage_return_does_not_pair_with_a_visible_one(tmp_path):
+    session = named(tmp_path)
+    session.client(call_message(5, "list_products"))
+    feed(session, "client", HIDDEN.encode())
+    session.server(answer_message(5, "Jane Doe SECRET"))
+    session.close()
+    assert b"SECRET" not in session.raw()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "parse"
+
+
+@pytest.mark.parametrize("raw", [" 5", "5 ", "   ", " "])
+def test_a_string_id_with_a_space_at_either_end_is_not_canonical(tmp_path, raw):
+    session = Session(tmp_path)
+    session.client({"jsonrpc": "2.0", "id": "first", "method": "ping"})
+    session.client({"jsonrpc": "2.0", "id": raw, "method": "ping"})
+    session.close()
+    assert session.last()["kind"] == "session_end"
+    assert [e["kind"] for e in session.events()][-2] == "other"
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "id"
+
+
+def test_ids_with_inner_spaces_are_canonical_and_pair(tmp_path):
+    session = Session(tmp_path)
+    session.client({"jsonrpc": "2.0", "id": "a b", "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": "a b", "result": {}})
+    assert session.of_kind("response")[-1]["method"] == "ping"
+
+
+def test_two_ids_that_differ_by_a_space_never_cross_pair(tmp_path):
+    session = Session(tmp_path, Allowlist.parse(["list_products:result.name"]))
+    session.list_tools(TOOLS, request_id="t")
+    session.client(call_message("5", "list_products"))
+    session.client(call_message(" 5", "get_customer"))
+    session.server(answer_message("5", "Widget SECRET"))
+    session.close()
+    assert b"SECRET" not in session.raw()
+
+
+# Look-alikes: every key the recorder reads, against every character a case or compatibility
+# mapping sends to one of its letters.
+
+READ_KEYS = [
+    "name",
+    "arguments",
+    "_meta",
+    "protocolVersion",
+    "clientInfo",
+    "capabilities",
+    "version",
+    "tools",
+    "serverInfo",
+    "structuredContent",
+    "content",
+    "isError",
+]
+
+
+def maps_to(char, letter):
+    import unicodedata
+
+    return any(
+        step(char) == letter
+        for step in (
+            str.upper,
+            str.lower,
+            str.casefold,
+            lambda c: unicodedata.normalize("NFKC", c),
+            lambda c: unicodedata.normalize("NFKC", c).casefold(),
+            lambda c: unicodedata.normalize("NFKC", c).upper(),
+            lambda c: unicodedata.normalize("NFKC", c).upper().casefold(),
+        )
+    )
+
+
+def test_every_one_character_substitute_of_a_read_key_looks_like_it():
+    import sys
+
+    letters = {c for key in READ_KEYS for c in key if c.isalpha()}
+    wanted = {}
+    for code in range(sys.maxunicode + 1):
+        if 0xD800 <= code <= 0xDFFF:
+            continue
+        char = chr(code)
+        for letter in letters:
+            for variant in {letter, letter.upper(), letter.lower()}:
+                if char != variant and maps_to(char, variant):
+                    wanted.setdefault(letter, set()).add(char)
+    missed = []
+    for key in READ_KEYS:
+        for index, letter in enumerate(key):
+            for char in wanted.get(letter, ()):
+                twin = key[:index] + char + key[index + 1 :]
+                if record._fold(twin) != record._fold(key):
+                    missed.append((key, twin))
+    assert not missed, missed[:5]
+
+
+def test_a_dotless_i_in_a_door_key_is_a_lookalike(tmp_path):
+    session = named(tmp_path)
+    session.client(call_message(5, "list_products"))
+    session.client(
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "initialize",
+            "params": {"cl\u0131entInfo": {"name": PLANTED}},
+        }
+    )
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] in ("lookalike",)
+    assert session.of_kind("request")[-1]["method"] != "initialize"
+
+
+@pytest.mark.parametrize(
+    ("method", "result"),
+    [
+        ("tools/call", {"structuredContent": {"name": "a"}, "\u0131sError": True}),
+        ("initialize", {"serverInfo": {"name": "a", "vers\u0131on": PLANTED}}),
+        ("initialize", {"capab\u0131l\u0131t\u0131es": {}, "capabilities": {}}),
+        ("initialize", {"protocolVers\u0131on": "x", "protocolVersion": "y"}),
+    ],
+)
+def test_a_dotless_i_in_a_result_key_is_a_lookalike(tmp_path, method, result):
+    session = named(tmp_path)
+    if method == "tools/call":
+        session.client(call_message(7, "list_products"))
+    else:
+        session.client({"jsonrpc": "2.0", "id": 7, "method": method})
+    session.server({"jsonrpc": "2.0", "id": 7, "result": result})
+    assert session.of_kind("response")[-1]["unpaired"] == "ambiguous"
+
+
+# Exact types for the sender and the reason
+
+
+class Always(str):
+    def __eq__(self, other):
+        return True
+
+    def __hash__(self):
+        return hash("client")
+
+
+def test_a_sender_that_only_looks_like_a_side_is_counted_and_not_written(tmp_path):
+    session = Session(tmp_path)
+    before = session.recorder.dropped
+    session.recorder.message(Always("HOSTILE_SIDE"), call_message(1))
+    session.recorder.message(Always("HOSTILE_SIDE"), AMBIGUOUS)
+    assert session.recorder.dropped == before + 2
+    session.close()
+    assert b"HOSTILE_SIDE" not in session.raw()
+    assert [e["kind"] for e in session.events()] == ["session_start", "session_end"]
+
+
+def test_a_reason_that_only_looks_like_a_reason_closes_with_the_fallback(tmp_path):
+    session = Session(tmp_path)
+    session.recorder.close(Always("HOSTILE_REASON"))  # type: ignore[arg-type]
+    assert b"HOSTILE_REASON" not in session.raw()
+    assert session.last()["reason"] == "error"
