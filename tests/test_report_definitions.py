@@ -30,7 +30,8 @@ CLEAN_JSON = ROOT / "tests" / "fixtures" / "bikeshop_clean.json"
 
 @pytest.fixture(autouse=True)
 def _no_tool_charge(monkeypatch):
-    """Tests here count text alone against the budget; the tests of the charge set it again."""
+    """Tests here count text alone against the budget; the tests of the real charge take this
+    patch away."""
     monkeypatch.setattr(render, "TOOL_CHARGE", 0, raising=False)
 
 

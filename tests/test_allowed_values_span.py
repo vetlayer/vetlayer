@@ -182,7 +182,7 @@ def generated(count, seed):
         yield sep.join(rng.choice(PIECES) for _ in range(size))
 
 
-def test_the_boolean_equals_the_earlier_implementation_on_generated_descriptions():
+def test_the_boolean_agrees_with_the_reference_implementation_on_generated_descriptions():
     listed = 0
     for description in generated(40000, seed=7):
         expected = reference_lists_allowed_values(description)
