@@ -134,3 +134,15 @@ def test_every_case_that_exits_2_is_named_in_the_readme(tmp_path):
     text = " ".join(section("Lint a server").split())
     for case, phrase in EXIT_2_PHRASES.items():
         assert phrase in text, case
+
+
+def test_a_hidden_command_is_not_in_the_readme():
+    hidden = [
+        command.name or command.callback.__name__
+        for command in app.registered_commands
+        if command.hidden
+    ]
+    assert hidden, "the test only means something while a command is hidden"
+    for name in hidden:
+        assert f"vetlayer {name}" not in README
+        assert f"`{name}`" not in README

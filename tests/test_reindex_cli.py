@@ -1,8 +1,10 @@
 """`vetlayer reindex`: what it prints, its exit codes, and that it is hidden."""
 
 import json
+import os
 import re
 
+import pytest
 from index_sessions import main_session, table
 from recording import Session
 from test_cli import invoke, run, script
@@ -114,3 +116,37 @@ def test_a_real_process_builds_the_index(tmp_path):
     done = run(script(), "reindex", "--dir", str(tmp_path))
     assert done.returncode == 0 and done.stdout == MAIN_OUTPUT and done.stderr == ""
     assert re.fullmatch(r"(\w[\w ]*: \d+\n)+", done.stdout)
+
+
+def test_a_directory_that_cannot_be_examined_exits_two_and_shows_no_path(tmp_path):
+    result = invoke("reindex", "--dir", str(tmp_path / ("secretname" * 400)))
+    assert result.exit_code == 2
+    assert result.stderr == "vetlayer: the directory does not exist or cannot be read\n"
+    assert "secretname" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+def test_a_directory_under_an_unsearchable_parent_exits_two(tmp_path):
+    locked = tmp_path / "locked"
+    (locked / "inner").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        result = invoke("reindex", "--dir", str(locked / "inner" / "secretname"))
+    finally:
+        locked.chmod(0o700)
+    assert result.exit_code == 2
+    assert result.stderr == "vetlayer: the directory does not exist or cannot be read\n"
+    assert "secretname" not in result.stdout + result.stderr
+
+
+def test_an_unexpected_failure_of_the_build_exits_two_without_a_traceback(tmp_path, monkeypatch):
+    main_session(tmp_path)
+
+    def broken(connection, session):
+        raise RuntimeError(PLANTED)
+
+    monkeypatch.setattr(index_module, "_insert_session", broken)
+    result = invoke("reindex", "--dir", str(tmp_path))
+    assert result.exit_code == 2
+    assert result.stderr == "vetlayer: the index could not be built\n"
+    assert PLANTED not in result.stdout + result.stderr

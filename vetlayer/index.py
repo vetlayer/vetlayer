@@ -6,11 +6,16 @@ file at all. `reindex` never raises on file content. A line that is not JSON, no
 an unknown kind or without what its kind needs is skipped and counted. A file whose first event
 is not a `session_start` of the recorder's `FORMAT_VERSION`, whose `session` is not its own
 name, that is not a regular file (a symlink is not followed), or that cannot be read is skipped
-whole and counted. A blank line, which the recorder writes after a torn write, is not counted.
+whole and counted (so is one whose name cannot be encoded). The recorder writes nothing after
+`session_end`, so every line after the first one is a skipped line. A blank line, which the
+recorder writes after a torn write, is not counted.
 A value is stored only when it has the expected JSON type; anything else is stored as NULL. A
 string is stored only when it has at most 200 characters (the recorder's own name cap) and can
 be encoded; a tool name must also be printable, and a call without a usable tool name or `seq`
 is skipped. Nothing read from a file is ever printed.
+
+Each session is written as soon as its file has been read, so memory holds one session and
+the totals per tool, not the whole record.
 
 The database is `<dir>/index.db`. `reindex` writes a new file beside it, in one transaction,
 and replaces the old index atomically only when the build succeeded. The files are read in
@@ -41,11 +46,22 @@ Tables (a `NULL` is an unknown):
   size marker) takes the class on its most recent call, and a listing wins over a call. The
   most recent is by timestamp, then session id, then `seq`. `first_seen` and `last_seen` are the
   earliest and latest timestamps of a listing or a call request.
+- `session_tools`: beyond the design document, one row `(session, name)` for each tool name
+  that some `tools` event of the session listed by name (the names `tools_seen` validates; a
+  `tools` event that shrank to a size marker lists none). A session lists at most
+  `MAX_SESSION_TOOLS` (2000) distinct names; a `tools` line that has a name past the cap is
+  counted once as a skipped line and the name is dropped everywhere. `tools_seen.listed` is 1
+  exactly for the names that some `session_tools` row holds.
 
 A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
 only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
 prints as text. A `note` event whose `what` is one of the recorder's `NOTES` is known and
 ignored by the tables; any other `note` is a skipped line.
+
+The index's modification time is the time its build began, taken before the session
+directory is listed: a session file modified at or after that time is not guaranteed to be in
+the index, and one modified before it is. A reader that compares the two times therefore never
+misses a line that was appended while the build ran.
 
 `PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.
 """
@@ -57,6 +73,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +84,7 @@ from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS,
 __all__ = [
     "SCHEMA",
     "SCHEMA_VERSION",
+    "IndexLocked",
     "IndexUnavailable",
     "ReindexError",
     "ReindexResult",
@@ -79,7 +97,10 @@ MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
 MAX_CALLS_PER_SESSION = 500_000
+MAX_SESSION_TOOLS = 2000
 MAX_COUNT = 2**53
+MAX_QUERY_STEPS = 1_000_000_000
+TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools")
 END_REASONS = ("close", "timeout", "error")
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
@@ -95,12 +116,17 @@ SCHEMA = (
     "CREATE TABLE tools_seen (name TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT,"
     " calls INTEGER NOT NULL, errors INTEGER NOT NULL, listed INTEGER NOT NULL,"
     " is_write INTEGER)",
+    "CREATE TABLE session_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
+    " PRIMARY KEY (session, name))",
 )
 _INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
+_TRUSTED_SCHEMA_OFF = "PRAGMA trusted_schema = OFF"
+_SCHEMA_ROWS = "SELECT type, name, sql FROM sqlite_master"
 _PRIVATE_FILE = 0o600
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _SIDES = {"client": "server", "server": "client"}
@@ -111,6 +137,8 @@ UNUSABLE = (
     "the index is missing, damaged or from another version of vetlayer; "
     "run `vetlayer reindex` to build it again"
 )
+FAILED = "the index could not be built"
+LOCKED = "the index is locked by another process; try again in a moment"
 OVER_CAP = "too many session files; the rest were skipped"
 
 
@@ -120,6 +148,10 @@ class ReindexError(Exception):
 
 class IndexUnavailable(Exception):
     """The index file cannot be used; the message is a fixed sentence."""
+
+
+class IndexLocked(IndexUnavailable):
+    """Another process holds the database; the message is a fixed sentence. Try again."""
 
 
 @dataclass
@@ -201,7 +233,7 @@ def _event(line: bytes) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-@dataclass
+@dataclass(slots=True)
 class _Tool:
     first: str | None = None
     last: str | None = None
@@ -219,7 +251,7 @@ class _Tool:
             self.last = moment if self.last is None else max(self.last, moment)
 
 
-@dataclass
+@dataclass(slots=True)
 class _Call:
     seq: int
     tool: str
@@ -232,7 +264,7 @@ class _Call:
     error_code: int | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class _Open:
     method: str
     call: _Call | None = None
@@ -252,6 +284,7 @@ class _Session:
     offered: str | None = None
     answered: str | None = None
     calls: list[_Call] = field(default_factory=list)
+    listed: set[str] = field(default_factory=set)
     tools: dict[str, _Tool] = field(default_factory=dict)
     lines_skipped: int = 0
     _seqs: set[int] = field(default_factory=set)
@@ -278,6 +311,8 @@ class _Session:
     def take(self, event: dict[str, Any]) -> bool:
         """Add one event of a known kind; False when it lacks what its kind needs."""
         kind = event["kind"]
+        if self._ended:
+            return False
         moment = _stamp(event.get("t"))
         if kind == "request":
             return self._request(event, moment)
@@ -289,8 +324,6 @@ class _Session:
             what = event.get("what")
             return isinstance(what, str) and what in NOTES
         if kind == "session_end":
-            if self._ended:
-                return False
             self._ended = True
             self.ended = moment
             reason = event.get("reason")
@@ -383,17 +416,24 @@ class _Session:
             return True
         seq = _count(event.get("seq"), -1) or 0
         key = (moment or "", self.id, seq)
+        dropped = False
         for entry in listed[:MAX_TOOLS]:
             name = _tool_name(entry.get("name")) if isinstance(entry, dict) else None
-            found = self.tool(name) if name is not None else None
-            if found is None or name is None:
+            if name is None:
                 continue
+            if name not in self.listed and len(self.listed) >= MAX_SESSION_TOOLS:
+                dropped = True
+                continue
+            found = self.tool(name)
+            if found is None:
+                continue
+            self.listed.add(name)
             write = _write_flag(entry.get("class"))
             found.listed = 1
             found.touch(moment)
             if found.listing is None or key > found.listing:
                 found.listing, found.write = key, write
-        return True
+        return not dropped
 
 
 def _pair_id(value: object) -> tuple[object, bool] | None:
@@ -487,53 +527,38 @@ def _session_files(directory: Path) -> tuple[list[str], int]:
     return chosen, total - len(chosen)
 
 
-def _scan(directory: Path) -> tuple[list[_Session], ReindexResult]:
-    result = ReindexResult()
+def _load(directory: Path, file_name: str) -> _Session | None:
+    """The session of one file, or None when the file is skipped, whatever went wrong."""
+    stem = file_name[: -len(".jsonl")]
+    if _text(file_name) is None:
+        return None
     try:
-        names, over = _session_files(directory)
-    except OSError:
-        raise ReindexError(CANNOT_READ) from None
-    result.over_cap = over
-    result.files_skipped = over
-    sessions: list[_Session] = []
-    for file_name in names:
-        session = None
-        try:
-            handle = _open_regular(directory / "sessions" / file_name)
-            if handle is not None:
-                with handle:
-                    session = _read(handle, file_name[: -len(".jsonl")])
-        except OSError:
-            session = None
-        if session is None:
-            result.files_skipped += 1
-        else:
-            sessions.append(session)
-            result.lines_skipped += session.lines_skipped
-    return sessions, result
+        handle = _open_regular(directory / "sessions" / file_name)
+        if handle is None:
+            return None
+        with handle:
+            return _read(handle, stem)
+    except Exception:
+        return None
 
 
-def _merge(sessions: list[_Session]) -> dict[str, _Tool]:
-    merged: dict[str, _Tool] = {}
-    for session in sessions:
-        for name, tool in session.tools.items():
-            into = merged.get(name)
-            if into is None:
-                if len(merged) >= MAX_DISTINCT_TOOLS:
-                    continue
-                into = merged[name] = _Tool()
-            into.touch(tool.first)
-            into.touch(tool.last)
-            into.calls += tool.calls
-            into.errors += tool.errors
-            into.listed = max(into.listed, tool.listed)
-            if tool.listing is not None and (into.listing is None or tool.listing > into.listing):
-                into.listing, into.write = tool.listing, tool.write
-            if tool.call_key is not None and (
-                into.call_key is None or tool.call_key > into.call_key
-            ):
-                into.call_key, into.call_write = tool.call_key, tool.call_write
-    return merged
+def _merge(merged: dict[str, _Tool], session: _Session) -> None:
+    """Add the tool totals of one session to the totals over the sessions read so far."""
+    for name, tool in session.tools.items():
+        into = merged.get(name)
+        if into is None:
+            if len(merged) >= MAX_DISTINCT_TOOLS:
+                continue
+            into = merged[name] = _Tool()
+        into.touch(tool.first)
+        into.touch(tool.last)
+        into.calls += tool.calls
+        into.errors += tool.errors
+        into.listed = max(into.listed, tool.listed)
+        if tool.listing is not None and (into.listing is None or tool.listing > into.listing):
+            into.listing, into.write = tool.listing, tool.write
+        if tool.call_key is not None and (into.call_key is None or tool.call_key > into.call_key):
+            into.call_key, into.call_write = tool.call_key, tool.call_write
 
 
 def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
@@ -552,6 +577,9 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.end_reason,
             session.last_event,
         ),
+    )
+    connection.executemany(
+        _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
     )
     connection.executemany(
         _INSERT_CALL,
@@ -590,16 +618,31 @@ def _insert_tools(connection: sqlite3.Connection, tools: dict[str, _Tool]) -> No
     )
 
 
-def _build(path: Path, sessions: list[_Session], tools: dict[str, _Tool]) -> None:
+def _build(path: Path, directory: Path, names: list[str], result: ReindexResult) -> None:
+    """Write the index to `path` in one transaction, one session at a time.
+
+    A session's rows are inserted right after its file is read and the session is then
+    dropped, so only the totals per tool outlive a file.
+    """
     connection = sqlite3.connect(path, isolation_level=None)
     try:
         connection.execute("PRAGMA journal_mode = OFF")
         connection.execute("BEGIN")
         for statement in SCHEMA:
             connection.execute(statement)
-        for session in sessions:
+        merged: dict[str, _Tool] = {}
+        for file_name in names:
+            session = _load(directory, file_name)
+            if session is None:
+                result.files_skipped += 1
+                continue
             _insert_session(connection, session)
-        _insert_tools(connection, tools)
+            _merge(merged, session)
+            result.sessions += 1
+            result.calls += len(session.calls)
+            result.lines_skipped += session.lines_skipped
+        _insert_tools(connection, merged)
+        result.tools = len(merged)
         connection.execute(_SET_VERSION)
         connection.execute("COMMIT")
     finally:
@@ -609,43 +652,114 @@ def _build(path: Path, sessions: list[_Session], tools: dict[str, _Tool]) -> Non
 def reindex(directory: Path) -> ReindexResult:
     """Rebuild `<directory>/index.db` from `<directory>/sessions/*.jsonl`.
 
-    Raises `ReindexError` with a fixed sentence when the directory cannot be read or the index
-    cannot be written; the previous index is then untouched and no temporary file is left.
+    Raises `ReindexError` and nothing else, with a fixed sentence: the directory cannot be
+    read, the index cannot be written, or the build failed in a way not named. The previous
+    index is then untouched and no temporary file of this build is left.
     """
     directory = Path(directory)
-    if not directory.is_dir():
-        raise ReindexError(CANNOT_READ)
-    sessions, result = _scan(directory)
-    tools = _merge(sessions)
-    result.sessions = len(sessions)
-    result.calls = sum(len(session.calls) for session in sessions)
-    result.tools = len(tools)
+    try:
+        if not directory.is_dir():
+            raise ReindexError(CANNOT_READ)
+        begun = time.time_ns()
+        try:
+            names, over = _session_files(directory)
+        except OSError:
+            raise ReindexError(CANNOT_READ) from None
+    except OSError:
+        raise ReindexError(CANNOT_READ) from None
+    result = ReindexResult(files_skipped=over, over_cap=over)
     temporary = directory / f".index-{os.getpid()}-{secrets.token_hex(6)}.tmp"
+    created = False
     try:
         os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE))
-        _build(temporary, sessions, tools)
+        created = True
+        _build(temporary, directory, names, result)
+        os.utime(temporary, ns=(begun, begun))
         os.replace(temporary, directory / "index.db")
+    except ReindexError:
+        raise
     except (OSError, sqlite3.Error):
         raise ReindexError(CANNOT_WRITE) from None
+    except Exception:
+        raise ReindexError(FAILED) from None
     finally:
-        temporary.unlink(missing_ok=True)
+        if created:
+            temporary.unlink(missing_ok=True)
     return result
 
 
-def open_index(path: Path) -> sqlite3.Connection:
-    """The index at `path`, opened read-only; `IndexUnavailable` when it cannot be used."""
+def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connection:
+    """The index at `path`, opened read-only and checked; for any file content it raises only
+    `IndexUnavailable` (the file cannot be used) or `IndexLocked` (a subclass: another process
+    holds the database; the wait is bounded by `busy_wait_s`).
+
+    Nothing is opened that could block or be created: the path must be a regular file by
+    `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
+    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen` and
+    `session_tools` as ordinary tables, and hold no view and no trigger at all; it may hold
+    other tables, and the columns of the tables are the reader's concern. The returned
+    connection cannot load extensions and aborts any statement once the connection has run
+    `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`
+    ("interrupted") from the query that crossed the limit.
+    """
     connection = None
     try:
-        connection = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True)
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise IndexUnavailable(UNUSABLE)
+        uri = f"{Path(path).absolute().as_uri()}?mode=ro"
+        connection = sqlite3.connect(uri, uri=True, timeout=max(0.0, float(busy_wait_s)))
+        _limit(connection)
+        connection.execute(_TRUSTED_SCHEMA_OFF)
         row = connection.execute(_GET_VERSION).fetchone()
         if row is None or row[0] != SCHEMA_VERSION:
             raise IndexUnavailable(UNUSABLE)
+        if not _has_expected_schema(connection):
+            raise IndexUnavailable(UNUSABLE)
         return connection
-    except (sqlite3.Error, ValueError, OSError):
-        if connection is not None:
-            connection.close()
-        raise IndexUnavailable(UNUSABLE) from None
     except IndexUnavailable:
-        if connection is not None:
-            connection.close()
+        _close(connection)
         raise
+    except sqlite3.OperationalError as error:
+        _close(connection)
+        if error.sqlite_errorcode is not None and error.sqlite_errorcode & 0xFF in (5, 6):
+            raise IndexLocked(LOCKED) from None
+        raise IndexUnavailable(UNUSABLE) from None
+    except Exception:
+        _close(connection)
+        raise IndexUnavailable(UNUSABLE) from None
+
+
+def _close(connection: sqlite3.Connection | None) -> None:
+    if connection is not None:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+
+
+def _limit(connection: sqlite3.Connection) -> None:
+    """No extension loading, and an abort after MAX_QUERY_STEPS virtual-machine steps."""
+    if hasattr(connection, "enable_load_extension"):
+        connection.enable_load_extension(False)
+    interval = 10_000
+    budget = [max(1, MAX_QUERY_STEPS // interval)]
+
+    def tick() -> int:
+        budget[0] -= 1
+        return 1 if budget[0] < 0 else 0
+
+    connection.set_progress_handler(tick, interval)
+
+
+def _has_expected_schema(connection: sqlite3.Connection) -> bool:
+    kinds: dict[str, str] = {}
+    for kind, name, sql in connection.execute(_SCHEMA_ROWS):
+        if kind in ("view", "trigger"):
+            return False
+        if kind == "table":
+            kinds[name] = sql or ""
+    for name in TABLE_NAMES:
+        sql = kinds.get(name)
+        if sql is None or sql.lstrip().upper().startswith("CREATE VIRTUAL"):
+            return False
+    return True

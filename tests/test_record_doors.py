@@ -92,9 +92,12 @@ IDS = [
 
 @pytest.mark.parametrize(("sent", "written"), IDS)
 def test_id_door(session, sent, written):
-    session.client({"jsonrpc": "2.0", "id": sent, "method": "ping"})
-    assert session.of_kind("request")[-1]["id"] == written
-    assert type(session.of_kind("request")[-1]["id"]) is type(written)
+    session.server({"jsonrpc": "2.0", "id": sent, "result": {}})
+    assert session.of_kind("response")[-1]["id"] == written
+    assert type(session.of_kind("response")[-1]["id"]) is type(written)
+    if type(sent) is int and 0 <= sent < 2**31:
+        session.client({"jsonrpc": "2.0", "id": sent, "method": "ping"})
+        assert session.of_kind("request")[-1]["id"] == written
 
 
 def test_non_integer_ids_are_numbered_in_order_and_pair(session):
@@ -102,7 +105,7 @@ def test_non_integer_ids_are_numbered_in_order_and_pair(session):
     session.client({"jsonrpc": "2.0", "id": "second", "method": "ping"})
     session.client({"jsonrpc": "2.0", "id": "first", "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": "second", "result": {}})
-    session.client({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 1.5, "result": {}})
     ids = [event["id"] for event in session.events() if event["kind"] in ("request", "response")]
     assert ids == ["#0", "#1", "#0", "#1", "#2"]
     assert session.of_kind("response")[0]["method"] == "ping"
@@ -110,8 +113,10 @@ def test_non_integer_ids_are_numbered_in_order_and_pair(session):
 
 def test_an_id_that_is_true_is_not_the_integer_one(session):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session.client({"jsonrpc": "2.0", "id": True, "method": "ping"})
-    assert [e["id"] for e in session.of_kind("request")] == [1, "#0"]
+    session.server({"jsonrpc": "2.0", "id": True, "result": {}})
+    assert session.of_kind("request")[-1]["id"] == 1
+    assert session.of_kind("response")[-1]["id"] == "#0"
+    assert session.of_kind("response")[-1]["unpaired"] == "unknown"
 
 
 # Door 3: tool
@@ -572,9 +577,16 @@ def test_error_shapes_never_leak(session, error):
     assert b"ZQTEXTQZ" not in session.raw()
 
 
-def test_a_null_error_is_no_error(session):
+def test_a_null_error_beside_a_result_is_not_plain(session):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": 1, "error": None, "result": {}})
+    assert session.of_kind("response") == []
+    assert session.last()["kind"] == "other"
+
+
+def test_a_null_error_alone_is_a_response_that_is_ok(session):
+    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 1, "error": None})
     assert session.of_kind("response")[-1]["ok"] is True
 
 
@@ -735,12 +747,19 @@ def test_capabilities_that_are_not_an_object(session, capabilities):
     assert session.of_kind("request")[-1]["capabilities"] == []
 
 
-@pytest.mark.parametrize("params", [None, [], "x", 5, {"clientInfo": "x"}, {"clientInfo": [1]}])
+@pytest.mark.parametrize("params", [{"clientInfo": "x"}, {"clientInfo": [1]}, {}])
 def test_initialize_with_odd_params_does_not_crash(session, params):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
     event = session.of_kind("request")[-1]
     assert event["method"] == "initialize"
     assert event["capabilities"] == []
+
+
+@pytest.mark.parametrize("params", [None, [], "x", 5])
+def test_initialize_with_params_that_are_not_an_object_is_not_plain(session, params):
+    session.client({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+    assert session.of_kind("request") == []
+    assert session.last()["kind"] == "other"
 
 
 # Door 7: content types are covered with the tool call result above.

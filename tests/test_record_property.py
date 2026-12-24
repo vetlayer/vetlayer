@@ -10,6 +10,7 @@ allowlist; every other marker must be absent, also in its case-changed and JSON-
 import json
 import random
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -70,6 +71,7 @@ class Leaf:
     raw_tool: str | None  # the plain tool name the call used, listed or not
     in_array: bool = False  # the string is an array element: never kept, though its keys may be
     msg: int | None = None  # for a response: the index of its message; the oracle pairs it
+    registered: bool = True  # the call's tool is registered, so tool-specific entries apply
     via: tuple[int, ...] = ()  # messages of the tools/list responses that list the call's tool
 
 
@@ -105,34 +107,111 @@ class Gate:
     method: str
     allowed: list[str]
     must: list[str]
+    request: bool = False  # the gate is the request itself: plain, rather than answered
+
+
+@dataclass
+class Line:
+    """A message the caller read as bytes. `kind` is what a strict reader makes of it:
+    "ok" (it reads `obj`), "ambiguous" (not strict JSON, or a repeated key, or a constant that is
+    not JSON) or "blank"."""
+
+    data: bytes
+    obj: object
+    kind: str
+
+
+@dataclass
+class Lost:
+    """The caller could not hand over something this side sent."""
+
+    side: str
+
+
+def nonfinite(value: object) -> bool:
+    """True when `value` holds a float that JSON text cannot say (NaN, Infinity)."""
+    if isinstance(value, float):
+        return value != value or value in (float("inf"), float("-inf"))
+    if isinstance(value, dict):
+        return any(nonfinite(item) for item in value.values())
+    if isinstance(value, list):
+        return any(nonfinite(item) for item in value)
+    return False
 
 
 def id_kind(raw: object) -> str | None:
     """The oracle's own statement of a canonical id."""
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
+    if type(raw) is int:
         return "int" if 0 <= raw < 2**31 else None
-    if isinstance(raw, str):
+    if type(raw) is str:
         return "str" if 1 <= len(raw) <= 128 and all(" " <= c <= "~" for c in raw) else None
     return None
 
 
-LOWER_KEYS = {"jsonrpc", "id", "method", "params", "result", "error"}
+KEYS = {"jsonrpc", "id", "method", "params", "result", "error"}
 
 
-def shape_breaks_stream(item: dict) -> bool:
-    """True when a JSON object is not exactly a request, a notification or a response."""
-    for key in item:
-        if not isinstance(key, str):
-            return True
-        if key not in LOWER_KEYS and key.casefold() in LOWER_KEYS:
-            return True
-    if item.get("jsonrpc") != "2.0" or not isinstance(item.get("jsonrpc"), str):
-        return True
+def fold(text: str) -> str:
+    """The oracle's reading of "looks like": NFKC, casefold, keep letters, numbers, underscore."""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(c for c in folded if c.isalpha() or c.isnumeric() or c == "_")
+
+
+def has_lookalike(mapping: object, names: tuple[str, ...]) -> bool:
+    if not isinstance(mapping, dict):
+        return False
+    return any(key not in names and fold(key) in {fold(n) for n in names} for key in mapping)
+
+
+REQUEST_NAMES = {
+    "tools/call": ("name", "arguments", "_meta"),
+    "initialize": ("protocolVersion", "clientInfo", "capabilities"),
+}
+RESULT_NAMES = {
+    "tools/list": ("tools",),
+    "initialize": ("serverInfo", "protocolVersion", "capabilities"),
+    "tools/call": ("structuredContent", "content", "isError"),
+}
+
+
+def plain_shape(sender: str, item: object, kind: dict[str, str | None]) -> str | None:
+    """ "request", "notification", "response", or None when the item is not plain."""
+    if type(item) is not dict or any(key not in KEYS for key in item):
+        return None
+    if item.get("jsonrpc") != "2.0" or type(item.get("jsonrpc")) is not str:
+        return None
+    has_result, has_error = "result" in item, "error" in item
     if "method" in item:
-        return not isinstance(item["method"], str)
-    return not ("id" in item and ("result" in item or "error" in item))
+        if type(item["method"]) is not str or has_result or has_error:
+            return None
+        if "id" not in item:
+            return "notification"
+        raw_kind = id_kind(item["id"])
+        if raw_kind is None or kind[sender] not in (None, raw_kind):
+            return None
+        if sender == "client" and item["method"] in REQUEST_NAMES and "params" in item:
+            params = item["params"]
+            if type(params) is not dict:
+                return None
+            if has_lookalike(params, REQUEST_NAMES[item["method"]]):
+                return None
+            if item["method"] == "initialize" and has_lookalike(
+                params.get("clientInfo"), ("name", "version")
+            ):
+                return None
+        return "request"
+    if "id" in item and has_result != has_error:
+        return "response"
+    return None
+
+
+def result_lookalike(method: str, result: object) -> bool:
+    names = RESULT_NAMES.get(method)
+    if names is None or not isinstance(result, dict):
+        return False
+    if has_lookalike(result, names):
+        return True
+    return method == "initialize" and has_lookalike(result.get("serverInfo"), ("name", "version"))
 
 
 def pair_responses(
@@ -140,56 +219,66 @@ def pair_responses(
     calls: dict[int, tuple[str | None, str | None]],
     pending_cap: int,
     batch_cap: int,
-) -> dict[int, Outstanding | None]:
-    """For each single response message, the request it may be read through, else None.
+) -> tuple[dict[int, Outstanding | None], set[int]]:
+    """For each single response message, the request it may be read through, else None; and
+    the single messages that are plain requests.
 
-    Written from the rule alone: a response is read through a request only while the requesting
-    side's request stream has no gap and exactly one request with that id is outstanding from it.
+    Written from the rule alone: a message is plain or it is not; a message that is not plain
+    gaps its sender; a response is read through a request only while the requesting side has no
+    gap and exactly one request with that id is outstanding from it.
     """
     pending: dict[tuple[str, object], Outstanding] = {}
     gap = {"client": False, "server": False}
     kind: dict[str, str | None] = {"client": None, "server": None}
     paired: dict[int, Outstanding | None] = {}
+    plain_requests: set[int] = set()
     for index, (sender, message) in enumerate(messages):
+        if isinstance(message, Lost):
+            gap[sender] = True
+            continue
+        if isinstance(message, Line):
+            if message.kind == "blank":
+                continue
+            if message.kind == "ambiguous":
+                gap[sender] = True
+                continue
+            message = message.obj
         if message is record.AMBIGUOUS:
             gap[sender] = True
             continue
-        batch = isinstance(message, list) and len(message) > 0
+        batch = type(message) is list and len(message) > 0
+        if not batch and type(message) is not dict:
+            gap[sender] = True
+            continue
         items = message if batch else [message]
         for item in items[:batch_cap]:
-            if not isinstance(item, dict):
-                if batch:
-                    gap[sender] = True
+            shape = plain_shape(sender, item, kind)
+            if shape is None:
+                gap[sender] = True
                 continue
-            broken = shape_breaks_stream(item)
-            if "method" in item and isinstance(item["method"], str) and "id" in item:
-                if item.get("jsonrpc") == "2.0" and not gap[sender]:
-                    raw = item["id"]
-                    raw_kind = id_kind(raw)
-                    if raw_kind is None or kind[sender] not in (None, raw_kind):
-                        broken = True
-                    elif (sender, raw) in pending:
-                        entry = pending[(sender, raw)]
-                        entry.count += 1
-                        entry.ambiguous = True
-                    elif len(pending) >= pending_cap:
-                        broken = True
-                    else:
-                        kind[sender] = raw_kind
-                        tool, raw_tool = calls.get(id(item), (None, None))
-                        pending[(sender, raw)] = Outstanding(
-                            1,
-                            item["method"],
-                            sender == "client" and item["method"] == "tools/call",
-                            tool,
-                            raw_tool,
-                        )
-            elif (
-                item.get("jsonrpc") == "2.0"
-                and "method" not in item
-                and "id" in item
-                and ("result" in item or "error" in item)
-            ):
+            if shape == "request":
+                if not batch:
+                    plain_requests.add(index)
+                if gap[sender]:
+                    continue
+                raw = item["id"]
+                if (sender, raw) in pending:
+                    entry = pending[(sender, raw)]
+                    entry.count += 1
+                    entry.ambiguous = True
+                elif len(pending) >= pending_cap:
+                    gap[sender] = True
+                else:
+                    kind[sender] = id_kind(raw)
+                    tool, raw_tool = calls.get(id(item), (None, None))
+                    pending[(sender, raw)] = Outstanding(
+                        1,
+                        item["method"],
+                        sender == "client" and item["method"] == "tools/call",
+                        tool,
+                        raw_tool,
+                    )
+            elif shape == "response":
                 requester = "server" if sender == "client" else "client"
                 found = None
                 raw = item["id"]
@@ -200,13 +289,13 @@ def pair_responses(
                         if entry.count == 0:
                             del pending[(requester, raw)]
                         found = None if entry.ambiguous else entry
+                        if found is not None and result_lookalike(found.method, item.get("result")):
+                            found = None
                 if not batch:
                     paired[index] = found
-            if broken:
-                gap[sender] = True
         if len(items) > batch_cap:
             gap[sender] = True
-    return paired
+    return paired, plain_requests
 
 
 def parse_entry(entry: str) -> tuple[str, tuple[str, ...]]:
@@ -226,12 +315,38 @@ def is_clean(name: str) -> bool:
     )
 
 
+class IntSub(int):
+    pass
+
+
+class StrSub(str):
+    pass
+
+
+class DictSub(dict):
+    pass
+
+
+class ListSub(list):
+    pass
+
+
+def call_envelope(request_id: object, name: object, **params: object) -> dict[str, object]:
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": {}, **params},
+    }
+
+
 class Builder:
     def __init__(self, seed: int, pending_cap: int = 10_000, batch_cap: int = 1000) -> None:
         self.rng = random.Random(seed)
         self.plan = Plan(pending_cap=pending_cap, batch_cap=batch_cap)
         self.kind = {side: self.rng.choice(["int", "int", "int", "str"]) for side in SIDES}
         self.noisy = self.rng.random() < 0.6
+        self.lines = self.rng.random() < 0.5
         self.listed_by: dict[str, list[int]] = {}
         self.key_listed_by: dict[tuple[str, str], list[int]] = {}
         self.listed: dict[str, list[str]] = {}  # raw tool name -> raw declared property names
@@ -297,6 +412,11 @@ class Builder:
         return self.text(self.token())
 
     def send(self, sender: str, message: object) -> None:
+        """Queue a message; in some sessions a share of them arrive as raw lines."""
+        if self.lines and message is not record.AMBIGUOUS and self.rng.random() < 0.4:
+            message = Line(
+                json.dumps(message).encode(), message, "ambiguous" if nonfinite(message) else "ok"
+            )
         self.plan.messages.append((sender, message))
 
     def fresh(self, side: str = "client") -> object:
@@ -433,27 +553,36 @@ class Builder:
                         self.plan.must.add(token.lower())
             return name
 
-        client_name, client_version = identity(), identity()
+        client_tokens: list[tuple[str, bool]] = []
+        client_name, client_version = identity(client_tokens), identity(client_tokens)
         capabilities: dict[str, object] = {
             "roots": {self.planted_text(): self.planted_text()},
             self.planted_text(): {"x": self.planted_text()},
             "sampling": None,
         }
-        self.send(
-            "client",
-            {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "method": "initialize",
-                "params": {
-                    "clientInfo": {"name": client_name, "version": client_version},
-                    "protocolVersion": rng.choice(["2025-06-18", self.planted_text()]),
-                    "capabilities": capabilities,
-                    "_meta": {"k": self.planted_text()},
-                },
-                self.planted_text(): self.planted_text(),
+        envelope: dict[str, object] = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "initialize",
+            "params": {
+                "clientInfo": {"name": client_name, "version": client_version},
+                "protocolVersion": rng.choice(["2025-06-18", self.planted_text()]),
+                "capabilities": capabilities,
+                "_meta": {"k": self.planted_text()},
             },
+        }
+        if rng.random() < 0.05:
+            envelope[self.planted_text()] = self.planted_text()
+        self.plan.gates.append(
+            Gate(
+                len(self.plan.messages),
+                "initialize",
+                [token for token, _ in client_tokens],
+                [token for token, must in client_tokens if must],
+                request=True,
+            )
         )
+        self.send("client", envelope)
         # An initialize request from the server side carries no client door.
         self.send(
             "server",
@@ -568,7 +697,10 @@ class Builder:
         if kind == "ok":
             at = len(self.plan.messages)
             self.plan.gates.append(Gate(at, "tools/list", gate_allowed, gate_must))
-            self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}})
+            listing: dict[str, object] = {"tools": tools}
+            if rng.random() < 0.06:
+                listing["Tools"] = []
+            self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": listing})
             for name, declared in names:
                 if is_clean(name):
                     keys = self.listed.setdefault(name, [])
@@ -677,7 +809,7 @@ class Builder:
             "method": "tools/call",
             "params": params,
         }
-        if rng.random() < 0.3:
+        if rng.random() < 0.03:
             envelope[self.planted_text()] = self.planted_text()
         self.plan.calls[id(envelope)] = (plain_listed, raw_tool)
         self.send("client", envelope)
@@ -720,6 +852,10 @@ class Builder:
                 "_meta": {"k": self.planted_text()},
                 self.planted_text(): self.planted_text(),
             }
+            if rng.random() < 0.06:
+                result[rng.choice(["STRUCTUREDCONTENT", "Content", "iserror"])] = {
+                    "name": self.planted_text()
+                }
             if fate == "is_error":
                 result["isError"] = True
             for leaf in self.plan.leaves[first_leaf:]:
@@ -821,6 +957,9 @@ class Builder:
         """One message that breaks its sender's request stream, whatever the sender."""
         rng = self.rng
         sender = rng.choice(SIDES)
+        if rng.random() < 0.15:
+            self.send(sender, record.AMBIGUOUS)
+            return
         text = self.planted_text()
         breakers: list[object] = [
             {"jsonrpc": "2.0", "id": 7.0, "method": "ping", "params": {"x": text}},
@@ -839,8 +978,95 @@ class Builder:
             [text],
             [{"jsonrpc": "2.0", "method": "ping"}, 7],
             record.AMBIGUOUS,
+            call_envelope(5, text, NAME=text),
+            call_envelope(5, "get_bike", **{"na\u200bme": text}),
+            call_envelope(5, "get_bike", ARGUMENTS={"x": text}),
+            {**call_envelope(5, "get_bike"), "extra": text},
+            {**call_envelope(5, "get_bike"), "Id": 6},
+            {**call_envelope(5, "get_bike"), "result": {}},
+            {"jsonrpc": "2.0", "id": 5, "result": {}, "error": {"message": text}},
+            {"jsonrpc": "2.0", "id": 5, "Id": 6, "result": {"structuredContent": {"a": text}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "notifications/x", "params": text, "result": 1},
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "initialize",
+                "params": {"clientInfo": {"name": text, "NAME": text}},
+            },
+            {"jsonrpc": "2.0", "id": 5, "method": "initialize", "params": [text]},
+            {"jsonrpc": "2.0 ", "id": 5, "method": "ping"},
+            text,
+            5,
+            None,
         ]
+        if rng.random() < 0.3:
+            # Subclasses never come out of a parser, so they are handed over directly.
+            subclassed: list[object] = [
+                {"jsonrpc": "2.0", "id": IntSub(5), "method": "ping", "params": {"x": text}},
+                {"jsonrpc": "2.0", "id": StrSub("abc"), "method": "ping", "params": {"x": text}},
+                {"jsonrpc": "2.0", "id": 5, "method": StrSub("ping"), "params": {"x": text}},
+                {"jsonrpc": StrSub("2.0"), "id": 5, "method": "ping", "params": {"x": text}},
+                DictSub({"jsonrpc": "2.0", "id": 5, "method": "ping", "params": {"x": text}}),
+                call_envelope(5, "get_bike", **{"x": text}) | {"params": DictSub(name=text)},
+                ListSub([{"jsonrpc": "2.0", "id": 5, "method": "ping", "params": {"x": text}}]),
+            ]
+            self.plan.messages.append((sender, rng.choice(subclassed)))
+            return
         self.send(sender, rng.choice(breakers))
+
+    def poisoned_listing(self) -> None:
+        """A tools/list request that is not plain, then an answer that registers a tool.
+
+        The request has a subclass for an id, or a result or error beside its method. It is not
+        plain, so the answer is unpaired and the tool's name stays out."""
+        number = next(self.ids)
+        raw: object = number if self.kind["client"] == "int" else f"id-{number}"
+        request: dict[str, object] = {"jsonrpc": "2.0", "id": raw, "method": "tools/list"}
+        variant = self.rng.choice(["subclass", "result", "error"])
+        if variant == "subclass":
+            request["id"] = IntSub(number) if self.kind["client"] == "int" else StrSub(raw)  # type: ignore[arg-type]
+        elif variant == "result":
+            request["result"] = {}
+        else:
+            request["error"] = {"code": 1}
+        token = self.token()
+        listing = {"tools": [self.tool_document(token, [])]}
+        self.plan.messages.append(("client", request))
+        self.plan.messages.append(("server", {"jsonrpc": "2.0", "id": raw, "result": listing}))
+
+    def raw_line(self) -> None:
+        """A line that is not strict JSON, or only whitespace, or something the caller lost."""
+        rng = self.rng
+        sender = rng.choice(SIDES)
+        token = self.token().encode()
+        call = (
+            b'{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"get_bike",'
+            b'"arguments":{"x":"%s"}}}'
+        )
+        lines: list[bytes] = [
+            b"Server started " + token,
+            call % (7, b"\xff" + token),
+            call % (7, b"\x80" + token),
+            call % (7, b"\xc0\xaf" + token),
+            b"\xef\xbb\xbf" + call % (7, token),
+            (call % (7, token)).decode().encode("utf-16"),
+            call % (7, token) + b",",
+            call % (7, token) + b" // " + token,
+            call % (7, token) + b" {}",
+            (call % (7, token))[:-2] + b",}}",
+            b'{"id":1,"id":2,"method":"ping","params":{"x":"' + token + b'"}}',
+            b'{"x":NaN,"y":"' + token + b'"}',
+            b"{'x':'" + token + b"'}",
+            b'{"x":1e999,"y":"' + token + b'"}',
+        ]
+        if rng.random() < 0.3:
+            self.plan.messages.append(
+                (sender, Line(b" \r\t\n"[: rng.randint(0, 4)], None, "blank"))
+            )
+        elif rng.random() < 0.25:
+            self.plan.messages.append((sender, Lost(sender)))
+        else:
+            self.plan.messages.append((sender, Line(rng.choice(lines), None, "ambiguous")))
 
     def batch(self) -> None:
         """A batch of requests, possibly past the cap or with a repeated id, then answers."""
@@ -878,8 +1104,11 @@ class Builder:
             self.malformed,
             self.gap,
             self.batch,
+            self.raw_line,
         ]
-        weights = [1, 3, 8, 3, 2, 3, 1, 1, 2]
+        weights = [1, 3, 8, 3, 2, 3, 1, 1, 2, 1]
+        if rng.random() < 0.2:
+            self.poisoned_listing()
         if rng.random() < 0.8:
             self.initialize()
         if rng.random() < 0.85:
@@ -892,7 +1121,9 @@ class Builder:
     def finish(self) -> None:
         rng = self.rng
         plan = self.plan
-        paired = pair_responses(plan.messages, plan.calls, plan.pending_cap, plan.batch_cap)
+        paired, plain_requests = pair_responses(
+            plan.messages, plan.calls, plan.pending_cap, plan.batch_cap
+        )
         for leaf in plan.leaves:
             if (
                 leaf.eligible
@@ -906,7 +1137,10 @@ class Builder:
                     for gate in plan.gates
                 )
             ):
-                leaf.eligible = False
+                if leaf.root == "args":
+                    leaf.eligible = False
+                else:
+                    leaf.registered = False
             if leaf.msg is None:
                 continue
             request = paired.get(leaf.msg)
@@ -916,7 +1150,10 @@ class Builder:
             leaf.raw_tool = request.raw_tool if usable and request.call else None
         for gate in plan.gates:
             request = paired.get(gate.msg)
-            if request is not None and request.method == gate.method:
+            if gate.request and gate.msg in plain_requests:
+                self.allow(*gate.allowed)
+                plan.must.update(token.lower() for token in gate.must)
+            elif request is not None and request.method == gate.method:
                 self.allow(*gate.allowed)
                 plan.must.update(token.lower() for token in gate.must)
         entries: list[str] = []
@@ -947,10 +1184,22 @@ class Builder:
             if not leaf.eligible:
                 continue
             full = ("error", "message") if leaf.root == "error" else (leaf.root, *leaf.path)
-            if ("*", full) in parsed or (leaf.tool is not None and (leaf.tool, full) in parsed):
+            if ("*", full) in parsed or (
+                leaf.registered and leaf.tool is not None and (leaf.tool, full) in parsed
+            ):
                 self.allow(*leaf.key_tokens)
                 if leaf.length <= 256 and not leaf.in_array:
                     self.allow(leaf.token)
+
+
+def deliver(recorder: Any, sender: str, message: object) -> None:
+    """What the proxy does with what it reads: parse a line, report a loss, relay the rest."""
+    if isinstance(message, Lost):
+        recorder.lost(message.side)
+    elif isinstance(message, Line):
+        recorder.message(sender, record.parse_message(message.data))
+    else:
+        recorder.message(sender, message)
 
 
 def check_seed(seed: int, directory: Path) -> list[str]:
@@ -974,7 +1223,7 @@ def _check_seed(seed: int, directory: Path, pending_cap: int, batch_cap: int) ->
     session = Session(directory, Allowlist.parse(plan.entries))
     noises = random.Random(seed)
     for sender, message in plan.messages:
-        session.recorder.message(sender, message)  # type: ignore[arg-type]
+        deliver(session.recorder, sender, message)
         if noises.random() < 0.15:
             session.recorder.note(noises.choice(["upstream_stdin_closed", "other", 5]))  # type: ignore[arg-type]
     session.close()
@@ -1029,7 +1278,7 @@ def test_the_property_test_sees_markers_it_should(tmp_path):
         plan = Builder(seed).build()
         session = Session(tmp_path / str(seed), Allowlist.parse(plan.entries))
         for sender, message in plan.messages:
-            session.recorder.message(sender, message)  # type: ignore[arg-type]
+            deliver(session.recorder, sender, message)
         session.close()
         lowered = session.raw().decode().lower()
         kept += sum(marker in lowered for marker in plan.allowed)
@@ -1089,3 +1338,16 @@ def test_a_key_door_patched_open_fails_the_property_test(tmp_path, monkeypatch):
 
 def test_the_unpatched_recorder_passes_the_same_seeds(tmp_path):
     assert run_seeds(range(60), tmp_path) == {}
+
+
+def test_the_generator_reaches_every_class_of_message():
+    seen: dict[str, int] = {"ok": 0, "ambiguous": 0, "blank": 0, "lost": 0, "sentinel": 0}
+    for seed in range(100):
+        for _, message in Builder(seed).build().messages:
+            if isinstance(message, Line):
+                seen[message.kind] += 1
+            elif isinstance(message, Lost):
+                seen["lost"] += 1
+            elif message is record.AMBIGUOUS:
+                seen["sentinel"] += 1
+    assert all(count >= 3 for count in seen.values()), seen
