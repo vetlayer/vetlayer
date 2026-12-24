@@ -288,7 +288,9 @@ def _panel(summary: ReportSummary, rules_url: str) -> str:
 
 def _start(summary: ReportSummary, ci_command: str | None) -> str:
     out = ['<section class="block"><div class="wrap"><h2 class="k">Where to start</h2>']
-    out.append(f'<p class="lead">{_esc(summary.lead)}</p>')
+    # a lead with nothing to fix is a longer sentence than a count, and gets a wider line
+    lead = "lead long" if summary.clean else "lead"
+    out.append(f'<p class="{lead}">{_esc(summary.lead)}</p>')
     if summary.steps:
         out.append('<ol class="steps">')
         for step in summary.steps:

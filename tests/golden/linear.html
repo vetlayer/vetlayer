@@ -58,6 +58,7 @@ mark { background: none; color: inherit; font-weight: 700; text-decoration: unde
 .h2 { font-weight: 700; font-size: 34px; line-height: 1.12; letter-spacing: -.012em; text-wrap: balance; }
 .h3 { font-weight: 700; font-size: 20px; line-height: 1.25; }
 .lead { font-size: 38px; font-weight: 700; line-height: 1.1; letter-spacing: -.014em; text-wrap: balance; max-width: 22ch; margin-top: 10px; }
+.lead.long { max-width: 30ch; }
 .sub { color: var(--soft); max-width: 62ch; margin-top: 12px; }
 .k { font-size: 14.5px; font-weight: 700; color: var(--soft); }
 .note { font-size: 15px; color: var(--soft); margin-top: 14px; }
@@ -121,8 +122,9 @@ a.tile.t-need { background: transparent; border: 1.5px dashed var(--line2); }
 .seg { display: none; background: var(--sheet2); border: 1.5px solid var(--line); border-radius: 8px; padding: 3px; }
 .seg label { cursor: pointer; position: relative; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg span { display: block; padding: 9px 16px; border-radius: 5px; font-size: 15px; font-weight: 500; }
+.seg span { display: block; padding: 7.5px 14.5px; border: 1.5px solid transparent; border-radius: 5px; font-size: 15px; font-weight: 500; }
 .seg input:checked + span { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+/* the transparent border is drawn in forced-colors mode, which marks the chosen side there */
 .seg input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 /* without :has() both lists show, one after the other, and there is no switch */
 .view + .view { margin-top: 44px; }
@@ -182,6 +184,13 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
 .finds .ft { font-weight: 700; }
 .finds p { grid-column: 2; font-size: 15.5px; line-height: 1.45; }
 .finds p.fix { color: var(--soft); }
+
+/* print: a closed row stays closed on paper (a print rule cannot open a details element), so the
+   page prints as the reader left it; the chosen side of the switch is told by its border, since
+   a background is not printed */
+@media print {
+  .seg input:checked + span { border-color: var(--ink); color: var(--ink); background: none; }
+}
 
 /* narrow screens */
 @media (max-width: 640px) {

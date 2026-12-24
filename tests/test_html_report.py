@@ -1136,9 +1136,14 @@ def test_the_stylesheet_has_the_light_tokens_and_no_font_file_or_url():
 
 def test_the_stylesheet_has_one_breakpoint_at_640px_and_no_other_query_but_has():
     media = [c for c, _, _ in RULES_CSS if c.startswith("@media")]
-    assert set(media) == {"@media (max-width: 640px)"}
+    assert set(media) == {"@media (max-width: 640px)", "@media print"}
     contexts = {c for c, _, _ in RULES_CSS}
-    assert contexts == {"", "@media (max-width: 640px)", "@supports selector(:has(*))"}
+    assert contexts == {
+        "",
+        "@media (max-width: 640px)",
+        "@media print",
+        "@supports selector(:has(*))",
+    }
 
 
 def test_focus_is_the_outline_of_the_tokens():
@@ -1557,3 +1562,29 @@ def test_r1_never_closes_the_names_that_do_not_match():
 def test_the_hidden_label_of_an_r1_list_is_not_turned_into_a_box_that_shows():
     assert rule_css(".nl, .nl li")["display"] == "contents"
     assert rule_css(".nl li.vh")["display"] == "block"  # beats `.nl li` for the label
+
+
+def test_print_gives_the_chosen_side_of_the_switch_an_ink_border_and_ink_text():
+    chosen = rule_css(".seg input:checked + span", "@media print")
+    assert chosen["border-color"] == "var(--ink)" and chosen["color"] == "var(--ink)"
+    assert chosen["background"] == "none"
+    # the print rules hold nothing else: closed rows stay closed on paper (see the comment)
+    assert {s for c, s, _ in RULES_CSS if c == "@media print"} == {".seg input:checked + span"}
+    assert "stays closed" in REPORT_CSS
+
+
+def test_the_chosen_side_has_a_border_in_forced_colors_that_moves_nothing():
+    plain = rule_css(".seg span")
+    assert plain["border"] == "1.5px solid transparent"
+    assert plain["padding"] == "7.5px 14.5px"  # the old 9px 16px less the border
+    assert "border" not in rule_css(".seg input:checked + span")
+
+
+def test_the_clean_lead_has_room_for_its_sentence_and_the_others_do_not():
+    assert rule_css(".lead")["max-width"] == "22ch"
+    assert rule_css(".lead.long")["max-width"] == "30ch"
+    clean = sections(clean_report()).find("p", "lead")[0]
+    assert clean.classes == ["lead", "long"]
+    assert sections(bikeshop_report()).find("p", "lead")[0].classes == ["lead"]
+    empty = sections(mini()).find("p", "lead")[0]
+    assert empty.classes == ["lead", "long"]
