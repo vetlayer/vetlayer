@@ -4,7 +4,7 @@ R1  Tools are tasks, not endpoints  (1 critical)
   critical  -  8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint
 
 R4  Do not ship the same action under two names  (1 warning)
-  warning  get_tickets  same action as "list_tickets" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other
+  warning  get_tickets  looks like the same action as "list_tickets" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other
 
 R5  A description says when to use the tool and when not to  (9 warning)
   warning  delete_ticket  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
@@ -20,13 +20,13 @@ R5  A description says when to use the tool and when not to  (9 warning)
 R6  Six required parameters at most  (4 warning)
   warning  get_tickets  parameter "options" is a free-form object with no schema: replace it with a few typed parameters
   warning  list_tickets  parameter "options" is a free-form object with no schema: replace it with a few typed parameters
-  warning  post_tickets  has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task
-  warning  put_ticket_by_id  has 9 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task
+  warning  post_tickets  has 7 required parameters, over the limit of six: make some optional with defaults, or split the tool by task
+  warning  put_ticket_by_id  has 9 required parameters, over the limit of six: make some optional with defaults, or split the tool by task
 
 R7  Enums over free strings where the set is known  (3 warning)
-  warning  get_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject
-  warning  list_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject
-  warning  put_ticket_by_id  parameter "status" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject
+  warning  get_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum that lists the allowed values
+  warning  list_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum that lists the allowed values
+  warning  put_ticket_by_id  parameter "status" lists its allowed values in the description but has no enum: add an enum that lists the allowed values
 
 R9  Every write proposes, then confirms, then executes  (4 critical)
   critical  delete_ticket  looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves

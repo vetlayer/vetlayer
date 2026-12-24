@@ -25,12 +25,12 @@ class DirectToolOnlyWhereARecordMoves:
         )
         if writes < 1 or reads < RATIO * writes:
             return []
-        noun = "write tool" if writes == 1 else "write tools"
+        looks = "1 looks like a write" if writes == 1 else f"{writes} look like writes"
         return [
             Finding(
                 rule=self.id,
                 severity=self.severity,
-                message=f"{reads} read tools for {writes} {noun}, three to one or more: {FIX}",
+                message=(f"{reads} tools look like reads and {looks}, three to one or more: {FIX}"),
                 fix=FIX,
                 doc=doc_url(self.id),
                 evidence=[

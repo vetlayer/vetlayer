@@ -7,7 +7,7 @@ from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import allowed_values_span
 from vetlayer.surface import Surface, Tool, one_line
 
-FIX = "add an enum, so an agent cannot pass a value the server will reject"
+FIX = "add an enum that lists the allowed values"
 
 
 class EnumsOverFreeStrings:

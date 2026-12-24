@@ -28,7 +28,7 @@ class SixRequiredParametersAtMost:
                 findings.append(
                     self._finding(
                         tool,
-                        f"has {required} required parameters; past six, agents guess: "
+                        f"has {required} required parameters, over the limit of six: "
                         f"{FIX_REQUIRED}",
                         FIX_REQUIRED,
                         required_evidence(required),

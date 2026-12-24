@@ -56,7 +56,7 @@ Two tools look like the same action.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
-| get\_tickets | “Get tickets.” | Same action as "list\_tickets" (same verb and object in the name; near-identical descriptions). |
+| get\_tickets | “Get tickets.” | Looks like the same action as "list\_tickets" (same verb and object in the name; near-identical descriptions). |
 
 Fix: Keep one tool and remove or rename the other.
 
@@ -90,8 +90,8 @@ Warning, 4 tools
 | --- | --- | --- |
 | get\_tickets | options (object) “Options.” | Parameter "options" is a free-form object with no schema. Replace it with a few typed parameters. |
 | list\_tickets | options (object) “Options.” | Parameter "options" is a free-form object with no schema. Replace it with a few typed parameters. |
-| post\_tickets | “Create ticket.” | Has 7 required parameters; past six, agents guess. Make some optional with defaults, or split the tool by task. |
-| put\_ticket\_by\_id | “Update ticket.” | Has 9 required parameters; past six, agents guess. Make some optional with defaults, or split the tool by task. |
+| post\_tickets | “Create ticket.” | Has 7 required parameters, over the limit of six. Make some optional with defaults, or split the tool by task. |
+| put\_ticket\_by\_id | “Update ticket.” | Has 9 required parameters, over the limit of six. Make some optional with defaults, or split the tool by task. |
 
 ### [R7](https://vetlayer.dev/rules#r7) Enums over free strings where the set is known
 
@@ -105,7 +105,7 @@ Warning, 3 tools
 | list\_tickets | status (string) “Status filter: open, in\_progress, done” | Parameter "status" lists its allowed values in the description but has no enum. |
 | put\_ticket\_by\_id | status (string) “Status: open, in\_progress, done” | Parameter "status" lists its allowed values in the description but has no enum. |
 
-Fix: Add an enum, so an agent cannot pass a value the server will reject.
+Fix: Add an enum that lists the allowed values.
 
 ### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes
 
