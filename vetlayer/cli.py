@@ -403,8 +403,10 @@ def scan(
     A scan makes one connection at a time to a domain (the last two labels of the host) and
     waits a second between two of them. It prints one line per server on stdout and, on stderr,
     a progress line every 500 results. After 20 results in a row that never reached their
-    server, it checks this machine's own connection; if that is down it stops, takes those 20
-    rows back out of the summary and exits 3, and the same command with --resume goes on.
+    server, it checks this machine's own connection (not behind a proxy). If that is down and no
+    entry in flight reaches its server, it stops, takes those 20 rows back out of the summary
+    and exits 3; those entries have no row, and the same command with --resume scans them. A
+    server that answered is never contacted again.
 
     Exits 0 when the scan ran to the end, whatever the servers answered, 2 when the file or
     the output directory cannot be used, and 3 when the connection of this machine is down.

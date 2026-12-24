@@ -13,7 +13,7 @@ from url_servers import stub_server
 from vetlayer import scan as scan_module
 from vetlayer.scan import PROGRESS_EVERY, Entry, Outcome, scan_servers
 
-pytestmark = pytest.mark.usefixtures("no_domain_pause")
+pytestmark = pytest.mark.usefixtures("no_domain_pause", "no_outside_lookup")
 
 ELAPSED = r"\d+:\d\d:\d\d elapsed"
 

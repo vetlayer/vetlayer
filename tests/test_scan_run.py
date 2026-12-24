@@ -37,7 +37,7 @@ from vetlayer.scan import (
 )
 from vetlayer.surface import Surface, SurfaceError, Tool
 
-pytestmark = pytest.mark.usefixtures("no_domain_pause")
+pytestmark = pytest.mark.usefixtures("no_domain_pause", "no_outside_lookup")
 
 CLOCK = lambda: datetime(2026, 12, 23, 18, 4, 5, tzinfo=UTC)  # noqa: E731
 PINNED = "2026-12-23T18:04:05Z"

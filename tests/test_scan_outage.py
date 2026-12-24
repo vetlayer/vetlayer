@@ -26,7 +26,7 @@ from vetlayer.scan import (
 )
 from vetlayer.surface import SurfaceError
 
-pytestmark = pytest.mark.usefixtures("no_domain_pause")
+pytestmark = pytest.mark.usefixtures("no_domain_pause", "no_outside_lookup")
 
 FAILS = {"unreachable": ("unreachable", "unreachable"), "timeout": ("unreachable", "timeout")}
 
@@ -35,8 +35,9 @@ def outcome(word: str) -> Outcome:
     if word in FAILS:
         status, kind = FAILS[word]
         return Outcome(status, message="No connection.", kind=kind)
-    if word == "error":
-        return Outcome("error", message="Bad answer.", kind="error")
+    if word in ("error", "auth_required", "compressed"):
+        kinds = {"error": "error", "auth_required": "auth", "compressed": "compressed"}
+        return Outcome(word, message="Answered.", kind=kinds[word])
     return Outcome("ok", report_text="{}", columns={"tools": "0"})
 
 
@@ -72,10 +73,9 @@ def go(entries, out, reader, check, **kwargs):
             scan_servers,
             entries,
             Path(out),
-            environ={},
+            **({"environ": {}} | kwargs),
             lint_entry=reader,
             check_connection=check,
-            **kwargs,
         )
     )
 
@@ -347,3 +347,182 @@ def test_the_check_gives_each_host_a_bounded_time(monkeypatch):
     monkeypatch.setattr(scan_module.anyio, "connect_tcp", slow)
     assert up("a.invalid", "b.invalid", port=1, timeout_s=0.05) is False
     assert seen == ["a.invalid", "b.invalid"]
+
+
+# --- answers that arrive while the check runs -----------------------------------------------------
+
+
+class SlowReader:
+    """Entry `slow` answers with `word` after `delay` seconds; every other entry gets `rest`."""
+
+    def __init__(self, slow=1, word="ok", delay=0.2, rest="unreachable") -> None:
+        self.slow, self.word, self.delay, self.rest = slow, word, delay, rest
+        self.calls: list[int] = []
+
+    async def __call__(self, entry: Entry) -> Outcome:
+        self.calls.append(entry.index)
+        if entry.index == self.slow:
+            await anyio.sleep(self.delay)
+            return outcome(self.word)
+        await anyio.sleep(0)
+        return outcome(self.rest)
+
+
+class SlowCheck:
+    def __init__(self, up: bool, delay: float = 0.5, reader=None) -> None:
+        self.up, self.delay, self.reader = up, delay, reader
+        self.calls = 0
+        self.started_before = self.started_after = None
+
+    async def __call__(self) -> bool:
+        self.calls += 1
+        self.started_before = len(self.reader.calls) if self.reader else None
+        await anyio.sleep(self.delay)
+        self.started_after = len(self.reader.calls) if self.reader else None
+        return self.up
+
+
+def long_entries():
+    return [Entry(n, f"S{n}", f"https://h.d{n}.example/m") for n in range(1, 40)]
+
+
+@pytest.mark.parametrize("word", ["ok", "auth_required", "error", "compressed"])
+def test_a_server_that_answers_during_the_check_keeps_its_row_and_overturns_the_stop(
+    word, tmp_path
+):
+    reader = SlowReader(word=word)
+    check = SlowCheck(up=False, reader=reader)
+    results = go(long_entries(), tmp_path, reader, check)
+    assert check.calls == 1
+    assert len(results) == len(rows(tmp_path)) == 39
+    assert {row["server"]: row["status"] for row in rows(tmp_path)}["S1"] == word
+    if word == "ok":
+        assert (tmp_path / "h.d1.example" / "report.json").is_file()
+    again = SlowReader()
+    assert go(long_entries(), tmp_path, again, Check(up=True), resume=True) == []
+    assert reader.calls.count(1) == 1 and again.calls == []
+
+
+def test_an_answer_that_was_in_flight_is_not_contacted_again_after_a_stop_that_stands(tmp_path):
+    reader = SlowReader(word="ok", delay=0.2)
+    go(long_entries(), tmp_path, reader, SlowCheck(up=False, reader=reader))
+    after = SlowReader(slow=0, rest="ok")
+    go(long_entries(), tmp_path, after, Check(up=True), resume=True)
+    assert reader.calls.count(1) == 1
+    assert 1 not in after.calls
+
+
+def test_a_stop_with_everything_in_flight_also_failing_leaves_those_without_a_row(tmp_path):
+    reader = SlowReader(word="unreachable", delay=0.2)
+    check = SlowCheck(up=False, reader=reader)
+    with pytest.raises(ConnectionDownError) as stopped:
+        go(long_entries(), tmp_path, reader, check)
+    assert stopped.value.added == 0
+    assert rows(tmp_path) == []
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+    started = list(reader.calls)
+    again = Reader({}, default="ok")
+    go(long_entries(), tmp_path, again, Check(up=True), resume=True)
+    assert sorted(again.calls) == list(range(1, 40))
+    assert len(rows(tmp_path)) == 39
+    assert set(started) <= set(again.calls)
+
+
+def test_nothing_new_starts_between_the_streak_and_the_verdict(tmp_path):
+    reader = SlowReader(word="unreachable", delay=0.2)
+    check = SlowCheck(up=False, reader=reader)
+    with pytest.raises(ConnectionDownError):
+        go(long_entries(), tmp_path, reader, check)
+    assert check.started_before == check.started_after
+    check = SlowCheck(up=True, reader=reader)
+    reader.calls.clear()
+    go(long_entries(), tmp_path / "up", reader, check)
+    assert check.started_before == check.started_after
+
+
+def test_the_take_back_offset_is_exact_when_rows_finish_during_the_check(tmp_path):
+    seen: list[bytes] = []
+    counts: list[int] = []
+    reader = Reader({n: "unreachable" for n in range(6, 60)})
+
+    def on_result(result):
+        if result.entry.index == 5:
+            seen.append((tmp_path / "summary.csv").read_bytes())
+
+    class Counting(SlowCheck):
+        async def __call__(self):
+            counts.append(len(rows(tmp_path)))
+            found = await super().__call__()
+            counts.append(len(rows(tmp_path)))
+            return found
+
+    check = Counting(up=False, delay=0.1)
+    with pytest.raises(ConnectionDownError) as stopped:
+        go(entries_for(60), tmp_path, reader, check, on_result=on_result)
+    assert counts[0] == counts[1] == 5 + 20
+    assert stopped.value.added == 5
+    assert (tmp_path / "summary.csv").read_bytes() == seen[0]
+    assert len(rows(tmp_path)) == 5
+
+
+# --- behind a proxy -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"])
+def test_behind_a_proxy_the_guard_does_not_check_and_goes_on(name, tmp_path, monkeypatch):
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    check = Check(up=False)
+    reader = Reader({}, default="unreachable")
+    results = go(
+        entries_for(25), tmp_path, reader, check, environ={name: "http://proxy.example:3128"}
+    )
+    assert check.calls == 0
+    assert len(results) == len(rows(tmp_path)) == 25
+
+
+@pytest.mark.parametrize("environ", [{}, {"HTTPS_PROXY": ""}, {"HTTP_PROXY": "http://p.example"}])
+def test_without_a_proxy_for_https_the_guard_checks(environ, tmp_path, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    check = Check(up=False)
+    with pytest.raises(ConnectionDownError):
+        go(entries_for(25), tmp_path, Reader({}, default="unreachable"), check, environ=environ)
+    assert check.calls == 1
+
+
+# --- the replacement of the file and the check's own cleanup --------------------------------------
+
+
+def test_the_new_summary_is_synced_before_it_replaces_the_old_one(
+    one_at_a_time, tmp_path, monkeypatch
+):
+    events = []
+    real_fsync, real_replace = scan_module.os.fsync, scan_module.os.replace
+    monkeypatch.setattr(
+        scan_module.os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd))
+    )
+    monkeypatch.setattr(
+        scan_module.os, "replace", lambda a, b: (events.append("replace"), real_replace(a, b))
+    )
+    with pytest.raises(ConnectionDownError):
+        go(entries_for(25), tmp_path, Reader({}, default="unreachable"), Check(up=False))
+    assert "fsync" in events and "replace" in events
+    assert events.index("fsync") < events.index("replace")
+
+
+def test_an_error_while_closing_the_connection_counts_as_no_answer(monkeypatch):
+    class Stream:
+        async def aclose(self):
+            raise OSError("closing failed")
+
+    async def connect(host, port):
+        return Stream()
+
+    monkeypatch.setattr(scan_module.anyio, "connect_tcp", connect)
+    assert up("a.invalid", port=1) is False
+
+
+def test_the_lookup_guard_records_a_name_outside_this_machine(no_outside_lookup):
+    with pytest.raises(socket.gaierror):
+        socket.getaddrinfo("outside-host.example", 443)
+    assert no_outside_lookup.offenders == ["outside-host.example"]
+    no_outside_lookup.offenders.clear()

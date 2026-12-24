@@ -250,9 +250,10 @@ def test_it_describes_resume_and_the_refusal_without_it():
     text = " ".join(section().split())
     assert "vetlayer scan --servers servers.yaml --out scan-out --resume" in text
     assert (
-        "skips every server whose URL already has a row in `scan-out/summary.csv` and contacts "
-        "nobody twice"
+        "skips every server whose URL already has a row in `scan-out/summary.csv`, so a server "
+        "that answered is never contacted again"
     ) in text
+    assert "contacts nobody twice" not in text
     assert "A last row that was cut short is dropped and its server is scanned again." in text
     assert (
         "Without `--resume`, an output directory whose `summary.csv` already holds a result row "
@@ -289,9 +290,15 @@ def test_it_states_the_outage_stop_the_module_enforces():
         assert f"`{host}`" in text
     assert f"port {scan.CHECK_PORT} of" in text
     assert (
-        "If neither connects, the scan stops with exit code 3, takes the rows of those "
+        "If neither connects, the scan lets the entries already in flight finish and starts no "
+        "new one: if any of them reaches its server, it keeps its row and the scan goes on. "
+        "Otherwise the scan stops with exit code 3, takes the rows of those "
         f"{scan.OUTAGE_STREAK} back out of `summary.csv`"
     ) in text
+    assert "have no row, and `--resume` scans them" in text
+    assert "The outage stop does not apply behind a proxy" in text
+    for name in scan._PROXY_VARIABLES:
+        assert f"`{name}`" in text
     assert "If one connects, the scan goes on and counts again from zero." in text
     assert (
         "Exit codes: 0 when the scan ran to the end, 2 when the file or the output directory "

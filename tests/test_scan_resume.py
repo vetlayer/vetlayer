@@ -17,7 +17,7 @@ from url_servers import stub_server
 from vetlayer import scan as scan_module
 from vetlayer.scan import CSV_COLUMNS, Entry, ScanOutputError, scan_servers
 
-pytestmark = pytest.mark.usefixtures("no_domain_pause")
+pytestmark = pytest.mark.usefixtures("no_domain_pause", "no_outside_lookup")
 
 SUMMARY_COLUMNS = ",".join(CSV_COLUMNS)
 
@@ -343,3 +343,95 @@ def test_the_help_text_names_the_flag_and_the_refusal():
     result = invoke("scan", "--help")
     assert "--resume" in result.stdout
     assert "new" in result.stdout
+
+
+# --- the same server under another spelling -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("https://Shop.example/mcp", "https://shop.example/mcp"),
+        ("https://shop.example:443/mcp", "https://shop.example/mcp"),
+        ("https://shop.example", "https://shop.example/"),
+        ("http://shop.example:80/mcp", "http://SHOP.example/mcp"),
+    ],
+)
+def test_a_url_spelled_another_way_is_the_same_server_on_resume(first, second, tmp_path):
+    calls = []
+
+    async def reader(entry):
+        calls.append(entry.url)
+        return scan_module.Outcome("error", message="x", kind="error")
+
+    go([Entry(1, "Shop", first)], tmp_path, lint_entry=reader)
+    assert go([Entry(1, "Shop", second)], tmp_path, lint_entry=reader, resume=True) == []
+    assert calls == [first]
+
+
+def test_a_row_whose_url_cannot_be_parsed_does_not_stop_a_resume(tmp_path):
+    with open(tmp_path / "summary.csv", "w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(CSV_COLUMNS)
+        for url in ("not a url", "https://shop.example:99999/mcp", "ftp://old.example/x", ""):
+            row = dict.fromkeys(CSV_COLUMNS, "")
+            row.update(server="Old", url=url, status="error")
+            writer.writerow([row[c] for c in CSV_COLUMNS])
+    calls = []
+
+    async def reader(entry):
+        calls.append(entry.url)
+        return scan_module.Outcome("error", message="x", kind="error")
+
+    go([Entry(1, "New", "https://new.example/mcp")], tmp_path, lint_entry=reader, resume=True)
+    assert calls == ["https://new.example/mcp"]
+    assert len(rows(tmp_path)) == 5
+
+
+def test_a_directory_named_by_a_row_of_another_spelling_is_still_taken(tmp_path):
+    entry = Entry(1, "Shop", "https://shop.example/mcp")
+    taken = scan_module.directory_names([entry.url])[0]
+    (tmp_path / taken).mkdir()
+    (tmp_path / taken / "report.json").write_text("other")
+    row = dict.fromkeys(CSV_COLUMNS, "")
+    row.update(server="Other", url="https://other.example/mcp", status="ok", directory=taken)
+    with open(tmp_path / "summary.csv", "w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(CSV_COLUMNS)
+        writer.writerow([row[c] for c in CSV_COLUMNS])
+
+    async def answers(entry):
+        return scan_module.Outcome("ok", report_text="{}", columns={"tools": "0"})
+
+    go([entry], tmp_path, resume=True, lint_entry=answers)
+    assert rows(tmp_path)[1]["directory"] != taken
+    assert (tmp_path / taken / "report.json").read_text() == "other"
+
+
+# --- a last row cut inside a character ------------------------------------------------------------
+
+
+def test_a_last_row_cut_inside_a_multi_byte_character_is_dropped_like_any_torn_row(tmp_path):
+    entries = [Entry(n, f"Caf\u00e9 {n}", f"https://s{n}.example/mcp") for n in range(1, 4)]
+    calls = []
+
+    async def reader(entry):
+        calls.append(entry.index)
+        return scan_module.Outcome("error", message="x", kind="error")
+
+    go(entries, tmp_path, lint_entry=reader)
+    data = (tmp_path / "summary.csv").read_bytes()
+    start = data.rstrip(b"\n").rindex(b"\n") + 1
+    cut = data.index(b"\xc3", start) + 1
+    (tmp_path / "summary.csv").write_bytes(data[:cut])
+    kept = data[:start]
+    go(entries, tmp_path, lint_entry=reader, resume=True)
+    assert calls == [1, 2, 3, 3]
+    assert (tmp_path / "summary.csv").read_bytes().startswith(kept)
+    assert len(rows(tmp_path)) == 3
+
+
+def test_a_header_cut_inside_a_character_is_a_summary_with_other_columns(tmp_path):
+    (tmp_path / "summary.csv").write_bytes(b"server,url\xc3")
+    with pytest.raises(ScanOutputError, match="different columns"):
+        go([], tmp_path, resume=True, lint_entry=None)

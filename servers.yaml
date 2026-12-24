@@ -23,11 +23,12 @@
 # the host, so `api.shop.example.com` is `example.com`) and waits 1 second between two of them;
 # a server that waits for its domain does not hold one of the four places. Rows are written as
 # servers finish. If a run stops, the same command with --resume goes on from summary.csv and
-# contacts nobody twice; without --resume an --out directory that already holds results is
+# never contacts a server that answered a second time; without --resume an --out directory that already holds results is
 # refused, so use --resume or a new --out directory. If 20 results in a row never reached
 # their server and this machine's own connection is down (a check on one.one.one.one and
-# dns.google, port 443), the scan stops with exit code 3 and takes those 20 rows back; run
-# the same command with --resume. A progress line goes to stderr every 500 results.
+# dns.google, port 443) and no entry in flight reaches its server, the scan stops with exit
+# code 3 and takes those 20 rows back; those entries have no row and --resume scans them. The
+# stop does not apply behind a proxy (HTTPS_PROXY or ALL_PROXY set): the scan goes on. A progress line goes to stderr every 500 results.
 #
 # The official MCP registry lists public servers. To scan them, save its export by hand
 # (one file per page; follow metadata.nextCursor with &cursor=... until there is none):

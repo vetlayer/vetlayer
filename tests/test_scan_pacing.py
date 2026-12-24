@@ -26,6 +26,8 @@ from vetlayer.surface import Surface, SurfaceError, Tool
 
 PAUSE = DOMAIN_PAUSE_S
 
+pytestmark = pytest.mark.usefixtures("no_outside_lookup")
+
 
 class VirtualTime:
     """A monotonic clock and a sleep whose time passes only when every task is waiting.
@@ -137,10 +139,24 @@ def run_virtual(entries, out, duration=lambda entry: 1.0, **kwargs):
         ("http://2130706433/mcp", "2130706433"),
         ("http://0x7f.1/mcp", "0x7f.1"),
         ("http://0177.0.0.1/mcp", "0177.0.0.1"),
+        ("http://127.1/mcp", "127.1"),
+        ("https://api\u3002shop\u3002example/mcp", "shop.example"),
+        ("https://B\u00dcCHER.example/mcp", "b\u00fccher.example"),
+        ("https://xn--bcher-kva.example/mcp", "b\u00fccher.example"),
+        ("https://www.xn--bcher-kva.example/mcp", "b\u00fccher.example"),
     ],
 )
 def test_the_domain_is_the_last_two_labels_of_the_host_or_an_address_as_written(url, domain):
     assert domain_of(url) == domain
+
+
+def test_hosts_spelled_alike_to_the_client_are_one_domain():
+    spellings = [
+        "https://B\u00dcCHER.example/a",
+        "https://xn--bcher-kva.example/b",
+        "https://shop.B\u00dcCHER.example/c",
+    ]
+    assert len({domain_of(url) for url in spellings}) == 1
 
 
 def test_the_domain_function_says_what_it_groups():

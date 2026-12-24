@@ -24,9 +24,11 @@ from datetime import UTC, datetime
 from functools import partial
 from os import PathLike
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import anyio
+import httpx2
 import yaml
 
 from vetlayer import __version__
@@ -203,6 +205,14 @@ def server_key(url: str) -> tuple[str, str, int | None, str]:
     return scheme, (parts.hostname or "").lower(), port, parts.path or "/"
 
 
+def url_identity(url: str) -> object:
+    """What names a server in a summary row: its `server_key`, or the text when it has none."""
+    try:
+        return server_key(url)
+    except (ValueError, KeyError):
+        return url
+
+
 def _refuse_duplicate_urls(entries: Sequence[Entry]) -> None:
     first: dict[tuple[str, str, int | None, str], int] = {}
     for entry in entries:
@@ -337,6 +347,10 @@ def _key_of(entry: Entry, environ: Mapping[str, str]) -> str:
 def domain_of(url: str) -> str:
     """The domain a URL is paced under: the last two labels of its host, lowercased.
 
+    The host is the one the HTTP client connects to, in the client's own normal form, so
+    `BÜCHER.example`, `xn--bcher-kva.example` and `api。shop。example` are read as the host they
+    reach.
+
     `api.shop.example.com` is `example.com`. A host of one label, or an IP address literal in
     any form `urlsplit` accepts (a last label that is all digits or starts with `0x` is taken
     for one), is its own domain as written, lowercased; the port is not part of it. This groups
@@ -344,9 +358,13 @@ def domain_of(url: str) -> str:
     only makes the scan slower for such hosts and never less polite.
     """
     try:
-        host = (urlsplit(url).hostname or "").removesuffix(".")
-    except ValueError:
-        return ""
+        host = httpx2.URL(url).host.lower()
+    except (ValueError, httpx2.InvalidURL):
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            return ""
+    host = host.removesuffix(".")
     labels = host.split(".")
     last = labels[-1]
     if ":" in host or len(labels) == 1 or last.isdigit() or last.startswith("0x"):
@@ -535,16 +553,16 @@ async def connection_is_up(
     """Whether this machine can reach the network: a TCP connection to one of `hosts` works.
 
     Each host gets a name lookup and a connection to `port`, `timeout_s` seconds at most, and
-    the connection is closed at once, with nothing sent. The first host that connects makes it
-    up; it is down when none does.
+    the connection is closed at once, with nothing sent; a failure to close counts as no
+    answer. The first host that connects makes it up; it is down when none does.
     """
     for host in hosts:
         try:
             with anyio.fail_after(timeout_s):
                 stream = await anyio.connect_tcp(host, port)
+            await stream.aclose()
         except Exception:
             continue
-        await stream.aclose()
         return True
     return False
 
@@ -577,9 +595,11 @@ REFUSED_MESSAGE = (
 
 @dataclass(frozen=True)
 class Existing:
-    """What an earlier run left in the summary: the `url` cells and the directories it names."""
+    """What an earlier run left in the summary: the servers it has a row for (as `url_identity`
+    gives them) and the directories those rows name.
+    """
 
-    urls: frozenset[str] = frozenset()
+    urls: frozenset[object] = frozenset()
     directories: frozenset[str] = frozenset()
 
 
@@ -621,24 +641,30 @@ def _records(text: str) -> list[tuple[list[str], int, bool]]:
 
 def _read_summary(summary: Path, resume: bool) -> Existing:
     data = summary.read_bytes()
-    records = _records(data.decode("utf-8"))
+    # Bytes after the last end of line are a row that was cut short, or the header alone;
+    # they are read leniently so that a cut inside a multi-byte character cannot raise.
+    whole = data[: data.rfind(b"\n") + 1]
+    tail = data[len(whole) :]
+    records = _records(whole.decode("utf-8") if whole else tail.decode("utf-8", errors="replace"))
     if not records or records[0][0] != list(CSV_COLUMNS):
         raise ScanOutputError(
             "The summary.csv in the output directory has different columns; "
             "use a new --out directory or move that file away."
         )
-    body = records[1:]
-    if body and not resume:
+    body = records[1:] if whole else []
+    if (body or (whole and tail)) and not resume:
         raise ScanOutputError(REFUSED_MESSAGE)
+    keep = len(whole)
     if body and not (body[-1][2] and len(body[-1][0]) == len(CSV_COLUMNS)):
         body.pop()
-        data = data[: (body[-1] if body else records[0])[1]]
+        keep = (body[-1] if body else records[0])[1]
+    if whole and keep < len(data):
         with open(summary, "rb+") as handle:
-            handle.truncate(len(data))
-    if not data.endswith(b"\n"):
+            handle.truncate(keep)
+    elif not whole:
         with open(summary, "ab") as handle:
             handle.write(b"\n")
-    urls = frozenset(fields[1] for fields, _, _ in body if len(fields) > 1)
+    urls = frozenset(url_identity(fields[1]) for fields, _, _ in body if len(fields) > 1)
     directories = frozenset(
         fields[_DIRECTORY_COLUMN] for fields, _, _ in body if len(fields) == len(CSV_COLUMNS)
     ) - {""}
@@ -667,7 +693,7 @@ def _free_directories(
     taken = set(names) | existing.directories
     result = list(names)
     for position, (entry, name) in enumerate(zip(entries, names, strict=True)):
-        if cell(entry.url) in existing.urls or name not in existing.directories:
+        if url_identity(entry.url) in existing.urls or name not in existing.directories:
             continue
         for number in range(1, len(taken) + 2):
             suffix = f"_{number}"
@@ -712,6 +738,20 @@ def _row(entry: Entry, outcome: Outcome, linted_at: str, directory: str) -> dict
     return row
 
 
+def _sync_directory(directory: Path) -> None:
+    """Make a rename in `directory` durable where the platform lets a directory be synced."""
+    try:
+        descriptor = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 class _Summary:
     """The summary file open for appending during a run; every row is flushed as it is written.
 
@@ -752,7 +792,10 @@ class _Summary:
             try:
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
                 os.replace(name, self.path)
+                _sync_directory(self.path.parent)
             except BaseException:
                 Path(name).unlink(missing_ok=True)
                 raise
@@ -771,6 +814,14 @@ def progress_line(done: int, total: int, counts: Mapping[str, int], elapsed_s: f
     clock = f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
     tally = ", ".join(f"{counts.get(status, 0)} {status}" for status in STATUSES)
     return f"{done} of {total} done in this run: {tally}; {clock} elapsed"
+
+
+_PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
+
+
+def _proxy_for_https(environ: Mapping[str, str]) -> bool:
+    """Whether `environ` names a proxy the HTTP client would use for https."""
+    return any(environ.get(name, "").strip() for name in _PROXY_VARIABLES)
 
 
 def _utc_now() -> datetime:
@@ -816,10 +867,15 @@ async def scan_servers(
     `anyio.sleep`.
 
     After `OUTAGE_STREAK` results in a row whose server was never reached (error kinds in
-    `CONNECTION_KINDS`), `check_connection` (default `connection_is_up`) says whether this
-    machine is online. If it is, the count starts again. If it is not, no further entry is
-    started, those in flight get no row, the rows of the streak are taken back out of
-    `summary.csv`, and ConnectionDownError is raised.
+    `CONNECTION_KINDS`), no entry is started until `check_connection` (default
+    `connection_is_up`) has answered. The scan goes on, with the count started again, when the
+    machine is online or `environ` names a proxy for https. When it is not, the entries in
+    flight finish; if any reaches its server, the scan goes on and writes their rows. If none
+    does, the rows of the streak are taken back out of `summary.csv`, the entries in flight get
+    no row, and ConnectionDownError is raised. A server that answered always keeps its row.
+
+    `on_progress` gets a `progress_line` every `PROGRESS_EVERY` results of this run and one at
+    the end when the count is not a multiple of that.
     """
     pause = RETRY_PAUSE_S if pause_s is None else pause_s
     domain_pause = DOMAIN_PAUSE_S if domain_pause_s is None else domain_pause_s
@@ -833,7 +889,7 @@ async def scan_servers(
     pending = [
         (entry, directory)
         for entry, directory in zip(entries, directories, strict=True)
-        if cell(entry.url) not in existing.urls
+        if url_identity(entry.url) not in existing.urls
     ]
     read_one = lint_entry or partial(
         _lint_entry,
@@ -875,7 +931,8 @@ async def scan_servers(
             await nap(seconds)
             finished_in.send_nowait(None)
 
-    async def record(entry: Entry, directory: str, outcome: Outcome) -> None:
+    def record(entry: Entry, directory: str, outcome: Outcome) -> bool:
+        """Write the row of a result; true when it completes a streak of connection failures."""
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         _store(outcome, out_dir / directory)
         row = _row(entry, outcome, linted_at, directory)
@@ -889,54 +946,81 @@ async def scan_servers(
             report_progress()
         if outcome.kind not in CONNECTION_KINDS:
             streak.clear()
-            return
+            return False
         streak.append(offset)
-        if len(streak) == OUTAGE_STREAK:
-            if await is_up():
-                streak.clear()
-                return
-            summary.truncate(streak[0])
-            raise ConnectionDownError(len(results) - len(streak), len(streak))
+        return len(streak) == OUTAGE_STREAK
+
+    state: dict[str, Any] = {"running": 0, "alarm": None, "alarm_at": 0.0}
+
+    async def handle(message) -> None:
+        domain, entry, directory, outcome, ended = message
+        if queues[domain]:
+            heapq.heappush(waiting, (ended + domain_pause, queues[domain][0][0], domain))
+        else:
+            del queues[domain]
+        if record(entry, directory, outcome):
+            await settle()
+
+    async def settle() -> None:
+        """Decide what a full streak means; no entry is started while this runs.
+
+        The scan goes on when this machine's connection is up, when it is reached through a
+        proxy (a direct connection says nothing about that path), or when an entry that was in
+        flight reaches its server. Otherwise the streak's rows are taken back, the entries in
+        flight get no row, and ConnectionDownError is raised.
+        """
+        if _proxy_for_https(environ) or await is_up():
+            streak.clear()
+            return
+        held = []
+        while state["running"]:
+            message = await finished_out.receive()
+            if message is None:
+                state["alarm"], state["alarm_at"] = None, 0.0
+            else:
+                state["running"] -= 1
+                held.append(message)
+        if any(message[3].kind not in CONNECTION_KINDS for message in held):
+            streak.clear()
+            for message in held:
+                await handle(message)
+            return
+        summary.truncate(streak[0])
+        raise ConnectionDownError(len(results) - len(streak), len(streak))
 
     try:
         with finished_in, finished_out, contextlib.closing(summary):
             async with anyio.create_task_group() as group:
-                running = 0
-                alarm_scope: anyio.CancelScope | None = None
-                alarm_at = 0.0
-                while ready or waiting or running:
+                while ready or waiting or state["running"]:
                     moment = now()
                     while waiting and waiting[0][0] <= moment:
                         _, position, domain = heapq.heappop(waiting)
                         heapq.heappush(ready, (position, domain))
-                    while running < CONCURRENCY and ready:
+                    while state["running"] < CONCURRENCY and ready:
                         _, domain = heapq.heappop(ready)
                         _, entry, directory = queues[domain].popleft()
-                        running += 1
+                        state["running"] += 1
                         group.start_soon(work, domain, entry, directory)
-                    if not running:
+                    if not state["running"]:
                         await nap(waiting[0][0] - moment)
                         continue
-                    if running < CONCURRENCY and waiting and waiting[0][0] != alarm_at:
-                        if alarm_scope is not None:
-                            alarm_scope.cancel()
-                        alarm_scope, alarm_at = anyio.CancelScope(), waiting[0][0]
-                        group.start_soon(alarm, alarm_at - moment, alarm_scope)
+                    if (
+                        state["running"] < CONCURRENCY
+                        and waiting
+                        and waiting[0][0] != state["alarm_at"]
+                    ):
+                        if state["alarm"] is not None:
+                            state["alarm"].cancel()
+                        state["alarm"], state["alarm_at"] = anyio.CancelScope(), waiting[0][0]
+                        group.start_soon(alarm, waiting[0][0] - moment, state["alarm"])
                     message = await finished_out.receive()
                     if message is None:
-                        alarm_scope, alarm_at = None, 0.0
+                        state["alarm"], state["alarm_at"] = None, 0.0
                         continue
-                    domain, entry, directory, outcome, ended = message
-                    running -= 1
-                    if queues[domain]:
-                        heapq.heappush(
-                            waiting, (ended + domain_pause, queues[domain][0][0], domain)
-                        )
-                    else:
-                        del queues[domain]
-                    await record(entry, directory, outcome)
-                if alarm_scope is not None:
-                    alarm_scope.cancel()
+                    state["running"] -= 1
+                    await handle(message)
+                if state["alarm"] is not None:
+                    state["alarm"].cancel()
                 if len(results) % PROGRESS_EVERY:
                     report_progress()
     except BaseExceptionGroup as failure:
