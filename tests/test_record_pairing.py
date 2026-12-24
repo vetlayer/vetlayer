@@ -444,7 +444,7 @@ def test_the_kind_is_fixed_per_side(session):
     assert methods(session) == ["sampling/createMessage", "ping"]
 
 
-CANONICAL = [0, 1, 2**31 - 1, "a", "7", "x" * 128, "a b~!", " "]
+CANONICAL = [0, 1, 2**31 - 1, "a", "7", "x" * 128, "a b~!", "a  b"]
 
 
 @pytest.mark.parametrize("raw", CANONICAL)
