@@ -57,7 +57,7 @@ The fourteen rules are explained in the post at https://vetlayer.dev/posts/desig
 
 ## Three real reports
 
-`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys). These are the reports as the tool printed them, except that the wording of some findings was changed in the saved files afterwards (see [docs/examples/README.md](docs/examples/README.md#how-they-were-made)); nothing was run or found again.
+`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys). These are the reports as the tool printed them, except that the wording of some findings was changed in the saved files afterwards (see [docs/examples/README.md](docs/examples/README.md#how-they-were-made)); the servers were not linted again and the findings are the same.
 
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |

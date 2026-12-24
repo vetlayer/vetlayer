@@ -510,14 +510,10 @@ def r5_all(severity, count, only=False):
 
 def test_r5_says_empty_when_every_one_of_them_is_empty():
     many = r5_all("critical", 3)
-    assert step_of(many, "R5").sentence == (
-        "3 descriptions are empty. None of them says when to reach for the tool."
-    )
+    assert step_of(many, "R5").sentence == ("3 descriptions are empty.")
     assert many.lead == "Three of s’s five tools have an empty description."
     one = r5_all("critical", 1)
-    assert step_of(one, "R5").sentence == (
-        "1 description is empty. It does not say when to reach for the tool."
-    )
+    assert step_of(one, "R5").sentence == ("1 description is empty.")
     assert one.lead == "One of s’s three tools has an empty description."
     assert r5_all("critical", 1, only=True).lead == "s’s only tool has an empty description."
     some = summarize(

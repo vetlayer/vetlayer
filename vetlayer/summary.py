@@ -953,9 +953,9 @@ def _step_sentence(facts: _Facts, args: dict[str, str]) -> tuple[str, bool]:
         return _first_seen(facts), True
     row = WORDING[facts.rule_id]
     if _all_empty(facts):
-        text = (R5_ALL_EMPTY_ONE if facts.k == 1 else R5_ALL_EMPTY).format(**args) + "."
-    else:
-        text = (row.sentence_one if _single(facts) else row.sentence).format(**args)
+        # an empty description says nothing at all, so the sentence on when to use it is not added
+        return (R5_ALL_EMPTY_ONE if facts.k == 1 else R5_ALL_EMPTY).format(**args) + ".", False
+    text = (row.sentence_one if _single(facts) else row.sentence).format(**args)
     if facts.rule_id == "R5" and facts.silent:
         text += " " + (R5_IT_DOES_NOT if facts.k == 1 else R5_NONE_SAYS_WHEN)
     return text, False
