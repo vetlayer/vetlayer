@@ -15,7 +15,6 @@ from vetlayer.render import (
     PARAMETER_DESCRIPTION_LIMIT,
     PARAMETER_LIMIT,
     PARAMETER_NAME_LIMIT,
-    TEXT_BUDGET,
     TYPE_LIMIT,
     Report,
     build_report,
@@ -480,22 +479,52 @@ def test_a_surface_of_139_tools_with_780_characters_each_is_held_whole(monkeypat
     assert all(t.capped == [] for t in report.tools)
 
 
-def test_the_default_budget_holds_a_surface_of_exactly_that_size():
-    tools = [tool(name=f"t{i}", description="d" * DESCRIPTION_LIMIT) for i in range(80)]
-    assert 80 * DESCRIPTION_LIMIT == TEXT_BUDGET
+CHARGE = 80
+BUDGET = 160_000
+
+
+def descriptions_of_total(count: int, total: int) -> list:
+    """`count` tools whose descriptions hold `total` characters, as evenly as they divide."""
+    share, extra = divmod(total, count)
+    return [tool(name=f"t{i}", description="d" * (share + (i < extra))) for i in range(count)]
+
+
+@pytest.fixture
+def real_charge(monkeypatch):
+    """The real constants: the module's zero charge is undone and the values are pinned."""
+    monkeypatch.undo()
+    assert render.TOOL_CHARGE == 80
+    assert render.TEXT_BUDGET == 160_000
+
+
+@pytest.mark.parametrize("count", [80, 139])
+def test_text_and_charges_equal_to_the_budget_are_held_whole(real_charge, count):
+    tools = descriptions_of_total(count, BUDGET - count * CHARGE)
     report = report_of(*tools)
-    assert held_text(report) == TEXT_BUDGET
+    assert held_text(report) + count * CHARGE == BUDGET
     assert all(t.capped == [] for t in report.tools)
 
 
-def test_one_character_over_the_budget_gives_every_tool_the_same_allowance():
-    tools = [tool(name=f"t{i}", description="d" * DESCRIPTION_LIMIT) for i in range(80)]
+@pytest.mark.parametrize("count", [80, 139])
+def test_one_character_more_than_the_budget_cuts_the_surface(real_charge, count):
+    tools = descriptions_of_total(count, BUDGET - count * CHARGE + 1)
+    report = report_of(*tools)
+    allowance = BUDGET // count - CHARGE
+    assert max(len(t.description) for t in report.tools) == allowance
+    cut = [t for t in report.tools if t.capped]
+    assert cut and all(len(t.description) == allowance for t in cut)
+    assert held_text(report) + count * CHARGE <= BUDGET
+    assert all(t.capped == ["description"] for t in cut)
+
+
+def test_one_more_tool_over_the_budget_gives_every_tool_the_same_allowance(real_charge):
+    tools = descriptions_of_total(80, BUDGET - 80 * CHARGE)
     report = report_of(*tools, tool(name="last", description="x"))
-    allowance = TEXT_BUDGET // 81
+    allowance = BUDGET // 81 - CHARGE
     assert [len(t.description) for t in report.tools[:80]] == [allowance] * 80
     assert all(t.capped == ["description"] for t in report.tools[:80])
     assert report.tools[80].description == "x" and report.tools[80].capped == []
-    assert held_text(report) <= TEXT_BUDGET
+    assert held_text(report) + 81 * CHARGE <= BUDGET
 
 
 def test_the_allowance_is_per_tool_and_unused_parts_are_not_shared(monkeypatch):
