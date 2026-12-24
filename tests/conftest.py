@@ -1,7 +1,34 @@
-"""Fixtures shared by the test modules that read the bike shop over streamable HTTP."""
+"""Fixtures shared by several test modules: the bike shop over streamable HTTP, the wheel and
+sdist that `uv build` makes from this repository, and the guards the scan tests run under (no
+pause between domains, no lookup or connection outside this machine)."""
+
+import errno
+import ipaddress
+import shutil
+import subprocess
+from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 from url_servers import BikeshopServer
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class BuiltDist(NamedTuple):
+    wheel: Path
+    sdist: Path
+
+
+def build_into(source: Path, out: Path) -> None:
+    """Run `uv build` on the tree at `source`, writing both files to `out`."""
+    result = subprocess.run(
+        ["uv", "build", "--out-dir", str(out), str(source)],
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture(scope="module")
@@ -42,3 +69,89 @@ def no_thread_reaches_the_excepthook(request):
     finally:
         threading.excepthook = previous
     assert not seen, f"a thread raised: {[a.exc_value for a in seen]}"
+
+
+@pytest.fixture(scope="session")
+def built_dist(tmp_path_factory):
+    """The wheel and sdist that `uv build` makes from this repository, in a temp directory."""
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not on PATH, so the distribution files cannot be built")
+    out = tmp_path_factory.mktemp("dist")
+    build_into(ROOT, out)
+    (wheel,) = out.glob("*.whl")
+    (sdist,) = out.glob("*.tar.gz")
+    return BuiltDist(wheel=wheel, sdist=sdist)
+
+
+@pytest.fixture
+def no_domain_pause(monkeypatch):
+    """Scan tests that run many entries on 127.0.0.1 do not wait between them."""
+    from vetlayer import scan
+
+    monkeypatch.setattr(scan, "DOMAIN_PAUSE_S", 0, raising=False)
+
+
+LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
+
+
+class LookupGuard:
+    """Names looked up and addresses connected to outside this machine, in a scan test."""
+
+    def __init__(self) -> None:
+        self.offenders: list[str] = []
+        self.connections: list[str] = []
+
+
+@pytest.fixture
+def no_outside_lookup(monkeypatch):
+    """Fail the test if a name other than loopback is looked up through `socket.getaddrinfo`,
+    or a socket connects to an IP address that is not loopback.
+
+    A name under `.invalid` is answered at once with a failed lookup, as a resolver would, and
+    is not counted; no query leaves the machine.
+    """
+    import socket
+
+    real = socket.getaddrinfo
+    guard = LookupGuard()
+
+    def lookup(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name in LOOPBACK_NAMES or name is None:
+            return real(host, *args, **kwargs)
+        if name.endswith(".invalid"):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        guard.offenders.append(str(name))
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    def outside(self, address) -> bool:
+        if self.family not in (socket.AF_INET, socket.AF_INET6):
+            return False
+        host = address[0] if isinstance(address, tuple) else address
+        if host in LOOPBACK_NAMES:
+            return False
+        try:
+            return not ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return True
+
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def connect(self, address):
+        if outside(self, address):
+            guard.connections.append(str(address[0]))
+            raise ConnectionRefusedError(errno.ECONNREFUSED, "refused by the test guard")
+        return real_connect(self, address)
+
+    def connect_ex(self, address):
+        if outside(self, address):
+            guard.connections.append(str(address[0]))
+            return errno.ECONNREFUSED
+        return real_connect_ex(self, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    yield guard
+    assert guard.offenders == [], "a test looked up a name outside this machine"
+    assert guard.connections == [], "a test connected a socket outside this machine"

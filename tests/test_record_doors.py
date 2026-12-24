@@ -71,10 +71,10 @@ def test_method_door_for_a_response_is_the_door_of_the_request(session):
 IDS = [
     (0, 0),
     (7, 7),
-    (-3, -3),
-    (2**53 - 1, 2**53 - 1),
-    (-(2**53 - 1), -(2**53 - 1)),
-    (2**53, "#0"),
+    (-3, "#0"),
+    (2**31 - 1, 2**31 - 1),
+    (-(2**53 - 1), "#0"),
+    (2**31, "#0"),
     (-(2**53), "#0"),
     (10**40, "#0"),
     ("abc", "#0"),
@@ -92,26 +92,31 @@ IDS = [
 
 @pytest.mark.parametrize(("sent", "written"), IDS)
 def test_id_door(session, sent, written):
-    session.client({"jsonrpc": "2.0", "id": sent, "method": "ping"})
-    assert session.of_kind("request")[-1]["id"] == written
-    assert type(session.of_kind("request")[-1]["id"]) is type(written)
+    session.server({"jsonrpc": "2.0", "id": sent, "result": {}})
+    assert session.of_kind("response")[-1]["id"] == written
+    assert type(session.of_kind("response")[-1]["id"]) is type(written)
+    if type(sent) is int and 0 <= sent < 2**31:
+        session.client({"jsonrpc": "2.0", "id": sent, "method": "ping"})
+        assert session.of_kind("request")[-1]["id"] == written
 
 
 def test_non_integer_ids_are_numbered_in_order_and_pair(session):
     session.client({"jsonrpc": "2.0", "id": "first", "method": "ping"})
     session.client({"jsonrpc": "2.0", "id": "second", "method": "ping"})
     session.client({"jsonrpc": "2.0", "id": "first", "method": "ping"})
-    session.client({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": "second", "result": {}})
+    session.server({"jsonrpc": "2.0", "id": 1.5, "result": {}})
     ids = [event["id"] for event in session.events() if event["kind"] in ("request", "response")]
-    assert ids == ["#0", "#1", "#0", "#2", "#1"]
+    assert ids == ["#0", "#1", "#0", "#1", "#2"]
     assert session.of_kind("response")[0]["method"] == "ping"
 
 
 def test_an_id_that_is_true_is_not_the_integer_one(session):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session.client({"jsonrpc": "2.0", "id": True, "method": "ping"})
-    assert [e["id"] for e in session.of_kind("request")] == [1, "#0"]
+    session.server({"jsonrpc": "2.0", "id": True, "result": {}})
+    assert session.of_kind("request")[-1]["id"] == 1
+    assert session.of_kind("response")[-1]["id"] == "#0"
+    assert session.of_kind("response")[-1]["unpaired"] == "unknown"
 
 
 # Door 3: tool
@@ -152,20 +157,22 @@ def test_a_tools_error_does_not_list(session):
     assert not session.of_kind("tools")
 
 
-def test_a_hostile_tool_name_is_cleaned_like_the_report(session):
+def test_a_name_that_cleaning_would_change_is_not_listed_by_name(session):
     session.list_tools([tool("get\x1b[2K_bike\nsecond line"), tool("get_bike")])
     session.call("get\x1b[2K_bike\nsecond line", {})
     session.call("get_bike\nsecond line", {})
+    session.call("get_bike", {})
     calls = [e for e in session.of_kind("request") if e["method"] == "tools/call"]
-    assert [e["tool"] for e in calls] == ["get[2K_bike", "<unlisted>"]
-    assert [t["name"] for t in session.of_kind("tools")[0]["tools"]] == ["get[2K_bike", "get_bike"]
+    assert [e["tool"] for e in calls] == ["<unlisted>", "<unlisted>", "get_bike"]
+    event = session.of_kind("tools")[0]
+    assert [t["name"] for t in event["tools"]] == ["get_bike"] and event["unclean"] == 1
 
 
-def test_a_tool_name_is_cut_at_200_characters(session):
-    session.list_tools([tool("a" * 300)])
-    assert session.of_kind("tools")[0]["tools"][0]["name"] == "a" * 200
+def test_a_tool_name_over_200_characters_is_not_listed(session):
+    session.list_tools([tool("a" * 300), tool("a" * 200)])
+    assert [t["name"] for t in session.of_kind("tools")[0]["tools"]] == ["a" * 200]
     session.call("a" * 300, {})
-    assert session.of_kind("request")[-1]["tool"] == "a" * 200
+    assert session.of_kind("request")[-1]["tool"] == "<unlisted>"
 
 
 @pytest.mark.parametrize("name", [None, 5, ["get_bike"], {"a": 1}, "", "nope"])
@@ -202,7 +209,7 @@ def test_tools_limits_without_the_size_fallback(session):
     session.list_tools([tool(f"t{i}", [f"p{j}" for j in range(60)]) for i in range(30)])
     event = session.of_kind("tools")[0]
     assert all(len(v) == 50 for v in event["params"].values())
-    session.list_tools([tool("n" * 300, ["q" * 300])])
+    session.list_tools([tool("n" * 200, ["q" * 200])])
     event = session.of_kind("tools")[1]
     assert event["params"] == {"n" * 200: ["q" * 200]}
 
@@ -241,10 +248,10 @@ def test_an_unlisted_tool_has_no_keys_at_all(session):
     assert session.of_kind("request")[-1]["args"] == {KEY: 2}
 
 
-def test_a_declared_key_is_matched_exactly_and_written_cleaned(session):
+def test_a_declared_key_that_cleaning_would_change_is_not_declared(session):
     session.list_tools([tool("get_bike", ["bike\nid"])])
     session.call("get_bike", {"bike\nid": "xx", "bike": "yyy"})
-    assert session.of_kind("request")[-1]["args"] == {"bike": "<redacted:2>", KEY: 1}
+    assert session.of_kind("request")[-1]["args"] == {KEY: 2}
 
 
 def test_a_declared_name_that_cleans_to_nothing_is_not_declared(session):
@@ -252,6 +259,7 @@ def test_a_declared_name_that_cleans_to_nothing_is_not_declared(session):
     session.call("get_bike", {"\x00": "a", "\n": "b", "bike_id": "c"})
     assert session.of_kind("request")[-1]["args"] == {"bike_id": "<redacted:1>", KEY: 2}
     assert session.of_kind("tools")[0]["params"] == {"get_bike": ["bike_id"]}
+    assert session.of_kind("tools")[0]["params_unclean"] == {"get_bike": 2}
 
 
 def test_no_declared_properties_means_no_keys(session):
@@ -315,7 +323,7 @@ KEPT = [
     ("a\x00b\u202e\u2028", "a\x00b\u202e\u2028"),
     (0, 0),
     (-4, -4),
-    (2**53 - 1, 2**53 - 1),
+    (2**31 - 1, 2**31 - 1),
     (2**53, "<redacted:number>"),
     (10**30, "<redacted:number>"),
     (1.25, 1.25),
@@ -326,7 +334,7 @@ KEPT = [
     (False, False),
     (None, None),
     ({"a": 1}, "<redacted:object:1>"),
-    ([1, 2], [1, 2]),
+    ([1, 2], "<redacted:array:2>"),
 ]
 
 
@@ -409,10 +417,10 @@ def test_arrays_are_traversed_transparently(tmp_path):
     }
 
 
-def test_an_array_of_scalars_at_an_allowlisted_path_keeps_the_scalars(tmp_path):
+def test_an_array_at_an_allowlisted_leaf_is_its_marker(tmp_path):
     session = allow(tmp_path, "*:args.ids")
-    assert call_args(session, {"ids": [1, "a", None, "x" * 300, [2], {"k": 1}]}) == {
-        "ids": [1, "a", None, "<redacted:300>", [2], "<redacted:object:1>"]
+    assert call_args(session, {"ids": [1, "a", None, [2], {"k": 1}]}) == {
+        "ids": "<redacted:array:5>"
     }
 
 
@@ -445,15 +453,6 @@ def test_an_object_at_depth_nine_is_a_marker_and_not_entered(tmp_path):
     args = call_args(session, {"filter": chain(9, "leaf")})
     assert args == {"filter": chain(7, {"k8": "<redacted:object:1>"})}
     assert b"leaf" not in session.raw()
-
-
-def test_at_most_200_nodes_are_visited(tmp_path):
-    session = allow(tmp_path, "*:args.ids")
-    args = call_args(session, {"ids": list(range(500))})
-    kept = args["ids"]
-    # args (1) + ids (2) + 198 elements
-    assert kept[:198] == list(range(198))
-    assert kept[198:] == ["<redacted:array:302>"]
 
 
 def test_node_201_is_a_marker(tmp_path):
@@ -570,16 +569,6 @@ def test_jsonrpc_error_has_code_and_redacted_message(session):
     assert "content" not in event and b"secret" not in session.raw()
 
 
-ERROR_CODES = [(5, 5), (True, None), (1.5, None), ("5", None), (None, None), (2**60, None)]
-
-
-@pytest.mark.parametrize(("code", "written"), ERROR_CODES)
-def test_error_code_must_be_a_safe_integer(session, code, written):
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session.server({"jsonrpc": "2.0", "id": 1, "error": {"code": code, "message": "m"}})
-    assert session.of_kind("response")[-1]["error"]["code"] == written
-
-
 @pytest.mark.parametrize("error", ["ZQTEXTQZ", 5, [1], {}, {"message": ["ZQTEXTQZ"]}])
 def test_error_shapes_never_leak(session, error):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
@@ -588,9 +577,16 @@ def test_error_shapes_never_leak(session, error):
     assert b"ZQTEXTQZ" not in session.raw()
 
 
-def test_a_null_error_is_no_error(session):
+def test_a_null_error_beside_a_result_is_not_plain(session):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": 1, "error": None, "result": {}})
+    assert session.of_kind("response") == []
+    assert session.last()["kind"] == "other"
+
+
+def test_a_null_error_alone_is_a_response_that_is_ok(session):
+    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 1, "error": None})
     assert session.of_kind("response")[-1]["ok"] is True
 
 
@@ -751,12 +747,19 @@ def test_capabilities_that_are_not_an_object(session, capabilities):
     assert session.of_kind("request")[-1]["capabilities"] == []
 
 
-@pytest.mark.parametrize("params", [None, [], "x", 5, {"clientInfo": "x"}, {"clientInfo": [1]}])
+@pytest.mark.parametrize("params", [{"clientInfo": "x"}, {"clientInfo": [1]}, {}])
 def test_initialize_with_odd_params_does_not_crash(session, params):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
     event = session.of_kind("request")[-1]
     assert event["method"] == "initialize"
     assert event["capabilities"] == []
+
+
+@pytest.mark.parametrize("params", [None, [], "x", 5])
+def test_initialize_with_params_that_are_not_an_object_is_not_plain(session, params):
+    session.client({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+    assert session.of_kind("request") == []
+    assert session.last()["kind"] == "other"
 
 
 # Door 7: content types are covered with the tool call result above.

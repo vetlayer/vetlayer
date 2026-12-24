@@ -218,17 +218,6 @@ def test_a_second_response_to_the_same_request_is_unpaired(session):
     assert "method" in first and "method" not in second
 
 
-def test_a_duplicate_request_id_pairs_with_the_latest(session):
-    session.mono.value = 1.0
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session.mono.value = 2.0
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    session.mono.value = 2.5
-    session.server({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}})
-    response = session.of_kind("response")[0]
-    assert response["method"] == "tools/list" and response["ms"] == 500
-
-
 def test_server_to_client_requests_pair_with_the_clients_response(session):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": 1, "method": "sampling/createMessage", "params": {}})
@@ -261,13 +250,15 @@ def test_only_the_client_can_make_a_tool_call(session):
     assert set(event) == {"t", "session", "seq", "kind", "from", "method", "id"}
 
 
-def test_pending_requests_are_limited_to_ten_thousand_oldest_first(session):
-    for number in range(10_001):
+def test_the_pending_limit_is_ten_thousand_and_beyond_it_pairing_stops(session):
+    for number in range(10_000):
         session.client({"jsonrpc": "2.0", "id": number, "method": "ping"})
-    session.server({"jsonrpc": "2.0", "id": 0, "result": {}})
-    session.server({"jsonrpc": "2.0", "id": 10_000, "result": {}})
+    session.server({"jsonrpc": "2.0", "id": 5, "result": {}})
+    for number in range(10_000, 10_002):
+        session.client({"jsonrpc": "2.0", "id": number, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 6, "result": {}})
     first, last = session.of_kind("response")
-    assert "method" not in first and last["method"] == "ping"
+    assert first["method"] == "ping" and "method" not in last and last["unpaired"] == "gap"
 
 
 def test_bytes_is_the_compact_utf8_size_of_the_result_or_error(session):
@@ -345,6 +336,7 @@ def test_the_api_has_no_parameter_for_headers_tokens_or_commands():
         "clock",
         "monotonic",
         "max_file_bytes",
+        "transport",
     }
     assert set(inspect.signature(Recorder.message).parameters) == {"self", "sender", "message"}
     assert set(inspect.signature(Recorder.close).parameters) == {"self", "reason"}

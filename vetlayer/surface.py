@@ -68,6 +68,8 @@ class SurfaceError(Exception):
     `kind` is "auth" when the server refused the credentials (HTTP 401 or 403); "unreachable"
     when the connection failed (name lookup, refusal, TLS) or was reset before an answer came;
     "timeout" when no answer came in time, including a connect that took too long;
+    "stalled" when the server had already answered some request of this read and then ran out
+    of time or reset the connection (the message is the one "timeout" or "unreachable" gives);
     "compressed" when the server sent a compressed reply although none was asked for; and
     "error" for everything else.
     """
@@ -75,7 +77,7 @@ class SurfaceError(Exception):
     def __init__(
         self,
         message: str,
-        kind: Literal["auth", "unreachable", "timeout", "compressed", "error"] = "error",
+        kind: Literal["auth", "unreachable", "timeout", "stalled", "compressed", "error"] = "error",
     ):
         super().__init__(message)
         self.kind = kind
@@ -192,7 +194,7 @@ async def read_url(
         raise tap.failure(label) or SurfaceError(
             f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
             "streamable HTTP, or raise the timeout.",
-            kind="timeout",
+            kind="stalled" if tap.answered else "timeout",
         ) from None
     except Exception as exc:
         failure = tap.failure(label)
@@ -202,7 +204,7 @@ async def read_url(
         for leaf in _leaf_exceptions(exc):
             if isinstance(leaf, SurfaceError):
                 raise SurfaceError(str(leaf), kind=leaf.kind) from None
-        raise _describe_url_failure(exc, label, tap.status) from None
+        raise _describe_url_failure(exc, label, tap.status, tap.answered) from None
 
 
 def load_url(
@@ -553,15 +555,17 @@ class _CountedStream(httpx2.AsyncByteStream):
 class _ResponseGuard:
     """Watches every HTTP exchange of one read.
 
-    It remembers the status code of the answer to the last POST sent, as an integer, and none
-    while that POST is unanswered; asks for uncompressed replies and refuses any other; and
-    ends the read once the bodies of all its responses together pass `max_bytes`, by a declared
-    length that exceeds what is left up front or by counting what arrives.
+    It remembers whether any response arrived at all, the status code of the answer to the
+    last POST sent, as an integer, and none while that POST is unanswered; asks for
+    uncompressed replies and refuses any other; and ends the read once the bodies of all its
+    responses together pass `max_bytes`, by a declared length that exceeds what is left up
+    front or by counting what arrives.
     """
 
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
         self.status: int | None = None
+        self.answered = False
         self.received = 0
         self.too_large = False
         self.compressed = False
@@ -572,6 +576,7 @@ class _ResponseGuard:
             self.status = None
 
     async def on_response(self, response: httpx2.Response) -> None:
+        self.answered = True
         if response.request.method == "POST":
             self.status = response.status_code
         encoding = response.headers.get("content-encoding", "").strip().lower()
@@ -633,7 +638,9 @@ def _quiet_logging() -> Iterator[None]:
         root.removeHandler(handler)
 
 
-def _describe_url_failure(exc: BaseException, label: str, status: int | None) -> SurfaceError:
+def _describe_url_failure(
+    exc: BaseException, label: str, status: int | None, answered: bool = False
+) -> SurfaceError:
     """Map a failed connection or handshake to fixed text, by exception type and status code.
 
     The SDK reports an HTTP error as a JSON-RPC error whose code is a stand-in, so the status
@@ -644,18 +651,18 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
         return SurfaceError(
             f"No answer from {label}; check that it speaks MCP over streamable HTTP, "
             "or raise the timeout.",
-            kind="timeout",
+            kind="stalled" if answered else "timeout",
         )
     if any(isinstance(leaf, httpx2.ConnectError) for leaf in leaves):
         return SurfaceError(
             f"Could not connect to {label}; check the URL and that the server is reachable.",
-            kind="unreachable",
+            kind="stalled" if answered else "unreachable",
         )
     if any(isinstance(leaf, httpx2.NetworkError) for leaf in leaves):
         return SurfaceError(
             f"The connection to {label} was reset before an answer came; "
             "check that the server is up and try again.",
-            kind="unreachable",
+            kind="stalled" if answered else "unreachable",
         )
     if any(isinstance(leaf, MCPError) for leaf in leaves) and status is not None:
         if 300 <= status < 400:
