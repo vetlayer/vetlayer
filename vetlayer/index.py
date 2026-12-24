@@ -21,6 +21,9 @@ Tables (a `NULL` is an unknown):
 - `sessions`: one row per indexed file. `client`, `client_version` and `protocol` come from
   the session's `initialize` exchange; the protocol is the server's answer when it gave a
   usable one, else the client's offer; a marker such as `<redacted:9>` is never stored.
+  Beyond the design's columns, `last_event` is the timestamp of the last event of the file that
+  was accepted and whose timestamp has the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`); for
+  a closed session it equals `ended`. It is NULL when no accepted event had one.
   `tool_calls` is the number of rows in `calls`, `errors` the number of those with `ok` 0.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (the response carries `method` and `tool` only when the recorder paired it, and
@@ -42,6 +45,7 @@ Tables (a `NULL` is an unknown):
 import heapq
 import json
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -76,7 +80,7 @@ KINDS = frozenset(
 SCHEMA = (
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
-    " end_reason TEXT)",
+    " end_reason TEXT, last_event TEXT)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, args_hash TEXT, t TEXT, PRIMARY KEY (session, seq))",
@@ -84,12 +88,13 @@ SCHEMA = (
     " calls INTEGER NOT NULL, errors INTEGER NOT NULL, listed INTEGER NOT NULL,"
     " is_write INTEGER)",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
 _PRIVATE_FILE = 0o600
+_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _SIDES = {"client": "server", "server": "client"}
 
 CANNOT_READ = "the directory does not exist or cannot be read"
@@ -226,6 +231,7 @@ class _Session:
     started: str | None = None
     ended: str | None = None
     end_reason: str | None = None
+    last_event: str | None = None
     client: str | None = None
     client_version: str | None = None
     offered: str | None = None
@@ -248,6 +254,12 @@ class _Session:
         if found is None and len(self.tools) < MAX_DISTINCT_TOOLS:
             found = self.tools[name] = _Tool()
         return found
+
+    def see(self, event: dict[str, Any]) -> None:
+        """Note the time of an accepted event if it is in the recorder's format."""
+        moment = event.get("t")
+        if isinstance(moment, str) and _STAMP.fullmatch(moment):
+            self.last_event = moment
 
     def take(self, event: dict[str, Any]) -> bool:
         """Add one event of a known kind; False when it lacks what its kind needs."""
@@ -402,6 +414,7 @@ def _read(handle: Any, name: str) -> _Session | None:
             if not acceptable:
                 return None
             session = _Session(name, started=_text(event.get("t")))
+            session.see(event)
             continue
         kind = event.get("kind")
         if (
@@ -411,6 +424,8 @@ def _read(handle: Any, name: str) -> _Session | None:
             or not session.take(event)
         ):
             skipped += 1
+        else:
+            session.see(event)
     if session is not None:
         session.lines_skipped = skipped
     return session
@@ -511,6 +526,7 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             len(session.calls),
             errors,
             session.end_reason,
+            session.last_event,
         ),
     )
     connection.executemany(
