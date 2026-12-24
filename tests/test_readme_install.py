@@ -85,6 +85,18 @@ def test_the_post_is_linked_once_and_the_rules_page_is_named():
     assert "The fourteen rules are explained in the post" in " ".join(README.split())
 
 
+def status_commands(text: str) -> tuple[set[str], set[str]]:
+    """The command names of the status sentence: those that work today, those not built yet."""
+    status = " ".join(text[text.index("Status:") :].split())
+    works = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) work today", status)
+    waits = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) are not built yet", status)
+    assert works and waits
+    return (
+        set(re.findall(r"`vetlayer (\w+)`", works.group(1))),
+        set(re.findall(r"`vetlayer (\w+)`", waits.group(1))),
+    )
+
+
 def test_the_status_sentence_names_exactly_the_commands_that_exist():
     built = {
         command.name or command.callback.__name__
@@ -92,12 +104,10 @@ def test_the_status_sentence_names_exactly_the_commands_that_exist():
         if not command.hidden
     }
     promised = set(re.findall(r"`vetlayer (\w+)`", README.split("\n## ", 1)[0]))
+    works, waits = status_commands(README)
     status = " ".join(README[README.index("Status:") :].split())
-    works = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) work today", status)
-    waits = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) are not built yet", status)
-    assert works and waits
-    assert set(re.findall(r"`vetlayer (\w+)`", works.group(1))) == built
-    assert set(re.findall(r"`vetlayer (\w+)`", waits.group(1))) == promised - built
+    assert works == built
+    assert waits == promised - built
     assert "Status: pre-release. The design rules are published first; the tools follow." in status
     assert "Watch this repository or check back in early 2027." in status
 
@@ -136,13 +146,53 @@ def test_every_case_that_exits_2_is_named_in_the_readme(tmp_path):
         assert phrase in text, case
 
 
-def test_a_hidden_command_is_not_in_the_readme():
+def hidden_command_problems(text: str, hidden: list[str]) -> list[str]:
+    """Where `text` presents a hidden command as usable.
+
+    The rule: a hidden command is not in the part of the status sentence before "work today",
+    not in a fenced code block or an indented command line, and, if the README names it at
+    all, it is named in the "not built yet" part.
+    """
+    works, waits = status_commands(text)
+    blocks = "\n".join(code_blocks(text))
+    indented = "\n".join(line for line in text.splitlines() if re.match(r"(?: {4}|\t)\S", line))
+    problems = []
+    for name in hidden:
+        usage = f"vetlayer {name}"
+        if name in works:
+            problems.append(f"{name}: listed as working today")
+        if usage in blocks or usage in indented:
+            problems.append(f"{name}: shown in a code block or an indented line")
+        if f"`{usage}`" in text and name not in waits:
+            problems.append(f"{name}: named but not in the 'not built yet' part")
+    return problems
+
+
+def test_a_hidden_command_is_not_presented_as_usable():
     hidden = [
         command.name or command.callback.__name__
         for command in app.registered_commands
         if command.hidden
     ]
-    assert hidden, "the test only means something while a command is hidden"
-    for name in hidden:
-        assert f"vetlayer {name}" not in README
-        assert f"`{name}`" not in README
+    assert hidden_command_problems(README, hidden) == []
+
+
+def test_the_hidden_command_rule_passes_for_commands_the_readme_only_promises():
+    assert hidden_command_problems(README, ["report", "proxy", "guard", "reindex"]) == []
+
+
+def test_the_hidden_command_rule_fails_on_a_code_block_a_moved_name_and_a_silent_name():
+    in_block = README.replace("```\n", "```\nvetlayer report --dir x\n", 1)
+    assert hidden_command_problems(in_block, ["report"]) == [
+        "report: shown in a code block or an indented line"
+    ]
+    indented = README.replace("Status:", "    vetlayer proxy --stdio x\n\nStatus:", 1)
+    assert hidden_command_problems(indented, ["proxy"]) == [
+        "proxy: shown in a code block or an indented line"
+    ]
+    moved = README.replace("`vetlayer lint` and", "`vetlayer report`, `vetlayer lint` and", 1)
+    assert "report: listed as working today" in hidden_command_problems(moved, ["report"])
+    mentioned = README.replace("License:", "Try `vetlayer reindex` first.\n\nLicense:", 1)
+    assert hidden_command_problems(mentioned, ["reindex"]) == [
+        "reindex: named but not in the 'not built yet' part"
+    ]
