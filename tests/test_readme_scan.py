@@ -223,6 +223,6 @@ def test_it_says_why_the_file_never_holds_a_key():
 def test_it_says_what_happens_when_a_reply_repeats_the_key():
     text = " ".join(section().split())
     assert (
-        "If a server's reply repeats the key sent to it, nothing is written for that server "
-        "and its row is `error`."
+        "If a server's reply repeats the key sent to it, or any 12 characters in a row of it, "
+        "nothing is written for that server and its row is `error`."
     ) in text

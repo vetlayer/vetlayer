@@ -856,6 +856,15 @@ def test_lint_help_describes_the_three_sources():
     assert "--timeout" in flat
 
 
+def test_lint_help_says_a_repeated_header_value_prints_nothing():
+    _, text = help_rows("--url")
+    flat = " ".join(text.replace("│", " ").split())
+    assert (
+        "With --url, if the server's reply repeats a --header value, nothing is printed "
+        "or written and the exit code is 2."
+    ) in flat
+
+
 def test_lint_fail_on_invalid_value_exits_2(tmp_path):
     result = lint_file(warnings_only_file(tmp_path), "--fail-on", "info")
     assert result.exit_code == 2

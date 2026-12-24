@@ -321,6 +321,15 @@ def _keys_section() -> str:
     return match.group(1)
 
 
+def test_the_keys_section_says_a_repeated_header_value_means_no_report():
+    text = " ".join(_keys_section().split())
+    assert (
+        "The key is sent only to the server named in `--url`; it is not printed, logged or "
+        "written to the report. If the server's reply repeats a `--header` value, or any 12 "
+        "characters in a row of it, lint prints an error and no report."
+    ) in text
+
+
 ADOPTED_PROBE = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
 
 
