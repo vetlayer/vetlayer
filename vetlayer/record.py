@@ -11,10 +11,18 @@ is not JSON).
 The doors:
 
 1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
-2. `id`: an integer with 0 <= id < 2**31 (never a bool) is kept; any other id is `"#k"`, k
-   counting the distinct such ids of the session in order of first appearance. A request whose
-   id is already pending from the same side makes that id ambiguous: the response that answers
-   it is recorded as a response to no known request.
+2. `id`: an integer with 0 <= id < 2**31 (never a bool) is written as it is; any other id is
+   written `"#k"`, k counting the distinct such ids of the session in order of first
+   appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
+   written. Pairing uses the raw id: a response is read through a request's doors only when
+   exactly one request with that id is outstanding from the other side and the recorder has
+   tracked that id without a gap. An integer is its value, an integral finite float is that
+   integer, a bool is its own kind, a string is its exact characters; any other id (null, a
+   container, a non-finite float, one too large) is never tracked or paired. A request on an
+   id that is outstanding makes it ambiguous until every request on it has been answered. At
+   most 10,000 requests are tracked; a request beyond that is untracked (counted, never
+   displaced). A response that is not paired is written with no method, tool, identity or
+   allowlisted value, and no `tools` event: everything in it is a marker.
 3. `tool`: kept only when the exact characters of the name are those of a tool that a
    `tools/list` result of this session listed; it is written as the report cleans it
    (`one_line`, cut at 200 characters). Otherwise `"<unlisted>"`. The `tools` event itself
@@ -53,7 +61,6 @@ import os
 import re
 import secrets
 import time
-from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -78,6 +85,8 @@ MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
+MAX_ID_BITS = 1024
+MAX_ID_TEXT = 100_000
 MAX_ID_NUMBERS = 100_000
 MAX_BATCH = 1000
 MAX_NODES = 200
@@ -445,6 +454,7 @@ def _stamp(moment: datetime) -> str:
 
 
 _NO_ALLOWLIST = Allowlist.empty()
+_NO_VIEW = _View(frozenset(), frozenset(), frozenset())
 
 
 @dataclass
@@ -454,6 +464,38 @@ class _Pending:
     call: bool = False
     tool: str | None = None
     ambiguous: bool = False
+    outstanding: int = 1
+
+
+def _pair_key(raw: object) -> bytes | None:
+    """The fixed-size key under which requests and responses with the same raw id meet.
+
+    An integer is its value, an integral finite float is that integer (a JavaScript peer reads
+    `1.0` as `1`), a bool is its own kind, a string is its exact characters. Anything else, and
+    an id too large to key within a bound, has no key: it is never tracked or paired.
+    """
+    if isinstance(raw, bool):
+        text = f"b:{raw}"
+    elif isinstance(raw, int):
+        if raw.bit_length() > MAX_ID_BITS:
+            return None
+        text = f"n:{raw}"
+    elif isinstance(raw, float):
+        if not math.isfinite(raw):
+            return None
+        if raw.is_integer():
+            if int(raw).bit_length() > MAX_ID_BITS:
+                return None
+            text = f"n:{int(raw)}"
+        else:
+            text = f"f:{raw!r}"
+    elif isinstance(raw, str):
+        if len(raw) > MAX_ID_TEXT:
+            return None
+        text = f"s:{raw}"
+    else:
+        return None
+    return hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
 
 
 class Recorder:
@@ -493,7 +535,10 @@ class Recorder:
         self._max_file_bytes = max_file_bytes
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
-        self._pending: OrderedDict[tuple[str, object], _Pending] = OrderedDict()
+        self._pending: dict[tuple[str, bytes], _Pending] = {}
+        self._lost: dict[tuple[str, bytes], int] = {}
+        self._pairing_off = False
+        self._untracked = 0
         self._id_numbers: dict[bytes, int] = {}
         self._seq = 0
         self._written = 0
@@ -518,6 +563,11 @@ class Recorder:
             "session_start",
             {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": transport},
         )
+
+    @property
+    def untracked(self) -> int:
+        """How many requests were not tracked for pairing because the limit was reached."""
+        return self._untracked
 
     @property
     def dropped(self) -> int:
@@ -652,6 +702,7 @@ class Recorder:
                     "requests": self._requests,
                     "responses": self._responses,
                     "dropped": self._dropped,
+                    "untracked": self._untracked,
                 },
                 final=True,
             )
@@ -765,16 +816,51 @@ class Recorder:
             event["capabilities"] = known
             if len(names) > len(known):
                 event["capabilities_other"] = len(names) - len(known)
-        if side in _SIDES:
-            earlier = self._pending.get((side, request_id))
-            if earlier is not None:
-                pending = earlier
-                pending.ambiguous = True
-            self._pending[(side, request_id)] = pending
-            self._pending.move_to_end((side, request_id))
-            while len(self._pending) > MAX_PENDING:
-                self._pending.popitem(last=False)
+        self._track(side, message["id"], pending)
         self._write("request", event)
+
+    def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
+        """Remember an outstanding request so its response can be paired; see `_pair`."""
+        digest = _pair_key(raw_id)
+        if side not in _SIDES or digest is None:
+            return
+        key = (side, digest)
+        entry = self._pending.get(key)
+        if entry is not None:
+            entry.outstanding += 1
+            entry.ambiguous = True
+        elif key in self._lost:
+            self._lost[key] += 1
+            self._untracked += 1
+        elif len(self._pending) < MAX_PENDING and not self._pairing_off:
+            self._pending[key] = pending
+        elif len(self._lost) < MAX_PENDING:
+            self._lost[key] = 1
+            self._untracked += 1
+        else:
+            self._pairing_off = True
+            self._untracked += 1
+
+    def _pair(self, requester: str | None, raw_id: object) -> _Pending | None:
+        """The request that a response answers: only when exactly one with that id was
+        outstanding and the id was tracked without a gap. Otherwise None."""
+        digest = _pair_key(raw_id)
+        if requester is None or digest is None:
+            return None
+        key = (requester, digest)
+        entry = self._pending.get(key)
+        if entry is None:
+            lost = self._lost.get(key)
+            if lost is not None:
+                if lost <= 1:
+                    del self._lost[key]
+                else:
+                    self._lost[key] = lost - 1
+            return None
+        entry.outstanding -= 1
+        if entry.outstanding <= 0:
+            del self._pending[key]
+        return None if entry.ambiguous else entry
 
     # Responses
 
@@ -782,9 +868,7 @@ class Recorder:
         self._responses += 1
         response_id = self._door_id(message["id"])
         requester = _SIDES.get(side)
-        pending = self._pending.pop((requester, response_id), None) if requester else None
-        if pending is not None and pending.ambiguous:
-            pending = None
+        pending = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")
         call = pending is not None and pending.call
@@ -801,7 +885,7 @@ class Recorder:
         elapsed = self._elapsed_ms(pending)
         if elapsed is not None:
             event["ms"] = elapsed
-        walk = _Walk(self._view(tool))
+        walk = _Walk(self._view(tool) if pending is not None else _NO_VIEW)
         if not ok:
             event["error"] = self._error_event(walk, error)
         if call and isinstance(result, dict):

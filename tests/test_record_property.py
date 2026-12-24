@@ -66,6 +66,8 @@ class Leaf:
     eligible: bool
     tool: str | None  # the plain listed tool name that selects tool-specific entries
     raw_tool: str | None  # the plain tool name the call used, listed or not
+    in_array: bool = False  # the string is an array element: never kept, though its keys may be
+    msg: int | None = None  # for a response: the index of its message; the oracle pairs it
 
 
 @dataclass
@@ -76,6 +78,73 @@ class Plan:
     must: set[str] = field(default_factory=set)
     leaves: list[Leaf] = field(default_factory=list)
     entries: list[str] = field(default_factory=list)
+    calls: dict[int, tuple[str | None, str | None]] = field(default_factory=dict)
+
+
+@dataclass
+class Outstanding:
+    count: int
+    call: bool
+    tool: str | None
+    raw_tool: str | None
+    ambiguous: bool = False
+
+
+def oracle_key(raw: object) -> tuple[str, object] | None:
+    """The oracle's own statement of which raw ids are one id."""
+    if isinstance(raw, bool):
+        return ("bool", raw)
+    if isinstance(raw, int):
+        return ("number", raw)
+    if isinstance(raw, float):
+        if raw != raw or raw in (float("inf"), float("-inf")):
+            return None
+        return ("number", int(raw)) if raw.is_integer() else ("float", raw)
+    if isinstance(raw, str):
+        return ("string", raw)
+    return None
+
+
+def pair_responses(
+    messages: list[tuple[str, object]], calls: dict[int, tuple[str | None, str | None]]
+) -> dict[int, Outstanding | None]:
+    """For each single response message, the request it may be read through, else None.
+
+    A response is read through a request only when exactly one request with that id is
+    outstanding from the other side.
+    """
+    pending: dict[tuple[str, object], Outstanding] = {}
+    paired: dict[int, Outstanding | None] = {}
+    for index, (sender, message) in enumerate(messages):
+        items = message if isinstance(message, list) and message else [message]
+        for item in items[:1000]:
+            if not isinstance(item, dict) or item.get("jsonrpc") != "2.0" or "id" not in item:
+                continue
+            key = oracle_key(item["id"])
+            if "method" in item:
+                if not isinstance(item["method"], str) or key is None:
+                    continue
+                entry = pending.get((sender, key))
+                if entry is not None:
+                    entry.count += 1
+                    entry.ambiguous = True
+                else:
+                    tool, raw_tool = calls.get(id(item), (None, None))
+                    is_call = sender == "client" and item["method"] == "tools/call"
+                    pending[(sender, key)] = Outstanding(1, is_call, tool, raw_tool)
+            elif "result" in item or "error" in item:
+                found = None
+                if key is not None:
+                    other = "server" if sender == "client" else "client"
+                    entry = pending.get((other, key))
+                    if entry is not None:
+                        entry.count -= 1
+                        if entry.count == 0:
+                            del pending[(other, key)]
+                        found = None if entry.ambiguous else entry
+                if not isinstance(message, list):
+                    paired[index] = found
+    return paired
 
 
 def is_clean(name: str) -> bool:
@@ -89,6 +158,7 @@ class Builder:
         self.plan = Plan()
         self.listed: dict[str, list[str]] = {}  # raw tool name -> raw declared property names
         self.ids = iter(range(1, 10**6))
+        self.used_ids: list[object] = []
 
     # Planting
 
@@ -128,7 +198,17 @@ class Builder:
         token = self.token()
         message = self.text(token)
         self.plan.leaves.append(
-            Leaf("error", ("message",), token, len(message), (), True, tool, raw_tool)
+            Leaf(
+                "error",
+                ("message",),
+                token,
+                len(message),
+                (),
+                True,
+                tool,
+                raw_tool,
+                msg=len(self.plan.messages),
+            )
         )
         return message
 
@@ -142,18 +222,33 @@ class Builder:
         self.plan.messages.append((sender, message))
 
     def new_id(self) -> object:
-        roll = self.rng.random()
+        """A request id: fresh most of the time, otherwise one that was used before, also as
+        its numeric twin, so ids are outstanding twice, reused, and shared by both sides."""
+        rng = self.rng
+        roll = rng.random()
+        if roll < 0.2 and self.used_ids:
+            old = rng.choice(self.used_ids)
+            if isinstance(old, int) and not isinstance(old, bool) and rng.random() < 0.4:
+                return float(old)
+            if isinstance(old, float) and old.is_integer() and rng.random() < 0.5:
+                return int(old)
+            return old
         if roll < 0.85:
-            return next(self.ids)
-        if roll < 0.92:
-            return self.planted_text()
-        if roll < 0.96:
-            return self.rng.random() * 100
-        return {"k": self.planted_text()}
+            fresh: object = next(self.ids)
+        elif roll < 0.92:
+            fresh = self.planted_text()
+        elif roll < 0.96:
+            fresh = self.rng.random() * 100
+        else:
+            fresh = {"k": self.planted_text()}
+        self.used_ids.append(fresh)
+        return fresh
 
     # Values
 
-    def value(self, root, tool, raw_tool, eligible, path, key_tokens, depth) -> object:
+    def value(
+        self, root, tool, raw_tool, eligible, path, key_tokens, depth, in_array=False
+    ) -> object:
         rng = self.rng
         roll = rng.random()
         deepen = depth < 3 or (depth < 11 and rng.random() < 0.15)
@@ -172,14 +267,24 @@ class Builder:
             return out
         if deepen and roll < 0.45:
             return [
-                self.value(root, tool, raw_tool, eligible, path, key_tokens, depth + 1)
+                self.value(root, tool, raw_tool, eligible, path, key_tokens, depth + 1, True)
                 for _ in range(rng.randint(0, 4))
             ]
         if roll < 0.75:
             token = self.token()
             text = self.text(token)
             self.plan.leaves.append(
-                Leaf(root, path, token, len(text), key_tokens, eligible, tool, raw_tool)
+                Leaf(
+                    root,
+                    path,
+                    token,
+                    len(text),
+                    key_tokens,
+                    eligible,
+                    tool,
+                    raw_tool,
+                    in_array=in_array,
+                )
             )
             return text
         return rng.choice(
@@ -379,8 +484,23 @@ class Builder:
             self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": {"tools": "no"}})
 
     def call(self) -> None:
+        context = self.call_request(self.new_id())
         rng = self.rng
+        fate = rng.choice(["result", "result", "error", "is_error", "none", "unmatched"])
+        if fate != "none":
+            self.call_response(context, fate)
+
+    def burst(self) -> None:
+        """Several requests outstanding on one id, answered in any order."""
         request_id = self.new_id()
+        contexts = [self.call_request(request_id) for _ in range(self.rng.randint(2, 3))]
+        self.rng.shuffle(contexts)
+        for context in contexts:
+            if self.rng.random() < 0.8:
+                self.call_response(context, self.rng.choice(["result", "error"]))
+
+    def call_request(self, request_id: object) -> tuple[object, str | None, str | None]:
+        rng = self.rng
         listed = list(self.listed)
         roll = rng.random()
         listed_now: str | None = None
@@ -435,13 +555,19 @@ class Builder:
         }
         if rng.random() < 0.3:
             envelope[self.planted_text()] = self.planted_text()
+        self.plan.calls[id(envelope)] = (plain_listed, raw_tool)
         self.send("client", envelope)
-        fate = rng.choice(["result", "result", "error", "is_error", "none", "unmatched"])
-        if fate == "none":
-            return
+        return request_id, plain_listed, raw_tool
+
+    def call_response(self, context: tuple[object, str | None, str | None], fate: str) -> None:
+        rng = self.rng
+        request_id, plain_listed, raw_tool = context
         response_id = request_id if fate != "unmatched" else 10**8 + next(self.ids)
-        matched = fate != "unmatched" and isinstance(request_id, int | str | float | dict)
+        if isinstance(request_id, int) and not isinstance(request_id, bool):
+            response_id = float(request_id) if rng.random() < 0.15 else response_id
+        matched = True
         tool_ctx = plain_listed
+        first_leaf = len(self.plan.leaves)
         if fate in ("result", "is_error", "unmatched"):
             structured = {}
             for _ in range(rng.randint(0, 3)):
@@ -469,6 +595,9 @@ class Builder:
             }
             if fate == "is_error":
                 result["isError"] = True
+            for leaf in self.plan.leaves[first_leaf:]:
+                if leaf.root == "result":
+                    leaf.msg = len(self.plan.messages)
             self.send("server", {"jsonrpc": "2.0", "id": response_id, "result": result})
         else:
             message = self.error_message(tool_ctx, raw_tool)
@@ -516,11 +645,7 @@ class Builder:
                 {"jsonrpc": "2.0", "id": request_id, "result": {"content": self.planted_text()}},
             )
         else:
-            token = self.token()
-            message = self.text(token)
-            self.plan.leaves.append(
-                Leaf("error", ("message",), token, len(message), (), True, None, None)
-            )
+            message = self.error_message()
             self.send(
                 "client",
                 {"jsonrpc": "2.0", "id": request_id, "error": {"code": 1, "message": message}},
@@ -533,15 +658,20 @@ class Builder:
             self.planted_text(),
             [self.planted_text(), {"a": self.planted_text()}],
             {self.planted_text(): self.planted_text()},
-            {"id": 1, "method": "tools/call", "params": {"name": self.planted_text()}},
+            {"id": 10**6 + 1, "method": "tools/call", "params": {"name": self.planted_text()}},
             {"jsonrpc": "1.0", "method": "ping", "id": self.planted_text()},
-            {"jsonrpc": "2.0", "method": {"x": self.planted_text()}, "id": 1},
+            {"jsonrpc": "2.0", "method": {"x": self.planted_text()}, "id": 10**6 + 2},
             {"jsonrpc": "2.0", "method": ["tools/call", self.planted_text()]},
             {"jsonrpc": "2.0", "id": self.planted_text(), "foo": self.planted_text()},
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [self.planted_text()]},
             {
                 "jsonrpc": "2.0",
-                "id": 5,
+                "id": 10**6 + 3,
+                "method": "tools/call",
+                "params": [self.planted_text()],
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 10**6 + 5,
                 "method": "tools/call",
                 "params": {"name": [self.planted_text()], "arguments": self.planted_text()},
             },
@@ -552,7 +682,7 @@ class Builder:
             ],
             {
                 "jsonrpc": "2.0",
-                "id": 3,
+                "id": 10**6 + 4,
                 "result": self.planted_text(),
                 "error": self.planted_text(),
             },
@@ -565,11 +695,12 @@ class Builder:
             self.initialize,
             self.list_tools,
             self.call,
+            self.burst,
             self.notification,
             self.server_request,
             self.malformed,
         ]
-        weights = [1, 3, 8, 2, 2, 3]
+        weights = [1, 3, 8, 3, 2, 3, 3]
         if rng.random() < 0.8:
             self.initialize()
         if rng.random() < 0.85:
@@ -582,6 +713,15 @@ class Builder:
     def finish(self) -> None:
         rng = self.rng
         plan = self.plan
+        paired = pair_responses(plan.messages, plan.calls)
+        for leaf in plan.leaves:
+            if leaf.msg is None:
+                continue
+            request = paired.get(leaf.msg)
+            usable = request is not None and (request.call or leaf.root == "error")
+            leaf.eligible = leaf.eligible and usable
+            leaf.tool = request.tool if usable and request.call else None
+            leaf.raw_tool = request.raw_tool if usable and request.call else None
         entries: list[str] = []
         for leaf in plan.leaves:
             if rng.random() < 0.5:
@@ -590,6 +730,8 @@ class Builder:
             if any(not key or "." in key or ":" in key for key in keys):
                 continue
             scopes = ["*"] + ([leaf.raw_tool] if leaf.raw_tool else [])
+            if leaf.msg is not None:
+                scopes.append(rng.choice(PLAIN_TOOLS))
             path = "error.message" if leaf.root == "error" else f"{leaf.root}." + ".".join(keys)
             entries.append(f"{rng.choice(scopes)}:{path}")
         entries += rng.sample(
@@ -610,7 +752,7 @@ class Builder:
             full = ("error", "message") if leaf.root == "error" else (leaf.root, *leaf.path)
             if ("*", full) in parsed or (leaf.tool is not None and (leaf.tool, full) in parsed):
                 self.allow(*leaf.key_tokens)
-                if leaf.length <= 256:
+                if leaf.length <= 256 and not leaf.in_array:
                     self.allow(leaf.token)
 
 

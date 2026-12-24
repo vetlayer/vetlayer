@@ -257,16 +257,6 @@ def test_a_duplicate_pending_id_makes_its_response_unpaired(session_):
     assert session_.of_kind("request")[-1]["tool"] == "<unlisted>"
 
 
-def test_an_ambiguous_id_is_cleared_by_its_response(session_):
-    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session_.server({"jsonrpc": "2.0", "id": 1, "result": {}})
-    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session_.server({"jsonrpc": "2.0", "id": 1, "result": {}})
-    first, second = session_.of_kind("response")
-    assert "method" not in first and second["method"] == "ping"
-
-
 def test_the_same_id_from_the_other_side_is_not_a_duplicate(session_):
     session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
     session_.server({"jsonrpc": "2.0", "id": 1, "method": "ping"})
