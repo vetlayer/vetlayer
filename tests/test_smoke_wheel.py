@@ -1,6 +1,7 @@
 """scripts/smoke_wheel.py installs a built wheel into a fresh environment and uses it."""
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,11 @@ def load_script():
 
 
 smoke = load_script()
+
+
+@pytest.fixture(autouse=True)
+def no_proxy_from_the_shell():
+    """These tests run the package tools, which reach the index the way the shell does."""
 
 
 def proc(stdout: bytes = b"", code: int = 0, stderr: bytes = b""):
@@ -151,6 +157,7 @@ def test_the_built_wheel_passes_the_smoke_run(built_dist):
         text=True,
         cwd=ROOT,
         timeout=600,
+        env={**os.environ, "UV_OFFLINE": "1"},
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("OK ") == 5
