@@ -259,6 +259,11 @@ SENTENCE_NEEDS_ONE = "{c} needs a recorded session"
 CLEAN_LINE = "{ids} ran and found nothing."
 THIS_SERVER = "this server"
 THIS_SERVER_START = "This server"
+READ_NONE = "No tools."
+READ_ONE = "The tool name, as the server lists it."
+READ_SAME = "The {n} tools are listed under one name."
+READ_DIFFERENT = "The {k} different tool names, in the order the server lists them."
+READ_NAMES = "The {k} tool names, in the order the server lists them."
 NOT_FOUND_TOOLS = "{c} tools have no findings."
 NOT_FOUND_TOOLS_ONE = "{c} tool has no findings."
 
@@ -308,6 +313,11 @@ def _collect_wording() -> tuple[str, ...]:
             THIS_SERVER_START,
             NOT_FOUND_TOOLS,
             NOT_FOUND_TOOLS_ONE,
+            READ_NONE,
+            READ_ONE,
+            READ_SAME,
+            READ_DIFFERENT,
+            READ_NAMES,
             RESULT_WORD_R13,
             *RESULT_WORDS.values(),
             *TITLES.values(),
@@ -473,6 +483,8 @@ class ReportSummary:
     tool_sections: tuple[ToolSection, ...]
     tools_without_findings: int
     no_findings_line: str | None
+    read_sentence: str = ""
+    read_names: tuple[str, ...] = ()
 
     @property
     def steps(self) -> tuple[Step, ...]:
@@ -993,6 +1005,28 @@ def _r5_section(facts: _Facts) -> str:
 # ---------------------------------------------------------------- summarize
 
 
+def read_list(report: "Report", listed: int) -> tuple[str, tuple[str, ...]]:
+    """The sentence of "What was read" and the names it lists, the same for every format.
+
+    The names are the distinct ones as they are shown (cleaned, cut, "-" for nothing printable),
+    in the order the server lists them: names that print alike are one, since the report cannot
+    tell them apart. `listed` is the number of tools the server listed, repeats included.
+    """
+    if not report.tools:
+        return READ_NONE, ()
+    shown = tuple(
+        dict.fromkeys(shown_name(tool.name, "name" in tool.capped) or "-" for tool in report.tools)
+    )
+    tools = max(listed, len(report.tools))
+    if len(shown) == 1:
+        sentence = READ_ONE if tools == 1 else READ_SAME.format(n=tools)
+    elif len(shown) < tools:
+        sentence = READ_DIFFERENT.format(k=len(shown))
+    else:
+        sentence = READ_NAMES.format(k=len(shown))
+    return sentence, shown
+
+
 def _join(parts: list[str]) -> str:
     if len(parts) == 1:
         return parts[0] + "."
@@ -1223,6 +1257,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     if without:
         line = (NOT_FOUND_TOOLS_ONE if without == 1 else NOT_FOUND_TOOLS).format(c=without)
 
+    read = read_list(report, tools)
     summary = report.summary
     numbers = Numbers(tools, clamp(summary.critical), clamp(summary.warning), clamp(summary.info))
     numbers_line = (
@@ -1246,4 +1281,6 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         tool_sections=tuple(tool_sections),
         tools_without_findings=without,
         no_findings_line=line,
+        read_sentence=read[0],
+        read_names=read[1],
     )

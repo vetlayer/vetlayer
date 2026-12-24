@@ -147,14 +147,11 @@ def _steps(summary: ReportSummary) -> list[str]:
     return blocks
 
 
-def _read(report: "Report") -> list[str]:
-    if not report.tools:
-        return ["No tools."]
-    items = []
-    for tool in report.tools:
-        shown = shown_name(tool.name, "name" in tool.capped)
-        items.append(f"- {_head(shown) if shown else NO_NAME}")
-    return ["\n".join(items)]
+def _read(summary: ReportSummary) -> list[str]:
+    if not summary.read_names:
+        return [summary.read_sentence]
+    items = [f"- {_head(name) if name != '-' else NO_NAME}" for name in summary.read_names]
+    return [summary.read_sentence, "\n".join(items)]
 
 
 def to_markdown(report: "Report") -> str:
@@ -167,7 +164,7 @@ def to_markdown(report: "Report") -> str:
     blocks += ["## Fourteen rules", *_tiles(summary)]
     blocks += ["## Where to start", *_steps(summary)]
     if summary.clean:
-        blocks += ["## What was read", *_read(report)]
+        blocks += ["## What was read", *_read(summary)]
     else:
         blocks.append("## Findings")
         for rule in summary.sections:

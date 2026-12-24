@@ -35,6 +35,8 @@ vetlayer lint --url https://mcp.example.com/mcp --fail-on warning
 
 ## What was read
 
+The 11 tool names, in the order the server lists them.
+
 - search\_tickets
 - get\_ticket
 - find\_customer

@@ -951,7 +951,7 @@ def test_a_report_with_no_definition_anywhere_shows_a_dash_in_both_formats():
 
 def test_a_name_with_nothing_printable_in_what_was_read_cannot_start_a_list():
     report = build_report(surface("\x1b\t", "ok"), [])
-    read = render.to_markdown(report).split("## What was read\n\n", 1)[1]
+    read = render.to_markdown(report).split("## What was read\n\n", 1)[1].split("\n\n", 1)[1]
     assert read == "- \\-\n- ok\n"
     capped = ToolReport(name="\x1b", capped=["name"])
     report = report.model_copy(update={"tools": [capped]})
@@ -1008,7 +1008,7 @@ def test_markdown_prints_the_fix_of_each_row_after_what_was_seen():
 def test_markdown_what_was_read_cannot_nest_a_list_or_a_heading():
     names = ["- a", "+ a", "1. a", "12) a", "= a", "# a", "> a", "* a", "\\- a", "-"]
     page = render.to_markdown(build_report(surface(*names), []))
-    read = page.split("## What was read\n\n", 1)[1].splitlines()
+    read = page.split("## What was read\n\n", 1)[1].split("\n\n", 1)[1].splitlines()
     assert len(read) == len(names)
     for line in read:
         assert line.startswith("- ")
@@ -1074,6 +1074,25 @@ def test_the_lead_names_a_long_server_with_the_cut_mark_too():
     base = build_report(surface("a", name="n" * 300), [finding("a", "m", "R9", "critical")])
     lead = f"{'n' * 200}\u2026\u2019s only tool writes without asking a person."
     assert lead in render.to_markdown(base) and lead in render.to_html(base)
+
+
+def test_markdown_what_was_read_says_it_as_the_page_does():
+    from vetlayer.html_report import report_sections
+
+    for names, sentence in [
+        (("a", "b"), "The 2 tool names, in the order the server lists them."),
+        (("a",), "The tool name, as the server lists it."),
+        (("a", "a"), "The 2 tools are listed under one name."),
+    ]:
+        report = build_report(surface(*names), [])
+        md = render.to_markdown(report)
+        assert f"## What was read\n\n{sentence}\n\n- " in md
+        assert sentence in report_sections(report)
+    # the same list of distinct names in both formats
+    report = build_report(surface("a", "a", "b"), [])
+    read = render.to_markdown(report).split("## What was read\n\n", 1)[1]
+    assert read.splitlines()[-2:] == ["- a", "- b"]
+    assert "The 2 different tool names" in read
 
 
 if __name__ == "__main__":

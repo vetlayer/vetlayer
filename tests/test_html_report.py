@@ -1688,7 +1688,7 @@ def test_the_tool_names_sentence_says_different_when_names_repeat():
     assert sentence("a", "b", "a") == (
         "The 2 different tool names, in the order the server lists them."
     )
-    assert sentence("a", "a") == "The 2 tools all have the same name."
+    assert sentence("a", "a") == "The 2 tools are listed under one name."
     page = sections(mini("a", "b", "a"))
     assert [c.text() for c in page.find("div", "names")[0].find("code")] == ["a", "b"]
 

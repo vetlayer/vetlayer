@@ -1630,3 +1630,62 @@ def test_a_stored_report_whose_tool_entries_hold_only_a_name_shows_a_dash():
     assert section(result, "R5").rows[0].served.kind == "none"
     assert result.tool_sections[0].held is False
     assert "| a | - |" in to_markdown(stored)
+
+
+# ---------------------------------------------------------------- fixes 3: what was read
+
+
+def read_of(names, listed=None):
+    report = defined_report(*[ToolReport(name=n, description="d") for n in names])
+    if listed is not None:
+        report = report.model_copy(
+            update={"summary": report.summary.model_copy(update={"tools": listed})}
+        )
+    result = summarize(report)
+    return result.read_sentence, result.read_names
+
+
+@pytest.mark.parametrize(
+    ("names", "listed", "sentence", "shown"),
+    [
+        ([], None, "No tools.", ()),
+        (["a"], None, "The tool name, as the server lists it.", ("a",)),
+        (
+            ["a", "b", "c"],
+            None,
+            "The 3 tool names, in the order the server lists them.",
+            ("a", "b", "c"),
+        ),
+        (
+            ["a", "b"],
+            3,
+            "The 2 different tool names, in the order the server lists them.",
+            ("a", "b"),
+        ),
+        (
+            ["a", "b", "a"],
+            None,
+            "The 2 different tool names, in the order the server lists them.",
+            ("a", "b"),
+        ),
+        (
+            ["a\x07", "a\x1b", "b"],
+            None,
+            "The 2 different tool names, in the order the server lists them.",
+            ("a", "b"),
+        ),
+        (["a"], 4, "The 4 tools are listed under one name.", ("a",)),
+        (["a", "a"], None, "The 2 tools are listed under one name.", ("a",)),
+        (["a\x07", "a\x1b"], None, "The 2 tools are listed under one name.", ("a",)),
+        (["\x1b", "\t"], None, "The 2 tools are listed under one name.", ("-",)),
+    ],
+)
+def test_what_was_read_says_how_many_names_and_lists_the_distinct_ones(
+    names, listed, sentence, shown
+):
+    assert read_of(names, listed) == (sentence, shown)
+
+
+def test_a_cut_name_keeps_its_mark_in_the_list_of_names():
+    tool = ToolReport(name="a", description="d", capped=["name"])
+    assert summarize(defined_report(tool)).read_names == ("a\u2026",)

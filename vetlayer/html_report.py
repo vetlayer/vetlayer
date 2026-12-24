@@ -551,28 +551,11 @@ def _findings(summary: ReportSummary, rules_url: str) -> str:
     )
 
 
-def _read(report: "Report", listed: int) -> str:
-    """What was read. `listed` is the number of tools the server listed, repeats included."""
-    if not report.tools:
-        sentence, names = "No tools.", ""
-    else:
-        # Names that print alike are listed once: the report cannot tell them apart.
-        shown = list(
-            dict.fromkeys(
-                _name_of(tool.name, "name" in tool.capped) or "-" for tool in report.tools
-            )
-        )
-        count, tools = len(shown), max(listed, len(report.tools))
-        if count == tools == 1:
-            sentence = "The tool name, as the server lists it."
-        elif count == 1:
-            sentence = f"The {tools} tools all have the same name."
-        elif count < tools:
-            sentence = f"The {count} different tool names, in the order the server lists them."
-        else:
-            sentence = f"The {count} tool names, in the order the server lists them."
-        items = [(_esc(name), False) for name in shown]
-        names = _names(items)
+def _read(summary: ReportSummary) -> str:
+    """What was read: the sentence and the names worked out in `summarize`."""
+    sentence, names = summary.read_sentence, ""
+    if summary.read_names:
+        names = _names([(_esc(name), False) for name in summary.read_names])
     return (
         '<section class="block"><div class="wrap"><h2 class="h2">What was read</h2>'
         f'<p class="sub">{sentence}</p>{names}</div></section>'
@@ -620,7 +603,7 @@ def report_sections(
         _head(name or "server", meta, links),
         _panel(summary, base),
         _start(summary, ci_command),
-        _read(report, summary.numbers.tools) if summary.clean else _findings(summary, base),
+        _read(summary) if summary.clean else _findings(summary, base),
     ]
     return "\n".join(parts) + "\n"
 
