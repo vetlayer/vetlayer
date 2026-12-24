@@ -68,7 +68,6 @@ SALT_BYTES = 32
 MAX_TOOLS = 2000
 MAX_PARAMS = 50
 MAX_NAME = 200
-MAX_TOOL_NAME_INPUT = 100_000
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
 MAX_ID_NUMBERS = 100_000
@@ -246,7 +245,8 @@ class _Walk:
 
     A node is visited once; a node that would pass either limit becomes its marker without
     being looked into. Objects are entered only along allowlisted paths and arrays are
-    transparent, so an array element has the path of the array. Recursion is bounded by
+    transparent on the way to a deeper allowlisted key, so an array element has the path of the
+    array; a scalar that is an array element is never kept. Recursion is bounded by
     MAX_DEPTH.
     """
 
@@ -254,11 +254,11 @@ class _Walk:
         self._view = view
         self._nodes = 0
 
-    def arguments(self, value: object, declared: dict[bytes, str]) -> object:
+    def arguments(self, value: object, declared: frozenset[str]) -> object:
         """The arguments of a tool call: only declared top-level keys are written.
 
-        A key counts as declared when its exact characters are those of a property name the
-        tool listed; it is written, and looked up in the allowlist, as the cleaned name.
+        A key counts as declared when its exact characters are those of a clean property name
+        the tool listed (see `_is_clean`).
         """
         self._nodes += 1
         if not isinstance(value, dict):
@@ -266,16 +266,17 @@ class _Walk:
         written: dict[str, object] = {}
         counted = 0
         for key, item in value.items():
-            cleaned = declared.get(_digest(key) or b"")
-            if cleaned is not None:
-                written[cleaned] = self.value(item, (_ARGS, cleaned), 1)
+            if isinstance(key, str) and len(key) <= MAX_NAME and key in declared:
+                written[key] = self.value(item, (_ARGS, key), 1)
             else:
                 counted += 1
         if counted:
             written[KEY_MARKER] = counted
         return written
 
-    def value(self, value: object, path: tuple[str, ...], depth: int) -> object:
+    def value(
+        self, value: object, path: tuple[str, ...], depth: int, in_array: bool = False
+    ) -> object:
         if self._nodes >= MAX_NODES or depth > MAX_DEPTH:
             return _marker(value)
         self._nodes += 1
@@ -283,7 +284,7 @@ class _Walk:
             return self._object(value, path, depth)
         if isinstance(value, list):
             return self._array(value, path, depth)
-        return self._scalar(value, path)
+        return self._scalar(value, path, in_array)
 
     def _object(self, value: dict[Any, Any], path: tuple[str, ...], depth: int) -> object:
         if path not in self._view.prefixes:
@@ -301,18 +302,18 @@ class _Walk:
         return written
 
     def _array(self, value: list[Any], path: tuple[str, ...], depth: int) -> object:
-        if path not in self._view.reach:
+        if path not in self._view.prefixes:
             return _marker(value)
         written: list[object] = []
         for index, item in enumerate(value):
             if self._nodes >= MAX_NODES or depth + 1 > MAX_DEPTH:
                 written.append(f"<redacted:array:{len(value) - index}>")
                 break
-            written.append(self.value(item, path, depth + 1))
+            written.append(self.value(item, path, depth + 1, True))
         return written
 
-    def _scalar(self, value: object, path: tuple[str, ...]) -> object:
-        if path not in self._view.exact:
+    def _scalar(self, value: object, path: tuple[str, ...], in_array: bool) -> object:
+        if in_array or path not in self._view.exact:
             return _marker(value)
         if isinstance(value, str):
             return value if len(value) <= MAX_KEPT_STRING else _marker(value)
@@ -325,26 +326,27 @@ class _Walk:
         return _marker(value)
 
 
-def _digest(text: object) -> bytes | None:
-    """A fingerprint of the exact characters of `text`, so names match without being stored."""
-    if not isinstance(text, str) or len(text) > MAX_TOOL_NAME_INPUT:
-        return None
-    return hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).digest()
-
-
 @dataclass(frozen=True)
 class _Listed:
     """A tool as a `tools/list` result of this session listed it."""
 
-    name: str  # cleaned
-    declared: dict[bytes, str]  # fingerprint of a raw property name -> its cleaned name
+    name: str
+    declared: frozenset[str]
 
 
-def _clean_name(name: object) -> str | None:
-    """A tool or property name as the report shows it, or None when nothing is left."""
-    if not isinstance(name, str) or len(name) > MAX_TOOL_NAME_INPUT:
-        return None
-    return one_line(name, MAX_NAME) or None
+def _is_clean(name: object) -> bool:
+    """True for a name the tool-list door passes: a non-empty string that cleaning leaves as it is.
+
+    That is at most MAX_NAME characters, one printable line, and no `<` or `>`, so no listed
+    name can be spelled like a marker. The length is checked before the text is cleaned.
+    """
+    return (
+        isinstance(name, str)
+        and 0 < len(name) <= MAX_NAME
+        and "<" not in name
+        and ">" not in name
+        and one_line(name, MAX_NAME) == name
+    )
 
 
 def _identity(value: object) -> object:
@@ -381,23 +383,19 @@ def _encoded_size(member: object) -> int | None:
         return None
 
 
-def _declared_properties(schema: object) -> dict[bytes, str]:
-    """The top-level property names of an input schema, at most MAX_PARAMS.
-
-    Maps the fingerprint of each raw name to its cleaned name; a name that cleans to nothing,
-    or to the key marker, is left out.
-    """
+def _declared_properties(schema: object) -> tuple[list[str], int]:
+    """The clean top-level property names of an input schema (at most MAX_PARAMS), and how many
+    names were left out for not being clean."""
     properties = schema.get("properties") if isinstance(schema, dict) else None
-    declared: dict[bytes, str] = {}
+    declared: list[str] = []
+    unclean = 0
     if isinstance(properties, dict):
         for raw in properties:
-            name = _clean_name(raw)
-            digest = _digest(raw)
-            if name is not None and digest is not None and name != KEY_MARKER:
-                declared[digest] = name
-                if len(declared) == MAX_PARAMS:
-                    break
-    return declared
+            if not _is_clean(raw):
+                unclean += 1
+            elif raw not in declared and len(declared) < MAX_PARAMS:
+                declared.append(raw)
+    return declared, unclean
 
 
 def _content_summary(result: dict[Any, Any]) -> tuple[list[dict[str, object]], int]:
@@ -471,7 +469,7 @@ class Recorder:
         self._monotonic = monotonic
         self._max_file_bytes = max_file_bytes
         self._views: dict[str | None, _View] = {}
-        self._tools: dict[bytes, _Listed] = {}
+        self._tools: dict[str, _Listed] = {}
         self._pending: OrderedDict[tuple[str, object], _Pending] = OrderedDict()
         self._id_numbers: dict[bytes, int] = {}
         self._seq = 0
@@ -650,9 +648,10 @@ class Recorder:
         return view
 
     def _listed(self, name: object) -> _Listed | None:
-        """The tool of this session whose raw name is exactly `name`, if one was listed."""
-        digest = _digest(name)
-        return self._tools.get(digest) if digest is not None else None
+        """The tool of this session whose name is exactly `name`, if one was listed."""
+        if isinstance(name, str) and len(name) <= MAX_NAME:
+            return self._tools.get(name)
+        return None
 
     def _door_id(self, value: object) -> object:
         if _safe_integer(value):
@@ -693,7 +692,7 @@ class Recorder:
             tool = listed.name if listed is not None else None
             arguments = params.get("arguments", {})
             event["tool"] = tool if tool is not None else UNLISTED
-            declared = listed.declared if listed is not None else {}
+            declared = listed.declared if listed is not None else frozenset()
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
             digest = self._args_hash(arguments)
             if digest is not None:
@@ -782,19 +781,30 @@ class Recorder:
             return
         tools: list[dict[str, object]] = []
         params: dict[str, list[str]] = {}
+        params_unclean: dict[str, int] = {}
+        unclean = 0
         for raw in listed[:MAX_TOOLS]:
+            name = raw.get("name") if isinstance(raw, dict) else None
+            if not isinstance(name, str):
+                continue
+            if not _is_clean(name):
+                unclean += 1
+                continue
             try:
                 tool = Tool.model_validate(raw)
             except ValueError:
                 continue
-            name = _clean_name(tool.name)
-            if name is None:
-                continue
-            declared = _declared_properties(tool.input_schema)
-            kind = tool_class(tool.name[:1000], tool.description[:1000], tool.annotations)
+            declared, dropped = _declared_properties(tool.input_schema)
+            kind = tool_class(name, tool.description[:1000], tool.annotations)
             tools.append({"name": name, "class": kind})
-            params[name] = list(declared.values())
-            digest = _digest(tool.name)
-            if digest is not None and (digest in self._tools or len(self._tools) < MAX_TOOLS):
-                self._tools[digest] = _Listed(name, declared)
-        self._write("tools", {"tools": tools, "params": params})
+            params[name] = declared
+            if dropped:
+                params_unclean[name] = dropped
+            if name in self._tools or len(self._tools) < MAX_TOOLS:
+                self._tools[name] = _Listed(name, frozenset(declared))
+        fields: dict[str, object] = {"tools": tools, "params": params}
+        if unclean:
+            fields["unclean"] = unclean
+        if params_unclean:
+            fields["params_unclean"] = params_unclean
+        self._write("tools", fields)

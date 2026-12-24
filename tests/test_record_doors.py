@@ -152,20 +152,22 @@ def test_a_tools_error_does_not_list(session):
     assert not session.of_kind("tools")
 
 
-def test_a_hostile_tool_name_is_cleaned_like_the_report(session):
+def test_a_name_that_cleaning_would_change_is_not_listed_by_name(session):
     session.list_tools([tool("get\x1b[2K_bike\nsecond line"), tool("get_bike")])
     session.call("get\x1b[2K_bike\nsecond line", {})
     session.call("get_bike\nsecond line", {})
+    session.call("get_bike", {})
     calls = [e for e in session.of_kind("request") if e["method"] == "tools/call"]
-    assert [e["tool"] for e in calls] == ["get[2K_bike", "<unlisted>"]
-    assert [t["name"] for t in session.of_kind("tools")[0]["tools"]] == ["get[2K_bike", "get_bike"]
+    assert [e["tool"] for e in calls] == ["<unlisted>", "<unlisted>", "get_bike"]
+    event = session.of_kind("tools")[0]
+    assert [t["name"] for t in event["tools"]] == ["get_bike"] and event["unclean"] == 1
 
 
-def test_a_tool_name_is_cut_at_200_characters(session):
-    session.list_tools([tool("a" * 300)])
-    assert session.of_kind("tools")[0]["tools"][0]["name"] == "a" * 200
+def test_a_tool_name_over_200_characters_is_not_listed(session):
+    session.list_tools([tool("a" * 300), tool("a" * 200)])
+    assert [t["name"] for t in session.of_kind("tools")[0]["tools"]] == ["a" * 200]
     session.call("a" * 300, {})
-    assert session.of_kind("request")[-1]["tool"] == "a" * 200
+    assert session.of_kind("request")[-1]["tool"] == "<unlisted>"
 
 
 @pytest.mark.parametrize("name", [None, 5, ["get_bike"], {"a": 1}, "", "nope"])
@@ -202,7 +204,7 @@ def test_tools_limits_without_the_size_fallback(session):
     session.list_tools([tool(f"t{i}", [f"p{j}" for j in range(60)]) for i in range(30)])
     event = session.of_kind("tools")[0]
     assert all(len(v) == 50 for v in event["params"].values())
-    session.list_tools([tool("n" * 300, ["q" * 300])])
+    session.list_tools([tool("n" * 200, ["q" * 200])])
     event = session.of_kind("tools")[1]
     assert event["params"] == {"n" * 200: ["q" * 200]}
 
@@ -241,10 +243,10 @@ def test_an_unlisted_tool_has_no_keys_at_all(session):
     assert session.of_kind("request")[-1]["args"] == {KEY: 2}
 
 
-def test_a_declared_key_is_matched_exactly_and_written_cleaned(session):
+def test_a_declared_key_that_cleaning_would_change_is_not_declared(session):
     session.list_tools([tool("get_bike", ["bike\nid"])])
     session.call("get_bike", {"bike\nid": "xx", "bike": "yyy"})
-    assert session.of_kind("request")[-1]["args"] == {"bike": "<redacted:2>", KEY: 1}
+    assert session.of_kind("request")[-1]["args"] == {KEY: 2}
 
 
 def test_a_declared_name_that_cleans_to_nothing_is_not_declared(session):
@@ -252,6 +254,7 @@ def test_a_declared_name_that_cleans_to_nothing_is_not_declared(session):
     session.call("get_bike", {"\x00": "a", "\n": "b", "bike_id": "c"})
     assert session.of_kind("request")[-1]["args"] == {"bike_id": "<redacted:1>", KEY: 2}
     assert session.of_kind("tools")[0]["params"] == {"get_bike": ["bike_id"]}
+    assert session.of_kind("tools")[0]["params_unclean"] == {"get_bike": 2}
 
 
 def test_no_declared_properties_means_no_keys(session):
@@ -326,7 +329,7 @@ KEPT = [
     (False, False),
     (None, None),
     ({"a": 1}, "<redacted:object:1>"),
-    ([1, 2], [1, 2]),
+    ([1, 2], "<redacted:array:2>"),
 ]
 
 
@@ -409,10 +412,10 @@ def test_arrays_are_traversed_transparently(tmp_path):
     }
 
 
-def test_an_array_of_scalars_at_an_allowlisted_path_keeps_the_scalars(tmp_path):
+def test_an_array_at_an_allowlisted_leaf_is_its_marker(tmp_path):
     session = allow(tmp_path, "*:args.ids")
-    assert call_args(session, {"ids": [1, "a", None, "x" * 300, [2], {"k": 1}]}) == {
-        "ids": [1, "a", None, "<redacted:300>", [2], "<redacted:object:1>"]
+    assert call_args(session, {"ids": [1, "a", None, [2], {"k": 1}]}) == {
+        "ids": "<redacted:array:5>"
     }
 
 
@@ -445,15 +448,6 @@ def test_an_object_at_depth_nine_is_a_marker_and_not_entered(tmp_path):
     args = call_args(session, {"filter": chain(9, "leaf")})
     assert args == {"filter": chain(7, {"k8": "<redacted:object:1>"})}
     assert b"leaf" not in session.raw()
-
-
-def test_at_most_200_nodes_are_visited(tmp_path):
-    session = allow(tmp_path, "*:args.ids")
-    args = call_args(session, {"ids": list(range(500))})
-    kept = args["ids"]
-    # args (1) + ids (2) + 198 elements
-    assert kept[:198] == list(range(198))
-    assert kept[198:] == ["<redacted:array:302>"]
 
 
 def test_node_201_is_a_marker(tmp_path):

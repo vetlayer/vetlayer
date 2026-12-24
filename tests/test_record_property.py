@@ -39,7 +39,16 @@ PIECES = [
     '"}],"x":"',
 ]
 KNOWN_LIST = sorted(KNOWN_METHODS)
-PLAIN_TOOLS = ["search_tickets", "delete_ticket", "get_bike", "list_parts", "update_visit"]
+PLAIN_TOOLS = [
+    "search_tickets",
+    "delete_ticket",
+    "get_bike",
+    "get_bike_owner",  # one name is the prefix of another
+    "Get_Bike",  # two names that differ only in case
+    "list_parts",
+    "update_visit",
+]
+TWIN_ENDINGS = ["\u200b", "\napi key", " ", "\x1b[2K"]
 WORDS = ["a", "b", "status", "limit", "name", "id", "items", "sku", "filter", "owner"]
 TOKEN = re.compile(r"zq[0-9a-f]{12}qz")
 IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
@@ -67,6 +76,11 @@ class Plan:
     must: set[str] = field(default_factory=set)
     leaves: list[Leaf] = field(default_factory=list)
     entries: list[str] = field(default_factory=list)
+
+
+def is_clean(name: str) -> bool:
+    """The oracle's own statement of the tool-list door: cleaning leaves the name unchanged."""
+    return 0 < len(name) <= 200 and "<" not in name and ">" not in name and one_line(name) == name
 
 
 class Builder:
@@ -274,6 +288,22 @@ class Builder:
         else:
             self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": result})
 
+    def tool_document(self, name: str, declared: list[str]) -> dict[str, object]:
+        return {
+            "name": name,
+            "description": self.planted_text(),
+            "inputSchema": {
+                "type": "object",
+                "properties": {key: {"description": self.planted_text()} for key in declared},
+                "title": self.planted_text(),
+            },
+            "annotations": {
+                "title": self.planted_text(),
+                "readOnlyHint": self.rng.random() < 0.3,
+            },
+            "_meta": {"k": self.planted_text()},
+        }
+
     def list_tools(self, passing: bool | None = None) -> None:
         rng = self.rng
         passing = rng.random() < 0.7 if passing is None else passing
@@ -283,40 +313,30 @@ class Builder:
         for _ in range(rng.randint(1, 4)):
             if rng.random() < 0.5:
                 name = rng.choice(PLAIN_TOOLS)
+                if rng.random() < 0.25:
+                    # a tool whose name only cleans to a listed one
+                    names.append((name + rng.choice(TWIN_ENDINGS), ["status", "id"]))
+                    tools.append(self.tool_document(*names[-1]))
             else:
                 token = self.token()
                 name = self.text(token)
-                if passing:
+                if passing and is_clean(name):
                     self.allow(token)
-                if name == token and passing:
-                    self.plan.must.add(token.lower())
+                    if name == token:
+                        self.plan.must.add(token.lower())
             declared: list[str] = []
             for _ in range(rng.randint(0, 4)):
                 if rng.random() < 0.5:
-                    declared.append(rng.choice(WORDS))
+                    word = rng.choice(WORDS)
+                    declared.append(word)
+                    if rng.random() < 0.4:
+                        declared.append(word + rng.choice(TWIN_ENDINGS))
                 else:
                     token = self.token()
                     declared.append(self.text(token))
-                    if passing:
+                    if passing and is_clean(declared[-1]):
                         self.allow(token)
-            tools.append(
-                {
-                    "name": name,
-                    "description": self.planted_text(),
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            key: {"description": self.planted_text()} for key in declared
-                        },
-                        "title": self.planted_text(),
-                    },
-                    "annotations": {
-                        "title": self.planted_text(),
-                        "readOnlyHint": rng.random() < 0.3,
-                    },
-                    "_meta": {"k": self.planted_text()},
-                }
-            )
+            tools.append(self.tool_document(name, declared))
             names.append((name, declared))
         kind = rng.choice(
             ["ok"] if passing else ["unmatched", "error", "client", "not_list", "server_asks"]
@@ -337,7 +357,8 @@ class Builder:
         if kind == "ok":
             self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}})
             for name, declared in names:
-                self.listed[name] = declared
+                if is_clean(name):
+                    self.listed[name] = [key for key in declared if is_clean(key)]
         elif kind == "unmatched":
             self.send(
                 "server", {"jsonrpc": "2.0", "id": 10**8 + request_id, "result": {"tools": tools}}
@@ -363,6 +384,7 @@ class Builder:
         listed = list(self.listed)
         roll = rng.random()
         listed_now: str | None = None
+        twin_of: str | None = None
         if listed and roll < 0.6:
             name = listed_now = rng.choice(listed)
         elif listed and roll < 0.7:
@@ -370,6 +392,9 @@ class Builder:
             listed_now = None
             if "\n" not in name.split("\n")[0]:
                 pass
+        elif roll < 0.78:
+            base = twin_of = rng.choice(PLAIN_TOOLS)
+            name = base + rng.choice(TWIN_ENDINGS)
         elif roll < 0.85:
             name = rng.choice(PLAIN_TOOLS)
             listed_now = name if name in self.listed else None
@@ -377,16 +402,18 @@ class Builder:
             name = self.planted_text()
         # A raw name is listed when it is a key of `listed`; a name that merely cleans to a
         # listed one is not treated as listed by the oracle (the recorder keeps less or equal).
-        raw_tool = name if name in PLAIN_TOOLS else None
+        raw_tool = twin_of or (name if name in PLAIN_TOOLS else None)
         plain_listed = listed_now if listed_now in PLAIN_TOOLS else None
         declared = list(self.listed.get(listed_now, [])) if listed_now is not None else []
         arguments: dict[str, object] = {}
         for key in declared:
             if rng.random() < 0.7:
-                cleaned = one_line(key, 200)
-                arguments[key] = self.value(
-                    "args", plain_listed, raw_tool, bool(cleaned), (cleaned,), (), 1
-                )
+                arguments[key] = self.value("args", plain_listed, raw_tool, True, (key,), (), 1)
+                if rng.random() < 0.3:
+                    twin = key + rng.choice(TWIN_ENDINGS)
+                    arguments[twin] = self.value(
+                        "args", plain_listed, raw_tool, False, (twin,), (), 1
+                    )
         for _ in range(rng.randint(0, 3)):
             token = self.token()
             key = self.text(token)
@@ -657,8 +684,7 @@ def leak_marker(value: object) -> str:
 
 
 def leak_listed(self: Any, name: object) -> Any:
-    cleaned = record._clean_name(name)
-    return record._Listed(cleaned, {}) if cleaned else None
+    return record._Listed(name, frozenset()) if isinstance(name, str) and name else None
 
 
 @pytest.mark.parametrize(
@@ -679,7 +705,7 @@ def test_a_tool_door_patched_open_fails_the_property_test(tmp_path, monkeypatch)
     assert run_seeds(range(60), tmp_path)
 
 
-def leak_scalar(self: Any, value: object, path: tuple[str, ...]) -> object:
+def leak_scalar(self: Any, value: object, path: tuple[str, ...], in_array: bool) -> object:
     return value if isinstance(value, str) else record._marker(value)
 
 
