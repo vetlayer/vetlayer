@@ -205,3 +205,19 @@ def test_a_line_without_escapes_is_not_scanned_for_surrogates(monkeypatch):
     assert calls == []
     parse_message('{"a":"\\u0041"}')
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        REQUEST.replace(",", ",\n", 1),
+        "\n" + REQUEST,
+        '{"a":1}\n{"b":2}',
+        REQUEST.replace(":", ":\n", 1) + "\n",
+        "\r\n" + REQUEST + "\r\n",
+    ],
+    ids=["LF between tokens", "leading LF", "two objects", "LF then ending", "leading CRLF"],
+)
+def test_a_line_feed_anywhere_but_the_end_is_ambiguous(text):
+    assert parse_message(text) is AMBIGUOUS
+    assert parse_message(text.encode()) is AMBIGUOUS

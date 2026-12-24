@@ -26,8 +26,8 @@ The doors:
 
    Plain, at the parse level (`parse_message`, which is given the raw line): strict UTF-8
    without a byte order mark; strict JSON with nothing after the value; no repeated key at any
-   depth (after escapes are decoded); no lone surrogate escape; no carriage return except in the
-   line's own ending; no `NaN`, `Infinity` or number that overflows; nesting
+   depth (after escapes are decoded); no lone surrogate escape; no CR or LF anywhere but at the
+   end of the line; no `NaN`, `Infinity` or number that overflows; nesting
    within the parser's bound. Any other line is `AMBIGUOUS`, because a lenient reader somewhere
    may take a message out of it. A line that is empty or only JSON whitespace is `BLANK` and is
    ignored entirely.
@@ -605,8 +605,8 @@ def parse_message(text: str | bytes) -> object:
 
     The result is the parsed JSON value when the line is strict UTF-8 without a byte order
     mark, is strict JSON with nothing after the value, has no repeated key at any depth (after
-    escapes are decoded), no lone surrogate escape, no carriage return except in the line's own
-    ending (a reader that splits on CR would see several lines), no `NaN`, `Infinity` or
+    escapes are decoded), no lone surrogate escape, no CR or LF anywhere but at the end of the
+    line (a reader that splits on newlines would see several lines), no `NaN`, `Infinity` or
     `-Infinity`, no number that overflows to infinity, and is nested no deeper than the parser can
     read. Every other line is `AMBIGUOUS`:
     a lenient reader somewhere may take a message out of it, so `Recorder.message` stops pairing
@@ -627,7 +627,8 @@ def parse_message(text: str | bytes) -> object:
         return AMBIGUOUS
     if not text.strip(_JSON_SPACE):
         return BLANK
-    if "\r" in text.rstrip("\r\n"):
+    body = text.rstrip("\r\n")
+    if "\r" in body or "\n" in body:
         return AMBIGUOUS
     ambiguous = False
 
