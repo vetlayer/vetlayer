@@ -394,7 +394,24 @@ def test_type_helper():
 # ------------------------------------------------------------------ the text budget
 
 
-def test_a_surface_of_exactly_the_budget_is_not_cut_by_it():
+def test_a_surface_of_exactly_the_budget_is_not_cut_by_it(monkeypatch):
+    # Unequal tools: an equal share of 100 would be 50 each, so applying the budget at exactly
+    # the limit would cut the larger one.
+    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
+    report = report_of(tool(name="a", description="a" * 60), tool(name="b", description="b" * 40))
+    assert [len(t.description) for t in report.tools] == [60, 40]
+    assert all(t.capped == [] for t in report.tools)
+    assert held_text(report) == 100
+
+
+def test_one_character_over_a_small_budget_cuts_the_larger_tool(monkeypatch):
+    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
+    report = report_of(tool(name="a", description="a" * 61), tool(name="b", description="b" * 40))
+    assert [len(t.description) for t in report.tools] == [50, 40]
+    assert [t.capped for t in report.tools] == [["description"], []]
+
+
+def test_the_default_budget_holds_a_surface_of_exactly_that_size():
     tools = [tool(name=f"t{i}", description="d" * DESCRIPTION_LIMIT) for i in range(80)]
     assert 80 * DESCRIPTION_LIMIT == TEXT_BUDGET
     report = report_of(*tools)
@@ -464,6 +481,37 @@ def test_a_parameter_whose_name_and_type_do_not_fit_is_not_held(monkeypatch):
             properties={"abc": {"type": "string"}, "d": {}},
         ),
         tool(name="b", description="y" * 50),
+    )
+    assert report.tools[0].parameters == []
+    assert report.tools[0].capped == ["parameters"]
+
+
+def test_a_parameter_whose_name_and_type_exactly_fill_what_is_left_is_kept(monkeypatch):
+    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
+    report = report_of(
+        tool(
+            name="a",
+            description="d" * 40,
+            properties={"abcd": {"type": "string", "description": "zz"}},
+        ),
+        tool(name="b", description="y" * 60),
+    )
+    a = report.tools[0]
+    # allowance 50: 40 for the description leaves 10, and "abcd" plus "string" is 10
+    assert [p.name for p in a.parameters] == ["abcd"]
+    assert a.parameters[0].description == "" and a.parameters[0].capped == ["description"]
+    assert a.capped == []
+
+
+def test_a_parameter_whose_name_and_type_pass_what_is_left_by_one_is_not_held(monkeypatch):
+    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
+    report = report_of(
+        tool(
+            name="a",
+            description="d" * 40,
+            properties={"abcde": {"type": "string", "description": "zz"}},
+        ),
+        tool(name="b", description="y" * 60),
     )
     assert report.tools[0].parameters == []
     assert report.tools[0].capped == ["parameters"]
