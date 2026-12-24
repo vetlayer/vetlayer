@@ -2,37 +2,66 @@
 
 The relay moves bytes. It reads whatever is available from the client and writes it to the
 child at once, and does the same from the child to the client; it never splits, decodes,
-parses or re-encodes, and it has no size limit. The proxy itself never writes to the client.
-The child's stderr is the proxy's stderr, and the child inherits the environment and the
-working directory.
+parses or re-encodes, and it has no size limit. The client's descriptors may be blocking or
+not. The proxy itself never writes anything of its own to the client. The child's stderr is
+the proxy's stderr, and the child inherits the environment and the working directory. The
+child is started in a session of its own, so it leads a process group; "the child" below
+means that group, and a descendant that moved itself into a session of its own is outside
+what the proxy can end.
 
 Recording is beside the relay. After a chunk is relayed, a reference to it goes to a bounded
 queue; a full queue drops the event and counts it, so the relay never waits for the recorder.
 One worker thread keeps the order in which chunks were relayed across both directions, cuts
 each direction into lines, parses each line as JSON and hands it to the `Recorder`. A line
 that is not UTF-8 JSON, or is longer than `MAX_LINE`, is handed over as a non-message, which
-the recorder writes as an `other` event. Every exception from parsing, from the recorder and
-from the worker is swallowed and counted.
+the recorder writes as an `other` event; so is an empty line. After a drop, the part of the
+stream that is lost is skipped up to the next line start, so no two pieces of different lines
+are ever joined. `Outcome.dropped` counts every line of the stream that was not handed to the
+recorder: dropped, skipped, still queued or unprocessed when the session ended. Exceptions
+from parsing and from the recorder are swallowed and counted in `Outcome.failures`. The
+worker is the only caller of `Recorder.close`, which it calls once, after its last message,
+so the recorder is never entered by two threads at once. A worker that has not finished
+within `Timings.recorder` is abandoned: it starts no further call, and the recorder is left
+unclosed.
 
-A session ends in one of these ways, each ending with the child gone and the recorder closed
-exactly once:
+How a session ends. The proxy ends when the child has exited and everything the child wrote
+has been written to the client, or when the client's read end is gone. There is no time bound
+on that while the client can still read: a client that reads slowly gets every byte.
 
-- the client closes its stdin: the child's stdin is closed, its output is relayed until it
-  ends, and a child still running after `Timings.grace` is terminated, then killed after
-  `Timings.kill_after` (the recorder's reason is then `timeout`);
-- the child exits or closes its stdout: what is left is relayed, the client is no longer read,
-  and a child that lingers is ended the same way;
-- the client stops reading its stdout: the same, with the child's pipes closed;
-- SIGTERM, SIGINT or SIGHUP: the child is terminated at once, then killed after
-  `Timings.kill_after`, and the exit code is 128 plus the signal;
-- the command cannot be started: nothing is recorded and the exit code is 127 (not found)
-  or 126 (not runnable).
+- The client closes its stdin: the child's stdin is closed and nothing more. Ending a server
+  that does not stop at EOF is then the client's job, as it is without the proxy: it signals
+  the proxy, which ends the child's group.
+- The client is gone on both streams: its stdin is at EOF (or has been closed by the proxy,
+  see below) and nobody reads the proxy's stdout, which is found without writing, by polling
+  `client_out` for hang-up. The child then has `Timings.grace` seconds to exit; after that
+  its group gets SIGTERM, and SIGKILL after `Timings.kill_after`. The recorder's reason is
+  then `timeout`.
+- The client stops reading (a write fails with EPIPE) or the child closes its stdout: the
+  client is no longer read, and the same grace and kill ladder runs for a child that lingers.
+- SIGTERM, SIGINT or SIGHUP to the proxy: the child's group gets SIGTERM at once and SIGKILL
+  after `Timings.kill_after`; what the child had already written is relayed for at most
+  `Timings.drain`; the exit code is 128 plus the signal. This is the one place where the
+  relay's output is cut by a bound. After `relay_stdio` returns, no thread writes to the
+  client, except one that is blocked inside a write to a blocking descriptor at that bound.
+- The command cannot be started: nothing is recorded and the exit code is 127 (not found) or
+  126 (not runnable).
+- A client descriptor that is not open is refused with exit code 2 before anything starts.
 
-The exit code is the child's, as a shell reports it: 128 plus the signal for a child that
-died of a signal. Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text
-from the client, the upstream, the command line or an exception.
+Every ending leaves the child's group gone: survivors of the leader's exit are ended too. The
+exit code is the child's, as a shell reports it: 128 plus the signal for a child that died of
+a signal.
 
-The relay uses `select` on pipe descriptors, so it runs on POSIX systems only.
+If the child closes its stdin but keeps running, a write to it fails. The proxy then closes
+its own descriptor `client_in`, so the client gets the same broken pipe it would get on a
+direct connection; the child's output is still relayed and the session ends by the rules
+above. This is the one case in which `relay_stdio` closes `client_in`; the thread that polls
+it closes it, and client EOF cannot be observed afterwards.
+
+Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text from the client,
+the upstream, the command line or an exception. No exception reaches the thread excepthook.
+
+The relay uses `select.poll` and process groups, so it runs on POSIX systems only; importing
+this module does not need either.
 """
 
 import json
@@ -81,6 +110,7 @@ DIAGNOSTICS: Final = {
 }
 
 Sender = Literal["client", "server"]
+Written = Literal["ok", "gone", "stopped"]
 OVERSIZE: Final = object()
 
 
@@ -88,15 +118,15 @@ OVERSIZE: Final = object()
 class Timings:
     """Bounds, in seconds, on how long the proxy waits at the end of a session."""
 
-    grace: float = 5.0  # a child may run this long after its input ended
-    kill_after: float = 2.0  # from terminate to kill
-    drain: float = 2.0  # output still readable after the child exited
+    grace: float = 5.0  # a child may run this long once the client is gone
+    kill_after: float = 2.0  # from SIGTERM to SIGKILL
+    drain: float = 2.0  # output already read is relayed this long after a signal
     recorder: float = 3.0  # the worker may take this long to finish its queue
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """The exit code of a session, and how many recording events were dropped or failed."""
+    """The exit code of a session, and how many lines were not recorded or failed."""
 
     code: int
     dropped: int = 0
@@ -120,10 +150,10 @@ class LineSplitter:
     def buffered(self) -> bytes:
         return bytes(self._buffer)
 
-    def resync(self) -> None:
-        """Forget the unfinished line and ignore the stream up to the next newline."""
+    def resync(self, at_boundary: bool = False) -> None:
+        """Forget the unfinished line; skip to the next line start unless already at one."""
         self._buffer.clear()
-        self._skipping = True
+        self._skipping = not at_boundary
         self._oversize = False
 
     def feed(self, data: bytes) -> list[object]:
@@ -182,15 +212,42 @@ def _exit_code(returncode: int) -> int:
     return 128 - returncode if returncode < 0 else returncode
 
 
-def _write_all(descriptor: int, data: bytes) -> bool:
-    """Write every byte; False when the other end is gone."""
+def _wait_writable(descriptor: int, seconds: float) -> None:
+    poller = select.poll()
+    poller.register(descriptor, select.POLLOUT)
+    poller.poll(seconds * 1000)
+
+
+def _write_all(descriptor: int, data: bytes, stop: threading.Event) -> Written:
+    """Write every byte, repeating after a short write; wait while a non-blocking pipe is full.
+
+    Returns "gone" when the other end is gone, and "stopped" when `stop` is set before all
+    of `data` is written.
+    """
     view = memoryview(data)
-    try:
-        while view:
+    while view:
+        if stop.is_set():
+            return "stopped"
+        try:
             view = view[os.write(descriptor, view) :]
-    except OSError:
-        return False
-    return True
+        except (BlockingIOError, InterruptedError):
+            try:
+                _wait_writable(descriptor, 0.1)
+            except (OSError, ValueError):
+                return "gone"
+        except OSError:
+            return "gone"
+    return "ok"
+
+
+def _parse_line(line: object) -> object:
+    """The JSON value of a line, or None for a line that is not UTF-8 JSON."""
+    if not isinstance(line, bytes):
+        return None
+    try:
+        return json.loads(line.decode("utf-8"))
+    except Exception:
+        return None
 
 
 def _make_recorder(directory: Path) -> Recorder | None:
@@ -199,6 +256,14 @@ def _make_recorder(directory: Path) -> Recorder | None:
     except Exception:
         _say("recording_off")
         return None
+
+
+def _is_open(descriptor: int) -> bool:
+    try:
+        os.fstat(descriptor)
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+    return True
 
 
 class _Relay:
@@ -216,19 +281,28 @@ class _Relay:
         self.directory = Path(directory)
         self.timings = timings
         self.client_eof = threading.Event()
+        self.in_closed = threading.Event()
         self.client_gone = threading.Event()
         self.out_done = threading.Event()
         self.stop_in = threading.Event()
+        self.stop_out = threading.Event()
         self.wake = threading.Event()
         self.signals: list[int] = []
         self.reason: Literal["close", "timeout", "error"] = "close"
         self.child: subprocess.Popen[bytes]
+        self.group_ended = False
         self.recorder: Recorder | None = None
-        self.closed = False
-        self.queue: queue.Queue[tuple[Sender, bytes]] = queue.Queue(maxsize=QUEUE_CHUNKS)
+        self.queue: queue.Queue[tuple[Sender, bytes, bool, bool]] = queue.Queue(
+            maxsize=QUEUE_CHUNKS
+        )
         self.finish = threading.Event()
-        self.lost: dict[str, int] = {"client": 0, "server": 0}
-        self.dropped = 0
+        self.worker_done = threading.Event()
+        self.abandon = threading.Event()
+        self.gate = threading.Lock()
+        self.sent = {"client": 0, "server": 0}  # newlines relayed, per direction
+        self.at_boundary = {"client": True, "server": True}
+        self.gap = {"client": False, "server": False}
+        self.handed = 0
         self.failures = 0
         self.threads: list[threading.Thread] = []
         self.worker: threading.Thread | None = None
@@ -241,7 +315,11 @@ class _Relay:
             with self._handling_signals():
                 try:
                     self.child = subprocess.Popen(
-                        self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0
+                        self.argv,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        bufsize=0,
+                        start_new_session=True,
                     )
                 except FileNotFoundError:
                     _say("not_found")
@@ -251,13 +329,13 @@ class _Relay:
                     return Outcome(126)
                 code = self._session()
         finally:
-            for descriptor in (self.wake_r, self.wake_w):
-                if not any(thread.is_alive() for thread in self.threads):
+            if not any(thread.is_alive() for thread in self.threads):
+                for descriptor in (self.wake_r, self.wake_w):
                     try:
                         os.close(descriptor)
                     except OSError:
                         pass
-        return Outcome(code, self.dropped, self.failures)
+        return Outcome(code, self.lines_not_recorded(), self.failures)
 
     def _session(self) -> int:
         code = 1
@@ -269,9 +347,9 @@ class _Relay:
             self.reason = "error"
             _say("internal")
         finally:
-            self._end_child()
+            self._end_group()
             self._stop_threads()
-            self._close_recorder()
+            self._finish_recording()
         return code
 
     @contextmanager
@@ -279,9 +357,8 @@ class _Relay:
         if threading.current_thread() is not threading.main_thread():
             yield
             return
-        names = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
         previous = {}
-        for number in names:
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             previous[number] = signal.signal(number, lambda n, _frame: self.signals.append(n))
         try:
             yield
@@ -291,10 +368,12 @@ class _Relay:
 
     def _start(self) -> None:
         if self.recorder is not None:
-            self.worker = threading.Thread(target=self._work, daemon=True)
+            self.worker = threading.Thread(
+                target=self._work, name="vetlayer-proxy-recorder", daemon=True
+            )
             self.worker.start()
-        for target in (self._pump_in, self._pump_out):
-            thread = threading.Thread(target=target, daemon=True)
+        for name, target in (("in", self._pump_in), ("out", self._pump_out)):
+            thread = threading.Thread(target=target, name=f"vetlayer-proxy-{name}", daemon=True)
             self.threads.append(thread)
             thread.start()
 
@@ -305,26 +384,45 @@ class _Relay:
         assert stdin is not None
         sink = stdin.fileno()
         try:
+            poller = select.poll()
+            poller.register(self.client_in, select.POLLIN)
+            poller.register(self.wake_r, select.POLLIN)
             while not self.stop_in.is_set():
-                select.select([self.client_in, self.wake_r], [], [])
+                poller.poll()
                 if self.stop_in.is_set():
                     break
                 try:
                     data = os.read(self.client_in, CHUNK)
+                except (BlockingIOError, InterruptedError):
+                    continue
                 except OSError:
                     data = b""
                 if not data:
                     self.client_eof.set()
                     break
-                if not _write_all(sink, data):
+                result = _write_all(sink, data, self.stop_in)
+                if result == "stopped":
+                    break
+                if result == "gone":
+                    self._note_upstream_stdin_closed()
+                    self.in_closed.set()
+                    try:
+                        os.close(self.client_in)
+                    except OSError:
+                        pass
                     break
                 self._record("client", data)
+        except Exception:
+            self.failures += 1
         finally:
             try:
                 stdin.close()
             except OSError:
                 pass
             self.wake.set()
+
+    def _note_upstream_stdin_closed(self) -> None:
+        """The place where the recorder will be told the upstream closed its stdin."""
 
     def _pump_out(self) -> None:
         stdout = self.child.stdout
@@ -334,14 +432,21 @@ class _Relay:
             while True:
                 try:
                     data = os.read(source, CHUNK)
+                except InterruptedError:
+                    continue
                 except OSError:
                     break
                 if not data:
                     break
-                if not _write_all(self.client_out, data):
+                result = _write_all(self.client_out, data, self.stop_out)
+                if result == "gone":
                     self.client_gone.set()
                     break
+                if result == "stopped":
+                    break
                 self._record("server", data)
+        except Exception:
+            self.failures += 1
         finally:
             try:
                 stdout.close()
@@ -357,81 +462,105 @@ class _Relay:
         except OSError:
             pass
 
+    def _reader_gone(self) -> bool:
+        """True when nobody can read the client's output any more; found without writing."""
+        try:
+            poller = select.poll()
+            poller.register(self.client_out, select.POLLOUT)
+            return any(events & (select.POLLHUP | select.POLLERR) for _, events in poller.poll(0))
+        except (OSError, ValueError):
+            return False
+
     # Recording
 
     def _record(self, sender: Sender, data: bytes) -> None:
+        """Queue a relayed chunk for the worker, or note that it is lost."""
         if self.worker is None:
             return
+        boundary = self.at_boundary[sender]
+        self.sent[sender] += data.count(b"\n")
+        self.at_boundary[sender] = data.endswith(b"\n")
         try:
-            self.queue.put_nowait((sender, data))
+            self.queue.put_nowait((sender, data, self.gap[sender], boundary))
         except queue.Full:
-            self.lost[sender] += 1
-            self.dropped += 1
+            self.gap[sender] = True
+        else:
+            self.gap[sender] = False
+
+    def lines_not_recorded(self) -> int:
+        """Lines of the relayed streams that were not handed to the recorder."""
+        if self.worker is None:
+            return 0
+        total = sum(self.sent.values()) + sum(1 for open_ in self.at_boundary.values() if not open_)
+        with self.gate:
+            return total - self.handed
 
     def _work(self) -> None:
         splitters = {"client": LineSplitter(), "server": LineSplitter()}
-        seen = {"client": 0, "server": 0}
-        while True:
-            try:
-                sender, data = self.queue.get(timeout=POLL)
-            except queue.Empty:
-                if self.finish.is_set():
-                    break
-                continue
-            try:
-                splitter = splitters[sender]
-                if self.lost[sender] != seen[sender]:
-                    seen[sender] = self.lost[sender]
-                    splitter.resync()
-                lines = splitter.feed(data)
-            except Exception:
-                self.failures += 1
-                continue
-            for line in lines:
-                self._hand(sender, line)
-        for sender, splitter in splitters.items():
-            try:
-                lines = splitter.flush()
-            except Exception:
-                self.failures += 1
-                continue
-            for line in lines:
-                self._hand(sender, line)
-
-    def _hand(self, sender: str, line: object) -> None:
         try:
-            message: object = None
-            if isinstance(line, bytes) and line.strip():
+            while True:
+                if self.abandon.is_set():
+                    return
                 try:
-                    message = json.loads(line.decode("utf-8"))
+                    sender, data, gap, boundary = self.queue.get(timeout=POLL)
+                except queue.Empty:
+                    if self.finish.is_set():
+                        break
+                    continue
+                try:
+                    if gap:
+                        splitters[sender].resync(boundary)
+                    lines = splitters[sender].feed(data)
                 except Exception:
-                    message = None
-            elif isinstance(line, bytes):
-                return
-            if self.recorder is not None:
-                self.recorder.message(sender, message)  # type: ignore[arg-type]
+                    self.failures += 1
+                    continue
+                for line in lines:
+                    if not self._hand(sender, line):
+                        return
+            for sender, splitter in splitters.items():
+                try:
+                    lines = splitter.flush()
+                except Exception:
+                    self.failures += 1
+                    continue
+                for line in lines:
+                    if not self._hand(sender, line):
+                        return
+            self._close_recorder()
+        finally:
+            self.worker_done.set()
+
+    def _hand(self, sender: str, line: object) -> bool:
+        """Give one line to the recorder; False when the worker has been abandoned."""
+        recorder = self.recorder
+        with self.gate:
+            if self.abandon.is_set() or recorder is None:
+                return False
+            self.handed += 1
+        try:
+            recorder.message(sender, _parse_line(line))  # type: ignore[arg-type]
         except Exception:
             self.failures += 1
+        return True
 
     def _close_recorder(self) -> None:
         recorder = self.recorder
-        if recorder is None or self.closed:
-            return
-        self.closed = True
-        self.finish.set()
-        worker = self.worker
-        if worker is not None:
-            worker.join(self.timings.recorder)
-        reason = self.reason
-        closer = threading.Thread(target=lambda: self._close(recorder, reason), daemon=True)
-        closer.start()
-        closer.join(self.timings.recorder)
-
-    def _close(self, recorder: Recorder, reason: Literal["close", "timeout", "error"]) -> None:
+        with self.gate:
+            if self.abandon.is_set() or recorder is None:
+                return
         try:
-            recorder.close(reason)
+            recorder.close(self.reason)
         except Exception:
             self.failures += 1
+
+    def _finish_recording(self) -> None:
+        """Let the worker drain and close the recorder; abandon it after `Timings.recorder`."""
+        if self.worker is None:
+            return
+        self.finish.set()
+        if not self.worker_done.wait(self.timings.recorder):
+            with self.gate:
+                self.abandon.set()
 
     # Ending
 
@@ -439,16 +568,17 @@ class _Relay:
         while True:
             if self.signals:
                 return self._signalled()
+            self.child.poll()
             if self.client_gone.is_set() or self.out_done.is_set():
-                return self._graceful(stop_reading=True)
-            if self.child.poll() is not None:
-                return self._graceful(stop_reading=True)
-            if self.client_eof.is_set():
-                return self._graceful(stop_reading=False)
+                return self._conclude(stop_reading=True)
+            ended = self.client_eof.is_set() or self.in_closed.is_set()
+            if ended and self._reader_gone():
+                return self._conclude(stop_reading=False)
             self.wake.wait(POLL)
             self.wake.clear()
 
-    def _graceful(self, *, stop_reading: bool) -> int:
+    def _conclude(self, *, stop_reading: bool) -> int:
+        """The client is gone or the child's output has ended: give the child its grace."""
         if stop_reading:
             self._stop_input()
         deadline = time.monotonic() + self.timings.grace
@@ -457,46 +587,65 @@ class _Relay:
                 return self._signalled()
             if time.monotonic() >= deadline:
                 self.reason = "timeout"
-                self._end_child()
+                self._end_group()
                 break
             self.wake.wait(POLL)
             self.wake.clear()
-        if not self.client_gone.is_set():
-            self._wait_for(self.out_done, self.timings.drain)
+        self._end_group()
+        while not self.out_done.wait(POLL):
+            if self.signals:
+                return self._signalled()
         return _exit_code(self.child.returncode)
 
     def _signalled(self) -> int:
         number = self.signals[0]
-        self._end_child()
+        self._end_group()
+        self.out_done.wait(self.timings.drain)
         return 128 + number
 
-    def _wait_for(self, event: threading.Event, seconds: float) -> None:
-        event.wait(seconds)
+    def _group_exists(self) -> bool:
+        try:
+            os.killpg(self.child.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
 
-    def _end_child(self) -> None:
-        """Terminate the child, kill it after `kill_after`, and reap it; a no-op once gone."""
+    def _signal_group(self, number: int) -> None:
+        try:
+            os.killpg(self.child.pid, number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def _end_group(self) -> None:
+        """SIGTERM the child's group, SIGKILL it after `kill_after`, and reap the leader."""
+        if self.group_ended:
+            return
         child = self.child
-        if child.poll() is not None:
-            return
-        try:
-            child.terminate()
-        except OSError:
-            pass
-        try:
-            child.wait(self.timings.kill_after)
-            return
-        except subprocess.TimeoutExpired:
-            pass
-        try:
-            child.kill()
-        except OSError:
-            pass
+        child.poll()
+        if self._group_exists():
+            self._signal_group(signal.SIGTERM)
+            deadline = time.monotonic() + self.timings.kill_after
+            while time.monotonic() < deadline:
+                child.poll()
+                if not self._group_exists():
+                    break
+                time.sleep(0.01)
+            else:
+                self._signal_group(signal.SIGKILL)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and self._group_exists():
+                    child.poll()
+                    time.sleep(0.01)
         try:
             child.wait(10)
         except subprocess.TimeoutExpired:
             pass
+        self.group_ended = True
 
     def _stop_threads(self) -> None:
+        self.stop_out.set()
         self._stop_input()
         for thread in self.threads:
             thread.join(0.5)
@@ -513,7 +662,12 @@ def relay_stdio(
     """Run `argv` as an MCP stdio server between two client-side descriptors.
 
     `client_in` and `client_out` are the client's side of the stream (the proxy's own stdin
-    and stdout when run as a command); they are not closed. Sessions are recorded under
-    `directory`. Returns the exit code the proxy should use; never prints a traceback.
+    and stdout when run as a command). Neither is closed, except `client_in` in the one case
+    the module docstring names. Sessions are recorded under `directory`. Returns the exit
+    code the proxy should use and the recording counts; never prints a traceback.
     """
+    # Checked before the relay makes its own pipe, which could take a closed descriptor's number.
+    if not (_is_open(client_in) and _is_open(client_out)):
+        _say("streams_closed")
+        return Outcome(2)
     return _Relay(argv, client_in, client_out, Path(directory), timings).run()

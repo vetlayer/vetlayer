@@ -10,6 +10,11 @@ Every mode writes its pid to the file named by PROXY_PID_FILE when that variable
   stubborn write `ready`, ignore SIGTERM and stdin EOF, and never exit by itself
   chatty   write a line every 20 ms until stdout is closed
   lingers  close stdout, then wait for a signal
+  tail     write one response of 150 kB and exit
+  late     read stdin to EOF, wait one second, answer, exit 0
+  big      read stdin to EOF, then write one line of 2 MB
+  flood    write 2 MB, then wait for a signal
+  nostdin  close stdin, write `ready`, keep writing a line every 20 ms for a second, exit 5
 """
 
 import os
@@ -67,6 +72,35 @@ def main() -> int:
                 time.sleep(0.02)
         except OSError:
             return 0
+    elif mode == "tail":
+        data = b'{"jsonrpc":"2.0","id":1,"result":{"x":"' + b"a" * 150000 + b'"}}\n'
+        view = memoryview(data)
+        while view:
+            view = view[os.write(1, view) :]
+    elif mode == "late":
+        while os.read(0, 65536):
+            pass
+        time.sleep(1.0)
+        os.write(1, b"late-answer\n")
+    elif mode == "big":
+        while os.read(0, 65536):
+            pass
+        view = memoryview(b"x" * 2_000_000 + b"\n")
+        while view:
+            view = view[os.write(1, view) :]
+    elif mode == "flood":
+        view = memoryview(b"f" * 2_000_000)
+        while view:
+            view = view[os.write(1, view) :]
+        while True:
+            time.sleep(1)
+    elif mode == "nostdin":
+        os.close(0)
+        os.write(1, b"ready\n")
+        for _ in range(50):
+            os.write(1, b"line\n")
+            time.sleep(0.02)
+        return 5
     elif mode == "lingers":
         os.close(1)
         while True:
