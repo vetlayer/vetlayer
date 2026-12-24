@@ -927,13 +927,18 @@ def test_hostile_text_adds_no_tag_and_no_attribute_at_any_served_position(hostil
         "parameter_description": flat,
     }
     gone = position in needs_text and not needs_text[position](hostile)
-    if gone or (position == "version" and not expected_line(hostile)):
-        pytest.skip("the position loses its text, so its element goes with it")
+    gone = gone or (position == "version" and not expected_line(hostile))
     values = {**BASE, position: hostile}
     for build in BUILDERS:
         base = parse(to_html(build(BASE)))
         page = parse(to_html(build(values)))
-        assert page.flat == base.flat, build.__name__
+        if gone:
+            # the text is empty once cleaned: an element may go (a fix, a version) or become the
+            # soft "No description", but the page gains no other tag or attribute
+            soft = {("span", (("class", "soft"),)), ("span", (("class", "served soft"),))}
+            assert set(page.flat) <= set(base.flat) | soft, build.__name__
+        else:
+            assert page.flat == base.flat, build.__name__
         assert "script" not in {tag for tag, _ in page.flat}
     shown = SHOWN.get(position)
     if shown is not None:
@@ -1664,3 +1669,69 @@ def test_the_sprite_has_no_size_of_its_own_so_a_page_without_our_css_leaves_no_g
     assert re.search(
         r'<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0"', page
     )
+
+
+# ---------------------------------------------------------------- fixes 2: only the goldens caught
+
+
+def test_a_parameter_the_report_does_not_hold_does_not_say_no_description():
+    held = span_report(0, 3, field="parameter", parameter="ghost", parameters=[parameter_of("x")])
+    cell = sections(held).find("tbody")[0].find("td")[1]
+    assert cell.text() == "ghost"
+    assert [c.text() for c in cell.find("code")] == ["ghost"]
+    assert "No description" not in sections(held).text()
+    assert "No description" not in render.to_markdown(held)
+
+
+def test_a_capped_description_shows_the_cut_mark_in_the_by_tool_list_too():
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[Tool(name="a", description="short one", input_schema={})],
+    )
+    report = build_report(surf, [finding("a", "m", "R5")])
+    tool = report.tools[0].model_copy(update={"capped": ["description"]})
+    report = report.model_copy(update={"tools": [tool]})
+    [a] = view(sections(report), "tool").find("details", "tool")
+    assert a.find("span", "served")[0].text() == "\u201cshort one\u2026\u201d"
+
+
+def test_the_radios_stay_in_the_page_for_the_keyboard_and_a_screen_reader():
+    radio = rule_css(".seg input")
+    for key in ("display", "visibility"):
+        assert key not in radio, key
+    assert radio["position"] == "absolute" and radio["opacity"] == "0"
+
+
+def test_the_hidden_label_class_is_not_hidden_from_a_screen_reader():
+    vh = rule_css(".vh")
+    assert vh["position"] == "absolute" and vh["clip"] == "rect(0 0 0 0)"
+    for key in ("display", "visibility"):
+        assert key not in vh, key
+    for report in (bikeshop_report(), clean_report(), linear_report()):
+        for node in page_of(report).walk():
+            if "vh" in node.classes:
+                chain = [node, *_up(node)]
+                assert not any(n.attrs.get("aria-hidden") == "true" for n in chain)
+
+
+def test_the_focus_outline_is_there_for_the_switch_and_for_show_the_other():
+    base = rule_css(":focus-visible")
+    assert base["outline"] == "3px solid var(--accent)"
+    switch = rule_css(".seg input:focus-visible + span")
+    assert switch["outline"] == "3px solid var(--accent)"
+    for _, selector, body in RULES_CSS:
+        if selector.startswith("@"):
+            continue
+        outline = declarations(body).get("outline", "")
+        assert outline not in ("none", "0"), selector
+        assert "outline-style" not in declarations(body) or "none" not in body, selector
+    more = [s for _, s, _ in RULES_CSS if ".more-rows" in s]
+    assert more and not [s for s in more if "focus" in s]  # it takes the global ring
+
+
+def test_the_chevrons_are_hidden_from_a_screen_reader():
+    for report in (bikeshop_report(), linear_report()):
+        chevrons = [n for n in page_of(report).walk() if "chev" in n.classes]
+        assert len(chevrons) > 5
+        assert all(n.attrs.get("aria-hidden") == "true" for n in chevrons)
