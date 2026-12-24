@@ -82,8 +82,9 @@ def test_evidence_is_frozen():
 
 def test_finding_ends_with_evidence_and_defaults_to_empty():
     found = Finding(rule="R4", severity="info", message="m", doc=doc_url("R4"))
-    assert list(Finding.model_fields) == ["rule", "severity", "tool", "message", "doc", "evidence"]
-    assert list(found.model_dump()) == ["rule", "severity", "tool", "message", "doc", "evidence"]
+    keys = ["rule", "severity", "tool", "message", "fix", "doc", "evidence"]
+    assert list(Finding.model_fields) == keys
+    assert list(found.model_dump()) == keys
     assert found.evidence == []
 
 

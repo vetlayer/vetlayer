@@ -10,6 +10,8 @@ from vetlayer.rules.words import (
 )
 from vetlayer.surface import Surface, Tool
 
+FIX = "add an idempotency key parameter, so a retried call does not repeat the write"
+
 
 class WritesAreIdempotent:
     """Flag a tool that looks like a write but has no idempotency key parameter."""
@@ -33,9 +35,9 @@ class WritesAreIdempotent:
                     tool=tool.name,
                     message=(
                         f'looks like a write ("{word}" in its {where}) with no idempotency key: '
-                        "add an idempotency key parameter, so a retried call does not repeat "
-                        "the write"
+                        f"{FIX}"
                     ),
+                    fix=FIX,
                     doc=doc_url(self.id),
                     evidence=[
                         write_evidence(word, where, start, end),

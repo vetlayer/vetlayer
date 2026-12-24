@@ -530,3 +530,12 @@ def test_the_spans_survive_build_report():
         assert found.tool[item.start : item.end] == verbs[found.tool]
         seen += 1
     assert seen == 3
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    found = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert found
+    assert {f.fix for f in found} == {
+        "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only "
+        "after a person approves"
+    }

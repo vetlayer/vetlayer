@@ -217,9 +217,15 @@ def _clean(found: Finding, held: dict[str, ToolReport], raw: dict[str, list[Tool
     update = {
         "tool": tool_name,
         "message": _text(found.message),
+        "fix": _text(found.fix),
         "evidence": [_resolve(e, found.tool, held, raw) for e in found.evidence],
     }
-    if update == {"tool": found.tool, "message": found.message, "evidence": found.evidence}:
+    if update == {
+        "tool": found.tool,
+        "message": found.message,
+        "fix": found.fix,
+        "evidence": found.evidence,
+    }:
         return found
     return found.model_copy(update=update)
 

@@ -7,6 +7,7 @@ from vetlayer.surface import Surface
 
 # A surface smaller than this is too small for the share of endpoint-like names to mean anything.
 MIN_TOOLS = 4
+FIX = "design tools around the tasks an agent carries out, not one per endpoint"
 
 
 class ToolsAreTasksNotEndpoints:
@@ -33,9 +34,9 @@ class ToolsAreTasksNotEndpoints:
                 severity=self.severity,
                 message=(
                     f"{matches} of {total} tools are named like REST endpoints (verb_noun or "
-                    "verb_noun_by_id): design tools around the tasks an agent carries out, "
-                    "not one per endpoint"
+                    f"verb_noun_by_id): {FIX}"
                 ),
+                fix=FIX,
                 doc=doc_url(self.id),
                 evidence=[
                     text_evidence("name", "named like a REST endpoint", t.name) for t in matching

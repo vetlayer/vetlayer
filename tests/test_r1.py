@@ -227,3 +227,8 @@ def test_evidence_carries_the_name_as_served():
     (found,) = RULE.check(surface(*(tool(n) for n in names)))
     assert [e.tool for e in found.evidence] == names
     assert all((e.start, e.end) == (None, None) for e in found.evidence)
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    [found] = RULE.check(load_file(FIXTURES / "r1" / "bad.json"))
+    assert found.fix == "design tools around the tasks an agent carries out, not one per endpoint"

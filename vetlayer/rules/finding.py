@@ -60,7 +60,11 @@ class Evidence(BaseModel):
 
 
 class Finding(BaseModel):
-    """One problem a rule found. Field order is the order of the JSON output."""
+    """One problem a rule found. Field order is the order of the JSON output.
+
+    `fix` is the advice the message ends with, kept as a field of its own; it is empty only on a
+    finding written before the field existed. When it is not empty the message ends with it.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -68,8 +72,15 @@ class Finding(BaseModel):
     severity: Severity
     tool: str | None = None
     message: str
+    fix: str = ""
     doc: str
     evidence: list[Evidence] = []
+
+    @model_validator(mode="after")
+    def _message_ends_with_fix(self) -> "Finding":
+        if self.fix and not self.message.endswith(self.fix):
+            raise ValueError("message must end with fix")
+        return self
 
 
 @runtime_checkable

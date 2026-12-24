@@ -208,3 +208,10 @@ def test_evidence_counts_reads_and_writes_on_the_bad_fixture():
 def test_evidence_uses_the_singular_for_one_write_tool():
     (found,) = RULE.check(surface(*reads(3), *writes(1)))
     assert found.evidence == [Evidence(field="surface", note="3 read tools and 1 write tool")]
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    [found] = RULE.check(load_file(FIXTURES / "r2" / "bad.json"))
+    assert found.fix == (
+        "fold the reads into a few broad search tools with filters, and keep one tool per write"
+    )

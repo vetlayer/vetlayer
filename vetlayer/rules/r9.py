@@ -15,6 +15,11 @@ from vetlayer.rules.words import (
 )
 from vetlayer.surface import Surface, Tool
 
+FIX = (
+    "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only "
+    "after a person approves"
+)
+
 
 class WritesNeedConfirmation:
     """Flag a tool that looks like a write but has no confirmation of any kind."""
@@ -39,10 +44,9 @@ class WritesNeedConfirmation:
                     severity=self.severity,
                     tool=tool.name,
                     message=(
-                        f'looks like a write ("{word}" in its {where}) with no confirmation: '
-                        "add a confirmation token parameter or a sibling propose/confirm tool, "
-                        "so it runs only after a person approves"
+                        f'looks like a write ("{word}" in its {where}) with no confirmation: {FIX}'
                     ),
+                    fix=FIX,
                     doc=doc_url(self.id),
                     evidence=[
                         write_evidence(word, where, start, end),

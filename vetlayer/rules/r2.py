@@ -6,6 +6,7 @@ from vetlayer.rules.words import read_indicator, write_indicator
 from vetlayer.surface import Surface
 
 RATIO = 3
+FIX = "fold the reads into a few broad search tools with filters, and keep one tool per write"
 
 
 class DirectToolOnlyWhereARecordMoves:
@@ -29,11 +30,8 @@ class DirectToolOnlyWhereARecordMoves:
             Finding(
                 rule=self.id,
                 severity=self.severity,
-                message=(
-                    f"{reads} read tools for {writes} {noun}, three to one or more: fold the "
-                    "reads into a few broad search tools with filters, and keep one tool per "
-                    "write"
-                ),
+                message=f"{reads} read tools for {writes} {noun}, three to one or more: {FIX}",
+                fix=FIX,
                 doc=doc_url(self.id),
                 evidence=[
                     surface_evidence(

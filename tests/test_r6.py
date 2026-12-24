@@ -266,3 +266,13 @@ def test_evidence_carries_the_property_name_as_served():
     found = RULE.check(Surface(tools=[tool("t", {name: {"type": "object"}})]))
     assert [f.evidence[0].parameter for f in found] == [name]
     assert (found[0].evidence[0].start, found[0].evidence[0].end) == (None, None)
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    required = "make some optional with defaults, or split the tool by task"
+    free_form = "replace it with a few typed parameters"
+    for name in ("bikeshop.json", "r6/bad.json"):
+        for f in RULE.check(load_file(FIXTURES / name)):
+            assert f.fix == (required if "required parameters" in f.message else free_form)
+    seen = {f.fix for f in RULE.check(load_file(FIXTURES / "bikeshop.json"))}
+    assert seen == {required, free_form}

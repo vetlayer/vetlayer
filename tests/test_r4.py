@@ -330,3 +330,10 @@ def test_evidence_on_the_bad_fixture_follows_the_reasons_of_each_message():
         ("ticket_overview", pair_items("ticket_summary", "description")),
         ("find_parts", pair_items("search_parts", "name")),
     ]
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    bad = Path(__file__).resolve().parent / "fixtures" / "r4" / "bad.json"
+    found = RULE.check(load_file(bad))
+    assert found
+    assert {f.fix for f in found} == {"keep one tool and remove or rename the other"}

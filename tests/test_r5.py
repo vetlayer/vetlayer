@@ -8,7 +8,7 @@ from builders import surface, tool
 from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r5 import RULE, WHEN_WORDS_SHOWN
 from vetlayer.rules.words import WHEN_WORDS
-from vetlayer.surface import load_file
+from vetlayer.surface import Surface, Tool, load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SUFFIX = (
@@ -173,3 +173,21 @@ def test_evidence_uses_the_singular_for_one_word():
     assert with_when.evidence == words_note("1 word")
     (without,) = RULE.check(surface(tool("t", "Registers")))
     assert without.evidence == words_note("1 word, no when-to-use word")
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    advice = (
+        "say what the tool does, when to use it, what to use instead in near cases, "
+        "and add one example call"
+    )
+    found = RULE.check(load_file(FIXTURES / "r5" / "bad.json"))
+    assert {f.severity for f in found} >= {"critical", "warning"}
+    for f in found:
+        if f.severity != "info":
+            assert f.fix == advice
+    long_silent = Surface(
+        tools=[Tool(name="x", description=" ".join(["word"] * 30), inputSchema={"type": "object"})]
+    )
+    [info] = RULE.check(long_silent)
+    assert info.severity == "info"
+    assert info.fix == "say when to reach for the tool and what to use instead in near cases"

@@ -6,6 +6,10 @@ from vetlayer.surface import Surface
 
 WARNING_OVER = 15
 CRITICAL_OVER = 25
+FIX = (
+    "keep the always-on set small, move the rest into playbooks or a sub-surface the agent "
+    "enables on demand"
+)
 
 
 class BudgetTheSurface:
@@ -29,9 +33,9 @@ class BudgetTheSurface:
             severity=severity,
             message=(
                 f"{count} tools, over the budget of {limit}: agents choose worse and context "
-                "fills as tools grow; keep the always-on set small, move the rest into "
-                "playbooks or a sub-surface the agent enables on demand"
+                f"fills as tools grow; {FIX}"
             ),
+            fix=FIX,
             doc=doc_url(self.id),
             evidence=[surface_evidence(f"{count} tools; the budget is {limit}")],
         )

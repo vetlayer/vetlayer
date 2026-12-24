@@ -7,6 +7,8 @@ from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import allowed_values_span
 from vetlayer.surface import Surface, Tool, one_line
 
+FIX = "add an enum, so an agent cannot pass a value the server will reject"
+
 
 class EnumsOverFreeStrings:
     """Flag a string parameter that lists its allowed values in prose but has no enum."""
@@ -23,9 +25,9 @@ class EnumsOverFreeStrings:
                 tool=tool.name,
                 message=(
                     f'parameter "{one_line(name, 60) or "?"}" lists its allowed values in the '
-                    "description but has no enum: add an enum, so an agent cannot pass a value "
-                    "the server will reject"
+                    f"description but has no enum: {FIX}"
                 ),
+                fix=FIX,
                 doc=doc_url(self.id),
                 evidence=[
                     parameter_evidence(name, "allowed values listed in the description", start, end)

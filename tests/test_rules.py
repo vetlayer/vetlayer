@@ -63,6 +63,7 @@ def test_finding_dump_key_order():
         "severity",
         "tool",
         "message",
+        "fix",
         "doc",
         "evidence",
     ]

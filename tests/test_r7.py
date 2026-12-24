@@ -241,3 +241,11 @@ def test_evidence_carries_the_property_name_as_served():
     name = "s\u202et"
     (found,) = RULE.check(surface(*one(name, param())))
     assert found.evidence[0].parameter == name
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    found = RULE.check(load_file(FIXTURES / "r7" / "bad.json"))
+    assert found
+    assert {f.fix for f in found} == {
+        "add an enum, so an agent cannot pass a value the server will reject"
+    }

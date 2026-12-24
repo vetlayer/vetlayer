@@ -16,6 +16,7 @@ from vetlayer.surface import Surface, Tool, one_line
 
 _SAME_NAME = "same verb and object in the name"
 _SAME_DESCRIPTION = "near-identical descriptions"
+FIX = "keep one tool and remove or rename the other"
 
 
 @dataclass(frozen=True)
@@ -60,10 +61,8 @@ class SameActionTwoNames:
             rule=self.id,
             severity=self.severity,
             tool=first.name,
-            message=(
-                f'same action as "{other}" ({"; ".join(reasons)}): '
-                "keep one tool and remove or rename the other"
-            ),
+            message=f'same action as "{other}" ({"; ".join(reasons)}): {FIX}',
+            fix=FIX,
             doc=doc_url(self.id),
             evidence=_evidence(second.name, reasons),
         )

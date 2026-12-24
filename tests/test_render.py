@@ -320,6 +320,7 @@ def test_a_tiny_report_in_json():
         "severity",
         "tool",
         "message",
+        "fix",
         "doc",
         "evidence",
     ]

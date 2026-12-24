@@ -57,3 +57,11 @@ def test_evidence_states_the_count_and_the_budget():
     (found,) = RULE.check(surface(*(tool(f"t{n}") for n in range(26))))
     assert found.severity == "critical"
     assert found.evidence == [Evidence(field="surface", note="26 tools; the budget is 25")]
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    [found] = RULE.check(load_file(FIXTURES / "r3" / "bad.json"))
+    assert found.fix == (
+        "keep the always-on set small, move the rest into playbooks or a sub-surface the agent "
+        "enables on demand"
+    )
