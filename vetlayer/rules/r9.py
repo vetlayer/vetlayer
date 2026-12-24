@@ -3,16 +3,22 @@
 from collections import Counter
 from typing import Any
 
-from vetlayer.rules.finding import Finding, Severity, WriteFlag, doc_url
+from vetlayer.rules.evidence import parameter_count, write_evidence
+from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.rules.words import (
     GENERIC_CONFIRM_OBJECTS,
     PROTOCOL_WORDS,
     is_confirmation_parameter,
     is_protocol_tool,
     tokens,
-    write_indicator,
+    write_indicator_span,
 )
 from vetlayer.surface import Surface, Tool
+
+FIX = (
+    "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only "
+    "after a person approves"
+)
 
 
 class WritesNeedConfirmation:
@@ -23,31 +29,39 @@ class WritesNeedConfirmation:
     severity: Severity = "critical"
 
     def check(self, surface: Surface) -> list[Finding]:
-        return [flag.finding for flag in self.flags(surface)]
-
-    def flags(self, surface: Surface) -> list[WriteFlag]:
-        """The findings of `check`, in the same order, each with its write indicator."""
-        flags: list[WriteFlag] = []
+        findings: list[Finding] = []
         for index, tool in enumerate(surface.tools):
-            indicator = write_indicator(tool.name, tool.description, tool.annotations)
+            indicator = write_indicator_span(tool.name, tool.description, tool.annotations)
             if indicator is None:
                 continue
             if _has_confirmation_parameter(tool) or _has_sibling_confirm(surface, index):
                 continue
-            word, where = indicator
-            finding = Finding(
-                rule=self.id,
-                severity=self.severity,
-                tool=tool.name,
-                message=(
-                    f'looks like a write ("{word}" in its {where}) with no confirmation: '
-                    "add a confirmation token parameter or a sibling propose/confirm tool, "
-                    "so it runs only after a person approves"
-                ),
-                doc=doc_url(self.id),
+            word, where, start, end = indicator
+            count = parameter_count(tool.input_schema)
+            findings.append(
+                Finding(
+                    rule=self.id,
+                    severity=self.severity,
+                    tool=tool.name,
+                    message=(
+                        f'looks like a write ("{word}" in its {where}) with no confirmation: {FIX}'
+                    ),
+                    fix=FIX,
+                    doc=doc_url(self.id),
+                    evidence=[
+                        write_evidence(word, where, start, end),
+                        Evidence(field="parameter", note=_no_confirmation_note(count)),
+                    ],
+                )
             )
-            flags.append(WriteFlag(finding, word, where))
-        return flags
+        return findings
+
+
+def _no_confirmation_note(count: int) -> str:
+    if count == 0:
+        return "no parameters, and no propose or confirm tool for it"
+    noun = "1 parameter" if count == 1 else f"{count} parameters"
+    return f"no confirmation parameter among {noun}, and no propose or confirm tool for it"
 
 
 def _has_confirmation_parameter(tool: Tool) -> bool:

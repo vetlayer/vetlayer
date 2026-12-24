@@ -1,0 +1,1702 @@
+{
+ "bikeshop.json": [
+  [
+   "R1",
+   "critical",
+   null,
+   "8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint",
+   "https://vetlayer.dev/rules#r1"
+  ],
+  [
+   "R9",
+   "critical",
+   "delete_ticket",
+   "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "post_ticket_comments",
+   "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "post_tickets",
+   "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "put_ticket_by_id",
+   "looks like a write (\"put\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R5",
+   "warning",
+   "delete_ticket",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "delete_ticket",
+   "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "get_customer_by_id",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "get_customers",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "get_ticket_by_id",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "get_tickets",
+   "same action as \"list_tickets\" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "get_tickets",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "get_tickets",
+   "parameter \"options\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R7",
+   "warning",
+   "get_tickets",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R5",
+   "warning",
+   "list_tickets",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "list_tickets",
+   "parameter \"options\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R7",
+   "warning",
+   "list_tickets",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R5",
+   "warning",
+   "post_ticket_comments",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "post_ticket_comments",
+   "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "post_tickets",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "post_tickets",
+   "has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R11",
+   "warning",
+   "post_tickets",
+   "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "put_ticket_by_id",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "put_ticket_by_id",
+   "has 9 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R7",
+   "warning",
+   "put_ticket_by_id",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R11",
+   "warning",
+   "put_ticket_by_id",
+   "looks like a write (\"put\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ]
+ ],
+ "r1/bad.json": [
+  [
+   "R1",
+   "critical",
+   null,
+   "6 of 7 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint",
+   "https://vetlayer.dev/rules#r1"
+  ]
+ ],
+ "r11/bad.json": [
+  [
+   "R11",
+   "warning",
+   "create_ticket",
+   "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R11",
+   "warning",
+   "send_estimate",
+   "looks like a write (\"send\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R11",
+   "warning",
+   "ticket_note",
+   "looks like a write (\"add\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R11",
+   "warning",
+   "updateTicketStatus",
+   "looks like a write (\"update\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "workshop_cleanup",
+   "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "workshop_cleanup",
+   "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ]
+ ],
+ "r2/bad.json": [
+  [
+   "R2",
+   "warning",
+   null,
+   "6 read tools for 2 write tools, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write",
+   "https://vetlayer.dev/rules#r2"
+  ]
+ ],
+ "r3/bad.json": [
+  [
+   "R3",
+   "warning",
+   null,
+   "16 tools, over the budget of 15: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
+   "https://vetlayer.dev/rules#r3"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_1\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_2\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_0",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_0",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_2\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_1",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_1",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_10",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_10",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_10",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_10",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_10",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_10",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_11",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_11",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_11",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_11",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_11",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_12",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_12",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_12",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_12",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_13",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_13",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_13",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_14",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_14",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_15",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_3\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_2",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_2",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_4\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_3",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_3",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_5\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_4",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_4",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_6\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_5",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_5",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_7\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_6",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_6",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_8\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_7",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_7",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_8",
+   "same action as \"tool_9\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_8",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_9",
+   "same action as \"tool_10\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_9",
+   "same action as \"tool_11\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_9",
+   "same action as \"tool_12\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_9",
+   "same action as \"tool_13\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_9",
+   "same action as \"tool_14\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R4",
+   "warning",
+   "tool_9",
+   "same action as \"tool_15\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "tool_9",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ]
+ ],
+ "r4/bad.json": [
+  [
+   "R9",
+   "critical",
+   "add_ticket_note",
+   "looks like a write (\"add\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "create_ticket_note",
+   "looks like a write (\"create\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "delete_customer",
+   "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "remove_customer",
+   "looks like a write (\"remove\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R4",
+   "warning",
+   "add_ticket_note",
+   "same action as \"create_ticket_note\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "add_ticket_note",
+   "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "add_ticket_note",
+   "looks like a write (\"add\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "create_ticket_note",
+   "description is thin (only 10 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "create_ticket_note",
+   "looks like a write (\"create\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "delete_customer",
+   "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "delete_customer",
+   "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R4",
+   "warning",
+   "find_parts",
+   "same action as \"search_parts\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "find_parts",
+   "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "get_tickets",
+   "same action as \"list_tickets\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "get_tickets",
+   "description is thin (only 11 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "list_tickets",
+   "description is thin (only 11 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "remove_customer",
+   "same action as \"delete_customer\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "remove_customer",
+   "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "remove_customer",
+   "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "search_parts",
+   "description is thin (only 9 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R4",
+   "warning",
+   "ticket_overview",
+   "same action as \"ticket_summary\" (near-identical descriptions): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "ticket_overview",
+   "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "ticket_summary",
+   "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ]
+ ],
+ "r5/bad.json": [
+  [
+   "R5",
+   "critical",
+   "register_bike",
+   "description is empty: say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "get_ticket",
+   "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "list_bikes",
+   "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "info",
+   "get_ticket_history",
+   "description has no \"when to use\" language (use, when, for, instead, before, after, only): say when to reach for the tool and what to use instead in near cases",
+   "https://vetlayer.dev/rules#r5"
+  ]
+ ],
+ "r6/bad.json": [
+  [
+   "R5",
+   "warning",
+   "adjust_bike",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "adjust_bike",
+   "parameter \"extras\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R5",
+   "warning",
+   "order_parts",
+   "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "order_parts",
+   "has 8 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R6",
+   "warning",
+   "order_parts",
+   "parameter \"notes\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R5",
+   "warning",
+   "register_bike",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "register_bike",
+   "has 7 required parameters; past six, agents guess: make some optional with defaults, or split the tool by task",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R5",
+   "warning",
+   "schedule_visit",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "schedule_visit",
+   "parameter \"filters\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R6",
+   "warning",
+   "schedule_visit",
+   "parameter \"metadata\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ],
+  [
+   "R5",
+   "warning",
+   "tune_bike",
+   "description is thin (only 3 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R6",
+   "warning",
+   "tune_bike",
+   "parameter \"settings\" is a free-form object with no schema: replace it with a few typed parameters",
+   "https://vetlayer.dev/rules#r6"
+  ]
+ ],
+ "r7/bad.json": [
+  [
+   "R7",
+   "warning",
+   "cancel_ticket",
+   "parameter \"reason\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R7",
+   "warning",
+   "create_ticket",
+   "parameter \"priority\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R7",
+   "warning",
+   "find_customer",
+   "parameter \"kind\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R7",
+   "warning",
+   "search_tickets",
+   "parameter \"sort\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R7",
+   "warning",
+   "search_tickets",
+   "parameter \"status\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ],
+  [
+   "R7",
+   "warning",
+   "show_estimate",
+   "parameter \"format\" lists its allowed values in the description but has no enum: add an enum, so an agent cannot pass a value the server will reject",
+   "https://vetlayer.dev/rules#r7"
+  ]
+ ],
+ "r9/bad.json": [
+  [
+   "R9",
+   "critical",
+   "delete_ticket",
+   "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "pay_invoice",
+   "looks like a write (\"pay\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "remove_customer",
+   "looks like a write (\"remove\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "sendEstimate",
+   "looks like a write (\"send\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "set_ticket_priority",
+   "looks like a write (\"set\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "ticket_tool",
+   "looks like a write (\"create\" in its description) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "tickets.cancel",
+   "looks like a write (\"cancel\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R9",
+   "critical",
+   "workshop_cleanup",
+   "looks like a write (\"destructiveHint\" in its annotations) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R5",
+   "warning",
+   "confirm_email_address",
+   "description is thin (only 8 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "delete_ticket",
+   "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "delete_ticket",
+   "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "pay_invoice",
+   "description is thin (only 7 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "pay_invoice",
+   "looks like a write (\"pay\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "remove_customer",
+   "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "remove_customer",
+   "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "sendEstimate",
+   "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "sendEstimate",
+   "looks like a write (\"send\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "set_ticket_priority",
+   "description is thin (only 6 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R5",
+   "warning",
+   "ticket_tool",
+   "description is thin (only 10 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "ticket_tool",
+   "looks like a write (\"create\" in its description) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "tickets.cancel",
+   "description is thin (only 4 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "tickets.cancel",
+   "looks like a write (\"cancel\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
+   "workshop_cleanup",
+   "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R11",
+   "warning",
+   "workshop_cleanup",
+   "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ]
+ ]
+}

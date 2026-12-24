@@ -2,7 +2,7 @@
 
 ## What is here
 
-One directory per server host. Each holds `report.json`, the full report in the same shape `vetlayer lint --format json` always prints, and `report.md`, the same report as Markdown. They contain the server's name and version string as the server reported them, its tool names, the parameter names and annotation names quoted in findings, and Vetlayer's findings. They contain no tool descriptions and no schemas.
+One directory per server host. Each holds `report.json`, the same report `vetlayer lint --format json` prints, and `report.md`, the same report as Markdown. `report.json` holds the server's name and version as the server reported them; for each tool its name, description, parameters and annotation hints as served, cut to fixed limits; and Vetlayer's findings, each with its fix and its evidence. It holds no raw schemas. `report.md` shows the findings and the tools they name; it does not repeat the descriptions.
 
 ## How they were made
 
@@ -33,7 +33,7 @@ The committed `report.md` files were rendered from the committed `report.json` f
 
 ## The keys
 
-Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. In detail, the handshake starts with a `server/discover` probe, which is sent a second time if the server asks for another protocol version. A server that answers the probe with a current protocol version gets nothing more; any other server gets `initialize` and then the notification `notifications/initialized`. Lint then reads the tool list with `tools/list`, following pages until the list ends, and closes the session. A server that keeps a session may also see a `GET` for its event stream, and sees a `DELETE` when the session closes. Each of those requests carries the `Authorization` header. The key is sent only to the server named in `--url`; it is not printed, logged or written to the report. Nothing leaves your machine except those requests to the server you name.
+Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. In detail, the handshake starts with a `server/discover` probe, which is sent a second time if the server asks for another protocol version. A server that answers the probe with a current protocol version gets nothing more; any other server gets `initialize` and then the notification `notifications/initialized`. Lint then reads the tool list with `tools/list`, following pages until the list ends, and closes the session. A server that keeps a session may also see a `GET` for its event stream, and sees a `DELETE` when the session closes. Each of those requests carries the `Authorization` header. The key is sent only to the server named in `--url`; it is not printed, logged or written to the report. If the server's reply repeats a `--header` value, or any 12 characters in a row of it, lint prints an error and no report. Nothing leaves your machine except those requests to the server you name.
 
 ## Your numbers may differ
 

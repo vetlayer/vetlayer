@@ -2,13 +2,12 @@
 
 The servers file names each server and, optionally, the environment variable that holds its
 bearer token; it never holds a credential. Each server that answers gets its report and a
-count of write indicators, and with `save_tool_lists` also the tool list as served; every
+summary row, and with `save_tool_lists` also the tool list as served; every
 server gets one summary row. Nothing from a request is stored, and nothing is sent anywhere but
 to the listed servers.
 """
 
 import csv
-import json
 import re
 import unicodedata
 from collections import Counter
@@ -23,9 +22,12 @@ import anyio
 import yaml
 
 from vetlayer import __version__
+from vetlayer.echo import repeats
 from vetlayer.render import Report, build_report
 from vetlayer.report_json import report_json
-from vetlayer.rules import WriteFlag, finding_sort_key, r9, r11, run
+from vetlayer.rules import Finding, run
+from vetlayer.rules.evidence import write_evidence
+from vetlayer.rules.words import write_indicator_span
 from vetlayer.surface import Surface, SurfaceError, _check_url, read_url, surface_json
 
 # Servers in flight at once, tries per server beyond the first (made only after a failure to
@@ -73,6 +75,7 @@ _STATUS_OF_KIND = {
     "error": "error",
 }
 _HINT_KEYS = ("readOnlyHint", "destructiveHint")
+_UNKNOWN_WORD = "?"
 UNSENDABLE_MESSAGE = (
     "The value of this entry's header_env variable cannot be sent as an HTTP header."
 )
@@ -267,7 +270,6 @@ class Outcome:
     status: str
     message: str = ""
     report_text: str = ""
-    indicators_text: str = ""
     tools_list_text: str = ""
     columns: Mapping[str, str] | None = None
 
@@ -325,14 +327,10 @@ async def _read(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _lint_surface(surface: Surface) -> tuple[Report, list[WriteFlag]]:
-    """The report and the write indicators of a surface."""
-    report = build_report(surface, run(surface))
-    flags = sorted(
-        [*r9.RULE.flags(surface), *r11.RULE.flags(surface)],
-        key=lambda flag: finding_sort_key(flag.finding),
-    )
-    return report, flags
+def _lint_surface(surface: Surface) -> tuple[Report, list[Finding]]:
+    """The report of a surface and the raw findings it was built from."""
+    findings = run(surface)
+    return build_report(surface, findings), findings
 
 
 def _has_hint(tool_annotations: object) -> bool:
@@ -341,43 +339,53 @@ def _has_hint(tool_annotations: object) -> bool:
     )
 
 
-def _indicators(surface: Surface, report: Report, flags: Sequence[WriteFlag]) -> dict[str, object]:
-    """The `write_indicators.json` document; a tool name comes from the report's own finding."""
-    flagged = [found for found in report.findings if found.rule in ("R9", "R11")]
-    if len(flagged) != len(flags):
-        raise ValueError("write indicators and report findings disagree")
-    findings = []
-    for found, flag in zip(flagged, flags, strict=True):
-        if found.rule != flag.finding.rule:
-            raise ValueError("write indicators and report findings disagree")
-        findings.append(
-            {"rule": found.rule, "tool": found.tool, "where": flag.where, "word": flag.word}
-        )
-    return {
-        "tools_with_hints": sum(_has_hint(tool.annotations) for tool in surface.tools),
-        "findings": findings,
-    }
+def _write_word(surface: Surface, found: Finding) -> str:
+    """The list word behind a finding's first evidence item, or `?` when none can be derived.
+
+    The word is that of the first tool the finding names whose write indicator gives exactly the
+    item (field, span and word), so a same-named tool that was not the one flagged is never read.
+    """
+    item = found.evidence[0] if found.evidence else None
+    if item is None or item.start is None or item.end is None:
+        return _UNKNOWN_WORD
+    for tool in surface.tools:
+        if tool.name != found.tool:
+            continue
+        indicator = write_indicator_span(tool.name, tool.description, tool.annotations)
+        if indicator and write_evidence(*indicator) == item:
+            return indicator[0]
+    return _UNKNOWN_WORD
 
 
-def _word_counts(flags: Sequence[WriteFlag], rule: str) -> tuple[str, str]:
-    """The number of annotation indicators and the other words as `word:count;...`."""
-    ours = [flag for flag in flags if flag.finding.rule == rule]
-    words = Counter(flag.word for flag in ours if flag.where != "annotations")
-    annotations = sum(flag.where == "annotations" for flag in ours)
+def _write_counts(surface: Surface, findings: Sequence[Finding], rule: str) -> tuple[str, str]:
+    """The number of annotation indicators and the other words as `word:count;...`.
+
+    Both are read from the first evidence item of each finding of `rule`.
+    """
+    ours = [found for found in findings if found.rule == rule]
+    annotations = sum(
+        1 for found in ours if found.evidence and found.evidence[0].field == "annotations"
+    )
+    words = Counter(
+        _write_word(surface, found)
+        for found in ours
+        if not (found.evidence and found.evidence[0].field == "annotations")
+    )
     return str(annotations), ";".join(f"{word}:{words[word]}" for word in sorted(words))
 
 
-def _columns(report: Report, indicators: Mapping[str, object], flags: Sequence[WriteFlag]) -> dict:
+def _columns(surface: Surface, report: Report, findings: Sequence[Finding]) -> dict[str, str]:
+    """The summary columns: counts from the report, the write columns from the raw findings."""
     summary = report.summary
-    r9_annotation, r9_words = _word_counts(flags, "R9")
-    r11_annotation, r11_words = _word_counts(flags, "R11")
+    r9_annotation, r9_words = _write_counts(surface, findings, "R9")
+    r11_annotation, r11_words = _write_counts(surface, findings, "R11")
     return {
         "tools": str(summary.tools),
         "critical": str(summary.critical),
         "warning": str(summary.warning),
         "info": str(summary.info),
         "worst_rule": report.findings[0].rule if report.findings else "",
-        "tools_with_hints": str(indicators["tools_with_hints"]),
+        "tools_with_hints": str(sum(_has_hint(tool.annotations) for tool in surface.tools)),
         "r9_annotation": r9_annotation,
         "r9_words": r9_words,
         "r11_annotation": r11_annotation,
@@ -387,45 +395,30 @@ def _columns(report: Report, indicators: Mapping[str, object], flags: Sequence[W
 
 def _ok(surface: Surface, served: str, save_tool_lists: bool) -> Outcome:
     """The outcome of a surface that was read. `served` is `surface_json(surface)`."""
-    report, flags = _lint_surface(surface)
-    indicators = _indicators(surface, report, flags)
+    report, findings = _lint_surface(surface)
     return Outcome(
         "ok",
         report_text=report_json(report),
-        indicators_text=json.dumps(indicators, indent=2, ensure_ascii=True) + "\n",
         tools_list_text=served if save_tool_lists else "",
-        columns=_columns(report, indicators, flags),
+        columns=_columns(surface, report, findings),
     )
 
 
-def _holds_key(key: str, *texts: str) -> bool:
-    """Whether `key` occurs in any of `texts`, as sent or as JSON writes it inside a string.
-
-    The two forms differ when the key holds `"` or `\\`. The match is exact and
-    case-sensitive. An empty key matches nothing.
-    """
-    if not key:
-        return False
-    forms = {key, json.dumps(key)[1:-1]}
-    return any(form in text for form in forms for text in texts)
-
-
 def _repeats_key(outcome: Outcome, served: str, key: str) -> bool:
-    """Whether `key` occurs in what the server served or in any text that would be written.
+    """Whether the server repeats `key` in what it served or in any text that would be written.
 
     `served` is the surface as `surface_json` writes it, so it holds every name, title,
     description, schema and annotation the server sent; the texts to be written, the row's
     message among them, are searched too, because a finding quotes the surface in its own
-    words. The match covers the whole value: a copy that is encoded, split or altered is not
-    caught. A very short key matches almost any server, which is then refused rather than
-    written.
+    words. The rule is `echo.repeats`: the whole key or any 12 characters in a row of it, as sent
+    or as JSON writes it; a copy that is encoded or altered is not caught. A very short key
+    matches almost any server, which is then refused rather than written.
     """
-    return _holds_key(
+    return repeats(
         key,
         served,
         outcome.message,
         outcome.report_text,
-        outcome.indicators_text,
         outcome.tools_list_text,
         *(outcome.columns or {}).values(),
     )
@@ -523,10 +516,7 @@ def _store(outcome: Outcome, directory: Path) -> None:
         return
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        files = [
-            ("report.json", outcome.report_text),
-            ("write_indicators.json", outcome.indicators_text),
-        ]
+        files = [("report.json", outcome.report_text)]
         if outcome.tools_list_text:
             files.append(("tools-list.json", outcome.tools_list_text))
         for name, text in files:

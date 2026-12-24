@@ -2,12 +2,15 @@
 
 from typing import Any
 
-from vetlayer.rules.finding import Finding, Severity, doc_url
+from vetlayer.rules.evidence import parameter_evidence, required_evidence
+from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.surface import Surface, Tool, one_line
 
 MAX_REQUIRED = 6
 # Keys that give an object parameter a shape of its own.
 _SHAPING_KEYS = ("patternProperties", "$ref", "oneOf", "anyOf", "allOf")
+FIX_REQUIRED = "make some optional with defaults, or split the tool by task"
+FIX_FREE_FORM = "replace it with a few typed parameters"
 
 
 class SixRequiredParametersAtMost:
@@ -26,7 +29,9 @@ class SixRequiredParametersAtMost:
                     self._finding(
                         tool,
                         f"has {required} required parameters; past six, agents guess: "
-                        "make some optional with defaults, or split the tool by task",
+                        f"{FIX_REQUIRED}",
+                        FIX_REQUIRED,
+                        required_evidence(required),
                     )
                 )
             for name in _free_form_object_parameters(tool):
@@ -35,18 +40,22 @@ class SixRequiredParametersAtMost:
                     self._finding(
                         tool,
                         f'parameter "{label}" is a free-form object with no schema: '
-                        "replace it with a few typed parameters",
+                        f"{FIX_FREE_FORM}",
+                        FIX_FREE_FORM,
+                        parameter_evidence(name, "object type with no properties and no schema"),
                     )
                 )
         return findings
 
-    def _finding(self, tool: Tool, message: str) -> Finding:
+    def _finding(self, tool: Tool, message: str, fix: str, evidence: Evidence) -> Finding:
         return Finding(
             rule=self.id,
             severity=self.severity,
             tool=tool.name,
             message=message,
+            fix=fix,
             doc=doc_url(self.id),
+            evidence=[evidence],
         )
 
 

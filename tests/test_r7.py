@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r7 import RULE
 from vetlayer.surface import load_file
 
@@ -179,3 +180,72 @@ def test_fixtures():
         ("list_tickets", message("status")),
         ("put_ticket_by_id", message("status")),
     ]
+
+
+def listed(name, start, end):
+    return [
+        Evidence(
+            field="parameter",
+            parameter=name,
+            start=start,
+            end=end,
+            note="allowed values listed in the description",
+        )
+    ]
+
+
+def sliced(surf, found):
+    """The raw parameter description sliced at the span of each finding's evidence."""
+    out = []
+    for f in found:
+        (item,) = f.evidence
+        (t,) = [t for t in surf.tools if t.name == f.tool]
+        text = t.input_schema["properties"][item.parameter]["description"]
+        out.append(text[item.start : item.end])
+    return out
+
+
+def test_evidence_on_the_bike_shop():
+    surf = load_file(FIXTURES / "bikeshop.json")
+    found = RULE.check(surf)
+    assert [(f.tool, f.evidence) for f in found] == [
+        ("get_tickets", listed("status", 15, 38)),
+        ("list_tickets", listed("status", 15, 38)),
+        ("put_ticket_by_id", listed("status", 8, 31)),
+    ]
+    assert sliced(surf, found) == ["open, in_progress, done"] * 3
+
+
+def test_evidence_on_the_bad_fixture_slices_the_listed_values():
+    surf = load_file(FIXTURES / "r7" / "bad.json")
+    found = RULE.check(surf)
+    assert [(f.tool, f.evidence[0].parameter) for f in found] == [
+        ("search_tickets", "status"),
+        ("search_tickets", "sort"),
+        ("find_customer", "kind"),
+        ("show_estimate", "format"),
+        ("create_ticket", "priority"),
+        ("cancel_ticket", "reason"),
+    ]
+    assert sliced(surf, found) == [
+        "open, in_progress, done",
+        "asc, desc",
+        "road, mountain or cargo",
+        "json/csv",
+        "low, normal, high",
+        "lost, duplicate, other",
+    ]
+
+
+def test_evidence_carries_the_property_name_as_served():
+    name = "s\u202et"
+    (found,) = RULE.check(surface(*one(name, param())))
+    assert found.evidence[0].parameter == name
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    found = RULE.check(load_file(FIXTURES / "r7" / "bad.json"))
+    assert found
+    assert {f.fix for f in found} == {
+        "add an enum, so an agent cannot pass a value the server will reject"
+    }

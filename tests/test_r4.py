@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from vetlayer.rules import RULES, run
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r4 import RULE
 from vetlayer.rules.words import CALIBRATED_WRITE_WORDS, verb_and_object
 from vetlayer.surface import Surface, Tool, load_file
@@ -300,3 +301,39 @@ def test_identical_descriptions_are_compared_for_tools_without_a_shared_verb_gro
 @pytest.mark.parametrize("word", sorted(CALIBRATED_WRITE_WORDS))
 def test_r4_reads_no_calibrated_verb_as_the_action_of_a_name(word):
     assert verb_and_object(f"{word}_ticket") is None
+
+
+def pair_items(other, *fields):
+    notes = {
+        "name": "same verb and object in the name",
+        "description": "near-identical description",
+    }
+    items = []
+    for field in fields:
+        items.append(Evidence(field=field, note=notes[field]))
+        items.append(Evidence(tool=other, field=field, note=notes[field]))
+    return items
+
+
+def test_evidence_on_the_bike_shop_has_both_reasons_on_both_tools():
+    (found,) = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert found.evidence == pair_items("list_tickets", "name", "description")
+    assert len(found.evidence) == 4
+
+
+def test_evidence_on_the_bad_fixture_follows_the_reasons_of_each_message():
+    found = RULE.check(load_file(FIXTURES / "r4" / "bad.json"))
+    assert [(f.tool, f.evidence) for f in found] == [
+        ("get_tickets", pair_items("list_tickets", "name")),
+        ("remove_customer", pair_items("delete_customer", "name")),
+        ("add_ticket_note", pair_items("create_ticket_note", "name")),
+        ("ticket_overview", pair_items("ticket_summary", "description")),
+        ("find_parts", pair_items("search_parts", "name")),
+    ]
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    bad = Path(__file__).resolve().parent / "fixtures" / "r4" / "bad.json"
+    found = RULE.check(load_file(bad))
+    assert found
+    assert {f.fix for f in found} == {"keep one tool and remove or rename the other"}

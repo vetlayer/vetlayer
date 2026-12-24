@@ -15,7 +15,7 @@ import pytest
 
 SERVER_URL = "https://mcp.deepwiki.com/mcp"
 ENABLE = "VETLAYER_NETWORK_TESTS"
-FINDING_KEYS = {"rule", "severity", "tool", "message", "doc"}
+FINDING_KEYS = {"rule", "severity", "tool", "message", "fix", "doc", "evidence"}
 
 
 def script() -> str:

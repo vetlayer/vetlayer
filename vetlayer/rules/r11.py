@@ -2,9 +2,15 @@
 
 from typing import Any
 
-from vetlayer.rules.finding import Finding, Severity, WriteFlag, doc_url
-from vetlayer.rules.words import is_idempotency_parameter, write_indicator
+from vetlayer.rules.evidence import parameter_count, write_evidence
+from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
+from vetlayer.rules.words import (
+    is_idempotency_parameter,
+    write_indicator_span,
+)
 from vetlayer.surface import Surface, Tool
+
+FIX = "add an idempotency key parameter, so a retried call does not repeat the write"
 
 
 class WritesAreIdempotent:
@@ -15,29 +21,37 @@ class WritesAreIdempotent:
     severity: Severity = "warning"
 
     def check(self, surface: Surface) -> list[Finding]:
-        return [flag.finding for flag in self.flags(surface)]
-
-    def flags(self, surface: Surface) -> list[WriteFlag]:
-        """The findings of `check`, in the same order, each with its write indicator."""
-        flags: list[WriteFlag] = []
+        findings: list[Finding] = []
         for tool in surface.tools:
-            indicator = write_indicator(tool.name, tool.description, tool.annotations)
+            indicator = write_indicator_span(tool.name, tool.description, tool.annotations)
             if indicator is None or _has_idempotency_parameter(tool):
                 continue
-            word, where = indicator
-            finding = Finding(
-                rule=self.id,
-                severity=self.severity,
-                tool=tool.name,
-                message=(
-                    f'looks like a write ("{word}" in its {where}) with no idempotency key: '
-                    "add an idempotency key parameter, so a retried call does not repeat "
-                    "the write"
-                ),
-                doc=doc_url(self.id),
+            word, where, start, end = indicator
+            count = parameter_count(tool.input_schema)
+            findings.append(
+                Finding(
+                    rule=self.id,
+                    severity=self.severity,
+                    tool=tool.name,
+                    message=(
+                        f'looks like a write ("{word}" in its {where}) with no idempotency key: '
+                        f"{FIX}"
+                    ),
+                    fix=FIX,
+                    doc=doc_url(self.id),
+                    evidence=[
+                        write_evidence(word, where, start, end),
+                        Evidence(field="parameter", note=_no_key_note(count)),
+                    ],
+                )
             )
-            flags.append(WriteFlag(finding, word, where))
-        return flags
+        return findings
+
+
+def _no_key_note(count: int) -> str:
+    if count == 0:
+        return "no parameters"
+    return f"no idempotency key among {'1 parameter' if count == 1 else f'{count} parameters'}"
 
 
 def _has_idempotency_parameter(tool: Tool) -> bool:

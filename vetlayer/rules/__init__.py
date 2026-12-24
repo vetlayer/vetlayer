@@ -6,10 +6,10 @@ from vetlayer.rules import r1, r2, r3, r4, r5, r6, r7, r9, r11
 from vetlayer.rules.finding import (
     DOC_BASE,
     SEVERITY_ORDER,
+    Evidence,
     Finding,
     Rule,
     Severity,
-    WriteFlag,
     doc_url,
 )
 from vetlayer.surface import Surface
@@ -18,10 +18,10 @@ __all__ = [
     "DOC_BASE",
     "RULES",
     "SEVERITY_ORDER",
+    "Evidence",
     "Finding",
     "Rule",
     "Severity",
-    "WriteFlag",
     "doc_url",
     "exit_code",
     "finding_sort_key",

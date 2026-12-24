@@ -58,7 +58,7 @@ def test_it_gives_the_command_and_points_to_the_starting_list():
     assert "vetlayer scan --servers servers.yaml --out scan-out" in text
     assert "`servers.yaml`" in text
     assert "vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists" in text
-    for name in ("report.json", "write_indicators.json", "tools-list.json", "summary.csv"):
+    for name in ("report.json", "tools-list.json", "summary.csv"):
         assert re.search(rf"`[^`]*{re.escape(name)}`", text), name
 
 
@@ -84,8 +84,9 @@ def test_it_says_what_a_scan_sends_and_stores():
         "session, the same requests `vetlayer lint --url` makes. It calls no tool."
     ) in text
     assert (
-        "Without `--save-tool-lists` it stores the server's name and version, its tool names "
-        "and the findings, which quote parameter names; no descriptions and no schemas. "
+        "Without `--save-tool-lists` it stores the server's name and version, its tool names, "
+        "each tool's description and parameters (name, type, description and enum values, cut "
+        "to fixed limits), the three annotation hints and the findings; no raw schemas. "
         "With it, each answering server's tool list is also saved as served, with descriptions, "
         "schemas and annotations."
     ) in text
@@ -98,21 +99,34 @@ def test_what_it_says_is_stored_is_all_a_scan_stores(tmp_path):
     from url_servers import stub_server
 
     description, schema_text = "descriptionmark-4471", "schemamark-4472"
+    parameter_text = "parametermark-4473"
     tool = {
         "name": "delete_thing",
         "description": description,
         "inputSchema": {
             "type": "object",
-            "properties": {"thing_id": {"type": "string", "description": schema_text}},
+            "properties": {
+                "thing_id": {
+                    "type": "string",
+                    "description": parameter_text,
+                    "default": schema_text,
+                }
+            },
         },
     }
     with stub_server("tools") as stub:
         stub.tools = [tool]
         entry = scan.Entry(1, "Bike shop", f"{stub.origin}/mcp")
         anyio.run(partial(scan.scan_servers, [entry], tmp_path, environ={}, pause_s=0))
-    stored = " ".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
-    assert description not in stored and schema_text not in stored
-    report = json.loads(next(tmp_path.rglob("report.json")).read_text())
+    report_file = next(tmp_path.rglob("report.json"))
+    others = [p for p in tmp_path.rglob("*") if p.is_file() and p != report_file]
+    stored = " ".join(p.read_text() for p in others)
+    assert description not in stored and parameter_text not in stored
+    assert schema_text not in stored + report_file.read_text()
+    report = json.loads(report_file.read_text())
+    held = report["tools"][0]
+    assert held["description"] == description
+    assert held["parameters"][0]["description"] == parameter_text
     assert (report["server"], report["server_version"]) == ("stub", "1")
     assert [t["name"] for t in report["tools"]] == ["delete_thing"]
 
@@ -154,11 +168,12 @@ def test_it_describes_the_saved_tool_lists():
     ) in text
 
 
-def test_it_says_which_marks_count_as_a_write_indicator():
+def test_it_says_what_the_write_findings_carry_and_names_no_indicators_file():
     text = " ".join(section().split())
+    assert "write_indicators" not in text
     assert (
-        "whether an annotation, a verb in the tool's name or the first word of its description "
-        "marked the tool as a write"
+        "Each R9 and R11 finding in `report.json` carries, as its first evidence item, "
+        "what marked the tool as a write."
     ) in text
 
 
@@ -223,6 +238,6 @@ def test_it_says_why_the_file_never_holds_a_key():
 def test_it_says_what_happens_when_a_reply_repeats_the_key():
     text = " ".join(section().split())
     assert (
-        "If a server's reply repeats the key sent to it, nothing is written for that server "
-        "and its row is `error`."
+        "If a server's reply repeats the key sent to it, or any 12 characters in a row of it, "
+        "nothing is written for that server and its row is `error`."
     ) in text

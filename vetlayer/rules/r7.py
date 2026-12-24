@@ -2,9 +2,12 @@
 
 from typing import Any
 
+from vetlayer.rules.evidence import parameter_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
-from vetlayer.rules.words import lists_allowed_values
+from vetlayer.rules.words import allowed_values_span
 from vetlayer.surface import Surface, Tool, one_line
+
+FIX = "add an enum, so an agent cannot pass a value the server will reject"
 
 
 class EnumsOverFreeStrings:
@@ -22,32 +25,39 @@ class EnumsOverFreeStrings:
                 tool=tool.name,
                 message=(
                     f'parameter "{one_line(name, 60) or "?"}" lists its allowed values in the '
-                    "description but has no enum: add an enum, so an agent cannot pass a value "
-                    "the server will reject"
+                    f"description but has no enum: {FIX}"
                 ),
+                fix=FIX,
                 doc=doc_url(self.id),
+                evidence=[
+                    parameter_evidence(name, "allowed values listed in the description", start, end)
+                ],
             )
             for tool in surface.tools
-            for name in _listing_string_parameters(tool)
+            for name, (start, end) in _listing_string_parameters(tool)
         ]
 
 
-def _listing_string_parameters(tool: Tool) -> list[str]:
+def _listing_string_parameters(tool: Tool) -> list[tuple[str, tuple[int, int]]]:
+    """Each free string parameter that lists its values, with the span of the listed values."""
     properties: Any = tool.input_schema.get("properties")
     if not isinstance(properties, dict):
         return []
-    return [
-        name
-        for name, schema in properties.items()
-        if isinstance(name, str) and isinstance(schema, dict) and _is_free_listing_string(schema)
-    ]
+    found: list[tuple[str, tuple[int, int]]] = []
+    for name, schema in properties.items():
+        if isinstance(name, str) and isinstance(schema, dict):
+            span = _listed_values_span(schema)
+            if span is not None:
+                found.append((name, span))
+    return found
 
 
-def _is_free_listing_string(schema: dict[str, Any]) -> bool:
+def _listed_values_span(schema: dict[str, Any]) -> tuple[int, int] | None:
+    """The span of the values a free string parameter lists in its description, if it does."""
     if not _is_string_parameter(schema) or _is_constrained(schema):
-        return False
+        return None
     description = schema.get("description")
-    return isinstance(description, str) and lists_allowed_values(description)
+    return allowed_values_span(description) if isinstance(description, str) else None
 
 
 def _is_string_parameter(schema: dict[str, Any]) -> bool:

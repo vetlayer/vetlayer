@@ -12,15 +12,37 @@ together, in `_md` and `_html`. Nothing here may put server text anywhere else.
 """
 
 import html
+import json
+import math
 import re
 from collections.abc import Callable, Sequence
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from vetlayer.rules import RULES, SEVERITY_ORDER, Finding, Rule, doc_url
-from vetlayer.surface import Surface, one_line
+from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, Rule, doc_url
+from vetlayer.surface import Surface, Tool, one_line
 
 MESSAGE_LIMIT = 400
+# Caps on the served definition text a report holds; lengths count characters of the cleaned text.
+DESCRIPTION_LIMIT = 2000  # a tool description
+PARAMETER_LIMIT = 50  # parameters held per tool
+PARAMETER_NAME_LIMIT = 200  # a parameter with a longer name is not held
+PARAMETER_DESCRIPTION_LIMIT = 500  # a parameter description
+TYPE_LIMIT = 80  # a parameter type
+ENUM_LIMIT = 20  # enum values held per parameter
+ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
+# The text budget. Each distinct tool is charged TOOL_CHARGE characters against TEXT_BUDGET before
+# any of its text, because every tool costs a report about as much in findings and entries as
+# that much text. The budget applies when the text plus the charges pass TEXT_BUDGET, and then
+# each tool may hold TEXT_BUDGET // tools - TOOL_CHARGE characters (none when that is not
+# positive). From 2000 tools on the report holds no definition text. This keeps a report of 2000
+# tools with about 2.5 findings a tool within the 262,144 compressed bytes the site keeps
+# (measured by tests/test_report_size.py); a surface of 139 tools holding 110,000 characters
+# is not cut.
+TEXT_BUDGET = 160_000  # all definition text of one report, with the charges
+TOOL_CHARGE = 80  # characters charged for each distinct tool
+_INT_LIMIT = 2**63
 _WHOLE_SERVER = "Whole server"
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
 _WWW = re.compile(r"www\.", re.IGNORECASE)
@@ -53,10 +75,42 @@ class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class ToolReport(_Model):
-    """One tool name the server listed and the findings that name it."""
+EnumValue = str | int | float | bool | None
+
+
+class Annotations(_Model):
+    """The three annotation hints the rules read; null is absent or not a boolean."""
+
+    read_only_hint: bool | None
+    destructive_hint: bool | None
+    idempotent_hint: bool | None
+
+
+class ParameterReport(_Model):
+    """One top-level parameter of a tool as the server described it.
+
+    `capped` names the fields that were cut or had values left out, in the order of the Literal.
+    """
 
     name: str
+    required: bool
+    type: str | None
+    description: str
+    enum: list[EnumValue] | None
+    capped: list[Literal["type", "description", "enum"]]
+
+
+class ToolReport(_Model):
+    """One tool name the server listed, its served definition and the findings that name it.
+
+    The definition fields default to empty so a report stored without them still loads.
+    """
+
+    name: str
+    description: str = ""
+    parameters: list[ParameterReport] = []
+    annotations: Annotations | None = None
+    capped: list[Literal["description", "parameters"]] = []
     findings: list[Finding]
 
 
@@ -96,25 +150,295 @@ def _opt(value: str | None) -> str | None:
     return None if value is None else _text(value)
 
 
-def _clean(found: Finding) -> Finding:
-    update = {"tool": _opt(found.tool), "message": _text(found.message)}
-    if update == {"tool": found.tool, "message": found.message}:
+def _raw_text(schema: Any) -> str:
+    """The raw `description` of a property schema; "" when absent or not a string."""
+    text = schema.get("description") if isinstance(schema, dict) else None
+    return text if isinstance(text, str) else ""
+
+
+def _held_value(
+    item: Evidence,
+    tool_name: str | None,
+    held: dict[str, ToolReport],
+    raw: dict[str, list[Tool]],
+) -> tuple[str, str] | None:
+    """The report's value and the surface's raw value that an evidence span indexes, or None.
+
+    `raw` lists every tool the surface served under each cleaned name. The span is meaningful
+    only when it is unambiguous: every tool with that cleaned name, and for a parameter every
+    property that cleans to the parameter's name, must serve the same raw text.
+    """
+    target = item.tool if item.tool is not None else tool_name
+    if target is None or target not in held or target not in raw:
+        return None
+    report_tool, tools = held[target], raw[target]
+    if item.field == "name":
+        values = {t.name for t in tools}
+        held_value = report_tool.name
+    elif item.field == "description":
+        values = {t.description for t in tools}
+        held_value = report_tool.description
+    elif item.field == "parameter" and item.parameter is not None:
+        kept = next((p for p in report_tool.parameters if p.name == item.parameter), None)
+        if kept is None:
+            return None
+        values = set()
+        for t in tools:
+            properties = t.input_schema.get("properties")
+            if isinstance(properties, dict):
+                values.update(
+                    _raw_text(schema)
+                    for key, schema in properties.items()
+                    if isinstance(key, str) and _text(key) == item.parameter
+                )
+        held_value = kept.description
+    else:
+        return None
+    if len(values) != 1:
+        return None
+    return held_value, next(iter(values))
+
+
+def _resolve(
+    item: Evidence,
+    tool_name: str | None,
+    held: dict[str, ToolReport],
+    raw: dict[str, list[Tool]],
+) -> Evidence:
+    """`item` with its text cleaned and its span kept only if it still indexes the held text.
+
+    A span is offsets into the raw string a rule saw. It survives when that string is the only
+    one the report's value could stand for (see `_held_value`) and the report's value starts
+    with the same `end` characters; otherwise both offsets become null.
+    """
+    update: dict[str, Any] = {"note": _text(item.note), "tool": _opt(item.tool)}
+    update["parameter"] = _opt(item.parameter)
+    if item.end is not None:
+        found = _held_value(item.model_copy(update=update), _opt(tool_name), held, raw)
+        end = item.end
+        if found is None or end > len(found[0]) or found[0][:end] != found[1][:end]:
+            update.update(start=None, end=None)
+    return item.model_copy(update=update)
+
+
+def _clean(found: Finding, held: dict[str, ToolReport], raw: dict[str, list[Tool]]) -> Finding:
+    tool_name = _opt(found.tool)
+    update = {
+        "tool": tool_name,
+        "message": _text(found.message),
+        "fix": _text(found.fix),
+        "evidence": [_resolve(e, found.tool, held, raw) for e in found.evidence],
+    }
+    if update == {
+        "tool": found.tool,
+        "message": found.message,
+        "fix": found.fix,
+        "evidence": found.evidence,
+    }:
         return found
     return found.model_copy(update=update)
 
 
+def _cut(text: str, limit: int) -> tuple[str, bool]:
+    """`text` cut to a prefix of at most `limit` characters, and whether it was cut."""
+    return (text[:limit], True) if len(text) > limit else (text, False)
+
+
+def _type_of(schema: Any) -> str | None:
+    """The `type` of a property schema as text: a string, or a list or union of types joined."""
+    if not isinstance(schema, dict):
+        return None
+    kind = schema.get("type")
+    if isinstance(kind, str):
+        return kind
+    if isinstance(kind, list) and all(isinstance(k, str) for k in kind):
+        return " | ".join(kind)
+    if kind is None:
+        for key in ("anyOf", "oneOf"):
+            members = schema.get(key)
+            if isinstance(members, list) and all(
+                isinstance(m, dict) and isinstance(m.get("type"), str) for m in members
+            ):
+                return " | ".join(m["type"] for m in members)
+    return None
+
+
+def _enum_values(raw: Any) -> tuple[list[EnumValue] | None, bool]:
+    """The values of an `enum` list the report can hold, and whether any were left out.
+
+    Only the first `ENUM_LIMIT` values are considered. Strings are cleaned and must not exceed
+    `ENUM_VALUE_LIMIT`; objects, arrays, non-finite floats and integers of 63 bits or more are
+    left out. Not a list: no values and nothing left out.
+    """
+    if not isinstance(raw, list):
+        return None, False
+    held: list[EnumValue] = []
+    for value in raw[:ENUM_LIMIT]:
+        if isinstance(value, str):
+            value = _text(value)
+            if len(value) > ENUM_VALUE_LIMIT:
+                continue
+        elif isinstance(value, int) and not isinstance(value, bool):
+            if abs(value) >= _INT_LIMIT:
+                continue
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                continue
+        elif value is not None and not isinstance(value, bool):
+            continue
+        held.append(value)
+    return held, len(held) < len(raw)
+
+
+def _parameter(name: str, schema: Any, required: bool) -> ParameterReport:
+    kind = _type_of(schema)
+    description = schema.get("description") if isinstance(schema, dict) else None
+    enum, enum_capped = _enum_values(schema.get("enum") if isinstance(schema, dict) else None)
+    kind, type_capped = _cut(_text(kind), TYPE_LIMIT) if kind is not None else (None, False)
+    text, description_capped = _cut(
+        _text(description) if isinstance(description, str) else "", PARAMETER_DESCRIPTION_LIMIT
+    )
+    return ParameterReport(
+        name=name,
+        required=required,
+        type=kind,
+        description=text,
+        enum=enum,
+        capped=_marks(
+            ("type", type_capped), ("description", description_capped), ("enum", enum_capped)
+        ),
+    )
+
+
+def _marks(*pairs: tuple[Any, bool]) -> list[Any]:
+    """The names of the pairs whose flag is set, in the order given."""
+    return [name for name, flag in pairs if flag]
+
+
+def _annotations(raw: dict[str, Any] | None) -> Annotations | None:
+    hints = ("readOnlyHint", "destructiveHint", "idempotentHint")
+    if not isinstance(raw, dict) or not any(h in raw for h in hints):
+        return None
+    values = [raw[h] if isinstance(raw.get(h), bool) else None for h in hints]
+    return Annotations(
+        read_only_hint=values[0], destructive_hint=values[1], idempotent_hint=values[2]
+    )
+
+
+def _define(tool: Tool) -> ToolReport:
+    """The held definition of a tool after the per-field caps; findings are filled in later."""
+    description, description_capped = _cut(_text(tool.description), DESCRIPTION_LIMIT)
+    properties = tool.input_schema.get("properties")
+    listed = tool.input_schema.get("required")
+    required = {r for r in listed if isinstance(r, str)} if isinstance(listed, list) else set()
+    parameters: list[ParameterReport] = []
+    parameters_capped = False
+    if isinstance(properties, dict):
+        names = [key for key in properties if isinstance(key, str)]
+        parameters_capped = len(names) > PARAMETER_LIMIT
+        for key in names[:PARAMETER_LIMIT]:
+            name = _text(key)
+            if len(name) > PARAMETER_NAME_LIMIT:
+                parameters_capped = True
+                continue
+            parameters.append(_parameter(name, properties[key], key in required))
+    return ToolReport(
+        name=_text(tool.name),
+        description=description,
+        parameters=parameters,
+        annotations=_annotations(tool.annotations),
+        capped=_marks(("description", description_capped), ("parameters", parameters_capped)),
+        findings=[],
+    )
+
+
+def _enum_length(value: EnumValue) -> int:
+    return len(value) if isinstance(value, str) else len(json.dumps(value))
+
+
+def _definition_length(tool: ToolReport) -> int:
+    """The definition text of a tool, as the text budget counts it."""
+    return len(tool.description) + sum(
+        len(p.name)
+        + len(p.type or "")
+        + len(p.description)
+        + sum(_enum_length(v) for v in p.enum or [])
+        for p in tool.parameters
+    )
+
+
+def _within(tool: ToolReport, allowance: int) -> ToolReport:
+    """`tool` cut to hold at most `allowance` characters of definition text.
+
+    Fields are kept in order while they fit: the description, then each parameter's name and
+    type, its description, and its enum values. The first parameter whose name and type do not
+    fit ends the list; the first enum value that does not fit ends that list.
+    """
+    left = allowance
+    description, description_capped = _cut(tool.description, left)
+    left -= len(description)
+    parameters: list[ParameterReport] = []
+    parameters_capped = False
+    for p in tool.parameters:
+        head = len(p.name) + len(p.type or "")
+        if head > left:
+            parameters_capped = True
+            break
+        left -= head
+        text, text_capped = _cut(p.description, left)
+        left -= len(text)
+        enum = p.enum
+        enum_capped = False
+        if enum is not None:
+            kept: list[EnumValue] = []
+            for value in enum:
+                if _enum_length(value) > left:
+                    enum_capped = True
+                    break
+                left -= _enum_length(value)
+                kept.append(value)
+            enum = kept
+        capped = _marks(
+            ("type", "type" in p.capped),
+            ("description", "description" in p.capped or text_capped),
+            ("enum", "enum" in p.capped or enum_capped),
+        )
+        parameters.append(
+            p.model_copy(update={"description": text, "enum": enum, "capped": capped})
+        )
+    capped = _marks(
+        ("description", "description" in tool.capped or description_capped),
+        ("parameters", "parameters" in tool.capped or parameters_capped),
+    )
+    return tool.model_copy(
+        update={"description": description, "parameters": parameters, "capped": capped}
+    )
+
+
+def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
+    """`tools` as they are when their text and charges fit `TEXT_BUDGET`, else each cut to an
+    equal share of it after the charge."""
+    if sum(_definition_length(t) for t in tools) + TOOL_CHARGE * len(tools) <= TEXT_BUDGET:
+        return tools
+    allowance = max(0, TEXT_BUDGET // len(tools) - TOOL_CHARGE)
+    return [_within(t, allowance) for t in tools]
+
+
 def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
     """Group `findings` (already sorted) by tool and count them; inputs are not changed."""
-    cleaned = [_clean(f) for f in findings]
+    raw: dict[str, list[Tool]] = {}
+    for t in surface.tools:
+        raw.setdefault(_text(t.name), []).append(t)
+    defined = {name: _define(tools[0]) for name, tools in raw.items()}
+    held = {t.name: t for t in _budgeted(list(defined.values()))}
+    cleaned = [_clean(f, held, raw) for f in findings]
     by_tool: dict[str, list[Finding]] = {}
     for f in cleaned:
         if f.tool is not None:
             by_tool.setdefault(f.tool, []).append(f)
-    tools: dict[str, ToolReport] = {}
-    for t in surface.tools:
-        name = _text(t.name)
-        if name not in tools:
-            tools[name] = ToolReport(name=name, findings=by_tool.get(name, []))
+    tools = {
+        name: t.model_copy(update={"findings": by_tool.get(name, [])}) for name, t in held.items()
+    }
     counts = {sev: sum(1 for f in cleaned if f.severity == sev) for sev in SEVERITY_ORDER}
     return Report(
         server=_opt(surface.server_name),

@@ -353,50 +353,139 @@ def test_the_out_directory_is_made_with_its_parents(shops, tmp_path):
     assert (out / "summary.csv").is_file()
 
 
-def test_write_indicators_name_what_marked_each_finding(tmp_path):
-    with stub_server("tools") as stub:
-        stub.tools = WRITE_TOOLS
-        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
-        directory = tmp_path / f"127.0.0.1_{stub.port}"
-    document = json.loads((directory / "write_indicators.json").read_text())
-    assert document["tools_with_hints"] == 4
-    expected = [
-        ("R9", "cancel_order", "annotations", "destructiveHint"),
-        ("R9", "delete_ticket", "name", "delete"),
-        ("R9", "ticket_cleanup", "description", "delete"),
-        ("R9", "update_note", "name", "update"),
-        ("R11", "cancel_order", "annotations", "destructiveHint"),
-        ("R11", "create_booking", "name", "create"),
-        ("R11", "delete_ticket", "name", "delete"),
-        ("R11", "ticket_cleanup", "description", "delete"),
-        ("R11", "update_note", "annotations", "destructiveHint"),
-        ("R11", "update_note", "name", "update"),
-    ]
-    assert [(f["rule"], f["tool"], f["where"], f["word"]) for f in document["findings"]] == expected
-    assert all(set(f) == {"rule", "tool", "where", "word"} for f in document["findings"])
-    assert list(document) == ["tools_with_hints", "findings"]
-
-
-def test_indicators_follow_the_report_order_of_its_own_findings(tmp_path):
+def test_each_write_finding_in_the_report_carries_what_marked_the_tool(tmp_path):
     with stub_server("tools") as stub:
         stub.tools = WRITE_TOOLS
         go(entries_for(f"{stub.origin}/mcp"), tmp_path)
         directory = tmp_path / f"127.0.0.1_{stub.port}"
     report = json.loads((directory / "report.json").read_text())
-    ours = json.loads((directory / "write_indicators.json").read_text())["findings"]
-    theirs = [f for f in report["findings"] if f["rule"] in ("R9", "R11")]
-    assert [(f["rule"], f["tool"]) for f in ours] == [(f["rule"], f["tool"]) for f in theirs]
-    for mine, finding in zip(ours, theirs, strict=True):
-        assert f'("{mine["word"]}" in its {mine["where"]})' in finding["message"]
+    expected = [
+        ("R9", "cancel_order", "annotations", None),
+        ("R9", "delete_ticket", "name", "delete"),
+        ("R9", "ticket_cleanup", "description", "delete"),
+        ("R9", "update_note", "name", "update"),
+        ("R11", "cancel_order", "annotations", None),
+        ("R11", "create_booking", "name", "create"),
+        ("R11", "delete_ticket", "name", "delete"),
+        ("R11", "ticket_cleanup", "description", "delete"),
+        ("R11", "update_note", "annotations", None),
+        ("R11", "update_note", "name", "update"),
+    ]
+    flagged = [f for f in report["findings"] if f["rule"] in ("R9", "R11")]
+    assert [
+        (f["rule"], f["tool"], f["evidence"][0]["field"], f["evidence"][0].get("note"))
+        for f in flagged
+    ] == [
+        (rule, tool, field, "destructiveHint is true" if word is None else f'write verb "{word}"')
+        for rule, tool, field, word in expected
+    ]
+    for found in flagged:
+        assert len(found["evidence"]) == 2
 
 
-def test_a_surface_without_writes_has_an_empty_findings_list(tmp_path):
+def test_the_output_tree_holds_no_write_indicators_file(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = WRITE_TOOLS
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        directory = tmp_path / f"127.0.0.1_{stub.port}"
+    assert sorted(p.name for p in directory.iterdir()) == ["report.json"]
+    assert not list(tmp_path.rglob("write_indicators.json"))
+    assert not hasattr(scan_module.Outcome, "indicators_text")
+
+
+def test_a_surface_without_writes_counts_its_hints_and_no_words(tmp_path):
     with stub_server("tools") as stub:
         stub.tools = [tool_dict("list_orders", annotations={"readOnlyHint": True})]
         go(entries_for(f"{stub.origin}/mcp"), tmp_path)
-        directory = tmp_path / f"127.0.0.1_{stub.port}"
-    document = json.loads((directory / "write_indicators.json").read_text())
-    assert document == {"tools_with_hints": 1, "findings": []}
+    [row] = rows(tmp_path)
+    assert row["tools_with_hints"] == "1"
+    assert row["r9_annotation"] == row["r11_annotation"] == "0"
+    assert row["r9_words"] == row["r11_words"] == ""
+
+
+def test_a_description_decided_write_counts_under_its_base_word(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [
+            tool_dict("ticket_tool", "Deletes the ticket."),
+            tool_dict("note_tool", "Patches it."),
+        ]
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+    [row] = rows(tmp_path)
+    assert row["r9_words"] == row["r11_words"] == "delete:1;patch:1"
+
+
+def test_a_name_containing_write_counts_as_write(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("overwrite_file"), tool_dict("wRite")]
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+    [row] = rows(tmp_path)
+    assert row["r9_words"] == "write:2"
+
+
+def test_the_word_comes_from_the_tool_that_was_flagged_not_from_a_same_named_read():
+    schema = {"type": "object"}
+    surface = Surface(
+        tools=[
+            Tool(
+                name="dup",
+                description="Sendsx are read here",
+                inputSchema=schema,
+                annotations={"readOnlyHint": True},
+            ),
+            Tool(name="dup", description="Pays it", inputSchema=schema),
+        ]
+    )
+    report, findings = scan_module._lint_surface(surface)
+    columns = scan_module._columns(surface, report, findings)
+    assert columns["r9_words"] == columns["r11_words"] == "pay:1"
+
+
+def test_a_same_named_tool_with_the_same_span_and_another_word_is_not_read():
+    from vetlayer.rules import run
+
+    plain = {"type": "object"}
+    guarded = {
+        "type": "object",
+        "properties": {
+            "confirmation_token": {"type": "string"},
+            "idempotency_key": {"type": "string"},
+        },
+    }
+    surface = Surface(
+        tools=[
+            Tool(name="dup", description="Puts it", inputSchema=guarded),
+            Tool(name="dup", description="Pays it", inputSchema=plain),
+        ]
+    )
+    alone = run(Surface(tools=[surface.tools[0]]))
+    assert not [f for f in alone if f.rule in ("R9", "R11")]
+    report, findings = scan_module._lint_surface(surface)
+    columns = scan_module._columns(surface, report, findings)
+    assert columns["r9_words"] == columns["r11_words"] == "pay:1"
+
+
+def test_a_finding_whose_word_cannot_be_derived_counts_under_a_question_mark():
+    from vetlayer.rules import Evidence, Finding
+
+    surface = Surface(tools=[Tool(name="x", description="", inputSchema={"type": "object"})])
+    gone = Finding(
+        rule="R9",
+        severity="critical",
+        tool="no_such_tool",
+        message="m",
+        doc="d",
+        evidence=[Evidence(field="name", start=0, end=2, note="n")],
+    )
+    plain = Finding(
+        rule="R9",
+        severity="critical",
+        tool="x",
+        message="m",
+        doc="d",
+        evidence=[Evidence(field="name", start=0, end=1, note="n")],
+    )
+    assert scan_module._write_counts(surface, [gone, plain], "R9") == ("0", "?:2")
+    assert scan_module._write_counts(surface, [gone, plain], "R11") == ("0", "")
 
 
 # --- the summary file -----------------------------------------------------------------------------
@@ -990,7 +1079,6 @@ def test_a_saved_list_lints_to_the_bytes_of_the_report(shops, tmp_path):
     assert sorted(p.name for p in directory.iterdir()) == [
         "report.json",
         "tools-list.json",
-        "write_indicators.json",
     ]
     lint = lint_saved(directory)
     assert lint.exit_code == 1
@@ -1229,6 +1317,42 @@ def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
     assert result.exit_code == 0
 
 
+PIECE_KEY = "q8Zr3vKx" + "m2Wc7NdJ" + "t5Bh9YpL" + "g4Fs6TeA" + "u1Vo0XiQ"
+PIECES = {"first": PIECE_KEY[:12], "middle": PIECE_KEY[14:26], "last": PIECE_KEY[-12:]}
+
+
+@pytest.mark.parametrize("flags", [(), ("--save-tool-lists",)], ids=["unsaved", "saved"])
+@pytest.mark.parametrize("where", ["description", "name", "parameter"])
+@pytest.mark.parametrize("part", sorted(PIECES))
+def test_a_server_that_repeats_twelve_characters_of_the_key_is_refused(
+    part, where, flags, tmp_path, monkeypatch
+):
+    piece = PIECES[part]
+    with stub_server("tools") as bad:
+        bad.tools = [echoing_tool(where, piece)]
+        result = run_scan_cli(tmp_path, monkeypatch, [f"{bad.origin}/mcp"], PIECE_KEY, *flags)
+        bad_port = bad.port
+    out = tmp_path / "out"
+    [refused] = rows(out)
+    assert refused["status"] == "error"
+    assert refused["message"] == scan_module.ECHOED_KEY_MESSAGE
+    assert refused["directory"] == "" and refused["tools"] == ""
+    assert not server_directory(out, bad_port).exists()
+    assert piece.encode() not in tree_bytes(out)
+    assert piece not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("where", ["description", "name", "parameter"])
+def test_a_server_that_repeats_eleven_characters_of_the_key_is_not_refused(
+    where, tmp_path, monkeypatch
+):
+    with stub_server("tools") as server:
+        server.tools = [echoing_tool(where, PIECE_KEY[14:25])]
+        run_scan_cli(tmp_path, monkeypatch, [f"{server.origin}/mcp"], PIECE_KEY)
+    [row] = rows(tmp_path / "out")
+    assert row["status"] == "ok"
+
+
 @pytest.mark.parametrize("key", [ECHO_KEY, AWKWARD_KEY], ids=["plain", "awkward"])
 @pytest.mark.parametrize("encoded", [False, True], ids=["as-sent", "json-escaped"])
 @pytest.mark.parametrize("flags", [(), ("--save-tool-lists",)], ids=["unsaved", "saved"])
@@ -1262,7 +1386,7 @@ def test_the_other_servers_files_are_unchanged_by_a_refusal(tmp_path, monkeypatc
         alone = tmp_path / "alone"
         go(entries_for(f"{good.origin}/mcp"), alone)
     kept = server_directory(tmp_path / "out", port)
-    for name in ("report.json", "write_indicators.json"):
+    for name in ("report.json",):
         assert (kept / name).read_bytes() == (server_directory(alone, port) / name).read_bytes()
 
 

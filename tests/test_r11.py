@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
+from vetlayer.render import build_report
+from vetlayer.rules import Evidence, run
 from vetlayer.rules.r11 import RULE
 from vetlayer.rules.words import CALIBRATED_WRITE_WORDS
 from vetlayer.surface import load_file
@@ -236,16 +238,81 @@ def test_idempotency_parameter_clears_a_destructive_annotated_tool():
     assert found(t) == []
 
 
-def test_flags_pair_each_finding_with_the_indicator_of_its_own_tool():
-    shop = surface(
-        tool("create_order", "Makes an order."),
-        tool("create_order", "Different.", annotations={"destructiveHint": True}),
-        tool("list_orders", "Lists."),
-        tool("update_order", properties={"idempotency_key": {"type": "string"}}),
+def verb_note(word):
+    return f'write verb "{word}"'
+
+
+def key_item(note):
+    return Evidence(field="parameter", parameter=None, note=note)
+
+
+def test_bikeshop_findings_carry_the_verb_and_the_missing_key():
+    surf = load_file(FIXTURES / "bikeshop.json")
+    expected = {
+        "post_tickets": (0, 4, "7 parameters"),
+        "put_ticket_by_id": (0, 3, "9 parameters"),
+        "delete_ticket": (0, 6, "1 parameter"),
+        "post_ticket_comments": (0, 4, "2 parameters"),
+    }
+    findings = RULE.check(surf)
+    assert [f.tool for f in findings] == list(expected)
+    for found in findings:
+        start, end, count = expected[found.tool]
+        assert found.evidence == [
+            Evidence(field="name", start=start, end=end, note=verb_note(found.tool[start:end])),
+            key_item(f"no idempotency key among {count}"),
+        ]
+        assert all(item.tool is None for item in found.evidence)
+
+
+def test_a_description_decided_write_spans_the_first_word():
+    [found] = RULE.check(surface(tool("ticket_tool", "Patches the ticket.")))
+    assert found.evidence[0] == Evidence(
+        field="description", start=0, end=7, note=verb_note("patch")
     )
-    flags = RULE.flags(shop)
-    assert [flag.finding for flag in flags] == RULE.check(shop)
-    assert [(flag.word, flag.where) for flag in flags] == [
-        ("create", "name"),
-        ("destructiveHint", "annotations"),
-    ]
+
+
+def test_an_annotation_decided_write_has_no_span():
+    [found] = RULE.check(surface(tool("order_tool", annotations={"destructiveHint": True})))
+    assert found.evidence[0] == Evidence(field="annotations", note="destructiveHint is true")
+
+
+def test_a_camel_case_name_spans_the_verb_as_written():
+    [found] = RULE.check(surface(tool("bulkDeleteTickets")))
+    assert found.evidence[0] == Evidence(field="name", start=4, end=10, note=verb_note("delete"))
+
+
+@pytest.mark.parametrize(
+    ("properties", "note"),
+    [
+        (None, "no parameters"),
+        ({}, "no parameters"),
+        ({"a": {}}, "no idempotency key among 1 parameter"),
+        ({"a": {}, "b": {}, "c": {}}, "no idempotency key among 3 parameters"),
+    ],
+)
+def test_the_second_item_counts_the_parameters(properties, note):
+    [found] = RULE.check(surface(tool("delete_x", properties=properties)))
+    assert found.evidence[1] == key_item(note)
+
+
+def test_the_spans_survive_build_report():
+    surf = load_file(FIXTURES / "bikeshop.json")
+    report = build_report(surf, run(surf))
+    verbs = {"post_tickets": "post", "put_ticket_by_id": "put", "delete_ticket": "delete"}
+    seen = 0
+    for found in report.findings:
+        if found.rule != "R11" or found.tool not in verbs:
+            continue
+        item = found.evidence[0]
+        assert found.tool[item.start : item.end] == verbs[found.tool]
+        seen += 1
+    assert seen == 3
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    found = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert found
+    assert {f.fix for f in found} == {
+        "add an idempotency key parameter, so a retried call does not repeat the write"
+    }

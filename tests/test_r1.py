@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from builders import surface, tool
 
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r1 import RULE
 from vetlayer.rules.words import mirrors_endpoint
 from vetlayer.surface import load_file
@@ -188,3 +189,46 @@ def test_row_ids_state_the_real_counts():
         assert len(tools) == total, row.id
         checked += 1
     assert checked
+
+
+def endpoint_items(*names):
+    return [Evidence(tool=n, field="name", note="named like a REST endpoint") for n in names]
+
+
+def test_evidence_names_each_endpoint_like_tool_on_the_bike_shop():
+    (found,) = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert found.evidence == endpoint_items(
+        "get_tickets",
+        "list_tickets",
+        "get_ticket_by_id",
+        "post_tickets",
+        "put_ticket_by_id",
+        "delete_ticket",
+        "get_customers",
+        "get_customer_by_id",
+    )
+    assert len(found.evidence) == 8  # the count in the message
+
+
+def test_evidence_on_the_bad_fixture_keeps_surface_order():
+    (found,) = RULE.check(load_file(FIXTURES / "r1" / "bad.json"))
+    assert found.evidence == endpoint_items(
+        "get_ticket",
+        "list_customers",
+        "get_part",
+        "post_estimate",
+        "put_ticket_by_id",
+        "delete_part",
+    )
+
+
+def test_evidence_carries_the_name_as_served():
+    names = ["get_tickets\u202e", "list_x", "get_y", "post_z"]
+    (found,) = RULE.check(surface(*(tool(n) for n in names)))
+    assert [e.tool for e in found.evidence] == names
+    assert all((e.start, e.end) == (None, None) for e in found.evidence)
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    [found] = RULE.check(load_file(FIXTURES / "r1" / "bad.json"))
+    assert found.fix == "design tools around the tasks an agent carries out, not one per endpoint"

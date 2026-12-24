@@ -10,6 +10,7 @@ import anyio
 import typer
 
 from vetlayer import __version__
+from vetlayer.echo import header_secrets, repeats
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
 from vetlayer.rules import Finding, exit_code, run
@@ -22,6 +23,7 @@ from vetlayer.surface import (
     load_url,
     one_line,
     parse_header,
+    surface_json,
 )
 
 app = typer.Typer(
@@ -60,6 +62,17 @@ class FailOn(StrEnum):
 
     critical = "critical"
     warning = "warning"
+
+
+ECHOED_HEADER_MESSAGE = (
+    "vetlayer: the server's reply repeats a value given with --header; nothing was printed "
+    "or written. A very short header value matches almost any reply."
+)
+
+
+def _repeats_header(headers: list[tuple[str, str]], *texts: str) -> bool:
+    """Whether any of `texts` repeats a header value, by the rule in `vetlayer.echo`."""
+    return any(repeats(secret, *texts) for _, value in headers for secret in header_secrets(value))
 
 
 def _positive(value: float) -> float:
@@ -167,7 +180,8 @@ def lint(
 
     Prints the tool count and one line per finding. Exits 1 when a finding is
     critical (with --fail-on warning, also a warning), 2 when the server or file
-    cannot be read, otherwise 0.
+    cannot be read, otherwise 0. With --url, if the server's reply repeats a --header value,
+    nothing is printed or written and the exit code is 2.
     """
     if ctx.args:
         raise typer.BadParameter(
@@ -183,6 +197,7 @@ def lint(
         raise typer.BadParameter("--header is valid only with --url.")
     if as_json and output_format not in (None, Format.json):
         raise typer.BadParameter("--json means --format json; give only one of them.")
+    headers: list[tuple[str, str]] = []
     try:
         if stdio:
             surface = load_stdio(stdio[0], timeout_s=timeout)
@@ -193,10 +208,14 @@ def lint(
             surface = load_url(url[0], headers=headers, timeout_s=timeout)
     except SurfaceError as exc:
         # Only the message is printed: the chained cause may hold text it leaves out.
-        typer.echo(f"vetlayer: {exc}", err=True)
+        shown = ECHOED_HEADER_MESSAGE if _repeats_header(headers, str(exc)) else f"vetlayer: {exc}"
+        typer.echo(shown, err=True)
         raise typer.Exit(2) from None
     findings = run(surface)
     report = _report(output_format or (Format.json if as_json else Format.text), surface, findings)
+    if _repeats_header(headers, surface_json(surface), report):
+        typer.echo(ECHOED_HEADER_MESSAGE, err=True)
+        raise typer.Exit(2)
     if output is None:
         typer.echo(report, nl=False)
     else:

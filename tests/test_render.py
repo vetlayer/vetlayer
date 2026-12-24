@@ -290,7 +290,14 @@ def test_inputs_are_not_mutated_and_output_is_deterministic(fmt):
 
 
 def test_model_field_order_is_the_json_order():
-    assert list(ToolReport.model_fields) == ["name", "findings"]
+    assert list(ToolReport.model_fields) == [
+        "name",
+        "description",
+        "parameters",
+        "annotations",
+        "capped",
+        "findings",
+    ]
     assert list(Summary.model_fields) == ["tools", "findings", "critical", "warning", "info"]
     assert list(Report.model_fields) == [
         "server", "server_version", "tools", "findings", "summary",
@@ -303,11 +310,20 @@ def test_a_tiny_report_in_json():
     document = json.loads(dump(report))
     assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
     assert document["server"] == "shop" and document["server_version"] == "1.0"
-    assert [list(t) for t in document["tools"]] == [["name", "findings"]] * 2
+    tool_keys = ["name", "description", "parameters", "annotations", "capped", "findings"]
+    assert [list(t) for t in document["tools"]] == [tool_keys] * 2
     assert [t["name"] for t in document["tools"]] == ["a", "b"]
     assert document["tools"][0]["findings"] == []
     assert document["tools"][1]["findings"] == [document["findings"][1]]
-    assert list(document["findings"][0]) == ["rule", "severity", "tool", "message", "doc"]
+    assert list(document["findings"][0]) == [
+        "rule",
+        "severity",
+        "tool",
+        "message",
+        "fix",
+        "doc",
+        "evidence",
+    ]
     assert document["summary"] == {
         "tools": 2, "findings": 2, "critical": 1, "warning": 1, "info": 0,
     }  # fmt: skip

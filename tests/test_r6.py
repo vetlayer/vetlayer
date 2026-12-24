@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from vetlayer.rules import RULES
+from vetlayer.rules.finding import Evidence
 from vetlayer.rules.r6 import RULE
 from vetlayer.surface import Surface, Tool, load_file
 
@@ -225,3 +226,53 @@ def test_messages_are_one_line_and_short_and_hold_no_other_surface_text():
         assert "\n" not in f.message
         assert len(f.message) <= 200
         assert MARKER not in f.message
+
+
+def free_form(name):
+    return Evidence(
+        field="parameter", parameter=name, note="object type with no properties and no schema"
+    )
+
+
+def required(count):
+    return Evidence(field="required", note=f"{count} required parameters")
+
+
+def test_evidence_on_the_bike_shop():
+    found = RULE.check(load_file(FIXTURES / "bikeshop.json"))
+    assert [(f.tool, f.evidence) for f in found] == [
+        ("get_tickets", [free_form("options")]),
+        ("list_tickets", [free_form("options")]),
+        ("post_tickets", [required(7)]),
+        ("put_ticket_by_id", [required(9)]),
+    ]
+
+
+def test_evidence_on_the_bad_fixture():
+    found = RULE.check(load_file(FIXTURES / "r6" / "bad.json"))
+    assert [(f.tool, f.evidence) for f in found] == [
+        ("register_bike", [required(7)]),
+        ("tune_bike", [free_form("settings")]),
+        ("adjust_bike", [free_form("extras")]),
+        ("order_parts", [required(8)]),
+        ("order_parts", [free_form("notes")]),
+        ("schedule_visit", [free_form("filters")]),
+        ("schedule_visit", [free_form("metadata")]),
+    ]
+
+
+def test_evidence_carries_the_property_name_as_served():
+    name = "o\u202ep" + "x" * 100
+    found = RULE.check(Surface(tools=[tool("t", {name: {"type": "object"}})]))
+    assert [f.evidence[0].parameter for f in found] == [name]
+    assert (found[0].evidence[0].start, found[0].evidence[0].end) == (None, None)
+
+
+def test_the_fix_is_the_exact_text_of_the_message_tail():
+    required = "make some optional with defaults, or split the tool by task"
+    free_form = "replace it with a few typed parameters"
+    for name in ("bikeshop.json", "r6/bad.json"):
+        for f in RULE.check(load_file(FIXTURES / name)):
+            assert f.fix == (required if "required parameters" in f.message else free_form)
+    seen = {f.fix for f in RULE.check(load_file(FIXTURES / "bikeshop.json"))}
+    assert seen == {required, free_form}

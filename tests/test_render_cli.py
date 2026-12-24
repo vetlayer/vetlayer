@@ -293,3 +293,16 @@ def test_text_output_is_unchanged_and_has_no_report_keys():
     out = stdout_of("text")
     assert out.splitlines()[0] == "bikeshop: 9 tools"
     assert "summary" not in out and "server_version" not in out
+
+
+def test_json_carries_each_tools_served_definition_and_an_evidence_list():
+    document = json.loads(stdout_of("json"))
+    first = document["tools"][0]
+    assert first["name"] == "get_tickets" and first["description"] == "Get tickets."
+    assert [p["name"] for p in first["parameters"]] == ["status", "options"]
+    assert first["annotations"] is None and first["capped"] == []
+    for found in document["findings"]:
+        assert len(found["evidence"]) >= 1
+        if found["rule"] in ("R9", "R11"):
+            assert len(found["evidence"]) == 2
+    assert all("evidence" in f for t in document["tools"] for f in t["findings"])

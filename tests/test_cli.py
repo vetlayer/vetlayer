@@ -509,7 +509,7 @@ def test_lint_timeout_is_passed_through():
     assert "No answer" in result.stderr
 
 
-FINDING_KEYS = ["rule", "severity", "tool", "message", "doc"]
+FINDING_KEYS = ["rule", "severity", "tool", "message", "fix", "doc", "evidence"]
 EXPECTED_FINDINGS = [
     ("R1", "critical", None),
     ("R9", "critical", "delete_ticket"),
@@ -548,6 +548,8 @@ def check_bikeshop_document(document: dict) -> None:
     assert [(f["rule"], f["severity"], f["tool"]) for f in findings] == EXPECTED_FINDINGS
     for f in findings:
         assert list(f) == FINDING_KEYS
+        assert f["fix"]
+        assert f["message"].endswith(f["fix"])
         assert f["doc"] == f"https://vetlayer.dev/rules#{f['rule'].lower()}"
 
 
@@ -572,6 +574,17 @@ def test_lint_json_on_the_clean_file():
     document = json.loads(result.stdout)
     assert document["findings"] == []
     assert document["summary"]["tools"] == 11
+
+
+def test_the_clean_bike_shop_json_holds_no_evidence_key_and_every_tool_its_definition():
+    result = lint_file(FIXTURES / "bikeshop_clean.json", "--format", "json")
+    assert result.exit_code == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert document["findings"] == []
+    assert all(t["findings"] == [] for t in document["tools"])
+    assert '"evidence"' not in result.stdout
+    for t in document["tools"]:
+        assert {"description", "parameters", "annotations", "capped"} <= t.keys()
 
 
 def test_lint_json_server_is_null_without_a_name():
@@ -854,6 +867,15 @@ def test_lint_help_describes_the_three_sources():
     assert "--header is valid only with --url" in flat
     assert "(--stdio only)" not in flat
     assert "--timeout" in flat
+
+
+def test_lint_help_says_a_repeated_header_value_prints_nothing():
+    _, text = help_rows("--url")
+    flat = " ".join(text.replace("│", " ").split())
+    assert (
+        "With --url, if the server's reply repeats a --header value, nothing is printed "
+        "or written and the exit code is 2."
+    ) in flat
 
 
 def test_lint_fail_on_invalid_value_exits_2(tmp_path):

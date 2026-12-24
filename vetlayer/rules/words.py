@@ -136,15 +136,31 @@ _CHUNK = re.compile(r"[^\W_]+")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
+def token_spans(text: str) -> list[tuple[str, int, int]]:
+    """The tokens of `tokens(text)`, each with the span of the characters it was made from.
+
+    `start` and `end` count code points of `text`, `end` exclusive, and `text[start:end].lower()`
+    is the token. A letter whose lowercase is longer than itself (`\u0130`) still takes one
+    position, so the span is always in the text as written.
+    """
+    result: list[tuple[str, int, int]] = []
+    for chunk in _CHUNK.finditer(text):
+        begin = chunk.start()
+        cuts = [0, *(m.start() for m in _CAMEL_BOUNDARY.finditer(chunk.group())), len(chunk[0])]
+        for left, right in zip(cuts, cuts[1:], strict=False):
+            if left < right:
+                result.append(
+                    (text[begin + left : begin + right].lower(), begin + left, begin + right)
+                )
+    return result
+
+
 def tokens(text: str) -> list[str]:
     """Lowercase word tokens of an identifier or sentence.
 
     Splits on runs of non-alphanumeric characters and on camelCase boundaries.
     """
-    result: list[str] = []
-    for chunk in _CHUNK.findall(text):
-        result.extend(part.lower() for part in _CAMEL_BOUNDARY.split(chunk) if part)
-    return result
+    return [token for token, _, _ in token_spans(text)]
 
 
 def mirrors_endpoint(name: str) -> bool:
@@ -193,10 +209,32 @@ def _hint_is_true(annotations: object, key: str) -> bool:
     return isinstance(annotations, dict) and annotations.get(key) is True
 
 
+def _find_lowered(
+    text: str, needle: str, start: int = 0, end: int | None = None
+) -> tuple[int, int]:
+    """The span in `text[start:end]` as written of the first `needle` found once it is lowercased.
+
+    Each character is lowercased on its own, so a span is counted in the text as written and
+    covers every character that contributes to the match. The whole range when `needle` is not
+    found there.
+    """
+    stop = len(text) if end is None else end
+    lowered = ""
+    origin: list[int] = []
+    for index in range(start, stop):
+        piece = text[index].lower()
+        lowered += piece
+        origin.extend([index] * len(piece))
+    found = lowered.find(needle)
+    if found < 0:
+        return start, stop
+    return origin[found], origin[found + len(needle) - 1] + 1
+
+
 def _classify(
     name: str, description: str, annotations: object
-) -> tuple[Literal["read", "write"], str, str] | None:
-    """Decide whether a tool is a read or a write: `(kind, word, where)`, or None for neither.
+) -> tuple[Literal["read", "write"], str, str, int | None, int | None] | None:
+    """Decide whether a tool is a read or a write: `(kind, word, where, start, end)`, or None.
 
     The evidence is taken in this order, and the first that decides wins:
 
@@ -212,28 +250,36 @@ def _classify(
     5. the first word of the description, if it is a form of a READ_WORDS or WRITE_WORDS member.
 
     `where` is "annotations", "name" or "description"; `word` is the annotation key for
-    "annotations" and a list member otherwise.
+    "annotations" and a list member otherwise. `start` and `end` are the span of what decided,
+    in the field as written: None for "annotations"; for "name" the deciding token, or the
+    substring `write` when that is what decided; for "description" the first word.
     """
     if _hint_is_true(annotations, _READ_HINT):
-        return "read", _READ_HINT, "annotations"
+        return "read", _READ_HINT, "annotations", None, None
     if _hint_is_true(annotations, _WRITE_HINT):
-        return "write", _WRITE_HINT, "annotations"
+        return "write", _WRITE_HINT, "annotations", None, None
     if is_protocol_tool(name):
         return None
-    for token in tokens(name):
+    for token, start, end in token_spans(name):
         if token in READ_WORDS:
-            return "read", token, "name"
+            return "read", token, "name", start, end
         if token in WRITE_WORDS:
-            return "write", token, "name"
+            return "write", token, "name", start, end
         if _WRITE_SUBSTRING in token:
-            return "write", _WRITE_SUBSTRING, "name"
+            return (
+                "write",
+                _WRITE_SUBSTRING,
+                "name",
+                *_find_lowered(name, _WRITE_SUBSTRING, start, end),
+            )
     if _WRITE_SUBSTRING in name.lower():
-        return "write", _WRITE_SUBSTRING, "name"
+        return "write", _WRITE_SUBSTRING, "name", *_find_lowered(name, _WRITE_SUBSTRING)
+    first = token_spans(description)[:1]
     base = _first_word_base(description, WRITE_WORDS)
     if base:
-        return "write", base, "description"
+        return "write", base, "description", first[0][1], first[0][2]
     base = _first_word_base(description, READ_WORDS)
-    return ("read", base, "description") if base else None
+    return ("read", base, "description", first[0][1], first[0][2]) if base else None
 
 
 def write_indicator(
@@ -250,6 +296,21 @@ def write_indicator(
     """
     result = _classify(name, description, annotations)
     return (result[1], result[2]) if result and result[0] == "write" else None
+
+
+def write_indicator_span(
+    name: str, description: str, annotations: object = None
+) -> tuple[str, str, int | None, int | None] | None:
+    """Return `(word, where, start, end)` when a tool looks like a write, else None.
+
+    The word and `where` are those of `write_indicator`, from the same decision. The span is
+    that of the characters in the name or description as written that decided, `end` exclusive;
+    it is `(None, None)` for "annotations".
+    """
+    result = _classify(name, description, annotations)
+    if result and result[0] == "write":
+        return result[1], result[2], result[3], result[4]
+    return None
 
 
 def read_indicator(
@@ -332,10 +393,13 @@ _VALUE = rf"(?:'{_VALUE_CORE}'|\"{_VALUE_CORE}\"|`{_VALUE_CORE}`|{_VALUE_CORE})"
 _SLASH_CORE = r"[A-Za-z0-9][A-Za-z0-9_-]{1,23}"
 _SLASH_VALUE = rf"(?:'{_SLASH_CORE}'|\"{_SLASH_CORE}\"|`{_SLASH_CORE}`|{_SLASH_CORE})"
 _ONE_OF = re.compile(r"\bone\s+of\b", re.IGNORECASE)
+_AFTER_ONE_OF = re.compile(r"[\s:]*")
+# Where the sentence that follows "one of" ends.
+_SENTENCE_END = re.compile(r"\.(?=\s|\Z)|;|\n")
 # Values separated by commas, with at least one comma; the last separator may be "or", never
 # "and". The list ends before `.`, `)`, `]`, `;` or `(`, or ends the description.
 _COMMA_LIST_BODY = (
-    rf"\s*{_VALUE}(?P<commas>(?:\s*,\s*{_VALUE})+)(?P<alternative>,?\s+or\s+{_VALUE})?"
+    rf"\s*(?P<values>{_VALUE}(?P<commas>(?:\s*,\s*{_VALUE})+)(?P<alternative>,?\s+or\s+{_VALUE})?)"
 )
 _COMMA_LIST = re.compile(_COMMA_LIST_BODY + r"(?:\s*[)\];(]|\s*\.(?=\s|\Z)|\s*\Z)")
 # A comma list that is the whole description, bar a final period.
@@ -375,11 +439,29 @@ def lists_allowed_values(description: str) -> bool:
       `Repository in owner/repo form`). Runs that are dates, numbers, media types, `and/or`,
       `either/or`, `input/output` or `read/write` do not count either.
 
-    A comma or slash list within 20 characters after "example", "e.g" or "such as" gives
-    examples and does not count.
+    A comma list or slash list within 20 characters after "example", "e.g" or "such as" gives
+    examples and does not count. This is true exactly when `allowed_values_span` finds a span.
     """
-    return bool(
-        _ONE_OF.search(description) or _has_comma_list(description) or _has_slash_list(description)
+    return allowed_values_span(description) is not None
+
+
+def allowed_values_span(description: str) -> tuple[int, int] | None:
+    """The `(start, end)` of the listed values in `description`, or None when none are listed.
+
+    The offsets count code points of the description as written, `end` exclusive. The forms of
+    `lists_allowed_values` are tried in this order, and the first that counts decides:
+
+    1. a comma list: from the first character of its first value to the last character of its
+       last value, with no opener, no leading whitespace and no closing punctuation. The
+       whole-description form comes first, then each opener in order;
+    2. a slash list: the run itself;
+    3. "one of": from the first character after the words that is not whitespace or `:`, up to
+       the end of that sentence (a `.` followed by whitespace or the end, a `;`, a newline, or
+       the end of the description), without trailing whitespace. When nothing is left, the
+       span of the words "one of" themselves.
+    """
+    return (
+        _comma_list_span(description) or _slash_list_span(description) or _one_of_span(description)
     )
 
 
@@ -388,33 +470,43 @@ def _after_example_marker(description: str, opener: int) -> bool:
     return any(marker in before for marker in _EXAMPLE_MARKERS)
 
 
-def _has_comma_list(description: str) -> bool:
+def _comma_list_span(description: str) -> tuple[int, int] | None:
     whole = _WHOLE_COMMA_LIST.match(description)
     if whole and _value_count(whole) >= _OPENER_MIN_VALUES:
-        return True
+        return whole.span("values")
     for start in [i + 1 for i, ch in enumerate(description) if ch in ":(["]:
-        if not _COMMA_LIST.match(description, start):
-            continue
-        if not _after_example_marker(description, start - 1):
-            return True
-    return False
+        found = _COMMA_LIST.match(description, start)
+        if found and not _after_example_marker(description, start - 1):
+            return found.span("values")
+    return None
 
 
 def _value_count(found: re.Match[str]) -> int:
     return 1 + found.group("commas").count(",") + (1 if found.group("alternative") else 0)
 
 
-def _has_slash_list(description: str) -> bool:
+def _slash_list_span(description: str) -> tuple[int, int] | None:
     whole = _WHOLE_SLASH_LIST.match(description)
     if whole and _is_choice(whole.group("run")):
-        return True
+        return whole.span("run")
     for start in [i + 1 for i, ch in enumerate(description) if ch in ":([,"]:
         found = _SLASH_AFTER_OPENER.match(description, start)
         if not found or not _is_choice(found.group("run")):
             continue
         if not _after_example_marker(description, start - 1):
-            return True
-    return False
+            return found.span("run")
+    return None
+
+
+def _one_of_span(description: str) -> tuple[int, int] | None:
+    words = _ONE_OF.search(description)
+    if words is None:
+        return None
+    start = _AFTER_ONE_OF.match(description, words.end()).end()
+    stop = _SENTENCE_END.search(description, start)
+    end = stop.start() if stop else len(description)
+    end = start + len(description[start:end].rstrip())
+    return (start, end) if end > start else words.span()
 
 
 def _is_choice(run: str) -> bool:
