@@ -440,6 +440,30 @@ def test_the_word_comes_from_the_tool_that_was_flagged_not_from_a_same_named_rea
     assert columns["r9_words"] == columns["r11_words"] == "pay:1"
 
 
+def test_a_same_named_tool_with_the_same_span_and_another_word_is_not_read():
+    from vetlayer.rules import run
+
+    plain = {"type": "object"}
+    guarded = {
+        "type": "object",
+        "properties": {
+            "confirmation_token": {"type": "string"},
+            "idempotency_key": {"type": "string"},
+        },
+    }
+    surface = Surface(
+        tools=[
+            Tool(name="dup", description="Puts it", inputSchema=guarded),
+            Tool(name="dup", description="Pays it", inputSchema=plain),
+        ]
+    )
+    alone = run(Surface(tools=[surface.tools[0]]))
+    assert not [f for f in alone if f.rule in ("R9", "R11")]
+    report, findings = scan_module._lint_surface(surface)
+    columns = scan_module._columns(surface, report, findings)
+    assert columns["r9_words"] == columns["r11_words"] == "pay:1"
+
+
 def test_a_finding_whose_word_cannot_be_derived_counts_under_a_question_mark():
     from vetlayer.rules import Evidence, Finding
 
