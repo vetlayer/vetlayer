@@ -286,3 +286,47 @@ def test_a_session_is_chosen_by_its_last_event_and_kept_whole(tmp_path):
     (tmp_path / "index.db").unlink()
     everything = source(tmp_path, sessions=sessions, calls=calls)
     assert totals(everything)["sessions"] == 4
+
+
+BANNED = (
+    "agent", "model", "user", "gave up", "struggl", "confus", "frustrat", "tried", "wanted",
+    "intend", "experience", "fail to understand", "hallucinat",
+)  # fmt: skip
+
+
+def fixed_strings():
+    """Every string constant of the module except docstrings."""
+    import ast
+    from pathlib import Path
+
+    import vetlayer.report as module
+
+    tree = ast.parse(Path(module.__file__).read_text())
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Module | ast.FunctionDef | ast.ClassDef)
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+        and not node.value.startswith(("SELECT", "PRAGMA", "(?1"))  # SQL is never printed
+    ]
+
+
+def test_the_report_says_only_what_the_recordings_show():
+    from pathlib import Path
+
+    golden = Path(__file__).parent / "fixtures" / "report"
+    texts = [*fixed_strings(), (golden / "expected.txt").read_text()]
+    texts.append((golden / "expected.json").read_text())
+    assert len(texts) > 50
+    for text in texts:
+        for word in BANNED:
+            assert word not in text.lower(), (word, text)

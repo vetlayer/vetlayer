@@ -1,0 +1,86 @@
+Vetlayer report
+
+1. Totals
+  Sessions: 6
+  Tool calls: 23
+  Calls that returned an error: 2
+  Calls with no recorded response: 1
+  First session start: 2026-03-01T09:30:00.001Z
+  Last session start: 2026-03-06T09:30:00.001Z
+
+2. Tools
+  Calls per tool. Err rate is the errors over the calls that have a recorded response; No resp is
+  the calls with no recorded response.
+
+  Tool                  Calls  Errors  No resp  Err rate
+  get_ticket_by_id          6       1        1     20.0%
+  list_tickets              5       0        0      0.0%
+  delete_ticket             4       1        0     25.0%
+  get_customer_by_id        2       0        0      0.0%
+  post_tickets              2       0        0      0.0%
+  put_ticket_by_id          2       0        0      0.0%
+  <unlisted>                1       0        0      0.0%
+  post_ticket_comments      1       0        0      0.0%
+
+3. Pairs and triples of calls
+  Two tool calls that follow one another in a session, the ten most frequent.
+
+  3  list_tickets > get_ticket_by_id
+  2  get_ticket_by_id > get_ticket_by_id
+  1  <unlisted> > list_tickets
+  1  delete_ticket > delete_ticket
+  1  delete_ticket > list_tickets
+  1  get_customer_by_id > get_customer_by_id
+  1  get_customer_by_id > post_tickets
+  1  get_ticket_by_id > list_tickets
+  1  get_ticket_by_id > put_ticket_by_id
+  1  list_tickets > post_ticket_comments
+
+  Three tool calls that follow one another in a session, the ten most frequent.
+
+  1  <unlisted> > list_tickets > get_ticket_by_id
+  1  delete_ticket > list_tickets > post_tickets
+  1  get_customer_by_id > get_customer_by_id > post_tickets
+  1  get_customer_by_id > post_tickets > delete_ticket
+  1  get_ticket_by_id > get_ticket_by_id > get_ticket_by_id
+  1  get_ticket_by_id > get_ticket_by_id > put_ticket_by_id
+  1  get_ticket_by_id > list_tickets > post_ticket_comments
+  1  get_ticket_by_id > put_ticket_by_id > delete_ticket
+  1  list_tickets > get_ticket_by_id > get_ticket_by_id
+  1  list_tickets > get_ticket_by_id > list_tickets
+
+4. Sessions whose last tool call returned an error
+  Sessions whose last recorded tool call returned an error, and how often each tool was that last
+  call.
+
+  2 of 6 sessions with a recorded tool call.
+
+  Tool              Times last
+  delete_ticket              1
+  get_ticket_by_id           1
+
+5. Writes with no earlier read
+  Calls to a tool the list marks as a write, with no call to a tool the list marks as a read
+  earlier in the same session.
+
+  Tool              Calls  Sessions
+  delete_ticket         1         1
+  put_ticket_by_id      1         1
+
+6. Tools listed and never called
+  Tools the list names that no call in the window used.
+
+  Tools listed: 9
+  Listed and never called: 2
+
+  get_customers
+  get_tickets
+
+7. Repeated identical calls
+  Identical means the same tool and the same arguments. Repeated is every call after the first of
+  its group in a session; Longest run is the most identical calls directly one after another.
+
+  Tool              Repeated  Sessions  Longest run
+  get_ticket_by_id         2         1            3
+  delete_ticket            1         1            2
+  list_tickets             1         1            1
