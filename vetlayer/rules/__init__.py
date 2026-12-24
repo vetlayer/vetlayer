@@ -1,6 +1,7 @@
 """Lint rules: the registry, ordering of findings and a runner."""
 
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from vetlayer.rules import r1, r2, r3, r4, r5, r6, r7, r9, r11
 from vetlayer.rules.finding import (
@@ -16,7 +17,10 @@ from vetlayer.surface import Surface
 
 __all__ = [
     "DOC_BASE",
+    "NOT_RUN",
+    "NotRun",
     "RULES",
+    "RULE_TOTAL",
     "SEVERITY_ORDER",
     "Evidence",
     "Finding",
@@ -30,7 +34,7 @@ __all__ = [
     "sort_findings",
 ]
 
-# Rules in ascending id order. Rules that need a recording are not registered here.
+# Rules in ascending id order. Rules that need more than a tool list are listed in NOT_RUN.
 RULES: tuple[Rule, ...] = (
     r1.RULE,
     r2.RULE,
@@ -42,6 +46,38 @@ RULES: tuple[Rule, ...] = (
     r9.RULE,
     r11.RULE,
 )
+
+
+class NotRun(NamedTuple):
+    """A rule that needs more than a tool list: its id, title and what it needs."""
+
+    id: str
+    title: str
+    needs: str
+
+
+# Rules that `run` does not apply, in ascending id order.
+NOT_RUN: tuple[NotRun, ...] = (
+    NotRun(
+        "R8",
+        "Errors are instructions",
+        "recorded sessions, to read the error results tools return",
+    ),
+    NotRun(
+        "R10",
+        "The agent can never do more than the human behind it",
+        "the server's auth configuration and recorded sessions",
+    ),
+    NotRun("R12", "Cap tool calls per session", "recorded sessions, to count the calls in each"),
+    NotRun(
+        "R13",
+        "A playbook ships only if the plain-text version works",
+        "a playbook and recorded sessions to run it against",
+    ),
+    NotRun("R14", "Bound every result", "recorded sessions, to measure result sizes"),
+)
+
+RULE_TOTAL = len(RULES) + len(NOT_RUN)  # every rule of the published set
 
 
 def rule_number(rule_id: str) -> int:

@@ -28,13 +28,6 @@ BIKESHOP_JSON = ROOT / "tests" / "fixtures" / "bikeshop.json"
 CLEAN_JSON = ROOT / "tests" / "fixtures" / "bikeshop_clean.json"
 
 
-@pytest.fixture(autouse=True)
-def _no_tool_charge(monkeypatch):
-    """Tests here count text alone against the budget; the tests of the real charge take this
-    patch away."""
-    monkeypatch.setattr(render, "TOOL_CHARGE", 0, raising=False)
-
-
 def report_of(*tools) -> Report:
     return build_report(surface(*tools), [])
 
@@ -416,70 +409,13 @@ def test_one_character_over_a_small_budget_cuts_the_larger_tool(monkeypatch):
     assert [t.capped for t in report.tools] == [["description"], []]
 
 
-def test_the_default_charge_is_eighty_characters_a_tool(monkeypatch):
-    monkeypatch.undo()
-    assert render.TOOL_CHARGE == 80
-
-
-def test_a_surface_of_exactly_the_budget_with_the_charge_is_not_cut(monkeypatch):
-    # Two tools at 10 each leave 80 for text; unequal tools would lose text to a share of 40.
-    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
-    monkeypatch.setattr(render, "TOOL_CHARGE", 10)
-    report = report_of(tool(name="a", description="a" * 50), tool(name="b", description="b" * 30))
-    assert [len(t.description) for t in report.tools] == [50, 30]
-    assert all(t.capped == [] for t in report.tools)
-
-
-def test_one_character_over_the_budget_with_the_charge_cuts_to_the_allowance(monkeypatch):
-    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
-    monkeypatch.setattr(render, "TOOL_CHARGE", 10)
-    report = report_of(tool(name="a", description="a" * 51), tool(name="b", description="b" * 30))
-    # allowance: 100 // 2 - 10
-    assert [len(t.description) for t in report.tools] == [40, 30]
-    assert [t.capped for t in report.tools] == [["description"], []]
-
-
-@pytest.mark.parametrize("charge", [50, 60])
-def test_an_allowance_at_or_below_zero_holds_no_text_and_marks_the_fields(monkeypatch, charge):
-    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
-    monkeypatch.setattr(render, "TOOL_CHARGE", charge)
-    report = report_of(
-        tool(name="a", description="a", properties={"x": {"type": "string"}}),
-        tool(name="b", description="b"),
-    )
-    a, b = report.tools
-    assert a.description == "" and a.parameters == [] and a.capped == ["description", "parameters"]
-    assert b.description == "" and b.capped == ["description"]
-    assert held_text(report) == 0
-
-
-def test_a_charge_that_alone_passes_the_budget_leaves_empty_tools_unmarked(monkeypatch):
-    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
-    monkeypatch.setattr(render, "TOOL_CHARGE", 60)
-    report = report_of(tool(name="a"), tool(name="b"))
-    assert all(t.description == "" and t.capped == [] for t in report.tools)
-
-
-def test_the_charge_counts_distinct_tools_once(monkeypatch):
-    monkeypatch.setattr(render, "TEXT_BUDGET", 100)
-    monkeypatch.setattr(render, "TOOL_CHARGE", 10)
-    report = report_of(
-        tool(name="a", description="a" * 80), tool(name="a", description="x"), tool(name="b")
-    )
-    # two distinct tools: 80 text and 20 charge are exactly the budget
-    assert len(report.tools) == 2 and report.tools[0].capped == []
-
-
-def test_a_surface_of_139_tools_with_780_characters_each_is_held_whole(monkeypatch):
-    monkeypatch.undo()
-    assert render.TOOL_CHARGE == 80
+def test_a_surface_of_139_tools_with_780_characters_each_is_held_whole():
     tools = [tool(name=f"t{i}", description="d" * 780) for i in range(139)]
     report = report_of(*tools)
     assert held_text(report) == 139 * 780
     assert all(t.capped == [] for t in report.tools)
 
 
-CHARGE = 80
 BUDGET = 160_000
 
 
@@ -489,42 +425,70 @@ def descriptions_of_total(count: int, total: int) -> list:
     return [tool(name=f"t{i}", description="d" * (share + (i < extra))) for i in range(count)]
 
 
-@pytest.fixture
-def real_charge(monkeypatch):
-    """The real constants: the module's zero charge is undone and the values are pinned."""
-    monkeypatch.undo()
-    assert render.TOOL_CHARGE == 80
-    assert render.TEXT_BUDGET == 160_000
+def test_the_budget_is_160_000_characters():
+    assert render.TEXT_BUDGET == BUDGET
 
 
 @pytest.mark.parametrize("count", [80, 139])
-def test_text_and_charges_equal_to_the_budget_are_held_whole(real_charge, count):
-    tools = descriptions_of_total(count, BUDGET - count * CHARGE)
-    report = report_of(*tools)
-    assert held_text(report) + count * CHARGE == BUDGET
+def test_text_equal_to_the_budget_is_held_whole(count):
+    report = report_of(*descriptions_of_total(count, BUDGET))
+    assert held_text(report) == BUDGET
     assert all(t.capped == [] for t in report.tools)
 
 
 @pytest.mark.parametrize("count", [80, 139])
-def test_one_character_more_than_the_budget_cuts_the_surface(real_charge, count):
-    tools = descriptions_of_total(count, BUDGET - count * CHARGE + 1)
-    report = report_of(*tools)
-    allowance = BUDGET // count - CHARGE
+def test_one_character_more_than_the_budget_cuts_the_surface_to_the_share(count):
+    report = report_of(*descriptions_of_total(count, BUDGET + 1))
+    allowance = BUDGET // count
     assert max(len(t.description) for t in report.tools) == allowance
     cut = [t for t in report.tools if t.capped]
     assert cut and all(len(t.description) == allowance for t in cut)
-    assert held_text(report) + count * CHARGE <= BUDGET
+    assert held_text(report) <= BUDGET
     assert all(t.capped == ["description"] for t in cut)
 
 
-def test_one_more_tool_over_the_budget_gives_every_tool_the_same_allowance(real_charge):
-    tools = descriptions_of_total(80, BUDGET - 80 * CHARGE)
-    report = report_of(*tools, tool(name="last", description="x"))
-    allowance = BUDGET // 81 - CHARGE
+def unequal_tools(extra: int = 0) -> list:
+    """50 tools of 2000 characters and 50 of 1200 (the first of them `extra` longer): 160,000
+    characters, and a share of 1600 would cut the larger ones."""
+    bigs = [tool(name=f"big{i}", description="d" * 2000) for i in range(50)]
+    smalls = [
+        tool(name=f"small{i}", description="s" * (1200 + (extra if i == 0 else 0)))
+        for i in range(50)
+    ]
+    return bigs + smalls
+
+
+def test_unequal_tools_at_exactly_the_budget_are_held_whole():
+    report = report_of(*unequal_tools())
+    assert held_text(report) == BUDGET
+    assert all(t.capped == [] for t in report.tools)
+
+
+def test_unequal_tools_one_character_over_the_budget_are_cut_to_the_share():
+    report = report_of(*unequal_tools(1))
+    lengths = [len(t.description) for t in report.tools]
+    assert lengths[:50] == [1600] * 50
+    assert lengths[50:] == [1201] + [1200] * 49
+    assert [t.capped for t in report.tools[:50]] == [["description"]] * 50
+    assert all(t.capped == [] for t in report.tools[50:])
+
+
+def test_one_more_tool_over_the_budget_gives_every_tool_the_same_share():
+    report = report_of(*descriptions_of_total(80, BUDGET), tool(name="last", description="x"))
+    allowance = BUDGET // 81
     assert [len(t.description) for t in report.tools[:80]] == [allowance] * 80
     assert all(t.capped == ["description"] for t in report.tools[:80])
     assert report.tools[80].description == "x" and report.tools[80].capped == []
-    assert held_text(report) + 81 * CHARGE <= BUDGET
+    assert held_text(report) <= BUDGET
+
+
+def test_a_tool_repeated_under_one_name_counts_once(monkeypatch):
+    monkeypatch.setattr(render, "TEXT_BUDGET", 80)
+    same = tool(name="a", description="a" * 50)
+    report = report_of(same, same, tool(name="b", description="b" * 30))
+    assert [t.name for t in report.tools] == ["a", "b"]
+    assert [len(t.description) for t in report.tools] == [50, 30]
+    assert [t.capped for t in report.tools] == [[], []]
 
 
 def test_the_allowance_is_per_tool_and_unused_parts_are_not_shared(monkeypatch):

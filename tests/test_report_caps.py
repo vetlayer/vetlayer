@@ -198,7 +198,6 @@ def test_a_name_span_is_kept_only_inside_the_held_name_and_the_prefix_agrees():
 def test_the_budget_counts_the_held_parameter_name(monkeypatch):
     import vetlayer.render as render
 
-    monkeypatch.setattr(render, "TOOL_CHARGE", 0)
     t = tool(description="d", properties={"n" * 300: {"type": "string"}})
     defined = render._define(t)
     assert render._definition_length(defined) == 1 + LIMIT + len("string")
@@ -214,7 +213,6 @@ def test_the_budget_counts_the_held_parameter_name(monkeypatch):
 def test_the_name_mark_survives_the_budget_cut(monkeypatch):
     import vetlayer.render as render
 
-    monkeypatch.setattr(render, "TOOL_CHARGE", 0)
     monkeypatch.setattr(render, "TEXT_BUDGET", 10)
     t = tool(name="n" * 300, description="d" * 50)
     held = build_report(surface(t), []).tools[0]
@@ -226,7 +224,6 @@ def test_a_cut_parameter_name_keeps_its_name_mark_when_the_budget_cuts_its_descr
 ):
     import vetlayer.render as render
 
-    monkeypatch.setattr(render, "TOOL_CHARGE", 0)
     t = tool(properties={"n" * 300: {"description": "d" * 50}})
     full = render._definition_length(render._define(t))
     assert full == LIMIT + 50

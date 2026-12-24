@@ -124,7 +124,7 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
             # "auto" probes server/discover and falls back to initialize when the server
             # rejects it, so it reaches both current and older servers.
             async with Client(params, mode="auto") as client:
-                surface = await _surface_of(client)
+                surface = await _surface_of(client, show_names=True)
     except TimeoutError as exc:
         raise SurfaceError(
             f"No answer from {_program_label(program)} within {timeout_s:g}s; check that it "
@@ -177,7 +177,7 @@ async def read_url(
                 ) as http,
                 Client(streamable_http_client(url, http_client=http), mode="auto") as client,
             ):
-                return await _surface_of(client, quote_server=False)
+                return await _surface_of(client, quote_server=False, show_names=False)
     except TimeoutError:
         raise tap.failure(label) or SurfaceError(
             f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
@@ -269,7 +269,8 @@ def load_file(path: str | os.PathLike[str]) -> Surface:
         return Surface.model_validate(data)
     except ValidationError as exc:
         raise SurfaceError(
-            f"The file given to --file is not a valid tools/list result ({_locations(exc, ())}); "
+            f"The file given to --file is not a valid tools/list result "
+            f"({_locations(exc, (), show_names=True)}); "
             "check its tool definitions."
         ) from exc
 
@@ -311,21 +312,22 @@ async def _read_url_kw(url: str, headers: list[tuple[str, str]], timeout_s: floa
     return await read_url(url, headers=headers, timeout_s=timeout_s)
 
 
-async def _surface_of(client: Client, *, quote_server: bool = True) -> Surface:
+async def _surface_of(client: Client, *, quote_server: bool = True, show_names: bool) -> Surface:
     """The identity, negotiated protocol version and every tool of a connected client.
 
-    `quote_server` lets a tools/list error message carry the server's own text.
+    `quote_server` lets a tools/list error message carry the server's own text, and
+    `show_names` lets the location in an invalid-result message name a parameter.
     """
     server_info = client.server_info
     return Surface(
         server_name=server_info.name if server_info else None,
         server_version=server_info.version if server_info else None,
         protocol_version=client.protocol_version,
-        tools=await _list_tools(client, quote_server=quote_server),
+        tools=await _list_tools(client, quote_server=quote_server, show_names=show_names),
     )
 
 
-async def _list_tools(client: Client, *, quote_server: bool = True) -> list[Tool]:
+async def _list_tools(client: Client, *, quote_server: bool = True, show_names: bool) -> list[Tool]:
     """List and validate every tool; failures here happen after a successful handshake."""
     try:
         raw_tools = await _list_all_tools(client)
@@ -334,7 +336,7 @@ async def _list_tools(client: Client, *, quote_server: bool = True) -> list[Tool
             try:
                 tools.append(Tool.model_validate(raw))
             except ValidationError as exc:
-                raise _invalid_result(exc, ("tools", index)) from exc
+                raise _invalid_result(exc, ("tools", index), show_names=show_names) from exc
         return tools
     except MCPError as exc:
         detail = (
@@ -345,26 +347,29 @@ async def _list_tools(client: Client, *, quote_server: bool = True) -> list[Tool
             f"({detail}); check the server's tools/list handler."
         ) from exc
     except ValidationError as exc:
-        raise _invalid_result(exc, ()) from exc
+        raise _invalid_result(exc, (), show_names=show_names) from exc
 
 
-def _invalid_result(exc: ValidationError, prefix: tuple[str | int, ...]) -> SurfaceError:
+def _invalid_result(
+    exc: ValidationError, prefix: tuple[str | int, ...], *, show_names: bool
+) -> SurfaceError:
     """Name where a tools/list result is invalid, never what it contained."""
     return SurfaceError(
         "The server completed the handshake but its tools/list result is not valid "
-        f"({_locations(exc, prefix)}); check the server's tool definitions."
+        f"({_locations(exc, prefix, show_names=show_names)}); check the server's tool definitions."
     )
 
 
-def _locations(exc: ValidationError, prefix: tuple[str | int, ...]) -> str:
+def _locations(exc: ValidationError, prefix: tuple[str | int, ...], *, show_names: bool) -> str:
     """Up to three `location: error type` pairs from a validation failure, without values.
 
-    A location holds only list indexes and field names from `_LOCATION_WORDS`; every other
-    part, including a dictionary key the server chose, is written as `*`.
+    A location holds list indexes and field names from `_LOCATION_WORDS`. Every other part,
+    including a dictionary key the server chose, is written as `*`, or with `show_names` as the
+    key cleaned and cut (see `_format_loc`).
     """
     locations: list[str] = []
     for error in exc.errors(include_input=False, include_url=False):
-        location = f"{_format_loc(prefix + tuple(error['loc']))}: {error['type']}"
+        location = f"{_format_loc(prefix + tuple(error['loc']), show_names)}: {error['type']}"
         if location not in locations:
             locations.append(location)
     return "; ".join(locations[:3])
@@ -385,18 +390,26 @@ _LOCATION_WORDS = frozenset(
 )
 
 
-def _format_loc(loc: tuple[str | int, ...]) -> str:
+LOCATION_NAME_LIMIT = 60  # a name shown in a location is cut to this many characters
+
+
+def _format_loc(loc: tuple[str | int, ...], show_names: bool = False) -> str:
     """A location such as `tools[0].inputSchema`, cut to 100 characters.
 
-    An integer is a list index. A string is echoed only when it is in `_LOCATION_WORDS`, so no
-    text from the server can appear, however deeply nested; any other string is written as `*`.
+    An integer is a list index. A string in `_LOCATION_WORDS` is echoed. Any other string is
+    written as `*`, so no text from the server appears however deeply nested; with `show_names`
+    it is instead cleaned like any served string and cut to `LOCATION_NAME_LIMIT` characters,
+    and still written as `*` when nothing is left.
     """
     text = ""
     for part in loc:
         if isinstance(part, int):
             text += f"[{part}]"
         else:
-            word = part if part in _LOCATION_WORDS else "*"
+            if part in _LOCATION_WORDS:
+                word = part
+            else:
+                word = (one_line(part, LOCATION_NAME_LIMIT) or "*") if show_names else "*"
             text += f".{word}" if text else word
     return text[:100]
 

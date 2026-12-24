@@ -13,23 +13,17 @@ from vetlayer.rules import run
 SITE_LIMIT = 262_144
 
 
-def test_a_report_of_2000_tools_fits_the_site_limit_and_holds_no_definition_text():
+def test_a_report_of_2000_tools_fits_the_site_limit_and_holds_an_equal_share_of_text():
     surf = surface(11, 2000, 600, 1.0, 12)
     findings = run(surf)
-    assert render.TOOL_CHARGE == 80
     report = build_report(surf, findings)
     size = len(zlib.compress(report_json(report).encode(), 6))
     assert size <= SITE_LIMIT
-    first = {}
-    for t in surf.tools:
-        first.setdefault(render._text(t.name), t)
-    assert report.tools
+    share = render.TEXT_BUDGET // 2000
+    assert share == 80
+    assert len(report.tools) == 2000
     for held in report.tools:
-        served = render._define(first[held.name])
-        assert held.description == ""
-        assert held.parameters == []
-        assert ("description" in held.capped) == (served.description != "")
-        assert ("parameters" in held.capped) == bool(served.parameters)
+        assert render._definition_length(held) <= share
 
 
 def test_the_synthetic_surface_is_the_same_for_the_same_seed():
