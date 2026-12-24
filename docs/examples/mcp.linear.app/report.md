@@ -27,11 +27,11 @@
 
 93 of linear-agent’s 139 tools look like writes with no confirmation step.
 
-1. **Add a confirmation step to the 93 tools that look like writes** (R9, 93 tools)
+1. **Add a confirmation step to 93 tools that look like writes** (R9, 93 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Cut the always-on surface** (R3, whole surface)
    139 tools, over the budget of 25.
-3. **Make the 90 tools that look like writes safe to retry** (R11, 90 tools)
+3. **Make 90 tools that look like writes safe to retry** (R11, 90 tools)
    None takes an idempotency key, so a retried call may repeat the write.
 
 ## Findings

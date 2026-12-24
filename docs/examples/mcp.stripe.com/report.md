@@ -27,7 +27,7 @@
 
 One of stripe-mcp’s 11 tools looks like a write with no confirmation step.
 
-1. **Add a confirmation step to the tool that looks like a write** (R9, 1 tool)
+1. **Add a confirmation step to one tool that looks like a write** (R9, 1 tool)
    It has no confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Keep one tool per action** (R4, 1 pair)
    2 tools look like the same action as another tool.

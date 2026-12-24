@@ -465,7 +465,7 @@ def test_the_steps_of_the_bike_shop():
     result = summarize(bikeshop(), server="bikeshop")
     assert chips(result) == ["R9, 4 tools", "R1, whole surface", "R5, 9 tools"]
     assert [s.heading for s in result.steps] == [
-        "Add a confirmation step to the 4 tools that look like writes",
+        "Add a confirmation step to 4 tools that look like writes",
         "Name tools for tasks, not endpoints",
         "Say when to use each tool",
     ]
@@ -834,12 +834,12 @@ WORDING_ROWS = {
         "Four of shop’s nine tools take free text where the allowed values are known.",
     ),
     "R9": (
-        "Add a confirmation step to the 4 tools that look like writes",
+        "Add a confirmation step to 4 tools that look like writes",
         "None has a confirmation parameter, and no propose or confirm tool sits beside it.",
         "Four of shop’s nine tools look like writes with no confirmation step.",
     ),
     "R11": (
-        "Make the 4 tools that look like writes safe to retry",
+        "Make 4 tools that look like writes safe to retry",
         "None takes an idempotency key, so a retried call may repeat the write.",
         "Four of shop’s nine tools may repeat a write when a call is retried.",
     ),
@@ -865,13 +865,13 @@ WORDING_ONE = {
         "shop’s only tool takes free text where the allowed values are known.",
     ),
     "R9": (
-        "Add a confirmation step to the tool that looks like a write",
+        "Add a confirmation step to one tool that looks like a write",
         "It has no confirmation parameter, and no propose or confirm tool sits beside it.",
         "One of shop’s nine tools looks like a write with no confirmation step.",
         "shop’s only tool looks like a write with no confirmation step.",
     ),
     "R11": (
-        "Make the tool that looks like a write safe to retry",
+        "Make one tool that looks like a write safe to retry",
         "It takes no idempotency key, so a retried call may repeat the write.",
         "One of shop’s nine tools may repeat a write when a call is retried.",
         "shop’s only tool may repeat a write when a call is retried.",
@@ -928,9 +928,7 @@ def test_the_lead_for_a_server_with_one_tool_uses_the_name_as_given():
 def test_numbers_one_to_nine_are_words_in_the_lead_and_numerals_elsewhere(k, n, start):
     result = summarize(rep(names(n), many("R9", "critical", k)), server="s")
     assert result.lead.startswith(start + " s’s 12 tools")
-    assert (
-        step_of(result, "R9").heading.endswith(f"to the {k} tools that look like writes") or k == 1
-    )
+    assert step_of(result, "R9").heading.endswith(f"to {k} tools that look like writes") or k == 1
 
 
 def test_the_lead_words_for_n():
@@ -1780,6 +1778,28 @@ def r9_report(*tool_names: str) -> Report:
     return build_report(listed, [f for f in run(listed) if f.rule == "R9"])
 
 
+def test_the_r9_and_r11_headings_do_not_say_that_no_other_tool_looks_like_a_write():
+    # two tools look like writes; one has a confirmation step, the other an idempotency key
+    text = "Use this when the customer asks for it at the counter. " * 3
+    listed = Surface(
+        server_name="bikeshop",
+        server_version="1",
+        tools=[
+            Tool(name="delete_ticket", description=text, input_schema=_with("idempotency_key")),
+            Tool(name="update_ticket", description=text, input_schema=_with("confirm")),
+        ],
+    )
+    result = summarize(build_report(listed, run(listed)), server="bikeshop")
+    assert [st.heading for st in result.steps] == [
+        "Add a confirmation step to one tool that looks like a write",
+        "Make one tool that looks like a write safe to retry",
+    ]
+
+
+def _with(parameter: str) -> dict:
+    return {"type": "object", "properties": {parameter: {"type": "string"}}}
+
+
 def test_r9_with_only_warnings_is_a_warning_step_in_the_same_words():
     result = summarize(r9_report("run_stock_report", "resolve_part", "get_bike"), server="bikeshop")
     assert (result.numbers.critical, result.numbers.warnings) == (0, 2)
@@ -1787,7 +1807,7 @@ def test_r9_with_only_warnings_is_a_warning_step_in_the_same_words():
     assert (tile.result, tile.result_word, tile.where) == ("warning", "Warning", "2 tools")
     step = step_of(result, "R9")
     assert (step.severity, step.chip) == ("warning", "R9, 2 tools")
-    assert step.heading == "Add a confirmation step to the 2 tools that look like writes"
+    assert step.heading == "Add a confirmation step to 2 tools that look like writes"
     assert (
         result.lead == "Two of bikeshop’s three tools look like writes with no confirmation step."
     )
@@ -1804,7 +1824,7 @@ def test_r9_with_both_severities_says_how_many_of_each():
     assert tile.result == "critical" and tile.where == part.where == "3 tools, 1 of them critical"
     step = step_of(result, "R9")
     assert (step.severity, step.chip) == ("critical", "R9, 3 tools, 1 of them critical")
-    assert step.heading == "Add a confirmation step to the 3 tools that look like writes"
+    assert step.heading == "Add a confirmation step to 3 tools that look like writes"
     assert (
         result.lead == "Three of bikeshop’s four tools look like writes with no confirmation step."
     )
