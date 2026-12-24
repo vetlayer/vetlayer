@@ -314,7 +314,9 @@ def test_the_console_script_scans_a_loopback_server(tmp_path):
     )
     directory = tmp_path / "out" / f"127.0.0.1_{good.port}"
     assert json.loads((directory / "report.json").read_text())["summary"]["tools"] == 2
-    assert json.loads((directory / "write_indicators.json").read_text())["findings"]
+    assert not (directory / "write_indicators.json").exists()
+    findings = json.loads((directory / "report.json").read_text())["findings"]
+    assert any(f["rule"] == "R9" and f["evidence"][0]["field"] == "name" for f in findings)
     assert len(agents) == 1 and agents.pop().startswith("vetlayer-scan/")
 
 

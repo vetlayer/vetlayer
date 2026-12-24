@@ -1,6 +1,6 @@
 """Types shared by every rule: severity, Finding and the Rule protocol."""
 
-from typing import Literal, NamedTuple, Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -70,18 +70,6 @@ class Finding(BaseModel):
     message: str
     doc: str
     evidence: list[Evidence] = []
-
-
-class WriteFlag(NamedTuple):
-    """A finding about a tool that looks like a write, with what made it look like one.
-
-    `word` and `where` are what `write_indicator` returned for that tool, so a caller never has
-    to parse them back out of the message.
-    """
-
-    finding: Finding
-    word: str
-    where: str
 
 
 @runtime_checkable

@@ -301,5 +301,6 @@ def test_json_carries_each_tools_served_definition_and_an_evidence_list():
     assert first["name"] == "get_tickets" and first["description"] == "Get tickets."
     assert [p["name"] for p in first["parameters"]] == ["status", "options"]
     assert first["annotations"] is None and first["capped"] == []
-    assert all(f["evidence"] == [] for f in document["findings"])
+    for found in document["findings"]:
+        assert len(found["evidence"]) == (2 if found["rule"] in ("R9", "R11") else 0)
     assert all("evidence" in f for t in document["tools"] for f in t["findings"])

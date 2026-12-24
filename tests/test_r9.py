@@ -4,10 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from vetlayer.rules import RULES, run
+from vetlayer.render import build_report
+from vetlayer.rules import RULES, Evidence, run
 from vetlayer.rules.r9 import RULE
 from vetlayer.rules.words import (
     CALIBRATED_WRITE_WORDS,
+    base_write_word,
     is_confirmation_parameter,
     is_protocol_tool,
 )
@@ -418,25 +420,113 @@ def test_a_destructive_annotated_confirm_tool_still_confirms_its_sibling_write()
     assert flagged(surface(tool("create_refund"), tool("confirm_create_refund"))) == []
 
 
-def test_flags_pair_each_finding_with_the_indicator_of_its_own_tool():
-    from vetlayer.rules.words import write_indicator
+def verb_note(word):
+    return f'write verb "{word}"'
 
-    shop = Surface(
-        tools=[
-            tool("create_order", "Makes an order."),
-            tool("cancel", "Cancels.", annotations={"destructiveHint": True}),
-            tool("create_order", "Different.", annotations={"destructiveHint": True}),
-            tool("list_orders", "Lists."),
+
+NO_CONFIRMATION = (
+    "no confirmation parameter among {n} parameters, and no propose or confirm tool for it"
+)
+
+
+def parameter_item(note):
+    return Evidence(field="parameter", parameter=None, note=note)
+
+
+def test_bikeshop_findings_carry_the_verb_and_the_missing_confirmation():
+    surf = load_file(FIXTURES / "bikeshop.json")
+    expected = {
+        "post_tickets": (0, 4, 7),
+        "put_ticket_by_id": (0, 3, 9),
+        "delete_ticket": (0, 6, 1),
+        "post_ticket_comments": (0, 4, 2),
+    }
+    findings = RULE.check(surf)
+    assert [f.tool for f in findings] == list(expected)
+    for found in findings:
+        start, end, count = expected[found.tool]
+        word = found.tool[start:end]
+        plural = "1 parameter" if count == 1 else f"{count} parameters"
+        assert found.evidence == [
+            Evidence(field="name", start=start, end=end, note=verb_note(word)),
+            parameter_item(
+                f"no confirmation parameter among {plural}, and no propose or confirm tool for it"
+            ),
         ]
+        assert all(item.tool is None for item in found.evidence)
+
+
+def test_a_prefix_and_camel_case_put_the_span_on_the_verb_as_written():
+    [found] = RULE.check(surface(tool("bulkDeleteTickets", properties={"a": {}, "b": {}})))
+    assert found.evidence[0] == Evidence(field="name", start=4, end=10, note=verb_note("delete"))
+    assert "bulkDeleteTickets"[4:10] == "Delete"
+
+
+def test_a_write_in_a_name_containing_write_spans_the_substring():
+    [found] = RULE.check(surface(tool("overwrite_file")))
+    assert found.evidence[0] == Evidence(field="name", start=4, end=9, note=verb_note("write"))
+
+
+def test_a_description_decided_write_spans_the_first_word_and_quotes_the_base_word():
+    description = "Deletes the ticket."
+    [found] = RULE.check(surface(tool("ticket_tool", description)))
+    assert found.evidence[0] == Evidence(
+        field="description", start=0, end=7, note=verb_note("delete")
     )
-    flags = RULE.flags(shop)
-    assert [flag.finding for flag in flags] == RULE.check(shop)
-    assert [(flag.word, flag.where) for flag in flags] == [
-        ("create", "name"),
-        ("destructiveHint", "annotations"),
-        ("destructiveHint", "annotations"),
-    ]
-    for flag, source in zip(flags, [shop.tools[0], shop.tools[1], shop.tools[2]], strict=True):
-        assert (flag.word, flag.where) == write_indicator(
-            source.name, source.description, source.annotations
-        )
+    assert description[0:7] == "Deletes"
+
+
+def test_an_annotation_decided_write_has_no_span():
+    [found] = RULE.check(surface(tool("get_orders", annotations={"destructiveHint": True})))
+    assert found.evidence[0] == Evidence(field="annotations", note="destructiveHint is true")
+    assert found.evidence[0].start is None
+
+
+@pytest.mark.parametrize(
+    ("properties", "note"),
+    [
+        (None, "no parameters, and no propose or confirm tool for it"),
+        ({}, "no parameters, and no propose or confirm tool for it"),
+        (
+            {"a": {}},
+            "no confirmation parameter among 1 parameter, and no propose or confirm tool for it",
+        ),
+        ({"a": {}, "b": {}, "c": {}}, NO_CONFIRMATION.format(n=3)),
+    ],
+)
+def test_the_second_item_counts_the_parameters(properties, note):
+    [found] = RULE.check(surface(tool("delete_x", properties=properties)))
+    assert found.evidence[1] == parameter_item(note)
+
+
+def test_a_surface_without_findings_has_no_evidence():
+    for name in ("bikeshop_clean.json", "r9/clean.json"):
+        assert RULE.check(load_file(FIXTURES / name)) == []
+
+
+def test_every_finding_of_the_bad_fixture_points_into_its_own_tool():
+    surf = load_file(FIXTURES / "r9" / "bad.json")
+    for found in RULE.check(surf):
+        source = next(t for t in surf.tools if t.name == found.tool)
+        first, second = found.evidence
+        assert second.field == "parameter" and second.parameter is None
+        if first.field == "annotations":
+            assert source.annotations["destructiveHint"] is True
+            continue
+        text = source.name if first.field == "name" else source.description
+        assert base_write_word(text[first.start : first.end]) is not None
+
+
+def test_the_spans_survive_build_report():
+    surf = load_file(FIXTURES / "bikeshop.json")
+    report = build_report(surf, run(surf))
+    verbs = {"post_tickets": "post", "put_ticket_by_id": "put", "delete_ticket": "delete"}
+    seen = 0
+    for found in report.findings:
+        if found.rule != "R9" or found.tool not in verbs:
+            continue
+        item = found.evidence[0]
+        assert item.start is not None and item.end is not None
+        assert found.tool[item.start : item.end] == verbs[found.tool]
+        seen += 1
+    assert seen == 3

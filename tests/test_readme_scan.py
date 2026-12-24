@@ -58,7 +58,7 @@ def test_it_gives_the_command_and_points_to_the_starting_list():
     assert "vetlayer scan --servers servers.yaml --out scan-out" in text
     assert "`servers.yaml`" in text
     assert "vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists" in text
-    for name in ("report.json", "write_indicators.json", "tools-list.json", "summary.csv"):
+    for name in ("report.json", "tools-list.json", "summary.csv"):
         assert re.search(rf"`[^`]*{re.escape(name)}`", text), name
 
 
@@ -168,11 +168,12 @@ def test_it_describes_the_saved_tool_lists():
     ) in text
 
 
-def test_it_says_which_marks_count_as_a_write_indicator():
+def test_it_says_what_the_write_findings_carry_and_names_no_indicators_file():
     text = " ".join(section().split())
+    assert "write_indicators" not in text
     assert (
-        "whether an annotation, a verb in the tool's name or the first word of its description "
-        "marked the tool as a write"
+        "Each R9 and R11 finding in `report.json` carries, as its first evidence item, "
+        "what marked the tool as a write."
     ) in text
 
 

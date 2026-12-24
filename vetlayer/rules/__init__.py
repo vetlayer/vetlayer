@@ -10,7 +10,6 @@ from vetlayer.rules.finding import (
     Finding,
     Rule,
     Severity,
-    WriteFlag,
     doc_url,
 )
 from vetlayer.surface import Surface
@@ -23,7 +22,6 @@ __all__ = [
     "Finding",
     "Rule",
     "Severity",
-    "WriteFlag",
     "doc_url",
     "exit_code",
     "finding_sort_key",

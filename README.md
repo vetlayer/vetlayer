@@ -57,8 +57,7 @@ servers:
 
 The output directory gets:
 
-- `<host>/report.json` for each server whose status is `ok`. It is the same JSON that `vetlayer lint --format json` prints. The directory is named after the host, with the port, and with the path when two entries share a host; the `directory` column of `summary.csv` gives it.
-- `<host>/write_indicators.json`, which says for each R9 and R11 finding whether an annotation, a verb in the tool's name or the first word of its description marked the tool as a write.
+- `<host>/report.json` for each server whose status is `ok`. It is the same JSON that `vetlayer lint --format json` prints. The directory is named after the host, with the port, and with the path when two entries share a host; the `directory` column of `summary.csv` gives it. Each R9 and R11 finding in `report.json` carries, as its first evidence item, what marked the tool as a write.
 - `<host>/tools-list.json`, only with `--save-tool-lists`: the server's name, version and tool list as served, with descriptions, schemas and annotations, in the shape `vetlayer lint --file` reads. Nothing from the request is in it.
 - `summary.csv`, with one row per server, with a `message` for every status other than `ok`.
 
