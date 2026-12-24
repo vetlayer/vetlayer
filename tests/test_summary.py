@@ -1,6 +1,7 @@
 """The facts of a report, worked out once: catalogue, results, counts, steps and wording."""
 
 import html
+import json
 import re
 import time
 from pathlib import Path
@@ -524,9 +525,7 @@ def test_r5_says_empty_when_every_one_of_them_is_empty():
         server="s",
     )
     assert step_of(some, "R5").sentence == "2 descriptions are under 20 words."
-    assert some.lead == "Both of s’s two tools have a description under 20 words." or (
-        some.lead == "Two of s’s two tools have a description under 20 words."
-    )
+    assert some.lead == "Two of s’s two tools have a description under 20 words."
 
 
 def test_critical_rules_come_first_then_more_tools_then_the_lower_rule_number():
@@ -1696,25 +1695,25 @@ def read_of(names, listed=None):
         (
             ["a", "b"],
             3,
-            "The 2 different tool names, in the order the server lists them.",
+            "The 2 tool names that look different here, in the order the server lists them.",
             ("a", "b"),
         ),
         (
             ["a", "b", "a"],
             None,
-            "The 2 different tool names, in the order the server lists them.",
+            "The 2 tool names that look different here, in the order the server lists them.",
             ("a", "b"),
         ),
         (
             ["a\x07", "a\x1b", "b"],
             None,
-            "The 2 different tool names, in the order the server lists them.",
+            "The 2 tool names that look different here, in the order the server lists them.",
             ("a", "b"),
         ),
-        (["a"], 4, "The 4 tools are listed under one name.", ("a",)),
-        (["a", "a"], None, "The 2 tools are listed under one name.", ("a",)),
-        (["a\x07", "a\x1b"], None, "The 2 tools are listed under one name.", ("a",)),
-        (["\x1b", "\t"], None, "The 2 tools are listed under one name.", ("-",)),
+        (["a"], 4, "The 4 tool names look the same here.", ("a",)),
+        (["a", "a"], None, "The 2 tool names look the same here.", ("a",)),
+        (["a\x07", "a\x1b"], None, "The 2 tool names look the same here.", ("a",)),
+        (["\x1b", "\t"], None, "The 2 tool names look the same here.", ("-",)),
     ],
 )
 def test_what_was_read_says_how_many_names_and_lists_the_distinct_ones(
@@ -1773,6 +1772,32 @@ def _banned_in(text: str) -> list[str]:
     return [m.group(0) for m in BANNED.finditer(text)]
 
 
+def _files_with_a_banned_phrase(paths: list[Path]) -> dict[str, list[str]]:
+    hits = {f"{p.parent.name}/{p.name}": _banned_in(p.read_text(encoding="utf-8")) for p in paths}
+    return {name: found for name, found in hits.items() if found}
+
+
+def test_the_reads_and_writes_note_is_read_in_its_new_and_its_old_words():
+    for note in (
+        "8 tools look like reads and 2 look like writes",
+        "8 read tools and 2 write tools",
+    ):
+        result = summarize(rep(names(11), [r2_finding(note)]), server="shop")
+        assert (
+            result.lead
+            == "shop has eight tools that look like reads and two that look like writes."
+        )
+    for note in (
+        "3 tools look like reads and 1 looks like a write",
+        "3 read tools and 1 write tool",
+    ):
+        result = summarize(rep(names(11), [r2_finding(note)]), server="shop")
+        assert (
+            result.lead
+            == "shop has three tools that look like reads and one that looks like a write."
+        )
+
+
 def test_our_own_wording_says_only_what_the_tool_list_shows():
     assert [(t, _banned_in(t)) for t in ALL_WORDING if _banned_in(t)] == []
 
@@ -1796,5 +1821,20 @@ def test_goldens_and_example_reports_hold_none_of_the_phrases():
         *sorted((ROOT / "docs" / "examples").glob("*/report.md")),
     ]
     assert len(paths) >= 8
-    hits = {p.name: _banned_in(p.read_text(encoding="utf-8")) for p in paths}
-    assert {name: found for name, found in hits.items() if found} == {}
+    assert _files_with_a_banned_phrase(paths) == {}
+
+
+def test_the_messages_saved_in_the_example_reports_hold_none_of_the_phrases():
+    saved = sorted((ROOT / "docs" / "examples").glob("*/report.json"))
+    assert len(saved) == 3
+    for path in saved:
+        for found in json.loads(path.read_text(encoding="utf-8"))["findings"]:
+            assert _banned_in(found["message"]) == [] and _banned_in(found["fix"]) == [], path
+
+
+def test_a_banned_phrase_is_told_for_every_file_even_when_two_share_a_name(tmp_path):
+    for host in ("a", "b"):
+        (tmp_path / host).mkdir()
+        (tmp_path / host / "report.md").write_text("agents guess" if host == "a" else "fine")
+    paths = sorted(tmp_path.glob("*/report.md"))
+    assert list(_files_with_a_banned_phrase(paths).values()) == [["agents guess"]]

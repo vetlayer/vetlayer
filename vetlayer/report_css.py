@@ -194,7 +194,8 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
    page prints as the reader left it; the chosen side of the switch is told by an outline, since
    a background is not printed */
 @media print {
-  .seg input:checked:not(:focus-visible) + span { outline: 1.5px solid var(--ink); outline-offset: -1.5px; color: var(--ink); background: none; }
+  .seg input:checked + span { color: var(--ink); background: none; }
+  .seg input:checked:not(:focus-visible) + span { outline: 1.5px solid var(--ink); outline-offset: -1.5px; }
 }
 
 /* narrow screens */

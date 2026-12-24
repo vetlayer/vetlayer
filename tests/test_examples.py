@@ -456,9 +456,9 @@ def test_examples_readme_does_not_say_annotations_are_unread():
     assert "calibrated on these three servers" in text
 
 
-def test_examples_readme_dates_the_run_by_the_commit_that_last_changed_the_files():
+def test_examples_readme_names_the_commit_the_runs_were_made_at():
     text = _read(EXAMPLES / "README.md")
-    assert "at the commit that last changed these files" in text
+    assert "at commit `e7f60d1`" in text
     assert "added these files" not in text
 
 
@@ -513,7 +513,8 @@ def test_every_finding_has_a_fix_and_evidence_that_indexes_the_held_text(host):
 
 def test_the_readmes_say_the_wording_was_changed_after_the_runs_and_use_the_new_words():
     examples = _read(EXAMPLES / "README.md")
-    assert "the wording of some findings (the messages of R2, R3 and R4) was changed" in examples
+    words = "(the messages of R2, R3 and R4, and the evidence note of R2)"
+    assert f"the wording of some findings {words} was changed" in examples
     assert "no new run and no change in what was found" in examples
     top = _read(ROOT / "README.md")
     assert "17 tools that look like writes have no confirmation parameter" in top

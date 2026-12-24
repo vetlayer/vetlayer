@@ -6,7 +6,7 @@ One directory per server host. Each holds `report.json`, the same report `vetlay
 
 ## How they were made
 
-On 2026-12-23, with Vetlayer 0.0.1 at the commit that last changed these files. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers, so these reports are the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
+On 2026-12-23, with Vetlayer 0.0.1 at commit `e7f60d1`. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers, so these reports are the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
 
 ```
 vetlayer lint --url https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer $GITHUB_MCP_TOKEN" --format json --output docs/examples/api.githubcopilot.com/report.json
@@ -16,7 +16,7 @@ vetlayer lint --url https://mcp.stripe.com --header "Authorization: Bearer $STRI
 
 All three servers accepted `Authorization: Bearer <key>`; no other header scheme was needed.
 
-After the runs, the wording of some findings (the messages of R2, R3 and R4) was changed in the saved `report.json` files with a script, with no new run and no change in what was found.
+After the runs, the wording of some findings (the messages of R2, R3 and R4, and the evidence note of R2) was changed in the saved `report.json` files with a script, with no new run and no change in what was found.
 
 To render the Markdown from the saved JSON without calling the server again:
 
@@ -46,6 +46,7 @@ A server can list different tools for different keys (scopes on a GitHub token, 
 - Lint reads only the tool list: names, descriptions, input schemas and annotations. It does not call tools, so it knows nothing of results, errors, or how a client asks the person before a call.
 - The write rules (R9, R11 and the ratio in R2) decide what is a write from the annotations a server sets, then from a fixed list of verbs in the tool's name, or as the first word of its description (the list is in `vetlayer/rules/words.py`). A tool with neither hint set to true and no listed verb is not counted either way. In these reports that leaves out, for example, `fork_repository` and `request_copilot_review` (GitHub). The Stripe report's "8 tools look like reads and 2 look like writes" is counted the same way.
 - Lint reads what the annotations say; it cannot check that a tool marked `readOnlyHint` changes nothing, and it cannot tell whether a server confirms a write in some way the tool list does not show.
+- R5 counts words separated by spaces and looks for a short list of English words such as "when" and "instead". A description in a language written without spaces, or one that says when to use the tool in other words, can be found all the same.
 - R4 compares names and descriptions, not behaviour. Two tools it pairs (a `list_` and a `search_` tool for the same object, or tools with templated descriptions) may be different on purpose.
 - Five more rules (R8, R10, R12, R13 and R14) need recorded sessions or server configuration, and are not in these reports.
 

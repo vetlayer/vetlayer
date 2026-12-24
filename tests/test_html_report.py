@@ -1505,8 +1505,6 @@ def test_the_meta_line_labels_and_command_are_cleaned_as_well_as_escaped():
     )
     assert 'class="meta">ab' in text and "second line" not in text
     assert ">xy</a>" in text and "\u202e" not in text and "\x00" not in text
-    clean = report_sections(clean_report(), ci_command="uvx vetlayer\x1b[2K \u202e--x")
-    assert "uvx vetlayer[2K --x</code>" in clean
     assert "ab" in report_sections(mini("a"), actions=[("a\x00b", "/ok")])
 
 
@@ -1520,12 +1518,22 @@ def test_a_command_is_never_cut_or_made_into_one_line_for_the_caller():
         "",
         "\x1b\u202e",
         "  ",
+        "vetlayer lint\t--json",  # dropping the tab would join two words
+        "vetlayer lint\u00a0--json",
+        "uvx vetlayer\x1b[2K",
+        "vetlayer \u202e--x",
     ):
         with pytest.raises(ValueError, match="ci_command"):
             report_sections(clean_report(), ci_command=bad)
     exact = "x" * COMMAND_LIMIT
     assert exact in report_sections(clean_report(), ci_command=exact)
     assert "uvx vetlayer" in report_sections(clean_report(), ci_command="uvx vetlayer\n")
+
+
+def test_the_meta_line_and_a_label_are_cut_at_their_limits():
+    text = report_sections(mini("a"), meta="m" * 401, actions=[("l" * 201, "/ok")])
+    assert "m" * 400 in text and "m" * 401 not in text
+    assert "l" * 200 in text and "l" * 201 not in text
 
 
 def test_an_action_label_with_nothing_printable_is_refused():
@@ -1593,11 +1601,15 @@ def test_the_items_of_an_r1_list_take_no_box_of_their_own():
 
 
 def test_print_gives_the_chosen_side_of_the_switch_an_ink_border_and_ink_text():
+    text = rule_css(".seg input:checked + span", "@media print")  # focused or not
+    assert text == {"color": "var(--ink)", "background": "none"}
     chosen = rule_css(CHOSEN_NOT_FOCUSED, "@media print")
-    assert chosen["outline"] == "1.5px solid var(--ink)" and chosen["color"] == "var(--ink)"
-    assert chosen["background"] == "none"
+    assert chosen["outline"] == "1.5px solid var(--ink)"
     # the print rules hold nothing else: closed rows stay closed on paper (see the comment)
-    assert {s for c, s, _ in RULES_CSS if c == "@media print"} == {CHOSEN_NOT_FOCUSED}
+    assert {s for c, s, _ in RULES_CSS if c == "@media print"} == {
+        CHOSEN_NOT_FOCUSED,
+        ".seg input:checked + span",
+    }
     assert "stays closed" in REPORT_CSS
 
 
@@ -1679,9 +1691,9 @@ def test_the_tool_names_sentence_says_different_when_names_repeat():
     assert sentence("a", "b", "c") == "The 3 tool names, in the order the server lists them."
     assert sentence("a") == "The tool name, as the server lists it."
     assert sentence("a", "b", "a") == (
-        "The 2 different tool names, in the order the server lists them."
+        "The 2 tool names that look different here, in the order the server lists them."
     )
-    assert sentence("a", "a") == "The 2 tools are listed under one name."
+    assert sentence("a", "a") == "The 2 tool names look the same here."
     page = sections(mini("a", "b", "a"))
     assert [c.text() for c in page.find("div", "names")[0].find("code")] == ["a", "b"]
 

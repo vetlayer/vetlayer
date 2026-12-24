@@ -396,7 +396,7 @@
           "parameter": null,
           "start": null,
           "end": null,
-          "note": "8 read tools and 2 write tools"
+          "note": "8 tools look like reads and 2 look like writes"
         }
       ]
     },

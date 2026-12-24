@@ -264,8 +264,8 @@ THIS_SERVER = "this server"
 THIS_SERVER_START = "This server"
 READ_NONE = "No tools."
 READ_ONE = "The tool name, as the server lists it."
-READ_SAME = "The {n} tools are listed under one name."
-READ_DIFFERENT = "The {k} different tool names, in the order the server lists them."
+READ_SAME = "The {n} tool names look the same here."
+READ_DIFFERENT = "The {k} tool names that look different here, in the order the server lists them."
 READ_NAMES = "The {k} tool names, in the order the server lists them."
 NOT_FOUND_TOOLS = "{c} tools have no findings."
 NOT_FOUND_TOOLS_ONE = "{c} tool has no findings."
@@ -502,7 +502,11 @@ class ReportSummary:
 
 _WHOLE_WITHOUT_ROW = frozenset({"R1", "R2", "R3"})
 _WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
-_R2_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tools?")
+# the second form is in reports saved before the note said "look like"
+_R2_NOTE = re.compile(
+    r"([0-9]{1,9}) tools look like reads and ([0-9]{1,9}) looks? like (?:a write|writes)"
+)
+_R2_OLD_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tools?")
 _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
 _SILENT_NOTES = ("no when-to-use word", "no words")
 
@@ -863,7 +867,7 @@ def _specific(facts: _Facts, found: tuple[Finding, ...]) -> _Facts:
     elif rule_id == "R2":
         match = None
         for note in _notes(found):
-            match = _R2_NOTE.fullmatch(note)
+            match = _R2_NOTE.fullmatch(note) or _R2_OLD_NOTE.fullmatch(note)
             if match:
                 break
         values = {"r": int(match[1]), "w": int(match[2]), "ok": True} if match else {"ok": False}

@@ -1082,7 +1082,7 @@ def test_markdown_what_was_read_says_it_as_the_page_does():
     for names, sentence in [
         (("a", "b"), "The 2 tool names, in the order the server lists them."),
         (("a",), "The tool name, as the server lists it."),
-        (("a", "a"), "The 2 tools are listed under one name."),
+        (("a", "a"), "The 2 tool names look the same here."),
     ]:
         report = build_report(surface(*names), [])
         md = render.to_markdown(report)
@@ -1092,7 +1092,7 @@ def test_markdown_what_was_read_says_it_as_the_page_does():
     report = build_report(surface("a", "a", "b"), [])
     read = render.to_markdown(report).split("## What was read\n\n", 1)[1]
     assert read.splitlines()[-2:] == ["- a", "- b"]
-    assert "The 2 different tool names" in read
+    assert "The 2 tool names that look different here" in read
 
 
 if __name__ == "__main__":

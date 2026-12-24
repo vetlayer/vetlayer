@@ -1,6 +1,6 @@
 """R2: a direct tool only where a record moves."""
 
-from vetlayer.rules.evidence import counted, surface_evidence
+from vetlayer.rules.evidence import surface_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.words import read_indicator, write_indicator
 from vetlayer.surface import Surface
@@ -26,18 +26,15 @@ class DirectToolOnlyWhereARecordMoves:
         if writes < 1 or reads < RATIO * writes:
             return []
         looks = "1 looks like a write" if writes == 1 else f"{writes} look like writes"
+        counts = f"{reads} tools look like reads and {looks}"
         return [
             Finding(
                 rule=self.id,
                 severity=self.severity,
-                message=(f"{reads} tools look like reads and {looks}, three to one or more: {FIX}"),
+                message=f"{counts}, three to one or more: {FIX}",
                 fix=FIX,
                 doc=doc_url(self.id),
-                evidence=[
-                    surface_evidence(
-                        f"{counted(reads, 'read tool')} and {counted(writes, 'write tool')}"
-                    )
-                ],
+                evidence=[surface_evidence(counts)],
             )
         ]
 

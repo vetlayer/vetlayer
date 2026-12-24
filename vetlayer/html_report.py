@@ -157,15 +157,17 @@ def _check_text_limit(value: object, what: str, limit: int) -> str:
 
 
 def _check_command(value: object) -> str:
-    """The caller's `ci_command`. A command is never cut or joined: it must be text of one line
-    (a final line break is allowed), at most `COMMAND_LIMIT` characters once unprintable
-    characters are dropped, with something printable in it. Anything else is refused."""
+    """The caller's `ci_command`. A command is never changed, since it is there to be copied: it
+    must be text of one line (a final line break is allowed) of printable characters only, at
+    most `COMMAND_LIMIT` of them, and not blank. Anything else is refused."""
     if not isinstance(value, str):
         raise ValueError("ci_command must be text")
     if len(value.splitlines()) > 1:
         raise ValueError("ci_command must be one line")
-    shown = one_line(value, COMMAND_LIMIT + 1)
-    if not shown:
+    shown = value.rstrip("\r\n")
+    if not shown.isprintable():
+        raise ValueError("ci_command must hold printable characters only, and no tab")
+    if not shown.strip():
         raise ValueError("ci_command must have something printable in it")
     if len(shown) > COMMAND_LIMIT:
         raise ValueError(f"ci_command must be at most {COMMAND_LIMIT} characters")
@@ -581,8 +583,9 @@ def report_sections(
     without a fragment. `ci_command` replaces the command shown on a clean report. A refused
     argument raises ValueError. Labels, `meta` and `ci_command` are escaped, and cleaned first:
     the first line only, printable characters only. `meta` is cut at 400 characters and a label
-    at 200; a label with nothing printable in it is refused. A `ci_command` is never cut: it is
-    refused when it has more than one line, more than 400 characters, or nothing printable.
+    at 200; a label with nothing printable in it is refused. A `ci_command` is never
+    changed: it is refused when it has more than one line, more than 400 characters, a character
+    that is not printable (a tab included), or nothing but spaces.
     """
     links = _check_actions(actions)
     if meta is not None:
