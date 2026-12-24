@@ -3,9 +3,12 @@
 import re
 from pathlib import Path
 
+import anyio
 import pytest
+from url_servers import GENEROUS_TIMEOUT_S, stub_server
 
 from vetlayer.render import Report, to_markdown
+from vetlayer.surface import read_url
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "docs" / "examples"
@@ -307,6 +310,36 @@ def test_the_top_readme_points_at_the_request_sequence_and_the_anchor_exists():
 def test_the_examples_page_lists_the_request_sequence_after_the_two_sentences():
     text = _read(EXAMPLES / "README.md")
     assert LINT_SENTENCE + " In detail, the handshake is a `server/discover` probe" in text
+
+
+def _keys_section() -> str:
+    match = re.search(r"^## The keys\n(.*?)(?=^## |\Z)", _read(EXAMPLES / "README.md"), re.M | re.S)
+    assert match, "the examples page has no '## The keys' section"
+    return match.group(1)
+
+
+@pytest.mark.parametrize("discover_status", [None, 404], ids=["probe-answered", "probe-rejected"])
+@pytest.mark.parametrize("sessions", [False, True], ids=["no-session", "session"])
+def test_the_keys_section_names_every_request_a_read_sends(discover_status, sessions):
+    with stub_server("pages") as stub:
+        stub.discover_status = discover_status
+        stub.sessions = sessions
+        stub.page_count = 2
+        sent = [("Authorization", "Bearer placeholder")]
+        anyio.run(
+            lambda: read_url(f"{stub.origin}/mcp", headers=sent, timeout_s=GENEROUS_TIMEOUT_S)
+        )
+        methods = set(stub.methods)
+        verbs = {verb for verb, _, _ in stub.requests} - {"POST"}
+        carried = [dict(headers).get("Authorization") for _, _, headers in stub.requests]
+    assert {"initialize", "notifications/initialized", "tools/list"} <= methods
+    assert carried and all(value == "Bearer placeholder" for value in carried)
+    section = _keys_section()
+    for method in methods:
+        assert f"`{method}`" in section, method
+    for verb in verbs:
+        assert f"`{verb}`" in section, verb
+    assert ("DELETE" in verbs) is sessions
 
 
 def test_no_published_text_says_lint_only_calls_some_methods():

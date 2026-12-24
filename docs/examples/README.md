@@ -33,7 +33,7 @@ The committed `report.md` files were rendered from the committed `report.json` f
 
 ## The keys
 
-Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. In detail, the handshake is a `server/discover` probe, then `initialize` if the server does not answer the probe; lint then reads the tool list with `tools/list`, following pages until the list ends, and closes the session. Each of those requests carries the `Authorization` header. The key is sent only to the server named in `--url`; it is not printed, logged or written to the report. Nothing leaves your machine except those requests to the server you name.
+Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. In detail, the handshake is a `server/discover` probe, then, unless the server accepts the probe, `initialize` and the notification `notifications/initialized`; lint then reads the tool list with `tools/list`, following pages until the list ends, and closes the session. A server that keeps a session may also see a `GET` for its event stream, and sees a `DELETE` when the session closes. Each of those requests carries the `Authorization` header. The key is sent only to the server named in `--url`; it is not printed, logged or written to the report. Nothing leaves your machine except those requests to the server you name.
 
 ## Your numbers may differ
 
