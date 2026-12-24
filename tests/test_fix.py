@@ -71,5 +71,18 @@ def test_the_report_carries_the_fix_cleaned_like_the_message():
     report = build_report(surface, run(surface))
     assert report.findings
     for f in report.findings:
+        assert f.fix
         assert f.message.endswith(f.fix)
         assert list(f.model_dump())[3:5] == ["message", "fix"]
+
+    def key(f):
+        return (f.rule, f.tool, f.message, f.fix)
+
+    expected = sorted(key(f) for f in run(surface))
+    assert sorted(key(f) for f in report.findings) == expected
+    in_tools = [f for t in report.tools for f in t.findings]
+    assert in_tools
+    assert all(f.fix and f.message.endswith(f.fix) for f in in_tools)
+    assert sorted(key(f) for f in in_tools if f.tool is not None) == sorted(
+        key(f) for f in run(surface) if f.tool is not None
+    )

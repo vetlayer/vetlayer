@@ -548,6 +548,8 @@ def check_bikeshop_document(document: dict) -> None:
     assert [(f["rule"], f["severity"], f["tool"]) for f in findings] == EXPECTED_FINDINGS
     for f in findings:
         assert list(f) == FINDING_KEYS
+        assert f["fix"]
+        assert f["message"].endswith(f["fix"])
         assert f["doc"] == f"https://vetlayer.dev/rules#{f['rule'].lower()}"
 
 
