@@ -195,6 +195,14 @@ def test_each_calibrated_verb_counts_as_a_write(word):
     assert found.message == message(3, 1)
 
 
+def test_export_does_not_count_unless_a_destructive_hint_makes_it_a_write():
+    assert RULE.check(surface(*reads(3), tool("export_tickets"))) == []
+    assert RULE.check(surface(*reads(3), tool("ticket_tool", "Exports tickets."))) == []
+    hinted = tool("export_tickets", annotations={"destructiveHint": True})
+    (found,) = RULE.check(surface(*reads(3), hinted))
+    assert found.message == message(3, 1)
+
+
 def test_name_containing_write_counts_as_a_write():
     (found,) = RULE.check(surface(*reads(3), tool("overwrite_file")))
     assert found.message == message(3, 1)

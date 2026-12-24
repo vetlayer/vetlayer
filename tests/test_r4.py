@@ -288,7 +288,7 @@ SHARED_TEXT = (
     [
         ("close_ticket", "resolve_ticket", True),
         ("archive_ticket", "close_ticket", True),
-        ("run_report", "export_report", True),
+        ("run_report", "sync_report", True),
         ("ticket_close", "ticket_resolve", True),
         ("send_invoice", "cancel_invoice", False),
     ],

@@ -69,12 +69,23 @@ def test_write_words_are_the_core_and_calibrated_verbs():
         "cancel",
     }
     assert CALIBRATED_WRITE_WORDS == set(
-        "merge push run execute restore archive sync import export publish deploy trigger "
+        "merge push run execute restore archive sync import publish deploy trigger "
         "assign move transition close reopen resolve submit upload invite revoke write".split()
     )
-    assert len(CALIBRATED_WRITE_WORDS) == 23
+    assert len(CALIBRATED_WRITE_WORDS) == 22
     assert not CORE_WRITE_WORDS & CALIBRATED_WRITE_WORDS
     assert WRITE_WORDS == CORE_WRITE_WORDS | CALIBRATED_WRITE_WORDS
+
+
+def test_export_is_neither_a_read_nor_a_write():
+    assert write_indicator("export_tickets", "") is None
+    assert read_indicator("export_tickets", "") is None
+    assert write_indicator("ticket_tool", "Exports a list of tickets.") is None
+    assert read_indicator("ticket_tool", "Exports a list of tickets.") is None
+    assert write_indicator("export_tickets", "", {"destructiveHint": True}) == (
+        "destructiveHint",
+        "annotations",
+    )
 
 
 def test_read_write_and_protocol_words_are_disjoint():
@@ -179,7 +190,8 @@ def test_is_protocol_tool(name, expected):
         ("update_ticket", "Get a ticket.", ("update", "name")),
         # Calibrated verbs decide like core verbs; the first read or write token wins.
         ("get_export", "", None),
-        ("export_get", "", ("export", "name")),
+        ("export_get", "", None),
+        ("export_sync", "", ("sync", "name")),
         ("ledger_api_write", "", ("write", "name")),
         ("read_write_log", "", None),
         ("list_workflow_runs", "", None),
@@ -255,7 +267,6 @@ def test_write_indicator_word_is_always_from_the_list():
         ("Submits a form.", "submit"),
         ("Uploads a photo.", "upload"),
         ("Imports a list.", "import"),
-        ("Exports a list.", "export"),
         ("Runs a report.", "run"),
         ("Reopens a ticket.", "reopen"),
         ("Transitions a ticket.", "transition"),
@@ -436,7 +447,9 @@ def test_annotation_grid_never_both_and_words_are_known(name, description, annot
         ("", "", None),
         ("ticket_status", "Open tickets.", None),
         ("get_export", "", ("get", "name")),
-        ("export_get", "", None),
+        ("export_get", "", ("get", "name")),
+        ("export_tickets", "", None),
+        ("export_tickets", "Exports tickets.", None),
         ("read_write_log", "", ("read", "name")),
         ("overwrite_file", "Lists files.", None),
         ("ticket_tool", "Writes a note.", None),

@@ -186,6 +186,14 @@ def test_a_name_containing_write_is_flagged_as_write(name, word):
     assert found(tool(name)) == [(name, message(word))]
 
 
+def test_export_is_not_a_write_verb_but_a_destructive_hint_still_makes_it_one():
+    assert found(tool("export_tickets")) == []
+    assert found(tool("ticket_tool", "Exports tickets to a file.")) == []
+    assert found(tool("export_tickets", annotations={"destructiveHint": True})) == [
+        ("export_tickets", ANNOTATION_MESSAGE)
+    ]
+
+
 @pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
 def test_read_looking_names_containing_a_calibrated_verb_are_not_flagged(name):
     assert found(tool(name)) == []

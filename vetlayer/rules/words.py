@@ -36,7 +36,6 @@ CALIBRATED_WRITE_WORDS = frozenset(
         "archive",
         "sync",
         "import",
-        "export",
         "publish",
         "deploy",
         "trigger",
