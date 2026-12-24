@@ -17,6 +17,7 @@ from vetlayer.rules.words import (
     TOKEN_QUALIFIER_WORDS,
     VERB_GROUPS,
     WRITE_WORDS,
+    base_write_word,
     description_similarity,
     is_confirmation_parameter,
     is_idempotency_parameter,
@@ -24,10 +25,12 @@ from vetlayer.rules.words import (
     lists_allowed_values,
     mirrors_endpoint,
     read_indicator,
+    token_spans,
     tokens,
     verb_and_object,
     verb_group,
     write_indicator,
+    write_indicator_span,
 )
 
 ALL_LISTS = [
@@ -812,3 +815,148 @@ def test_mirrors_endpoint_true(name):
 )
 def test_mirrors_endpoint_false(name):
     assert mirrors_endpoint(name) is False
+
+
+# --- spans -----------------------------------------------------------------------------------
+
+SPAN_STRINGS = [
+    "",
+    "delete_ticket",
+    "bulkDeleteTickets",
+    "get-ticket-by-id",
+    "tickets.cancel",
+    "HTMLParser",
+    "getHTTPResponse2Go",
+    "v2Delete9",
+    "__a__b__",
+    "caf\u00e9_Rue",
+    "\u0130stanbul_Delete",
+    "\u03a3\u03a3 \u03c3",
+    "\u00df\u1e9e",
+    "a\u0301b",
+    "delete_ticket\x1b[2K",
+    "a\u202eb\u2028c",
+    "q\"uo'te",
+    "</script><b>",
+    "\U0001f600 add \U0001f600",
+    "wRite",
+    "OVERWRITE_list",
+    "Deletes the ticket.",
+]
+
+
+@pytest.mark.parametrize("text", SPAN_STRINGS)
+def test_token_spans_cover_the_characters_each_token_was_made_from(text):
+    spans = token_spans(text)
+    assert [token for token, _, _ in spans] == tokens(text)
+    previous_end = 0
+    for token, start, end in spans:
+        assert previous_end <= start < end <= len(text)
+        assert text[start:end].lower() == token
+        previous_end = end
+
+
+def test_token_spans_of_camel_case_and_separators():
+    assert token_spans("bulkDeleteTickets") == [
+        ("bulk", 0, 4),
+        ("delete", 4, 10),
+        ("tickets", 10, 17),
+    ]
+    assert token_spans("--a_B9--") == [("a", 2, 3), ("b9", 4, 6)]
+    assert token_spans("") == []
+
+
+def test_token_spans_of_a_letter_whose_lowercase_is_longer_are_the_letters_as_written():
+    # "\u0130".lower() is two code points, so a span is counted in the text as written.
+    assert token_spans("\u0130x") == [("i\u0307x", 0, 2)]
+
+
+@pytest.mark.parametrize(
+    ("name", "description", "annotations", "expected"),
+    [
+        ("ticket_delete", "", None, ("delete", "name", 7, 13)),
+        ("delete_ticket", "", None, ("delete", "name", 0, 6)),
+        ("bulkDeleteTickets", "", None, ("delete", "name", 4, 10)),
+        ("delete-ticket", "", None, ("delete", "name", 0, 6)),
+        ("get_export", "", None, None),
+        ("overwrite_list", "", None, ("write", "name", 4, 9)),
+        ("wRite", "", None, ("write", "name", 0, 5)),
+        ("WRITE", "", None, ("write", "name", 0, 5)),
+        ("a_FileWriter", "", None, ("write", "name", 6, 11)),
+        ("ticket_tool", "Deletes the ticket.", None, ("delete", "description", 0, 7)),
+        ("ticket_tool", "  Patches the ticket.", None, ("patch", "description", 2, 9)),
+        ("ticket_tool", "Restore it", None, ("restore", "description", 0, 7)),
+        ("x", "", {"destructiveHint": True}, ("destructiveHint", "annotations", None, None)),
+        ("get_x", "", {"destructiveHint": True}, ("destructiveHint", "annotations", None, None)),
+        ("delete_x", "", {"readOnlyHint": True}, None),
+        ("propose_delete", "", None, None),
+        ("ticket_tool", "Lists the tickets.", None, None),
+    ],
+)
+def test_write_indicator_span(name, description, annotations, expected):
+    assert write_indicator_span(name, description, annotations) == expected
+    plain = write_indicator(name, description, annotations)
+    assert (plain is None) == (expected is None)
+    if expected:
+        assert plain == expected[:2]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Restore", "restore"),
+        ("Deletes", "delete"),
+        ("Patches", "patch"),
+        ("write", "write"),
+        ("Writes", "write"),
+        ("overwrite", "write"),
+        ("wRite", "write"),
+        ("DELETE", "delete"),
+        ("ticket", None),
+        ("", None),
+        ("Lists", None),
+    ],
+)
+def test_base_write_word(text, expected):
+    assert base_write_word(text) == expected
+
+
+def _served_pieces():
+    import json
+    from pathlib import Path
+
+    fixtures = Path(__file__).resolve().parent / "fixtures"
+    for path in [
+        fixtures / "bikeshop.json",
+        fixtures / "r9" / "bad.json",
+        fixtures / "r9" / "clean.json",
+        fixtures / "r11" / "bad.json",
+        fixtures / "r11" / "clean.json",
+    ]:
+        for served in json.loads(path.read_text(encoding="utf-8"))["tools"]:
+            yield (
+                served["name"],
+                served.get("description") or "",
+                served.get("annotations"),
+            )
+    for text in SPAN_STRINGS:
+        yield text, "", None
+        yield "ticket_tool", text, None
+        yield text, text, None
+
+
+@pytest.mark.parametrize(("name", "description", "annotations"), list(_served_pieces()))
+def test_write_indicator_span_agrees_with_write_indicator(name, description, annotations):
+    plain = write_indicator(name, description, annotations)
+    spanned = write_indicator_span(name, description, annotations)
+    assert (plain is None) == (spanned is None)
+    if plain is None:
+        return
+    word, where, start, end = spanned
+    assert (word, where) == plain
+    if where == "annotations":
+        assert start is None and end is None
+        return
+    text = name if where == "name" else description
+    assert 0 <= start < end <= len(text)
+    assert base_write_word(text[start:end]) == word

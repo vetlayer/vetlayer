@@ -136,15 +136,31 @@ _CHUNK = re.compile(r"[^\W_]+")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
+def token_spans(text: str) -> list[tuple[str, int, int]]:
+    """The tokens of `tokens(text)`, each with the span of the characters it was made from.
+
+    `start` and `end` count code points of `text`, `end` exclusive, and `text[start:end].lower()`
+    is the token. A letter whose lowercase is longer than itself (`\u0130`) still takes one
+    position, so the span is always in the text as written.
+    """
+    result: list[tuple[str, int, int]] = []
+    for chunk in _CHUNK.finditer(text):
+        begin = chunk.start()
+        cuts = [0, *(m.start() for m in _CAMEL_BOUNDARY.finditer(chunk.group())), len(chunk[0])]
+        for left, right in zip(cuts, cuts[1:], strict=False):
+            if left < right:
+                result.append(
+                    (text[begin + left : begin + right].lower(), begin + left, begin + right)
+                )
+    return result
+
+
 def tokens(text: str) -> list[str]:
     """Lowercase word tokens of an identifier or sentence.
 
     Splits on runs of non-alphanumeric characters and on camelCase boundaries.
     """
-    result: list[str] = []
-    for chunk in _CHUNK.findall(text):
-        result.extend(part.lower() for part in _CAMEL_BOUNDARY.split(chunk) if part)
-    return result
+    return [token for token, _, _ in token_spans(text)]
 
 
 def mirrors_endpoint(name: str) -> bool:
@@ -193,10 +209,32 @@ def _hint_is_true(annotations: object, key: str) -> bool:
     return isinstance(annotations, dict) and annotations.get(key) is True
 
 
+def _find_lowered(
+    text: str, needle: str, start: int = 0, end: int | None = None
+) -> tuple[int, int]:
+    """The span in `text[start:end]` as written of the first `needle` found once it is lowercased.
+
+    Each character is lowercased on its own, so a span is counted in the text as written and
+    covers every character that contributes to the match. The whole range when `needle` is not
+    found there.
+    """
+    stop = len(text) if end is None else end
+    lowered = ""
+    origin: list[int] = []
+    for index in range(start, stop):
+        piece = text[index].lower()
+        lowered += piece
+        origin.extend([index] * len(piece))
+    found = lowered.find(needle)
+    if found < 0:
+        return start, stop
+    return origin[found], origin[found + len(needle) - 1] + 1
+
+
 def _classify(
     name: str, description: str, annotations: object
-) -> tuple[Literal["read", "write"], str, str] | None:
-    """Decide whether a tool is a read or a write: `(kind, word, where)`, or None for neither.
+) -> tuple[Literal["read", "write"], str, str, int | None, int | None] | None:
+    """Decide whether a tool is a read or a write: `(kind, word, where, start, end)`, or None.
 
     The evidence is taken in this order, and the first that decides wins:
 
@@ -212,28 +250,36 @@ def _classify(
     5. the first word of the description, if it is a form of a READ_WORDS or WRITE_WORDS member.
 
     `where` is "annotations", "name" or "description"; `word` is the annotation key for
-    "annotations" and a list member otherwise.
+    "annotations" and a list member otherwise. `start` and `end` are the span of what decided,
+    in the field as written: None for "annotations"; for "name" the deciding token, or the
+    substring `write` when that is what decided; for "description" the first word.
     """
     if _hint_is_true(annotations, _READ_HINT):
-        return "read", _READ_HINT, "annotations"
+        return "read", _READ_HINT, "annotations", None, None
     if _hint_is_true(annotations, _WRITE_HINT):
-        return "write", _WRITE_HINT, "annotations"
+        return "write", _WRITE_HINT, "annotations", None, None
     if is_protocol_tool(name):
         return None
-    for token in tokens(name):
+    for token, start, end in token_spans(name):
         if token in READ_WORDS:
-            return "read", token, "name"
+            return "read", token, "name", start, end
         if token in WRITE_WORDS:
-            return "write", token, "name"
+            return "write", token, "name", start, end
         if _WRITE_SUBSTRING in token:
-            return "write", _WRITE_SUBSTRING, "name"
+            return (
+                "write",
+                _WRITE_SUBSTRING,
+                "name",
+                *_find_lowered(name, _WRITE_SUBSTRING, start, end),
+            )
     if _WRITE_SUBSTRING in name.lower():
-        return "write", _WRITE_SUBSTRING, "name"
+        return "write", _WRITE_SUBSTRING, "name", *_find_lowered(name, _WRITE_SUBSTRING)
+    first = token_spans(description)[:1]
     base = _first_word_base(description, WRITE_WORDS)
     if base:
-        return "write", base, "description"
+        return "write", base, "description", first[0][1], first[0][2]
     base = _first_word_base(description, READ_WORDS)
-    return ("read", base, "description") if base else None
+    return ("read", base, "description", first[0][1], first[0][2]) if base else None
 
 
 def write_indicator(
@@ -250,6 +296,34 @@ def write_indicator(
     """
     result = _classify(name, description, annotations)
     return (result[1], result[2]) if result and result[0] == "write" else None
+
+
+def write_indicator_span(
+    name: str, description: str, annotations: object = None
+) -> tuple[str, str, int | None, int | None] | None:
+    """Return `(word, where, start, end)` when a tool looks like a write, else None.
+
+    The word and `where` are those of `write_indicator`, from the same decision. The span is
+    that of the characters in the name or description as written that decided, `end` exclusive;
+    it is `(None, None)` for "annotations".
+    """
+    result = _classify(name, description, annotations)
+    if result and result[0] == "write":
+        return result[1], result[2], result[3], result[4]
+    return None
+
+
+def base_write_word(text: str) -> str | None:
+    """The WRITE_WORDS member that `text` is a form of, else `write` if it contains `write`.
+
+    `text` is a span a write indicator pointed at: `Restore` gives `restore`, `Deletes` gives
+    `delete` (the forms are those of `_first_word_base`), `overwrite` gives `write`. None for
+    any other text.
+    """
+    base = _first_word_base(text, WRITE_WORDS)
+    if base:
+        return base
+    return _WRITE_SUBSTRING if _WRITE_SUBSTRING in text.lower() else None
 
 
 def read_indicator(
