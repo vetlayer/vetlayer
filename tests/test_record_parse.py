@@ -1,0 +1,122 @@
+"""`parse_message`: the parser the proxy uses so that a message a peer might read differently
+(a repeated key, a constant that is not JSON) is never taken at face value."""
+
+import json
+
+import pytest
+
+from vetlayer.record import AMBIGUOUS, parse_message
+
+PLAIN = [
+    ('{"jsonrpc":"2.0","id":1,"method":"ping"}', {"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+    ('[1,2,{"a":[]}]', [1, 2, {"a": []}]),
+    ("5", 5),
+    ('"text"', "text"),
+    ("null", None),
+    ("true", True),
+    ('{"a":1,"A":2}', {"a": 1, "A": 2}),
+    ('{"a":{"a":1},"b":{"a":2}}', {"a": {"a": 1}, "b": {"a": 2}}),
+    ('{"a":[{"a":1},{"a":2}]}', {"a": [{"a": 1}, {"a": 2}]}),
+    ("1e999", float("inf")),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), PLAIN)
+def test_a_plain_message_is_parsed_as_json_does(text, expected):
+    assert parse_message(text) == expected
+    assert parse_message(text.encode()) == expected
+
+
+DUPLICATES = [
+    '{"id":5,"id":6,"method":"ping"}',
+    '{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"a","name":"b"}}',
+    '{"params":{"arguments":{"x":1,"x":2}}}',
+    '{"a":{"b":{"c":{"d":{"e":{"f":{"g":1,"g":2}}}}}}}',
+    '[{"a":1},{"b":1,"b":2}]',
+    '{"\\u0069d":1,"id":2}',
+    '{"id":1,"\\u0069d":2}',
+    '{"a":1,"a":1}',
+    '{"":1,"":2}',
+]
+
+
+@pytest.mark.parametrize("text", DUPLICATES)
+def test_a_repeated_key_at_any_depth_is_ambiguous(text):
+    assert parse_message(text) is AMBIGUOUS
+    assert parse_message(text.encode()) is AMBIGUOUS
+
+
+@pytest.mark.parametrize("text", ['{"NaN":1}', '{"a":"NaN"}'])
+def test_a_key_or_string_that_spells_a_constant_is_fine(text):
+    assert parse_message(text) == json.loads(text)
+
+
+@pytest.mark.parametrize("text", ['{"a":NaN}', "[Infinity]", '{"a":-Infinity}', "NaN", "[1,NaN]"])
+def test_the_constants_that_are_not_json_make_it_ambiguous(text):
+    assert parse_message(text) is AMBIGUOUS
+
+
+def test_deep_nesting_is_ambiguous_and_never_a_stack_overflow():
+    assert parse_message("[" * 100_000 + "]" * 100_000) is AMBIGUOUS
+
+
+def test_moderate_nesting_parses():
+    text = "[" * 50 + "]" * 50
+    assert parse_message(text) is not AMBIGUOUS
+
+
+@pytest.mark.parametrize(
+    "text", ["", " ", "{", "[1,", '{"a":}', "nope", "{'a':1}", '{"a":1} x', "\ufeff{}", "01", "+1"]
+)
+def test_text_that_is_not_json_is_a_value_error(text):
+    with pytest.raises(ValueError):
+        parse_message(text)
+
+
+def test_invalid_utf8_is_a_value_error():
+    with pytest.raises(ValueError):
+        parse_message(b'{"a":"\xff\xfe"}')
+    with pytest.raises(ValueError):
+        parse_message(b"\xff")
+
+
+def test_utf16_bytes_are_not_guessed_at():
+    with pytest.raises(ValueError):
+        parse_message('{"a":1}'.encode("utf-16"))
+
+
+@pytest.mark.parametrize("value", [None, 5, [], {}, object()])
+def test_anything_but_text_is_a_value_error(value):
+    with pytest.raises(ValueError):
+        parse_message(value)  # type: ignore[arg-type]
+
+
+def test_a_five_mebibyte_string_parses():
+    big = "x" * (5 * 1024 * 1024)
+    assert parse_message(json.dumps({"a": big})) == {"a": big}
+
+
+def test_a_huge_integer_is_a_value_error_not_something_else():
+    with pytest.raises(ValueError):
+        parse_message("1" * 10_000)
+
+
+def test_nothing_but_value_error_escapes():
+    inputs = [
+        "[" * 100_000,
+        "{" * 100_000,
+        '{"a":' * 50_000,
+        "\x00",
+        '"\\ud800"',
+        '{"a":1,"a":NaN}',
+    ]
+    for text in inputs:
+        try:
+            parse_message(text)
+        except ValueError:
+            pass
+
+
+def test_the_sentinel_is_not_json_and_not_equal_to_anything_else():
+    assert AMBIGUOUS != {} and AMBIGUOUS is not None and repr(AMBIGUOUS)
+    assert not isinstance(AMBIGUOUS, dict | list | str | int)

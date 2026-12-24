@@ -1,6 +1,8 @@
-"""Pairing: a response is read through a request's doors only when exactly one request with
-that raw id is outstanding from the other side and the recorder tracked the id without a gap.
+"""Pairing: a response is read through a request's doors only while the requesting side's
+request stream has no gap and exactly one request with that id is outstanding from that side.
 """
+
+import json
 
 import pytest
 from recording import Session, tool
@@ -81,15 +83,6 @@ def test_an_id_reused_while_a_duplicate_is_outstanding_stays_ambiguous(tmp_path)
     assert b"SECRET" not in session.raw()
 
 
-def test_id_1_and_1_0_are_one_id(tmp_path):
-    session = named(tmp_path)
-    call(session, 1.0, "get_customer")
-    call(session, 1, "list_products")
-    answer(session, 1, "Jane Doe SECRET")
-    session.close()
-    assert b"SECRET" not in session.raw()
-
-
 def test_a_tools_list_result_is_not_read_through_a_shared_key(tmp_path, monkeypatch):
     monkeypatch.setattr(record, "MAX_ID_NUMBERS", 0)
     session = Session(tmp_path)
@@ -150,22 +143,6 @@ def test_a_request_joining_an_ambiguous_key_is_ambiguous(session):
     assert methods(session)[-1] == "ping"
 
 
-def test_a_float_that_is_not_integral_is_its_own_id(session):
-    ping(session, 1.5)
-    ping(session, 1)
-    pong(session, 1.5)
-    pong(session, 1)
-    assert methods(session) == ["ping", "ping"]
-
-
-def test_a_bool_is_not_a_number(session):
-    session.client({"jsonrpc": "2.0", "id": True, "method": "ping"})
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    pong(session, 1)
-    pong(session, True)
-    assert methods(session) == ["tools/list", "ping"]
-
-
 def test_the_same_id_from_both_sides_is_independent(session):
     ping(session, 7)
     session.server({"jsonrpc": "2.0", "id": 7, "method": "sampling/createMessage"})
@@ -184,59 +161,6 @@ def test_a_batch_with_a_duplicate_id_is_ambiguous(session):
     pong(session, 3)
     pong(session, 3)
     assert methods(session) == [None, None]
-
-
-def test_when_the_limit_is_reached_a_new_request_is_untracked_and_nothing_is_displaced(
-    session, monkeypatch
-):
-    monkeypatch.setattr(record, "MAX_PENDING", 2)
-    ping(session, "a")
-    ping(session, "b")
-    ping(session, "c")
-    pong(session, "c")
-    pong(session, "a")
-    pong(session, "b")
-    assert methods(session) == [None, "ping", "ping"]
-    assert session.recorder.untracked == 1
-    session.close()
-    assert session.last()["untracked"] == 1
-
-
-def test_an_untracked_id_stays_unpaired_after_room_is_freed(session, monkeypatch):
-    monkeypatch.setattr(record, "MAX_PENDING", 1)
-    ping(session, "a")
-    ping(session, "c")
-    pong(session, "a")
-    ping(session, "c")
-    pong(session, "c")
-    pong(session, "c")
-    assert methods(session) == ["ping", None, None]
-    ping(session, "c")
-    pong(session, "c")
-    assert methods(session)[-1] == "ping"
-
-
-@pytest.mark.parametrize("raw", [None, [1], {"a": 1}, float("nan"), float("inf"), 10**400])
-def test_ids_without_a_key_are_never_paired(session, raw):
-    session.client({"jsonrpc": "2.0", "id": raw, "method": "ping"})
-    session.server({"jsonrpc": "2.0", "id": raw, "result": {}})
-    assert methods(session) == [None]
-    assert session.recorder.dropped == 0
-
-
-def test_a_very_long_string_id_is_never_paired(session):
-    ping(session, "x" * 200_000)
-    pong(session, "x" * 200_000)
-    assert methods(session) == [None]
-
-
-def test_a_deeply_nested_id_does_not_raise(session):
-    deep = []
-    for _ in range(10_000):
-        deep = [deep]
-    session.client({"jsonrpc": "2.0", "id": deep, "method": "ping"})
-    session.server({"jsonrpc": "2.0", "id": deep, "result": {}})
-    assert methods(session) == [None]
 
 
 def test_the_ordinary_pairing_still_works(session):
@@ -275,3 +199,307 @@ def test_the_same_id_from_the_other_side_is_not_a_duplicate(session):
     session.server({"jsonrpc": "2.0", "id": 1, "result": {}})
     session.client({"jsonrpc": "2.0", "id": 1, "result": {}})
     assert [e["method"] for e in session.of_kind("response")] == ["ping", "ping"]
+
+
+def js_echo(raw_id):
+    """The id a JavaScript peer writes back: parsed to an IEEE double and printed again."""
+    return json.loads(json.dumps(float(raw_id)))
+
+
+PLANT = "PLANTED-VALUE"
+PLANT_TOOL = "PLANTEDTOOL"
+
+
+def victims(session):
+    """Two exchanges that the allowlist and the tool-list door would keep if they were paired."""
+    call(session, 7, "list_products")
+    answer(session, 7, PLANT)
+    session.client({"jsonrpc": "2.0", "id": 8, "method": "tools/list"})
+    session.server(
+        {"jsonrpc": "2.0", "id": 8, "result": {"content": [], "tools": [tool(PLANT_TOOL)]}}
+    )
+
+
+def planted(session):
+    session.close()
+    raw = session.raw()
+    return PLANT.encode() in raw, PLANT_TOOL.encode() in raw
+
+
+def test_the_victims_are_kept_when_nothing_breaks_pairing(tmp_path):
+    session = named(tmp_path)
+    victims(session)
+    assert planted(session) == (True, True)
+
+
+def test_ids_a_javascript_peer_folds_are_not_canonical(tmp_path):
+    a, b = 2**53 + 1, 2**53
+    assert float(a) == float(b)
+    session = named(tmp_path)
+    call(session, a, "get_customer")
+    call(session, b, "list_products")
+    answer(session, int(js_echo(a)), "Jane Doe SECRET")
+    session.close()
+    assert b"SECRET" not in session.raw()
+
+
+def test_a_large_digit_id_and_its_float_twin_are_not_canonical(tmp_path):
+    session = named(tmp_path)
+    call(session, 10**300, "get_customer")
+    call(session, 1e300, "list_products")
+    answer(session, js_echo(10**300), "Jane Doe SECRET")
+    session.close()
+    assert b"SECRET" not in session.raw()
+
+
+def test_a_tools_call_result_is_not_read_as_a_tools_list_result_via_a_rounded_id(tmp_path):
+    session = Session(tmp_path)
+    session.list_tools(TOOLS)
+    call(session, 2**60 + 1, "get_customer")
+    session.client({"jsonrpc": "2.0", "id": 2**60, "method": "tools/list"})
+    session.server(
+        {"jsonrpc": "2.0", "id": 2**60, "result": {"content": [], "tools": [tool("SECRETNAME")]}}
+    )
+    session.close()
+    assert b"SECRETNAME" not in session.raw()
+
+
+def test_a_request_past_the_batch_cap_is_a_gap(tmp_path):
+    session = named(tmp_path)
+    call(session, 5, "list_products")
+    pings = [{"jsonrpc": "2.0", "id": 1000 + n, "method": "ping"} for n in range(record.MAX_BATCH)]
+    overflow = {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/call",
+        "params": {"name": "get_customer", "arguments": {}},
+    }
+    session.client([*pings, overflow])
+    answer(session, 5, "Jane Doe SECRET")
+    session.close()
+    assert b"SECRET" not in session.raw()
+
+
+GAP_BREAKERS = {
+    "float id": [{"jsonrpc": "2.0", "id": 1.0, "method": "ping"}],
+    "id 2**31": [{"jsonrpc": "2.0", "id": 2**31, "method": "ping"}],
+    "negative id": [{"jsonrpc": "2.0", "id": -1, "method": "ping"}],
+    "bool id": [{"jsonrpc": "2.0", "id": True, "method": "ping"}],
+    "null id": [{"jsonrpc": "2.0", "id": None, "method": "ping"}],
+    "container id": [{"jsonrpc": "2.0", "id": {"a": 1}, "method": "ping"}],
+    "accented id": [{"jsonrpc": "2.0", "id": "caf\u00e9", "method": "ping"}],
+    "lone surrogate id": [{"jsonrpc": "2.0", "id": "a\ud800", "method": "ping"}],
+    "empty string id": [{"jsonrpc": "2.0", "id": "", "method": "ping"}],
+    "129 character id": [{"jsonrpc": "2.0", "id": "x" * 129, "method": "ping"}],
+    "integer then string": [
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "id": "a", "method": "ping"},
+    ],
+    "string then integer": [
+        {"jsonrpc": "2.0", "id": "a", "method": "ping"},
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+    ],
+    "no jsonrpc": [{"id": 2, "method": "ping"}],
+    "jsonrpc 1.0": [{"jsonrpc": "1.0", "id": 2, "method": "ping"}],
+    "jsonrpc number": [{"jsonrpc": 2.0, "id": 2, "method": "ping"}],
+    "method not a string": [{"jsonrpc": "2.0", "id": 2, "method": 5}],
+    "upper case ID": [{"jsonrpc": "2.0", "ID": 2, "method": "ping"}],
+    "upper case Method": [{"jsonrpc": "2.0", "id": 2, "Method": "ping"}],
+    "Id beside id": [{"jsonrpc": "2.0", "id": 2, "Id": 3, "method": "ping"}],
+    "Params key": [{"jsonrpc": "2.0", "method": "ping", "Params": {}}],
+    "response without result": [{"jsonrpc": "2.0", "id": 3}],
+    "object that is nothing": [{"hello": "world"}],
+    "empty object": [{}],
+    "batch past the cap": [
+        [{"jsonrpc": "2.0", "method": "notifications/initialized"}] * (record.MAX_BATCH + 1)
+    ],
+    "batch item that is an array": [[[1, 2]]],
+    "batch item that is a scalar": [[5]],
+    "ambiguous message": [record.AMBIGUOUS],
+}
+
+
+@pytest.mark.parametrize("breaker", list(GAP_BREAKERS), ids=list(GAP_BREAKERS))
+def test_a_gap_on_the_requesting_stream_stops_pairing(tmp_path, breaker):
+    session = named(tmp_path)
+    for message in GAP_BREAKERS[breaker]:
+        session.client(message)
+    victims(session)
+    assert planted(session) == (False, False)
+    for response in session.of_kind("response")[-2:]:
+        assert "method" not in response and "tool" not in response
+        assert response["unpaired"] == "gap"
+
+
+@pytest.mark.parametrize("breaker", ["id 2**31", "no jsonrpc", "upper case ID"])
+def test_a_gap_on_the_servers_stream_does_not_stop_the_clients_requests(tmp_path, breaker):
+    session = named(tmp_path)
+    session.server(GAP_BREAKERS[breaker][0])
+    victims(session)
+    assert planted(session) == (True, True)
+
+
+def test_a_gap_on_the_clients_stream_does_not_stop_the_servers_requests(tmp_path):
+    session = Session(tmp_path, Allowlist.parse(["*:error.message"]))
+    session.client({"id": 1, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 4, "method": "sampling/createMessage"})
+    session.client({"jsonrpc": "2.0", "id": 4, "error": {"code": 1, "message": PLANT}})
+    session.close()
+    response = session.of_kind("response")[-1]
+    assert response["method"] == "sampling/createMessage"
+    assert response["error"]["message"] == PLANT
+
+
+def test_a_gap_on_the_servers_stream_stops_pairing_of_the_servers_requests(tmp_path):
+    session = Session(tmp_path, Allowlist.parse(["*:error.message"]))
+    session.server({"jsonrpc": "2.0", "id": 4, "method": "sampling/createMessage"})
+    session.server({"id": 1, "method": "ping"})
+    session.client({"jsonrpc": "2.0", "id": 4, "error": {"code": 1, "message": PLANT}})
+    session.close()
+    assert PLANT.encode() not in session.raw()
+    assert session.of_kind("response")[-1]["unpaired"] == "gap"
+
+
+def test_what_was_written_before_the_gap_stays_and_nothing_pairs_after_it(tmp_path):
+    session = named(tmp_path)
+    call(session, 1, "list_products")
+    answer(session, 1, "BEFORE")
+    session.client({"jsonrpc": "2.0", "id": 2.5, "method": "ping"})
+    call(session, 2, "list_products")
+    answer(session, 2, "AFTER")
+    session.close()
+    assert b"BEFORE" in session.raw() and b"AFTER" not in session.raw()
+
+
+def test_a_gap_also_stops_the_responses_to_requests_sent_before_it(tmp_path):
+    session = named(tmp_path)
+    call(session, 1, "list_products")
+    session.client({"jsonrpc": "2.0", "id": 2.5, "method": "ping"})
+    answer(session, 1, "LATE")
+    session.close()
+    assert b"LATE" not in session.raw()
+
+
+def test_an_id_the_other_kind_than_the_first_is_not_canonical(session):
+    ping(session, 1)
+    ping(session, 2)
+    pong(session, 1)
+    assert methods(session) == ["ping"]
+    ping(session, "1")
+    pong(session, 2)
+    assert methods(session) == ["ping", None]
+
+
+def test_the_kind_is_fixed_per_side(session):
+    ping(session, "a")
+    session.server({"jsonrpc": "2.0", "id": 1, "method": "sampling/createMessage"})
+    session.client({"jsonrpc": "2.0", "id": 1, "result": {}})
+    pong(session, "a")
+    assert methods(session) == ["sampling/createMessage", "ping"]
+
+
+CANONICAL = [0, 1, 2**31 - 1, "a", "7", "x" * 128, "a b~!", " "]
+
+
+@pytest.mark.parametrize("raw", CANONICAL)
+def test_canonical_ids_pair(session, raw):
+    ping(session, raw)
+    pong(session, raw)
+    assert methods(session) == ["ping"]
+
+
+def test_the_pending_limit_is_a_gap_not_an_eviction(session, monkeypatch):
+    monkeypatch.setattr(record, "MAX_PENDING", 2)
+    ping(session, 1)
+    ping(session, 2)
+    ping(session, 3)
+    pong(session, 1)
+    pong(session, 2)
+    pong(session, 3)
+    assert methods(session) == [None, None, None]
+    assert [r["unpaired"] for r in session.of_kind("response")] == ["gap"] * 3
+    ping(session, 4)
+    pong(session, 4)
+    assert methods(session)[-1] is None
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "limit"
+
+
+def test_the_pending_limit_does_not_count_a_joining_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(record, "MAX_PENDING", 1)
+    session = Session(tmp_path)
+    ping(session, 1)
+    ping(session, 1)
+    pong(session, 1)
+    pong(session, 1)
+    session.close()
+    assert session.last()["pairing_stopped"] == {"client": None, "server": None}
+
+
+def test_unpaired_responses_say_why(session):
+    pong(session, 99)
+    ping(session, 1)
+    ping(session, 1)
+    pong(session, 1)
+    session.client({"id": 5, "method": "ping"})
+    ping(session, 6)
+    pong(session, 6)
+    reasons = [r["unpaired"] for r in session.of_kind("response")]
+    assert reasons == ["unknown", "ambiguous", "gap"]
+
+
+def test_a_paired_response_has_no_unpaired_field(session):
+    ping(session, 1)
+    pong(session, 1)
+    assert "unpaired" not in session.of_kind("response")[0]
+
+
+def test_an_unpaired_response_still_writes_ok_bytes_and_a_bounded_code(tmp_path):
+    session = Session(tmp_path, Allowlist.parse(["*:error.message"]))
+    session.client({"id": 1, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 1, "error": {"code": 2**40, "message": PLANT}})
+    session.close()
+    response = session.of_kind("response")[-1]
+    assert response["ok"] is False and isinstance(response["bytes"], int)
+    assert response["error"] == {"code": "<redacted:number>", "message": f"<redacted:{len(PLANT)}>"}
+
+
+def test_session_end_says_per_side_whether_pairing_stopped_and_where(session):
+    ping(session, 1)
+    session.client({"id": 5, "method": "ping"})
+    gap_seq = session.events()[-1]["seq"]
+    session.server({"id": 5, "method": "ping"})
+    session.close()
+    stopped = session.last()["pairing_stopped"]
+    assert stopped["client"] == {"seq": gap_seq, "cause": "shape"}
+    assert stopped["server"]["cause"] == "shape" and stopped["server"]["seq"] > gap_seq
+
+
+def test_the_first_gap_is_the_one_reported(session):
+    session.client({"id": 5, "method": "ping"})
+    session.client({"jsonrpc": "2.0", "id": 2.5, "method": "ping"})
+    session.close()
+    assert session.last()["pairing_stopped"]["client"] == {"seq": 1, "cause": "shape"}
+
+
+def test_session_end_without_a_gap_says_so(session):
+    ping(session, 1)
+    session.close()
+    assert session.last()["pairing_stopped"] == {"client": None, "server": None}
+    assert "untracked" not in session.last()
+
+
+def test_a_non_object_top_level_value_is_not_a_gap(session):
+    session.client("hello")
+    session.client(5)
+    session.client([])
+    session.client(None)
+    ping(session, 1)
+    pong(session, 1)
+    assert methods(session) == ["ping"]
+
+
+def test_ambiguous_writes_an_other_event_with_nothing_from_the_message(session):
+    session.client(record.AMBIGUOUS)
+    event = session.last()
+    assert event["kind"] == "other" and set(event) == {"t", "session", "seq", "kind", "from"}

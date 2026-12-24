@@ -23,6 +23,7 @@ from vetlayer.record import KNOWN_METHODS, Allowlist
 from vetlayer.surface import one_line
 
 SEEDS = range(300)
+SIDES = ("client", "server")
 PIECES = [
     *SPAN_HOSTILE,
     JSON_HOSTILE,
@@ -68,6 +69,7 @@ class Leaf:
     raw_tool: str | None  # the plain tool name the call used, listed or not
     in_array: bool = False  # the string is an array element: never kept, though its keys may be
     msg: int | None = None  # for a response: the index of its message; the oracle pairs it
+    via: tuple[int, ...] = ()  # messages of the tools/list responses that list the call's tool
 
 
 @dataclass
@@ -79,72 +81,137 @@ class Plan:
     leaves: list[Leaf] = field(default_factory=list)
     entries: list[str] = field(default_factory=list)
     calls: dict[int, tuple[str | None, str | None]] = field(default_factory=dict)
+    gates: "list[Gate]" = field(default_factory=list)
+    pending_cap: int = 10_000
+    batch_cap: int = 1000
 
 
 @dataclass
 class Outstanding:
     count: int
+    method: str
     call: bool
     tool: str | None
     raw_tool: str | None
     ambiguous: bool = False
 
 
-def oracle_key(raw: object) -> tuple[str, object] | None:
-    """The oracle's own statement of which raw ids are one id."""
+@dataclass
+class Gate:
+    """Tokens that are kept only if a response is paired with a request of the given method."""
+
+    msg: int
+    method: str
+    allowed: list[str]
+    must: list[str]
+
+
+def id_kind(raw: object) -> str | None:
+    """The oracle's own statement of a canonical id."""
     if isinstance(raw, bool):
-        return ("bool", raw)
+        return None
     if isinstance(raw, int):
-        return ("number", raw)
-    if isinstance(raw, float):
-        if raw != raw or raw in (float("inf"), float("-inf")):
-            return None
-        return ("number", int(raw)) if raw.is_integer() else ("float", raw)
+        return "int" if 0 <= raw < 2**31 else None
     if isinstance(raw, str):
-        return ("string", raw)
+        return "str" if 1 <= len(raw) <= 128 and all(" " <= c <= "~" for c in raw) else None
     return None
 
 
+LOWER_KEYS = {"jsonrpc", "id", "method", "params", "result", "error"}
+
+
+def shape_breaks_stream(item: dict) -> bool:
+    """True when a JSON object is not exactly a request, a notification or a response."""
+    for key in item:
+        if not isinstance(key, str):
+            return True
+        if key not in LOWER_KEYS and key.casefold() in LOWER_KEYS:
+            return True
+    if item.get("jsonrpc") != "2.0" or not isinstance(item.get("jsonrpc"), str):
+        return True
+    if "method" in item:
+        return not isinstance(item["method"], str)
+    return not ("id" in item and ("result" in item or "error" in item))
+
+
 def pair_responses(
-    messages: list[tuple[str, object]], calls: dict[int, tuple[str | None, str | None]]
+    messages: list[tuple[str, object]],
+    calls: dict[int, tuple[str | None, str | None]],
+    pending_cap: int,
+    batch_cap: int,
 ) -> dict[int, Outstanding | None]:
     """For each single response message, the request it may be read through, else None.
 
-    A response is read through a request only when exactly one request with that id is
-    outstanding from the other side.
+    Written from the rule alone: a response is read through a request only while the requesting
+    side's request stream has no gap and exactly one request with that id is outstanding from it.
     """
     pending: dict[tuple[str, object], Outstanding] = {}
+    gap = {"client": False, "server": False}
+    kind: dict[str, str | None] = {"client": None, "server": None}
     paired: dict[int, Outstanding | None] = {}
     for index, (sender, message) in enumerate(messages):
-        items = message if isinstance(message, list) and message else [message]
-        for item in items[:1000]:
-            if not isinstance(item, dict) or item.get("jsonrpc") != "2.0" or "id" not in item:
+        if message is record.AMBIGUOUS:
+            gap[sender] = True
+            continue
+        batch = isinstance(message, list) and len(message) > 0
+        items = message if batch else [message]
+        for item in items[:batch_cap]:
+            if not isinstance(item, dict):
+                if batch:
+                    gap[sender] = True
                 continue
-            key = oracle_key(item["id"])
-            if "method" in item:
-                if not isinstance(item["method"], str) or key is None:
-                    continue
-                entry = pending.get((sender, key))
-                if entry is not None:
-                    entry.count += 1
-                    entry.ambiguous = True
-                else:
-                    tool, raw_tool = calls.get(id(item), (None, None))
-                    is_call = sender == "client" and item["method"] == "tools/call"
-                    pending[(sender, key)] = Outstanding(1, is_call, tool, raw_tool)
-            elif "result" in item or "error" in item:
+            broken = shape_breaks_stream(item)
+            if "method" in item and isinstance(item["method"], str) and "id" in item:
+                if item.get("jsonrpc") == "2.0" and not gap[sender]:
+                    raw = item["id"]
+                    raw_kind = id_kind(raw)
+                    if raw_kind is None or kind[sender] not in (None, raw_kind):
+                        broken = True
+                    elif (sender, raw) in pending:
+                        entry = pending[(sender, raw)]
+                        entry.count += 1
+                        entry.ambiguous = True
+                    elif len(pending) >= pending_cap:
+                        broken = True
+                    else:
+                        kind[sender] = raw_kind
+                        tool, raw_tool = calls.get(id(item), (None, None))
+                        pending[(sender, raw)] = Outstanding(
+                            1,
+                            item["method"],
+                            sender == "client" and item["method"] == "tools/call",
+                            tool,
+                            raw_tool,
+                        )
+            elif (
+                item.get("jsonrpc") == "2.0"
+                and "method" not in item
+                and "id" in item
+                and ("result" in item or "error" in item)
+            ):
+                requester = "server" if sender == "client" else "client"
                 found = None
-                if key is not None:
-                    other = "server" if sender == "client" else "client"
-                    entry = pending.get((other, key))
+                raw = item["id"]
+                if not gap[requester] and id_kind(raw) is not None:
+                    entry = pending.get((requester, raw))
                     if entry is not None:
                         entry.count -= 1
                         if entry.count == 0:
-                            del pending[(other, key)]
+                            del pending[(requester, raw)]
                         found = None if entry.ambiguous else entry
-                if not isinstance(message, list):
+                if not batch:
                     paired[index] = found
+            if broken:
+                gap[sender] = True
+        if len(items) > batch_cap:
+            gap[sender] = True
     return paired
+
+
+def parse_entry(entry: str) -> tuple[str, tuple[str, ...]]:
+    """The oracle's reading of `<tool>:<dotted path>`: split on the last colon."""
+    tool, _, dotted = entry.rpartition(":")
+    return tool, tuple(dotted.split("."))
 
 
 def is_clean(name: str) -> bool:
@@ -159,9 +226,13 @@ def is_clean(name: str) -> bool:
 
 
 class Builder:
-    def __init__(self, seed: int) -> None:
+    def __init__(self, seed: int, pending_cap: int = 10_000, batch_cap: int = 1000) -> None:
         self.rng = random.Random(seed)
-        self.plan = Plan()
+        self.plan = Plan(pending_cap=pending_cap, batch_cap=batch_cap)
+        self.kind = {side: self.rng.choice(["int", "int", "int", "str"]) for side in SIDES}
+        self.noisy = self.rng.random() < 0.6
+        self.listed_by: dict[str, list[int]] = {}
+        self.key_listed_by: dict[tuple[str, str], list[int]] = {}
         self.listed: dict[str, list[str]] = {}  # raw tool name -> raw declared property names
         self.ids = iter(range(1, 10**6))
         self.used_ids: list[object] = []
@@ -227,26 +298,44 @@ class Builder:
     def send(self, sender: str, message: object) -> None:
         self.plan.messages.append((sender, message))
 
-    def new_id(self) -> object:
+    def fresh(self, side: str = "client") -> object:
+        """An id nobody used, canonical for `side`'s fixed kind."""
+        number = next(self.ids)
+        return number if self.kind[side] == "int" else f"id-{number}"
+
+    def new_id(self, side: str = "client") -> object:
         """A request id: fresh most of the time, otherwise one that was used before, also as
         its numeric twin, so ids are outstanding twice, reused, and shared by both sides."""
         rng = self.rng
         roll = rng.random()
         if roll < 0.2 and self.used_ids:
             old = rng.choice(self.used_ids)
-            if isinstance(old, int) and not isinstance(old, bool) and rng.random() < 0.4:
-                return float(old)
-            if isinstance(old, float) and old.is_integer() and rng.random() < 0.5:
+            if self.noisy and isinstance(old, int) and not isinstance(old, bool):
+                if rng.random() < 0.3:
+                    return float(old)
+            if isinstance(old, str) and old.isdigit() and self.noisy and rng.random() < 0.3:
                 return int(old)
             return old
-        if roll < 0.85:
-            fresh: object = next(self.ids)
-        elif roll < 0.92:
-            fresh = self.planted_text()
-        elif roll < 0.96:
-            fresh = self.rng.random() * 100
+        if roll < 0.95 or not self.noisy:
+            fresh = self.fresh(side)
         else:
-            fresh = {"k": self.planted_text()}
+            fresh = rng.choice(
+                [
+                    self.planted_text(),
+                    str(next(self.ids)),
+                    next(self.ids) if self.kind[side] == "str" else str(next(self.ids)),
+                    True,
+                    False,
+                    rng.random() * 100,
+                    None,
+                    {"k": self.planted_text()},
+                    -next(self.ids),
+                    2**31 + next(self.ids),
+                    "",
+                    "x" * 129,
+                    "caf\u00e9",
+                ]
+            )
         self.used_ids.append(fresh)
         return fresh
 
@@ -315,9 +404,9 @@ class Builder:
 
     def initialize(self) -> None:
         rng = self.rng
-        request_id = next(self.ids)
+        request_id = self.fresh()
 
-        def identity() -> str:
+        def identity(gated: list[tuple[str, bool]] | None = None) -> str:
             token = self.token()
             name = rng.choice(
                 [
@@ -335,9 +424,12 @@ class Builder:
                 ]
             )
             if len(name) <= 64 and IDENTITY.fullmatch(name):
-                self.allow(token)
-                if name == token:
-                    self.plan.must.add(token.lower())
+                if gated is not None:
+                    gated.append((token, name == token))
+                else:
+                    self.allow(token)
+                    if name == token:
+                        self.plan.must.add(token.lower())
             return name
 
         client_name, client_version = identity(), identity()
@@ -376,11 +468,12 @@ class Builder:
             "server",
             {
                 "jsonrpc": "2.0",
-                "id": 10**7 + request_id,
+                "id": 10**7 + next(self.ids),
                 "result": {"serverInfo": {"name": self.planted_text()}},
             },
         )
-        server_name, server_version = identity(), identity()
+        server_tokens: list[tuple[str, bool]] = []
+        server_name, server_version = identity(server_tokens), identity(server_tokens)
         result = {
             "protocolVersion": rng.choice(["2025-06-18", self.planted_text()]),
             "capabilities": {self.planted_text(): {}},
@@ -391,12 +484,16 @@ class Builder:
             # The error answers the request, so the identity in `result` is never sent.
             sent = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -1}}
             sent["error"]["message"] = self.error_message()  # type: ignore[index]
-            for text in (server_name, server_version):
-                for token in TOKEN.findall(text.lower()):
-                    self.plan.allowed.discard(token)
-                    self.plan.must.discard(token)
             self.send("server", sent)
         else:
+            self.plan.gates.append(
+                Gate(
+                    len(self.plan.messages),
+                    "initialize",
+                    [token for token, _ in server_tokens],
+                    [token for token, must in server_tokens if must],
+                )
+            )
             self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": result})
 
     def tool_document(self, name: str, declared: list[str]) -> dict[str, object]:
@@ -418,9 +515,11 @@ class Builder:
     def list_tools(self, passing: bool | None = None) -> None:
         rng = self.rng
         passing = rng.random() < 0.7 if passing is None else passing
-        request_id = next(self.ids)
+        request_id = self.fresh()
         tools: list[object] = []
         names: list[tuple[str, list[str]]] = []
+        gate_allowed: list[str] = []
+        gate_must: list[str] = []
         for _ in range(rng.randint(1, 4)):
             if rng.random() < 0.5:
                 name = rng.choice(PLAIN_TOOLS)
@@ -432,9 +531,9 @@ class Builder:
                 token = self.token()
                 name = self.text(token)
                 if passing and is_clean(name):
-                    self.allow(token)
+                    gate_allowed.append(token)
                     if name == token:
-                        self.plan.must.add(token.lower())
+                        gate_must.append(token)
             declared: list[str] = []
             for _ in range(rng.randint(0, 4)):
                 if rng.random() < 0.5:
@@ -446,7 +545,7 @@ class Builder:
                     token = self.token()
                     declared.append(self.text(token))
                     if passing and is_clean(declared[-1]):
-                        self.allow(token)
+                        gate_allowed.append(token)
             tools.append(self.tool_document(name, declared))
             names.append((name, declared))
         kind = rng.choice(
@@ -466,13 +565,22 @@ class Builder:
             },
         )
         if kind == "ok":
+            at = len(self.plan.messages)
+            self.plan.gates.append(Gate(at, "tools/list", gate_allowed, gate_must))
             self.send("server", {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}})
             for name, declared in names:
                 if is_clean(name):
-                    self.listed[name] = [key for key in declared if is_clean(key)]
+                    keys = self.listed.setdefault(name, [])
+                    self.listed_by.setdefault(name, []).append(at)
+                    for key in declared:
+                        if is_clean(key):
+                            if key not in keys:
+                                keys.append(key)
+                            self.key_listed_by.setdefault((name, key), []).append(at)
         elif kind == "unmatched":
             self.send(
-                "server", {"jsonrpc": "2.0", "id": 10**8 + request_id, "result": {"tools": tools}}
+                "server",
+                {"jsonrpc": "2.0", "id": 10**8 + next(self.ids), "result": {"tools": tools}},
             )
         elif kind == "error":
             self.send(
@@ -492,7 +600,7 @@ class Builder:
     def call(self) -> None:
         context = self.call_request(self.new_id())
         rng = self.rng
-        fate = rng.choice(["result", "result", "error", "is_error", "none", "unmatched"])
+        fate = rng.choice(["result", "result", "error", "is_error", "none", "unmatched", "echo"])
         if fate != "none":
             self.call_response(context, fate)
 
@@ -505,7 +613,9 @@ class Builder:
             if self.rng.random() < 0.8:
                 self.call_response(context, self.rng.choice(["result", "error"]))
 
-    def call_request(self, request_id: object) -> tuple[object, str | None, str | None]:
+    def call_request(
+        self, request_id: object
+    ) -> tuple[object, str | None, str | None, tuple[int, ...]]:
         rng = self.rng
         listed = list(self.listed)
         roll = rng.random()
@@ -531,10 +641,14 @@ class Builder:
         raw_tool = twin_of or (name if name in PLAIN_TOOLS else None)
         plain_listed = listed_now if listed_now in PLAIN_TOOLS else None
         declared = list(self.listed.get(listed_now, [])) if listed_now is not None else []
+        via = tuple(self.listed_by.get(listed_now, ())) if listed_now is not None else ()
         arguments: dict[str, object] = {}
         for key in declared:
             if rng.random() < 0.7:
+                before = len(self.plan.leaves)
                 arguments[key] = self.value("args", plain_listed, raw_tool, True, (key,), (), 1)
+                for leaf in self.plan.leaves[before:]:
+                    leaf.via = tuple(self.key_listed_by.get((listed_now, key), ()))
                 if rng.random() < 0.3:
                     twin = key + rng.choice(TWIN_ENDINGS)
                     arguments[twin] = self.value(
@@ -547,9 +661,12 @@ class Builder:
         if rng.random() < 0.3:
             other = rng.choice(WORDS)
             if other not in arguments:
+                before = len(self.plan.leaves)
                 arguments[other] = self.value(
                     "args", plain_listed, raw_tool, other in declared, (other,), (), 1
                 )
+                for leaf in self.plan.leaves[before:]:
+                    leaf.via = tuple(self.key_listed_by.get((listed_now, other), ()))
         params: dict[str, object] = {"name": name, "arguments": arguments}
         if rng.random() < 0.5:
             params["_meta"] = {"progressToken": self.planted_text()}
@@ -563,18 +680,21 @@ class Builder:
             envelope[self.planted_text()] = self.planted_text()
         self.plan.calls[id(envelope)] = (plain_listed, raw_tool)
         self.send("client", envelope)
-        return request_id, plain_listed, raw_tool
+        return request_id, plain_listed, raw_tool, via
 
-    def call_response(self, context: tuple[object, str | None, str | None], fate: str) -> None:
+    def call_response(
+        self, context: tuple[object, str | None, str | None, tuple[int, ...]], fate: str
+    ) -> None:
         rng = self.rng
-        request_id, plain_listed, raw_tool = context
+        request_id, plain_listed, raw_tool, via = context
         response_id = request_id if fate != "unmatched" else 10**8 + next(self.ids)
         if isinstance(request_id, int) and not isinstance(request_id, bool):
             response_id = float(request_id) if rng.random() < 0.15 else response_id
         matched = True
         tool_ctx = plain_listed
         first_leaf = len(self.plan.leaves)
-        if fate in ("result", "is_error", "unmatched"):
+        sender = "client" if fate == "echo" else "server"
+        if fate in ("result", "is_error", "unmatched", "echo"):
             structured = {}
             for _ in range(rng.randint(0, 3)):
                 key = rng.choice(WORDS) if rng.random() < 0.6 else self.text(self.token())
@@ -602,9 +722,10 @@ class Builder:
             if fate == "is_error":
                 result["isError"] = True
             for leaf in self.plan.leaves[first_leaf:]:
+                leaf.via = via
                 if leaf.root == "result":
                     leaf.msg = len(self.plan.messages)
-            self.send("server", {"jsonrpc": "2.0", "id": response_id, "result": result})
+            self.send(sender, {"jsonrpc": "2.0", "id": response_id, "result": result})
         else:
             message = self.error_message(tool_ctx, raw_tool)
             self.send(
@@ -634,7 +755,7 @@ class Builder:
 
     def server_request(self) -> None:
         rng = self.rng
-        request_id = self.new_id()
+        request_id = self.new_id("server")
         method = rng.choice([rng.choice(KNOWN_LIST), self.planted_text()])
         self.send(
             "server",
@@ -695,6 +816,55 @@ class Builder:
         ]
         self.send(sender, rng.choice(garbage))
 
+    def gap(self) -> None:
+        """One message that breaks its sender's request stream, whatever the sender."""
+        rng = self.rng
+        sender = rng.choice(SIDES)
+        text = self.planted_text()
+        breakers: list[object] = [
+            {"jsonrpc": "2.0", "id": 7.0, "method": "ping", "params": {"x": text}},
+            {"jsonrpc": "2.0", "id": -5, "method": "ping"},
+            {"jsonrpc": "2.0", "id": True, "method": "ping"},
+            {"jsonrpc": "2.0", "id": None, "method": "ping"},
+            {"jsonrpc": "2.0", "id": "caf\u00e9", "method": "ping"},
+            {"jsonrpc": "2.0", "id": "x" * 129, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 2**31, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 9, "method": "ping", "ID": text},
+            {"jsonrpc": "2.0", "id": 9, "Method": "ping", "params": text},
+            {"id": 9, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 9, "method": ["ping", text]},
+            {"jsonrpc": "2.0", "id": 9},
+            {},
+            [text],
+            [{"jsonrpc": "2.0", "method": "ping"}, 7],
+            record.AMBIGUOUS,
+        ]
+        self.send(sender, rng.choice(breakers))
+
+    def batch(self) -> None:
+        """A batch of requests, possibly past the cap or with a repeated id, then answers."""
+        rng = self.rng
+        sender = rng.choice(SIDES)
+        answerer = "server" if sender == "client" else "client"
+        count = rng.choice([2, 3, self.plan.batch_cap + 1, self.plan.batch_cap + 2])
+        ids = [self.fresh(sender) for _ in range(count)]
+        if rng.random() < 0.3:
+            ids[-1] = ids[0]
+        items = [
+            {"jsonrpc": "2.0", "id": item, "method": "ping", "params": {"x": self.planted_text()}}
+            for item in ids
+        ]
+        self.send(sender, items)
+        for item in rng.sample(ids, min(len(ids), 4)):
+            self.send(
+                answerer, {"jsonrpc": "2.0", "id": item, "result": {"x": self.planted_text()}}
+            )
+        if rng.random() < 0.3:
+            self.send(
+                answerer,
+                [{"jsonrpc": "2.0", "id": ids[0], "result": {"x": self.planted_text()}}],
+            )
+
     def build(self) -> Plan:
         rng = self.rng
         scenes = [
@@ -705,8 +875,10 @@ class Builder:
             self.notification,
             self.server_request,
             self.malformed,
+            self.gap,
+            self.batch,
         ]
-        weights = [1, 3, 8, 3, 2, 3, 3]
+        weights = [1, 3, 8, 3, 2, 3, 1, 1, 2]
         if rng.random() < 0.8:
             self.initialize()
         if rng.random() < 0.85:
@@ -719,8 +891,21 @@ class Builder:
     def finish(self) -> None:
         rng = self.rng
         plan = self.plan
-        paired = pair_responses(plan.messages, plan.calls)
+        paired = pair_responses(plan.messages, plan.calls, plan.pending_cap, plan.batch_cap)
         for leaf in plan.leaves:
+            if (
+                leaf.eligible
+                and leaf.via
+                and not any(
+                    (
+                        gate.msg in leaf.via
+                        and paired.get(gate.msg) is not None
+                        and paired[gate.msg].method == "tools/list"
+                    )
+                    for gate in plan.gates
+                )
+            ):
+                leaf.eligible = False
             if leaf.msg is None:
                 continue
             request = paired.get(leaf.msg)
@@ -728,6 +913,11 @@ class Builder:
             leaf.eligible = leaf.eligible and usable
             leaf.tool = request.tool if usable and request.call else None
             leaf.raw_tool = request.raw_tool if usable and request.call else None
+        for gate in plan.gates:
+            request = paired.get(gate.msg)
+            if request is not None and request.method == gate.method:
+                self.allow(*gate.allowed)
+                plan.must.update(token.lower() for token in gate.must)
         entries: list[str] = []
         for leaf in plan.leaves:
             if rng.random() < 0.5:
@@ -751,7 +941,7 @@ class Builder:
             rng.randint(0, 3),
         )
         plan.entries = entries
-        parsed = Allowlist.parse(entries).entries
+        parsed = {parse_entry(entry) for entry in entries}
         for leaf in plan.leaves:
             if not leaf.eligible:
                 continue
@@ -763,8 +953,23 @@ class Builder:
 
 
 def check_seed(seed: int, directory: Path) -> list[str]:
-    """Record one generated session and return what is wrong with the file; empty when sound."""
-    plan = Builder(seed).build()
+    """Record one generated session and return what is wrong with the file; empty when sound.
+
+    Every fifth seed runs with small caps so the pending limit and the batch limit are reached."""
+    if seed % 5 == 0:
+        caps = (3 + seed % 7, 3 + seed % 4)
+    else:
+        caps = (record.MAX_PENDING, record.MAX_BATCH)
+    saved = (record.MAX_PENDING, record.MAX_BATCH)
+    record.MAX_PENDING, record.MAX_BATCH = caps
+    try:
+        return _check_seed(seed, directory, *caps)
+    finally:
+        record.MAX_PENDING, record.MAX_BATCH = saved
+
+
+def _check_seed(seed: int, directory: Path, pending_cap: int, batch_cap: int) -> list[str]:
+    plan = Builder(seed, pending_cap, batch_cap).build()
     session = Session(directory, Allowlist.parse(plan.entries))
     for sender, message in plan.messages:
         session.recorder.message(sender, message)  # type: ignore[arg-type]
