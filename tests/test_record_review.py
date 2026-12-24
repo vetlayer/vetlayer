@@ -148,3 +148,166 @@ def test_a_scalar_inside_an_array_is_never_kept(tmp_path):
     assert b"SECRET" not in session.raw()
     args = session.of_kind("request")[-1]["args"]
     assert args == {"items": ["<redacted:6>", {"sku": "B-1"}, ["<redacted:7>"]]}
+
+
+# Smaller channels
+
+LONG_DIGITS = "1" * 64
+PROTOCOLS = [
+    ("2025-06-18", "2025-06-18"),
+    ("1", "1"),
+    ("1.2", "1.2"),
+    ("1.2.3", "1.2.3"),
+    ("9999.9999.9999", "9999.9999.9999"),
+    ("12345", "other"),
+    ("1.12345", "other"),
+    ("1.2.3.4", "other"),
+    (LONG_DIGITS, "other"),
+    (LONG_DIGITS + ".1", "other"),
+    ("20250-06-18", "other"),
+    ("2025-06-180", "other"),
+    ("2025-06-18.1", "other"),
+]
+
+
+@pytest.mark.parametrize(("sent", "written"), PROTOCOLS)
+def test_protocol_shape_is_exact_and_short(session_, sent, written):
+    session_.client(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": sent}}
+    )
+    session_.server({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": sent}})
+    assert session_.of_kind("request")[-1]["protocol"] == written
+    assert session_.of_kind("response")[-1]["protocol"] == written
+    assert LONG_DIGITS.encode() not in session_.raw()
+
+
+ID_CASES = [
+    (0, 0),
+    (1, 1),
+    (2**31 - 1, 2**31 - 1),
+    (2**31, "#0"),
+    (2**53 - 1, "#0"),
+    (-1, "#0"),
+    (-(2**31), "#0"),
+    (True, "#0"),
+    (False, "#0"),
+    (1.0, "#0"),
+    ("1", "#0"),
+    (None, "#0"),
+    ([1], "#0"),
+    ({"a": 1}, "#0"),
+]
+
+
+@pytest.mark.parametrize(("sent", "written"), ID_CASES)
+def test_ids_are_small_non_negative_integers_or_numbered(session_, sent, written):
+    session_.client({"jsonrpc": "2.0", "id": sent, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": sent, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": sent, "result": {}})
+    session_.client({"jsonrpc": "2.0", "id": sent, "result": {}})
+    session_.server({"jsonrpc": "2.0", "id": sent, "error": {"code": 1}})
+    ids = [e["id"] for e in session_.events() if "id" in e]
+    assert ids == [written] * 5
+    assert all(type(i) is type(written) for i in ids)
+
+
+ERROR_CODES = [
+    (0, 0),
+    (-32602, -32602),
+    (100000, 100000),
+    (-100000, -100000),
+    (100001, "<redacted:number>"),
+    (-100001, "<redacted:number>"),
+    (2**60, "<redacted:number>"),
+    (1.5, "<redacted:number>"),
+    (True, "<redacted:bool>"),
+    ("7", "<redacted:1>"),
+    (None, "<redacted:null>"),
+    ([1], "<redacted:array:1>"),
+    ({"a": 1}, "<redacted:object:1>"),
+]
+
+
+@pytest.mark.parametrize(("code", "written"), ERROR_CODES)
+def test_error_code_door(session_, code, written):
+    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": 1, "error": {"code": code, "message": "m"}})
+    assert session_.of_kind("response")[-1]["error"]["code"] == written
+    assert type(session_.of_kind("response")[-1]["error"]["code"]) is type(written)
+
+
+def test_a_duplicate_pending_id_makes_its_response_unpaired(session_):
+    session_.list_tools([tool("get_bike", ["bike_id"])])
+    session_.client(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "get_bike", "arguments": {}},
+        }
+    )
+    session_.client({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    secret = "TOOLNAME-SECRET"
+    session_.server({"jsonrpc": "2.0", "id": 1, "result": {"tools": [tool(secret)]}})
+    response = session_.of_kind("response")[-1]
+    assert "method" not in response and "tool" not in response and "ms" not in response
+    assert len(session_.of_kind("tools")) == 1
+    assert secret.encode() not in session_.raw()
+    session_.call(secret, {})
+    assert session_.of_kind("request")[-1]["tool"] == "<unlisted>"
+
+
+def test_an_ambiguous_id_is_cleared_by_its_response(session_):
+    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": 1, "result": {}})
+    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": 1, "result": {}})
+    first, second = session_.of_kind("response")
+    assert "method" not in first and second["method"] == "ping"
+
+
+def test_the_same_id_from_the_other_side_is_not_a_duplicate(session_):
+    session_.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    session_.server({"jsonrpc": "2.0", "id": 1, "result": {}})
+    session_.client({"jsonrpc": "2.0", "id": 1, "result": {}})
+    assert [e["method"] for e in session_.of_kind("response")] == ["ping", "ping"]
+
+
+MARKER_LOOKALIKES = ["<redacted:5>", "<redacted", "<redacted:key> and more", "<unlisted>"]
+
+
+@pytest.mark.parametrize("text", MARKER_LOOKALIKES)
+def test_a_kept_string_never_looks_like_a_marker(tmp_path, text):
+    session = allow(tmp_path, "*:args.status", "*:error.message")
+    session.list_tools()
+    session.call("search_tickets", {"status": text})
+    args = session.of_kind("request")[-1]["args"]
+    session.client({"jsonrpc": "2.0", "id": 90, "method": "ping"})
+    session.server({"jsonrpc": "2.0", "id": 90, "error": {"code": 1, "message": text}})
+    assert args == {"status": f"<redacted:{len(text)}>"}
+    assert session.of_kind("response")[-1]["error"]["message"] == f"<redacted:{len(text)}>"
+
+
+def test_a_string_that_only_contains_a_marker_is_kept(tmp_path):
+    session = allow(tmp_path, "*:args.status")
+    session.list_tools()
+    session.call("search_tickets", {"status": "x <redacted:5>"})
+    assert session.of_kind("request")[-1]["args"] == {"status": "x <redacted:5>"}
+
+
+@pytest.mark.parametrize("name", ["<redacted:5>", "<unlisted>", "<x", "a>"])
+def test_an_identity_never_looks_like_a_marker(session_, name):
+    session_.client(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"clientInfo": {"name": name, "version": name}},
+        }
+    )
+    assert session_.of_kind("request")[-1]["client"] == {
+        "name": f"<redacted:{len(name)}>",
+        "version": f"<redacted:{len(name)}>",
+    }

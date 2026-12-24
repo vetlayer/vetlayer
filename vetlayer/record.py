@@ -11,8 +11,10 @@ is not JSON).
 The doors:
 
 1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
-2. `id`: an integer within +-(2**53 - 1) is kept; any other id is `"#k"`, k counting the
-   distinct such ids of the session in order of first appearance.
+2. `id`: an integer with 0 <= id < 2**31 (never a bool) is kept; any other id is `"#k"`, k
+   counting the distinct such ids of the session in order of first appearance. A request whose
+   id is already pending from the same side makes that id ambiguous: the response that answers
+   it is recorded as a response to no known request.
 3. `tool`: kept only when the exact characters of the name are those of a tool that a
    `tools/list` result of this session listed; it is written as the report cleans it
    (`one_line`, cut at 200 characters). Otherwise `"<unlisted>"`. The `tools` event itself
@@ -24,12 +26,16 @@ The doors:
 5. Argument values, structured result values and the error message: markers, unless their
    path is on the `Allowlist`. An allowlisted path keeps a scalar found exactly there: a string
    of at most 256 characters, an integer within +-(2**53 - 1), a finite float, a boolean or
-   null. Objects are entered only along allowlisted paths (their other keys are counted, not
-   written), arrays are transparent, and an event is looked into at most 8 levels deep and
-   200 nodes wide. `error.data` and the rest of a message have no door.
+   null; a string that starts with `<redacted` or is `<unlisted>` is not kept, so a marker is
+   always a marker. Objects are entered only along allowlisted paths (their other keys are
+   counted, not written); an array is entered only on the way to a deeper allowlisted key,
+   and a scalar that is an array element is never kept; an event is looked into at most 8
+   levels deep and 200 nodes wide. `error.data` and the rest of a message have no door.
 6. Client and server name and version, protocol version and capability names: kept only when
-   they match a fixed pattern or set, else a marker (or `"other"`).
+   they match a fixed pattern or set, else a marker (or `"other"`). A protocol version is
+   `YYYY-MM-DD` or a dotted number of at most three parts of at most four digits.
 7. Content block types: kept only from a fixed set; the length of the block is a number.
+   `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: a keyed hash (HMAC-SHA256 with a secret salt) of the full arguments, which is
    never written into any session file.
 
@@ -80,6 +86,8 @@ MAX_LINE_BYTES = 64 * 1024
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
 _SHRINKABLE = ("args", "result", "tools", "params")
 SAFE_INTEGER = 2**53 - 1
+MAX_ID = 2**31
+MAX_ERROR_CODE = 100_000
 UNLISTED = "<unlisted>"
 KEY_MARKER = "<redacted:key>"
 TOO_LARGE = "<redacted:too-large>"
@@ -93,7 +101,7 @@ _ERROR = "error"
 _PATH_ROOTS = (_ARGS, _RESULT)
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
-_PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]+(?:\.[0-9]+){0,2}")
+_PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
 _SIDES = {"client": "server", "server": "client"}
 _REASONS = ("close", "timeout", "error")
 
@@ -221,10 +229,6 @@ def _marker(value: object) -> str:
     return "<redacted:other>"
 
 
-def _safe_integer(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= SAFE_INTEGER
-
-
 @dataclass(frozen=True)
 class _View:
     """The allowlisted paths that apply to one tool, and every proper prefix of them."""
@@ -316,7 +320,7 @@ class _Walk:
         if in_array or path not in self._view.exact:
             return _marker(value)
         if isinstance(value, str):
-            return value if len(value) <= MAX_KEPT_STRING else _marker(value)
+            return value if _keepable_string(value) else _marker(value)
         if isinstance(value, bool) or value is None:
             return value
         if isinstance(value, int):
@@ -349,6 +353,11 @@ def _is_clean(name: object) -> bool:
     )
 
 
+def _keepable_string(value: str) -> bool:
+    """A kept string is short and never starts like a marker, so a marker is always a marker."""
+    return len(value) <= MAX_KEPT_STRING and not value.startswith("<redacted") and value != UNLISTED
+
+
 def _identity(value: object) -> object:
     """A client or server name or version: kept only when short and plain."""
     if (
@@ -370,8 +379,10 @@ def _method(value: object) -> str:
     return value if isinstance(value, str) and value in KNOWN_METHODS else "other"
 
 
-def _error_code(value: object) -> int | None:
-    return value if _safe_integer(value) else None
+def _error_code(value: object) -> object:
+    """A JSON-RPC error code: an integer in +-MAX_ERROR_CODE, else the marker of its type."""
+    plain = isinstance(value, int) and not isinstance(value, bool)
+    return value if plain and abs(value) <= MAX_ERROR_CODE else _marker(value)
 
 
 def _encoded_size(member: object) -> int | None:
@@ -440,6 +451,7 @@ class _Pending:
     started: float
     call: bool = False
     tool: str | None = None
+    ambiguous: bool = False
 
 
 class Recorder:
@@ -654,7 +666,7 @@ class Recorder:
         return None
 
     def _door_id(self, value: object) -> object:
-        if _safe_integer(value):
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < MAX_ID:
             return value
         try:
             canonical = json.dumps(value, sort_keys=True, ensure_ascii=True)
@@ -714,6 +726,10 @@ class Recorder:
             if len(names) > len(known):
                 event["capabilities_other"] = len(names) - len(known)
         if side in _SIDES:
+            earlier = self._pending.get((side, request_id))
+            if earlier is not None:
+                pending = earlier
+                pending.ambiguous = True
             self._pending[(side, request_id)] = pending
             self._pending.move_to_end((side, request_id))
             while len(self._pending) > MAX_PENDING:
@@ -727,6 +743,8 @@ class Recorder:
         response_id = self._door_id(message["id"])
         requester = _SIDES.get(side)
         pending = self._pending.pop((requester, response_id), None) if requester else None
+        if pending is not None and pending.ambiguous:
+            pending = None
         error = message.get("error")
         result = message.get("result")
         call = pending is not None and pending.call

@@ -218,17 +218,6 @@ def test_a_second_response_to_the_same_request_is_unpaired(session):
     assert "method" in first and "method" not in second
 
 
-def test_a_duplicate_request_id_pairs_with_the_latest(session):
-    session.mono.value = 1.0
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    session.mono.value = 2.0
-    session.client({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    session.mono.value = 2.5
-    session.server({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}})
-    response = session.of_kind("response")[0]
-    assert response["method"] == "tools/list" and response["ms"] == 500
-
-
 def test_server_to_client_requests_pair_with_the_clients_response(session):
     session.client({"jsonrpc": "2.0", "id": 1, "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": 1, "method": "sampling/createMessage", "params": {}})
