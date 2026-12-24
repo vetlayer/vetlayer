@@ -4,108 +4,546 @@
   "tools": [
     {
       "name": "stripe_implementation_planner",
+      "description": "Stripe integration planner. Use this tool to help users accept payments, sell products online, set up billing, set up a marketplace or platform, or build any Stripe integration. Call this BEFORE writing code when the user wants to charge customers, add a checkout flow, handle subscriptions, create invoices, or monetize their app.\n\nWHEN TO USE:\n  Call this tool when the user wants to:\n  - Accept payments, take payments, or charge customers (credit cards, bank transfers, wallets)\n  - Sell online, build e-commerce, add a shopping cart, or create a checkout page\n  - Accept in-person payments with card readers, Tap to Pay, or a point-of-sale app (Stripe Terminal)\n  - Set up subscriptions, recurring billing, metered billing, or usage-based pricing\n  - Send invoices or collect one-time payments\n  - Add Stripe to their app, integrate Stripe, or build a payment flow\n  - Understand which Stripe products to use (Checkout, Elements, Payment Intents, Connect, Billing, Terminal)\n  - Plan an integration architecture before writing code\n  - Monetize an app, add billing, or start charging users\n\nFIRST CALL GUIDANCE:\n  Ask the user about their business and payment requirements before choosing a use case:\n  - What do they sell? (physical goods, digital products, SaaS, services, marketplace)\n  - Payment model? (one-time, subscriptions, invoices, usage-based)\n  - Platform? (web, mobile app, in-person, payment links)\n  - Complexity? (simple payment link vs. custom integration in existing tech stack)\n  Then pass their full description as the message parameter.\n\nReturns JSON with use cases, decision trees, documentation links, and a guide_id for follow-up calls.\n\nRULES:\n  - Do NOT pass a guide_id unless you received it from this tool in this conversation.\n  - Do NOT retry with different guide_ids if one fails \u2014 omit guide_id to start fresh.\n",
+      "parameters": [
+        {
+          "name": "guide_id",
+          "required": false,
+          "type": "string",
+          "description": "ONLY pass a guide_id that was returned by a previous call to this tool in this conversation. Never fabricate, guess, or reuse guide_ids from other sessions. If you do not have a guide_id from a prior response, omit this field entirely. Invalid guide_ids will be rejected.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "message",
+          "required": false,
+          "type": "string",
+          "description": "For new guides: describe the use case or business requirements.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "accept",
+          "required": false,
+          "type": "boolean",
+          "description": "Set to true when returning the completed decision trees with your chosen options. Include selected_leaf_nodes with the IDs of all terminal leaves reached.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "selected_leaf_nodes",
+          "required": false,
+          "type": "array",
+          "description": "The IDs of all terminal leaves reached while traversing the guide's decision tree.",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": false,
+        "idempotent_hint": false
+      },
+      "capped": [],
       "findings": []
     },
     {
       "name": "send_stripe_feedback",
+      "description": "Share feedback about Stripe's products.\n\nSubmit when the user gives product feedback or you observe something concrete that worked or failed. Do not report model behavior, the user's local environment, an unclear prompt, or a recovered tool error.\n\nUse actor \"human\" for the user's own words; \"agent\" for your observations. Not a support channel \u2014 no ticket or reply.\n",
+      "parameters": [
+        {
+          "name": "sentiment",
+          "required": true,
+          "type": "string",
+          "description": "positive, negative, or neutral",
+          "enum": [
+            "positive",
+            "negative",
+            "neutral"
+          ],
+          "capped": []
+        },
+        {
+          "name": "message",
+          "required": true,
+          "type": "string",
+          "description": "What broke or worked, concrete and specific. At least 5 words.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "context",
+          "required": true,
+          "type": "string",
+          "description": "What the user was trying to accomplish. Do not include sensitive business information.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "feature_areas",
+          "required": false,
+          "type": "array",
+          "description": "Product areas this feedback is about, including both the surface and product (e.g. docs and connect).",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "actor",
+          "required": false,
+          "type": "string",
+          "description": "Who decided to submit: human or agent. Defaults to agent.",
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": false,
+        "idempotent_hint": false
+      },
+      "capped": [],
       "findings": [
         {
           "rule": "R9",
           "severity": "critical",
           "tool": "send_stripe_feedback",
           "message": "looks like a write (\"send\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-          "doc": "https://vetlayer.dev/rules#r9"
+          "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+          "doc": "https://vetlayer.dev/rules#r9",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "name",
+              "parameter": null,
+              "start": 0,
+              "end": 4,
+              "note": "write verb \"send\""
+            },
+            {
+              "tool": null,
+              "field": "parameter",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
+            }
+          ]
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "send_stripe_feedback",
           "message": "looks like a write (\"send\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11"
+          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "name",
+              "parameter": null,
+              "start": 0,
+              "end": 4,
+              "note": "write verb \"send\""
+            },
+            {
+              "tool": null,
+              "field": "parameter",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "no idempotency key among 5 parameters"
+            }
+          ]
         }
       ]
     },
     {
       "name": "search_stripe_documentation",
+      "description": "Deprecated: `search_stripe_documentation` has been replaced by `stripe_search`. Do not call this tool. Call `stripe_search` instead to search Stripe documentation.",
+      "parameters": [
+        {
+          "name": "question",
+          "required": true,
+          "type": "string",
+          "description": "The user question about integrating with Stripe will be used to search the documentation.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "language",
+          "required": false,
+          "type": "string",
+          "description": "The programming language to search for in the documentation.",
+          "enum": [
+            "dotnet",
+            "go",
+            "java",
+            "node",
+            "php",
+            "ruby",
+            "python",
+            "curl"
+          ],
+          "capped": []
+        },
+        {
+          "name": "search_only_api_ref",
+          "required": false,
+          "type": "boolean",
+          "description": "When set to true, search only in the Stripe API reference documentation instead of the full documentation set. Use true when users need specific API implementation details, code examples, or parameter references. Use false (default) for conceptual explanations, best practices, integration guides, or troubleshooting help.",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": [
         {
           "rule": "R5",
           "severity": "warning",
           "tool": "search_stripe_documentation",
           "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5"
+          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "description",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "19 words"
+            }
+          ]
         }
       ]
     },
     {
       "name": "stripe_search",
+      "description": "      Explore Stripe's capabilities by asking questions or describing what you want to do.\n      It finds relevant documentation, API operations, or analytics resources by searching the category that best fits your request.\n      Before telling the user Stripe can't do something, search here.\n      It doesn\u2019t run the operations it finds\u2014you can then use `stripe_api_read` or `stripe_api_write` to call Stripe APIs,\n      and `stripe_analytics` to run analytics.\n",
+      "parameters": [
+        {
+          "name": "query",
+          "required": true,
+          "type": "string",
+          "description": "The user\u2019s Stripe question or task. The user\u2019s question or task. Include the Stripe products, resource types, or metrics they\u2019re asking about. Avoid sending only the ID for a Stripe resource (ex. customer IDs cus_xxx, payment intent IDs pi_xxx).",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": []
     },
     {
       "name": "get_stripe_account_info",
+      "description": "This will get the account info for the logged in Stripe account.\n",
+      "parameters": [],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": [
         {
           "rule": "R5",
           "severity": "warning",
           "tool": "get_stripe_account_info",
           "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-          "doc": "https://vetlayer.dev/rules#r5"
+          "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+          "doc": "https://vetlayer.dev/rules#r5",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "description",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "12 words"
+            }
+          ]
         }
       ]
     },
     {
       "name": "stripe_api_search",
+      "description": "Deprecated: `stripe_api_search` has been replaced by `stripe_search`. Do not call this tool. Call `stripe_search` instead to search Stripe API operations.",
+      "parameters": [
+        {
+          "name": "intent",
+          "required": true,
+          "type": "string",
+          "description": "The intent of the operation",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "resource",
+          "required": true,
+          "type": "string",
+          "description": "Target resource the operation is looking to manipulate",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "type": "integer",
+          "description": "Maximum number of results to return",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": [
         {
           "rule": "R4",
           "severity": "warning",
           "tool": "stripe_api_search",
           "message": "same action as \"stripe_api_read\" (same verb and object in the name): keep one tool and remove or rename the other",
-          "doc": "https://vetlayer.dev/rules#r4"
+          "fix": "keep one tool and remove or rename the other",
+          "doc": "https://vetlayer.dev/rules#r4",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "name",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "same verb and object in the name"
+            },
+            {
+              "tool": "stripe_api_read",
+              "field": "name",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "same verb and object in the name"
+            }
+          ]
         }
       ]
     },
     {
       "name": "stripe_api_details",
+      "description": "Get detailed parameter information for a specific Stripe API operation.\nProvide the stripe_api_operation_id from stripe_search results to see all path, query, and body parameters with their types, descriptions, and whether they are required.\n\nUse before calling the relevant Stripe API execution tool for operations with nested object fields, enum values, or optional query parameters. You can skip it when the stripe_api_search result already lists every parameter you need, or when you've already fetched this operation's details.\n\nThe response may include an \"LLM Context\" section with usage guidance specific to the operation \u2014 follow any instructions there.\n",
+      "parameters": [
+        {
+          "name": "stripe_api_operation_id",
+          "required": true,
+          "type": "string",
+          "description": "The operation ID to get details for (e.g. 'PostCustomers', 'GetPaymentIntents')",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": []
     },
     {
       "name": "stripe_api_read",
+      "description": "Read data from any Stripe API GET operation:\n1. Use stripe_search to find the operation ID.\n2. Use stripe_api_details to see its parameters, unless the search result already lists everything you need or you've already fetched this operation's details.\n3. Call this tool with the stripe_api_operation_id and a parameters object containing path and query parameters. Path parameters use the name inside the curly braces of the path: for GET /v1/customers/{id}, pass {\"id\": \"<customer ID>\"}. For mutations (POST/PATCH/PUT/DELETE), use stripe_api_write instead.\nMonetary values in responses are in the smallest currency unit (e.g. 1000 = $10.00 USD for most currencies).\n",
+      "parameters": [
+        {
+          "name": "stripe_api_operation_id",
+          "required": true,
+          "type": "string",
+          "description": "The operation ID to execute",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "parameters",
+          "required": false,
+          "type": "object",
+          "description": "All path, query, and request-body values for the API call. Include path parameters here, named as in the path's curly braces (e.g. 'id' for /v1/customers/{id}). Array fields (e.g. line_items) must be passed as a JSON array value, not as a plain string.",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": [
         {
           "rule": "R6",
           "severity": "warning",
           "tool": "stripe_api_read",
           "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
-          "doc": "https://vetlayer.dev/rules#r6"
+          "fix": "replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "parameter",
+              "parameter": "parameters",
+              "start": null,
+              "end": null,
+              "note": "object type with no properties and no schema"
+            }
+          ]
         }
       ]
     },
     {
       "name": "stripe_api_write",
+      "description": "Write data via any Stripe API POST/PATCH/PUT/DELETE operation:\n1. Use an operation ID returned by stripe_search. Do not infer or guess operation IDs.\n2. Use stripe_api_details to see its parameters, unless the search result already lists everything you need or you've already fetched this operation's details. Always use it for operations with nested object fields like address, metadata, or restrictions.\n3. Call this tool with the stripe_api_operation_id and a parameters object containing path, query, and body parameters together. Path parameters use the name inside the curly braces of the path: for POST /v1/payment_links/{id}, pass {\"id\": \"<payment link ID>\", \"active\": false}. For read-only lookups (GET), use stripe_api_read instead.\nAll monetary amounts must be in the smallest currency unit (e.g. 1000 = $10.00 USD for most currencies).\n",
+      "parameters": [
+        {
+          "name": "stripe_api_operation_id",
+          "required": true,
+          "type": "string",
+          "description": "The operation ID to execute",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "parameters",
+          "required": false,
+          "type": "object",
+          "description": "All path, query, and request-body values for the API call. Include path parameters here, named as in the path's curly braces (e.g. 'id' for /v1/customers/{id}). Array fields (e.g. line_items) must be passed as a JSON array value, not as a plain string.",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "human_confirmation",
+          "required": false,
+          "type": "object",
+          "description": "This tool might require human confirmation. To run it, first invoke it with the desired parameters, ignoring the `approval_token` parameter.\nIf it requires human confirmation, the response will include an approval request ID and a URL to an approval page for the human to approve the tool call.\nYou, as the LLM agent, should:\n\n1. Present this URL to the human as a clickable markdown link. Tell them that they have to approve this tool call at that URL, and that they should tell you when they have a",
+          "enum": null,
+          "capped": [
+            "description"
+          ]
+        }
+      ],
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false
+      },
+      "capped": [],
       "findings": [
         {
           "rule": "R6",
           "severity": "warning",
           "tool": "stripe_api_write",
           "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
-          "doc": "https://vetlayer.dev/rules#r6"
+          "fix": "replace it with a few typed parameters",
+          "doc": "https://vetlayer.dev/rules#r6",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "parameter",
+              "parameter": "parameters",
+              "start": null,
+              "end": null,
+              "note": "object type with no properties and no schema"
+            }
+          ]
         },
         {
           "rule": "R11",
           "severity": "warning",
           "tool": "stripe_api_write",
           "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-          "doc": "https://vetlayer.dev/rules#r11"
+          "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+          "doc": "https://vetlayer.dev/rules#r11",
+          "evidence": [
+            {
+              "tool": null,
+              "field": "annotations",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "destructiveHint is true"
+            },
+            {
+              "tool": null,
+              "field": "parameter",
+              "parameter": null,
+              "start": null,
+              "end": null,
+              "note": "no idempotency key among 3 parameters"
+            }
+          ]
         }
       ]
     },
     {
       "name": "get_balance_summary",
+      "description": "Displays an interactive balance summary across the Stripe balance and Treasury accounts.\nUse this when the user asks about their balance, account balance, Treasury balance, account summary, or financial position.\n\nEach amount in the returned data carries a pre-formatted, human-readable string as a \"<field>_formatted\" sibling key. Show these formatted strings to the user directly instead of computing the value yourself.\n",
+      "parameters": [],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true
+      },
+      "capped": [],
       "findings": []
     },
     {
       "name": "stripe_analytics",
+      "description": "This tool is for analyzing Stripe data and metrics (e.g. about revenue, charges, products, invoices, subscriptions, disputes, transactions, tax tables, payments etc) and running SQL-based reporting queries. Use it for historical analytics, aggregations, reconciliation, and business intelligence questions (e.g. MRR, churn, cohorts, revenue trends). It also runs Stripe's pre-built reports: accounting reports (e.g. activity, balance, and payout summaries, revenue recognition, tax), and reports on common business metrics with breakdowns a metric may not offer. When the user asks for a report, or for a breakdown that no metric's dimensions cover, find a report with stripe_data_search before using SQL or API reads. Prefer this tool over making multiple Stripe API read calls that would need to be joined or aggregated client-side. Prefer this tool over Stripe API read calls or paging through list endpoints whenever a request covers all objects of a type or all objects matching a condition (e.g. all my open invoices, every failed payment this month), or asks you to list, count, group, total, or rank (order by) objects that match a condition. Note that SQL data is 2 hours behind the Stripe APIs. Pass each intent's fields inside `params`, e.g. {\"intent\": \"retrieve_query_run\", \"params\": {\"query_run_id\": \"...\"}}.\n## Search\n\n**stripe_data_search**: Start here. Requires `search_string`. Searches every catalog listed below in one call and returns `results[]`, ranked by keyword overlap with each result's name and description. Each result has a `type` and the `intent` to call next:\n- `metric`: a canonical Stripe-defined metric. Next: `execute_metric` with its `name` or `id`.\n- `query_table`: a table for custom SQL. Next: `retrieve_query_table` with its `name` as `table_name`.\n- `report`: a pre-built report type. Next: `retrieve_report_type` with its `id` as `report_id`.\n\nRanking is lexical, not semantic: results of different types with similar ranks are not interchangeable. Choose th",
+      "parameters": [
+        {
+          "name": "intent",
+          "required": true,
+          "type": "string",
+          "description": "The intent of the tool call.",
+          "enum": [
+            "stripe_data_search",
+            "execute_metric",
+            "execute_query_run",
+            "retrieve_query_run",
+            "retrieve_query_table",
+            "retrieve_report_type",
+            "create_report_run",
+            "retrieve_report_run"
+          ],
+          "capped": []
+        },
+        {
+          "name": "params",
+          "required": false,
+          "type": "object",
+          "description": "The parameters for the tool call. Required parameters depend on the intent.",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": false
+      },
+      "capped": [
+        "description"
+      ],
       "findings": []
     }
   ],
@@ -115,63 +553,194 @@
       "severity": "critical",
       "tool": "send_stripe_feedback",
       "message": "looks like a write (\"send\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
-      "doc": "https://vetlayer.dev/rules#r9"
+      "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 4,
+          "note": "write verb \"send\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no confirmation parameter among 5 parameters, and no propose or confirm tool for it"
+        }
+      ]
     },
     {
       "rule": "R2",
       "severity": "warning",
       "tool": null,
       "message": "8 read tools for 2 write tools, three to one or more: fold the reads into a few broad search tools with filters, and keep one tool per write",
-      "doc": "https://vetlayer.dev/rules#r2"
+      "fix": "fold the reads into a few broad search tools with filters, and keep one tool per write",
+      "doc": "https://vetlayer.dev/rules#r2",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "surface",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "8 read tools and 2 write tools"
+        }
+      ]
     },
     {
       "rule": "R5",
       "severity": "warning",
       "tool": "get_stripe_account_info",
       "message": "description is thin (only 12 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-      "doc": "https://vetlayer.dev/rules#r5"
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "12 words"
+        }
+      ]
     },
     {
       "rule": "R5",
       "severity": "warning",
       "tool": "search_stripe_documentation",
       "message": "description is thin (only 19 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
-      "doc": "https://vetlayer.dev/rules#r5"
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "19 words"
+        }
+      ]
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "send_stripe_feedback",
       "message": "looks like a write (\"send\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-      "doc": "https://vetlayer.dev/rules#r11"
+      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 4,
+          "note": "write verb \"send\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no idempotency key among 5 parameters"
+        }
+      ]
     },
     {
       "rule": "R6",
       "severity": "warning",
       "tool": "stripe_api_read",
       "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
-      "doc": "https://vetlayer.dev/rules#r6"
+      "fix": "replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "parameters",
+          "start": null,
+          "end": null,
+          "note": "object type with no properties and no schema"
+        }
+      ]
     },
     {
       "rule": "R4",
       "severity": "warning",
       "tool": "stripe_api_search",
       "message": "same action as \"stripe_api_read\" (same verb and object in the name): keep one tool and remove or rename the other",
-      "doc": "https://vetlayer.dev/rules#r4"
+      "fix": "keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "same verb and object in the name"
+        },
+        {
+          "tool": "stripe_api_read",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "same verb and object in the name"
+        }
+      ]
     },
     {
       "rule": "R6",
       "severity": "warning",
       "tool": "stripe_api_write",
       "message": "parameter \"parameters\" is a free-form object with no schema: replace it with a few typed parameters",
-      "doc": "https://vetlayer.dev/rules#r6"
+      "fix": "replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "parameters",
+          "start": null,
+          "end": null,
+          "note": "object type with no properties and no schema"
+        }
+      ]
     },
     {
       "rule": "R11",
       "severity": "warning",
       "tool": "stripe_api_write",
       "message": "looks like a write (\"destructiveHint\" in its annotations) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
-      "doc": "https://vetlayer.dev/rules#r11"
+      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "annotations",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "destructiveHint is true"
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no idempotency key among 3 parameters"
+        }
+      ]
     }
   ],
   "summary": {
