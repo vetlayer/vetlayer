@@ -7,6 +7,7 @@ planted where a door keeps it, which the generator knows by construction and fro
 allowlist; every other marker must be absent, also in its case-changed and JSON-escaped forms.
 """
 
+import json
 import random
 import re
 from dataclasses import dataclass, field
@@ -990,6 +991,14 @@ def _check_seed(seed: int, directory: Path, pending_cap: int, batch_cap: int) ->
         for form in (low, escaped):
             if form in lowered:
                 problems.append(f"marker {marker} present as {form!r}")
+    for line in raw.decode("ascii", "replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and "class" in event:
+            if event["class"] not in ("read", "write", None):
+                problems.append(f"class outside the fixed set: {event['class']!r}")
     for marker in plan.must:
         if marker not in lowered:
             problems.append(f"marker {marker} was kept by a door but is missing")
@@ -1037,7 +1046,7 @@ def leak_marker(value: object) -> str:
 
 
 def leak_listed(self: Any, name: object) -> Any:
-    return record._Listed(name, frozenset()) if isinstance(name, str) and name else None
+    return record._Listed(name, frozenset(), "read") if isinstance(name, str) and name else None
 
 
 @pytest.mark.parametrize(

@@ -53,6 +53,10 @@ The doors:
 4. Argument keys: a top-level key of a tool call's arguments is kept only when its exact
    characters are those of a clean property name the tool declared; it is written as declared.
    The other keys are counted under `<redacted:key>`.
+   A `tools/call` request whose tool is registered also writes `class`: the class of the
+   listing the registry currently holds for that name (`"read"`, `"write"` or null), so the
+   latest `tools/list` that names the tool wins and a tool that leaves a later list keeps the
+   class it last had. The value comes only from that fixed set; an unlisted call has no `class`.
 5. Argument values, structured result values and the error message: markers, unless their
    path is on the `Allowlist`. An allowlisted path keeps a scalar found exactly there: a string
    of at most 256 characters, an integer within +-(2**53 - 1), a finite float, a boolean or
@@ -391,6 +395,7 @@ class _Listed:
 
     name: str
     declared: frozenset[str]
+    kind: str | None = None
 
 
 def _is_clean(name: object) -> bool:
@@ -934,6 +939,8 @@ class Recorder:
             tool = listed.name if listed is not None else None
             arguments = params.get("arguments", {})
             event["tool"] = tool if tool is not None else UNLISTED
+            if listed is not None:
+                event["class"] = listed.kind
             declared = listed.declared if listed is not None else frozenset()
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
             digest = self._args_hash(arguments)
@@ -1085,5 +1092,5 @@ class Recorder:
             if dropped:
                 params_unclean[name] = dropped
             if name in self._tools or len(self._tools) < MAX_TOOLS:
-                self._tools[name] = _Listed(name, frozenset(declared))
+                self._tools[name] = _Listed(name, frozenset(declared), kind)
         self._write("tools", _fit_tools(tools, params, params_unclean, unclean))
