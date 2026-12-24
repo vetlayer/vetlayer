@@ -8,6 +8,53 @@ Vetlayer vets the MCP server your customers' AI agents use.
 
 Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, Vetlayer configures none, and nothing is sent.
 
+## Install
+
+Vetlayer is not on PyPI yet. It needs Python 3.12 or later. There are two ways to get it from the public repository.
+
+The first runs it with uv, without installing it:
+
+```
+uvx --from git+https://github.com/vetlayer/vetlayer vetlayer --version
+```
+
+The second installs the `vetlayer` command into the current environment:
+
+```
+pip install git+https://github.com/vetlayer/vetlayer
+```
+
+## Lint a server
+
+Give `vetlayer lint` one source: a server it starts over stdio, a server at a streamable HTTP address, or a saved tool list.
+
+```
+vetlayer lint --stdio "python server.py"
+```
+
+```
+vetlayer lint --url https://your-server.example/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+```
+vetlayer lint --file tools-list.json
+```
+
+The exit code is 1 when a finding is critical, 2 when the server or file cannot be read, and otherwise 0; `--fail-on warning` makes a warning count too. The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
+
+The text output has one group per rule that found something, the group with the most severe finding first, and a closing line with the totals and the exit code. This is a shortened sample from the bike shop in `examples/bikeshop/` (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
+
+```
+bikeshop: 9 tools
+
+R1  Tools are tasks, not endpoints  (1 critical)
+  critical  -  8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint
+...
+26 findings: 5 critical, 21 warning, 0 info. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.
+```
+
+The fourteen rules are explained in the post at https://vetlayer.dev/posts/design-rules, and each rule has its own section at https://vetlayer.dev/rules.
+
 ## Three real reports
 
 `vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys). These are the reports as the tool printed them; nothing was edited.
@@ -77,6 +124,6 @@ A scan runs four servers at a time, gives each attempt 15 seconds (closing the s
 
 `servers.yaml` in this repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry.
 
-Status: pre-release. The design rules are published first; the tools follow. Watch this repository or check back in early 2027.
+Status: pre-release. The design rules are published first; the tools follow. Watch this repository or check back in early 2027. `vetlayer lint` and `vetlayer scan` work today; `vetlayer proxy`, `vetlayer report` and `vetlayer guard` are not built yet.
 
 License: Apache 2.0.
