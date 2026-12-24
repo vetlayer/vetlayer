@@ -973,6 +973,84 @@ def test_a_stored_report_with_huge_numbers_still_renders(fmt):
     assert render.to_markdown(base) and render.to_html(base)
 
 
+# ---------------------------------------------------------------- fixes 1, section E
+
+
+def two_r6(fix_a: str, fix_b: str, server="shop", tool_a="a") -> Report:
+    """Two R6 findings with different fixes, so each row carries its own fix."""
+    surf = surface(tool_a, "b", name=server)
+    found = [
+        Finding(
+            rule="R6",
+            severity="warning",
+            tool=name,
+            message=f"seen {name}: {fix}",
+            fix=fix,
+            doc=doc_url("R6"),
+        )
+        for name, fix in ((tool_a, fix_a), ("b", fix_b))
+    ]
+    return build_report(surf, found)
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
+def test_markdown_escapes_the_fix_printed_on_each_row(hostile):
+    base = render.to_markdown(two_r6("cut one", "cut two"))
+    page = render.to_markdown(two_r6(hostile + " one", hostile + " two"))
+    assert_adds_no_structure(page, base)
+    assert_adds_no_structure(render.to_markdown(two_r6(hostile + " x", "plain")), base)
+
+
+def test_markdown_prints_the_fix_of_each_row_after_what_was_seen():
+    page = render.to_markdown(two_r6("cut one", "cut two"))
+    assert "| a | - | Seen a. Cut one. |" in page
+    assert "| b | - | Seen b. Cut two. |" in page
+    assert "\nFix: " not in page
+
+
+def test_markdown_what_was_read_cannot_nest_a_list_or_a_heading():
+    names = ["- a", "+ a", "1. a", "12) a", "= a", "# a", "> a", "* a", "\\- a", "-"]
+    page = render.to_markdown(build_report(surface(*names), []))
+    read = page.split("## What was read\n\n", 1)[1].splitlines()
+    assert len(read) == len(names)
+    for line in read:
+        assert line.startswith("- ")
+        body = line[2:]
+        assert not re.match(r"([-+*=>#]|[0-9]+[.)])(\s|$)", body), line
+    assert read[0] == "- \\- a" and read[2] == "- 1\\. a"
+
+
+def test_a_cut_name_shows_the_cut_mark_in_what_was_read_and_in_the_lead_in_both_formats():
+    report = build_report(surface("cut", "ok", name="Acme"), [])
+    report = report.model_copy(
+        update={
+            "tools": [ToolReport(name="cut", capped=["name"]), ToolReport(name="ok")],
+            "capped": ["server"],
+        }
+    )
+    assert "\n- cut\u2026\n- ok\n" in render.to_markdown(report)
+    assert "<code>cut\u2026</code><code>ok</code>" in render.to_html(report)
+    nine = build_report(surface("a", name="Acme"), [finding("a", "m", "R9", "critical")])
+    nine = nine.model_copy(update={"capped": ["server"]})
+    lead = "Acme\u2026\u2019s only tool writes without asking a person."
+    assert lead in render.to_markdown(nine)
+    assert lead in render.to_html(nine)
+
+
+def test_a_cut_parameter_name_and_type_show_the_cut_mark_in_both_formats():
+    param = ParameterReport(
+        name="status",
+        required=False,
+        type="string",
+        description="open",
+        enum=None,
+        capped=["name", "type"],
+    )
+    report = span_report(0, 4, field="parameter", parameter="status", parameters=[param])
+    assert "status\u2026 (string\u2026) \u201copen\u201d" in render.to_markdown(report)
+    assert "<code>status\u2026</code> (string\u2026)" in render.to_html(report)
+
+
 if __name__ == "__main__":
     GOLDEN_MD.parent.mkdir(parents=True, exist_ok=True)
     for golden, source in GOLDEN_FILES:

@@ -276,6 +276,7 @@ def test_r5_r9_and_r11_count_findings_and_other_rules_count_distinct_tool_names(
         fnd("R9", "critical", "a"),
         fnd("R9", "critical", "a"),
         fnd("R11", "warning", "a"),
+        fnd("R11", "warning", "a"),
         fnd("R7", "warning", "ghost"),
         fnd("R7", "warning", "ghost"),
     ]
@@ -283,7 +284,7 @@ def test_r5_r9_and_r11_count_findings_and_other_rules_count_distinct_tool_names(
     assert by_id(result, "R5").where == "2 tools"
     assert by_id(result, "R6").where == "2 tools"
     assert by_id(result, "R9").where == "2 tools"
-    assert by_id(result, "R11").where == "1 tool"
+    assert by_id(result, "R11").where == "2 tools"
     assert by_id(result, "R7").where == "1 tool"
 
 
@@ -1446,3 +1447,110 @@ def test_the_flatten_cache_does_not_outlive_one_summarize_call():
     second = summarize(defined_report(changed, findings=[fnd("R5", "warning", "a")]))
     assert section(first, "R5").rows[0].served.text.plain == "One."
     assert section(second, "R5").rows[0].served.text.plain == "Two."
+
+
+# ---------------------------------------------------------------- fixes 1, section E
+
+
+def held_with(*tools: ToolReport, findings=()) -> Report:
+    return defined_report(*tools, findings=findings)
+
+
+def test_a_parameters_name_and_type_show_the_cut_mark_when_they_were_cut():
+    param = ParameterReport(
+        name="status",
+        required=False,
+        type="string",
+        description="open",
+        enum=None,
+        capped=["name", "type", "description"],
+    )
+    tool = ToolReport(name="a", description="d", parameters=[param])
+    item = Evidence(field="parameter", parameter="status", note="x")
+    found = [fnd("R7", "warning", "a", evidence=[item])]
+    [row] = section(summarize(held_with(tool, findings=found)), "R7").rows
+    cell = row.served
+    assert (cell.parameter, cell.type, cell.text.plain) == (
+        "status\u2026",
+        "string\u2026",
+        "open\u2026",
+    )
+    plain = ParameterReport(
+        name="status", required=False, type="string", description="", enum=None, capped=[]
+    )
+    tool = ToolReport(name="a", description="d", parameters=[plain])
+    [row] = section(summarize(held_with(tool, findings=found)), "R7").rows
+    assert (row.served.parameter, row.served.type) == ("status", "string")
+
+
+def test_a_cut_description_with_a_span_keeps_the_cut_mark_after_the_span():
+    raw = "Gets open tickets."
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[Tool(name="a", description=raw, input_schema={})],
+    )
+    item = Evidence(field="description", start=5, end=9, note="x")
+    report = build_report(surf, [fnd("R5", "warning", "a", evidence=[item])])
+    report = report.model_copy(
+        update={"tools": [report.tools[0].model_copy(update={"capped": ["description"]})]}
+    )
+    [row] = section(summarize(report), "R5").rows
+    text = row.served.text
+    assert (text.before, text.span, text.after) == ("Gets ", "open", " tickets.\u2026")
+
+
+def test_a_cut_tool_name_shows_the_cut_mark_in_a_row_and_in_the_by_tool_list():
+    tool = ToolReport(name="long", description="d", capped=["name"])
+    result = summarize(held_with(tool, findings=[fnd("R5", "warning", "long")]))
+    assert section(result, "R5").rows[0].tool.plain == "long\u2026"
+    assert result.tool_sections[0].tool.plain == "long\u2026"
+
+
+@pytest.mark.parametrize("other", ["b", "long"])
+def test_an_evidence_item_about_another_tool_gives_neither_the_span_nor_the_cell(other):
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[
+            Tool(
+                name="a",
+                description="Gets open tickets.",
+                input_schema={
+                    "properties": {"p": {"type": "string", "description": "open or closed"}}
+                },
+            ),
+            Tool(name="b", description="Another one.", input_schema={}),
+        ],
+    )
+    items = [
+        Evidence(tool=other, field="parameter", parameter="p", start=0, end=4, note="x"),
+        Evidence(tool=other, field="name", start=0, end=1, note="x"),
+        Evidence(tool=other, field="description", start=5, end=9, note="x"),
+    ]
+    [row] = section(
+        summarize(build_report(surf, [fnd("R7", "warning", "a", evidence=items)])), "R7"
+    ).rows
+    assert row.served.kind == "description"  # not the parameter the other tool's item names
+    assert row.served.text.plain == "Gets open tickets." and not row.served.text.marked
+    assert not row.tool.marked
+    # the same items on the finding's own tool do mark
+    own = [i.model_copy(update={"tool": None}) for i in items]
+    [row] = section(
+        summarize(build_report(surf, [fnd("R7", "warning", "a", evidence=own)])), "R7"
+    ).rows
+    assert row.served.kind == "parameter" and row.served.text.span == "open"
+    assert row.tool.span == "a"
+
+
+def test_a_span_after_leading_white_space_marks_the_same_characters():
+    assert shown("   Gets open tickets.", (3, 7)) == ("", "Gets", " open tickets.")
+    assert shown("\n\t Gets open tickets.", (8, 12)) == ("Gets ", "open", " tickets.")
+    assert shown("  \x1b Gets open", (4, 8)) == ("", "Gets", " open")
+
+
+def test_a_span_in_a_name_after_leading_spaces_marks_the_same_characters():
+    # Only a name keeps its leading spaces until the end, so only there does the shift matter.
+    assert shown("  ab_cd", (2, 4), collapse=False, limit=200) == ("", "ab", "_cd")
+    assert shown(" \t x_y", (3, 4), collapse=False, limit=200) == ("", "x", "_y")
+    assert shown("  ", (0, 2), collapse=False, limit=200) is None

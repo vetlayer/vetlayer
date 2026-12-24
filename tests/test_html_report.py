@@ -20,6 +20,7 @@ from test_render import (
     full_report,
     parameter_of,
     span_report,
+    two_r6,
     without_offsets,
 )
 from test_render import surface as plain_surface
@@ -1340,3 +1341,23 @@ if __name__ == "__main__":
         with open(GOLDEN_DIR / golden, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(to_html(make()))
         print(golden)
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
+def test_the_fix_printed_on_each_row_adds_no_tag_and_no_attribute(hostile):
+    base = parse(to_html(two_r6("cut one", "cut two")))
+    for report in (
+        two_r6(hostile + " one", hostile + " two"),
+        two_r6(hostile + " x", "plain"),
+    ):
+        page = parse(to_html(report))
+        assert page.flat == base.flat
+    if expected_line(hostile):
+        text = parse(to_html(two_r6(hostile + " one", "plain"))).root.text()
+        assert sentence(expected_line(hostile + " one", 400)) in text
+
+
+def test_each_row_of_a_rule_with_different_fixes_says_its_own():
+    rows = sections(two_r6("cut one", "cut two")).find("tbody")[0].find("tr")
+    saw = [r.find("td")[2].text() for r in rows]
+    assert saw == ["Seen a. Cut one.", "Seen b. Cut two."]
