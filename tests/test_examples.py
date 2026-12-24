@@ -141,6 +141,27 @@ def test_examples_readme_content():
         assert not re.search(rf"\$?{name}\s*=", text)
 
 
+def _what_is_here() -> str:
+    m = re.search(r"^## What is here\n(.*?)(?=^## )", _read(EXAMPLES / "README.md"), re.M | re.S)
+    assert m, "docs/examples/README.md has no '## What is here' section"
+    return m.group(1)
+
+
+def test_what_is_here_says_what_the_reports_hold():
+    text = _what_is_here()
+    assert "no tool descriptions" not in text
+    assert "no schemas" not in text
+    for phrase in [
+        "the same report `vetlayer lint --format json` prints",
+        "name and version as the server reported them",
+        "for each tool its name, description, parameters and annotation hints as served",
+        "cut to fixed limits",
+        "each with its fix and its evidence",
+        "no raw schemas",
+    ]:
+        assert phrase in text, phrase
+
+
 @pytest.mark.parametrize("readme", [ROOT / "README.md", EXAMPLES / "README.md"], ids=str)
 def test_readmes_have_no_judgment_words_or_em_dashes(readme):
     text = _read(readme)

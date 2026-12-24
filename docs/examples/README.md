@@ -2,7 +2,7 @@
 
 ## What is here
 
-One directory per server host. Each holds `report.json`, the full report in the same shape `vetlayer lint --format json` always prints, and `report.md`, the same report as Markdown. They contain the server's name and version string as the server reported them, its tool names, the parameter names and annotation names quoted in findings, and Vetlayer's findings. They contain no tool descriptions and no schemas.
+One directory per server host. Each holds `report.json`, the same report `vetlayer lint --format json` prints, and `report.md`, the same report as Markdown. `report.json` holds the server's name and version as the server reported them; for each tool its name, description, parameters and annotation hints as served, cut to fixed limits; and Vetlayer's findings, each with its fix and its evidence. It holds no raw schemas. `report.md` shows the findings and the tools they name; it does not repeat the descriptions.
 
 ## How they were made
 
