@@ -1,0 +1,268 @@
+"""The report's sections, each on small hand-made indexes, and `--since`."""
+
+import sqlite3
+from datetime import UTC, datetime
+
+import pytest
+from report_sessions import hand_index
+
+from vetlayer.report import (
+    SinceError,
+    Source,
+    last_call_errors,
+    never_called,
+    parse_since,
+    repeated_calls,
+    sequences,
+    tool_rows,
+    totals,
+    writes_without_read,
+)
+
+NOW = datetime(2026, 3, 10, 12, 30, 45, 678901, tzinfo=UTC)
+
+
+def test_since_accepts_a_day_a_moment_and_a_span():
+    assert parse_since("2026-03-04", NOW) == "2026-03-04T00:00:00.000Z"
+    assert parse_since("2026-03-04T05:06:07Z", NOW) == "2026-03-04T05:06:07.000Z"
+    assert parse_since("7d", NOW) == "2026-03-03T12:30:45.678Z"
+    assert parse_since("36h", NOW) == "2026-03-09T00:30:45.678Z"
+    assert parse_since("99999d", NOW) < "1753"
+    assert parse_since("00005h", NOW) == "2026-03-10T07:30:45.678Z"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "7x", "2026-13-40", "-3d", "0d", "000d", "100000d", "d", "7D", "2026-3-4", " 7d", "7d\n",
+     "2026-03-04T05:06:07", "2026-03-04T25:06:07Z", "2026-03-04 05:06:07Z", "x" * 300, "٣d"],
+)  # fmt: skip
+def test_since_refuses_anything_else_without_echo(value):
+    with pytest.raises(SinceError) as raised:
+        parse_since(value, NOW)
+    assert len(value.strip()) < 2 or value.strip() not in str(raised.value)
+    assert "300" not in str(raised.value)
+
+
+def test_since_of_a_naive_clock_is_taken_as_utc():
+    assert parse_since("1h", NOW.replace(tzinfo=None)) == "2026-03-10T11:30:45.678Z"
+
+
+def source(tmp_path, since=None, **tables):
+    path = hand_index(tmp_path / "index.db", **tables)
+    return Source(sqlite3.connect(path), since)
+
+
+def s(*ids):
+    return [(sid, f"2026-03-0{n}T00:00:00.000Z") for n, sid in enumerate(ids, 1)]
+
+
+def c(session, seq, tool, ok=1, is_write=None, args=None):
+    return (session, seq, tool, ok, is_write, args)
+
+
+def test_totals_count_sessions_calls_errors_and_missing_responses(tmp_path):
+    calls = [c("a", 1, "x", 1), c("a", 2, "x", 0), c("b", 1, "y", None), c("b", 2, "y", 0)]
+    assert totals(source(tmp_path, sessions=s("a", "b"), calls=calls)) == {
+        "sessions": 2,
+        "tool_calls": 4,
+        "errors": 2,
+        "no_response": 1,
+        "first_session_start": "2026-03-01T00:00:00.000Z",
+        "last_session_start": "2026-03-02T00:00:00.000Z",
+    }
+
+
+def test_totals_of_nothing_are_zero_and_null(tmp_path):
+    assert totals(source(tmp_path)) == {
+        "sessions": 0,
+        "tool_calls": 0,
+        "errors": 0,
+        "no_response": 0,
+        "first_session_start": None,
+        "last_session_start": None,
+    }
+
+
+def test_a_session_with_no_start_is_in_the_report_and_outside_every_window(tmp_path):
+    sessions = [("a", None), ("b", "2026-03-02T00:00:00.000Z")]
+    calls = [c("a", 1, "x"), c("b", 1, "x")]
+    everything = totals(source(tmp_path, sessions=sessions, calls=calls))
+    assert (everything["sessions"], everything["tool_calls"]) == (2, 2)
+    assert everything["first_session_start"] == "2026-03-02T00:00:00.000Z"
+    (tmp_path / "index.db").unlink()
+    inside = totals(source(tmp_path, "2000-01-01T00:00:00.000Z", sessions=sessions, calls=calls))
+    assert (inside["sessions"], inside["tool_calls"]) == (1, 1)
+
+
+def test_the_window_start_is_inclusive(tmp_path):
+    calls = [c("a", 1, "x"), c("b", 1, "x"), c("b", 2, "x")]
+    kept = totals(source(tmp_path, "2026-03-02T00:00:00.000Z", sessions=s("a", "b"), calls=calls))
+    assert (kept["sessions"], kept["tool_calls"]) == (1, 2)
+    (tmp_path / "index.db").unlink()
+    later = totals(source(tmp_path, "2026-03-02T00:00:00.001Z", sessions=s("a", "b"), calls=calls))
+    assert later["sessions"] == 0
+
+
+def test_tools_are_ordered_by_calls_then_name_with_a_rate_from_answered_calls(tmp_path):
+    calls = [
+        c("a", 1, "b_tool", 0), c("a", 2, "b_tool", 1), c("a", 3, "b_tool", 1),
+        c("a", 4, "a_tool", 1), c("a", 5, "a_tool", 1), c("a", 6, "a_tool", None),
+        c("a", 7, "c_tool", None), c("a", 8, "d_tool", 0),
+    ]  # fmt: skip
+    assert tool_rows(source(tmp_path, sessions=s("a"), calls=calls)) == [
+        {"tool": "a_tool", "calls": 3, "errors": 0, "no_response": 1, "error_rate_percent": 0.0},
+        {"tool": "b_tool", "calls": 3, "errors": 1, "no_response": 0, "error_rate_percent": 33.3},
+        {"tool": "c_tool", "calls": 1, "errors": 0, "no_response": 1, "error_rate_percent": None},
+        {"tool": "d_tool", "calls": 1, "errors": 1, "no_response": 0, "error_rate_percent": 100.0},
+    ]
+
+
+def test_the_error_rate_rounds_half_up_to_one_decimal(tmp_path):
+    calls = [c("a", n, "t", 0 if n <= 1 else 1) for n in range(1, 17)]  # 1 of 16 = 6.25
+    assert tool_rows(source(tmp_path, sessions=s("a"), calls=calls))[0]["error_rate_percent"] == 6.3
+
+
+def test_pairs_count_neighbours_in_seq_order_and_break_ties_by_name(tmp_path):
+    calls = [
+        c("a", 2, "y"), c("a", 1, "x"), c("a", 3, "z"),
+        c("b", 1, "x"), c("b", 2, "y"),
+        c("c", 1, "q"),
+    ]  # fmt: skip
+    assert sequences(source(tmp_path, sessions=s("a", "b", "c"), calls=calls), 2) == [
+        {"tools": ["x", "y"], "count": 2},
+        {"tools": ["y", "z"], "count": 1},
+    ]
+
+
+def test_triples_need_three_calls_and_unlisted_is_a_name_like_any_other(tmp_path):
+    calls = [
+        c("a", 1, "x"), c("a", 2, "<unlisted>"), c("a", 3, "x"),
+        c("b", 1, "x"), c("b", 2, "<unlisted>"),
+    ]  # fmt: skip
+    found = sequences(source(tmp_path, sessions=s("a", "b"), calls=calls), 3)
+    assert found == [{"tools": ["x", "<unlisted>", "x"], "count": 1}]
+    (tmp_path / "index.db").unlink()
+    assert sequences(source(tmp_path, sessions=s("a"), calls=calls[3:]), 3) == []
+
+
+def test_only_the_ten_most_frequent_pairs_are_kept(tmp_path):
+    calls = [c("a", n, f"t{n:02d}") for n in range(1, 14)]
+    found = sequences(source(tmp_path, sessions=s("a"), calls=calls), 2)
+    assert len(found) == 10
+    assert found[0]["tools"] == ["t01", "t02"] and found[-1]["tools"] == ["t10", "t11"]
+
+
+def test_last_calls_that_returned_an_error_are_counted_per_tool(tmp_path):
+    calls = [
+        c("a", 1, "x", 0), c("a", 2, "y", 0),
+        c("b", 1, "y", 1), c("b", 2, "y", 0),
+        c("c", 1, "x", 0), c("c", 2, "x", 1),
+        c("d", 1, "x", None),
+        c("e", 1, "x", 0),
+    ]  # fmt: skip
+    found = last_call_errors(
+        source(tmp_path, sessions=s("a", "b", "c", "d", "e", "f"), calls=calls)
+    )
+    assert found == {
+        "sessions_with_calls": 5,
+        "ending_in_error": 3,
+        "tools": [{"tool": "y", "count": 2}, {"tool": "x", "count": 1}],
+    }
+
+
+def test_last_calls_of_nothing(tmp_path):
+    assert last_call_errors(source(tmp_path, sessions=s("a"))) == {
+        "sessions_with_calls": 0,
+        "ending_in_error": 0,
+        "tools": [],
+    }
+
+
+def test_a_write_counts_only_when_no_read_came_before_it(tmp_path):
+    calls = [
+        c("a", 1, "w", 1, 1), c("a", 2, "r", 1, 0), c("a", 3, "w", 1, 1),
+        c("b", 1, "r", 1, 0), c("b", 2, "w", 1, 1),
+        c("c", 1, "w", 1, 1), c("c", 2, "w", 1, 1), c("c", 3, "v", 1, 1),
+        c("d", 1, "n", 1, None), c("d", 2, "w", 1, 1),
+        c("e", 1, "w", 1, 1), c("e", 2, "r", 1, 0),
+    ]  # fmt: skip
+    found = writes_without_read(source(tmp_path, sessions=s("a", "b", "c", "d", "e"), calls=calls))
+    assert found == [
+        {"tool": "w", "calls": 5, "sessions": 4},
+        {"tool": "v", "calls": 1, "sessions": 1},
+    ]
+
+
+def test_a_read_after_the_write_does_not_excuse_it_and_nothing_is_empty(tmp_path):
+    calls = [c("a", 1, "w", 1, 1), c("a", 2, "r", 1, 0)]
+    assert len(writes_without_read(source(tmp_path, sessions=s("a"), calls=calls))) == 1
+    (tmp_path / "index.db").unlink()
+    assert writes_without_read(source(tmp_path, sessions=s("a"))) == []
+
+
+def test_tools_listed_and_never_called_are_named_in_name_order(tmp_path):
+    tools = [
+        ("zeta", None, 0, 1),
+        ("alpha", None, 0, 1),
+        ("used", None, 2, 1),
+        ("ghost", None, 1, 0),
+    ]
+    calls = [c("a", 1, "used"), c("a", 2, "ghost")]
+    assert never_called(source(tmp_path, sessions=s("a"), calls=calls, tools=tools)) == {
+        "listed": 3,
+        "tools": ["alpha", "zeta"],
+    }
+
+
+def test_in_a_window_a_tool_is_listed_when_last_seen_is_inside_it(tmp_path):
+    tools = [
+        ("old", "2026-03-01T10:00:00.000Z", 0, 1),
+        ("new", "2026-03-02T10:00:00.000Z", 0, 1),
+        ("none", None, 0, 1),
+        ("called", "2026-03-02T10:00:00.000Z", 1, 1),
+    ]
+    calls = [c("a", 1, "called"), c("b", 1, "called")]
+    found = never_called(
+        source(tmp_path, "2026-03-02T00:00:00.000Z", sessions=s("a", "b"), calls=calls, tools=tools)
+    )
+    assert found == {"listed": 2, "tools": ["new"]}
+
+
+def test_a_call_outside_the_window_does_not_count_as_a_call(tmp_path):
+    tools = [("t", "2026-03-02T10:00:00.000Z", 1, 1)]
+    calls = [c("a", 1, "t")]
+    found = never_called(
+        source(tmp_path, "2026-03-02T00:00:00.000Z", sessions=s("a", "b"), calls=calls, tools=tools)
+    )
+    assert found == {"listed": 1, "tools": ["t"]}
+
+
+def test_repeats_are_calls_after_the_first_of_a_group_with_the_longest_consecutive_run(tmp_path):
+    calls = [
+        c("a", 1, "x", args="h"), c("a", 2, "x", args="h"), c("a", 3, "x", args="h"),
+        c("a", 4, "x", args="g"), c("a", 5, "x", args="h"),
+        c("b", 1, "x", args="h"), c("b", 2, "y", args="h"), c("b", 3, "x", args="h"),
+        c("c", 1, "y", args="k"), c("c", 2, "y", args="k"),
+    ]  # fmt: skip
+    found = repeated_calls(source(tmp_path, sessions=s("a", "b", "c"), calls=calls))
+    assert found == [
+        {"tool": "x", "repeated_calls": 4, "sessions": 2, "longest_run": 3},
+        {"tool": "y", "repeated_calls": 1, "sessions": 1, "longest_run": 2},
+    ]
+
+
+def test_a_repeat_split_by_another_call_has_a_run_of_one(tmp_path):
+    calls = [c("a", 1, "x", args="h"), c("a", 2, "y", args="h"), c("a", 3, "x", args="h")]
+    assert repeated_calls(source(tmp_path, sessions=s("a"), calls=calls)) == [
+        {"tool": "x", "repeated_calls": 1, "sessions": 1, "longest_run": 1}
+    ]
+
+
+def test_calls_without_an_argument_hash_never_match(tmp_path):
+    calls = [c("a", 1, "x"), c("a", 2, "x"), c("a", 3, "x", args="h"), c("a", 4, "x")]
+    assert repeated_calls(source(tmp_path, sessions=s("a"), calls=calls)) == []
+
+
+def test_the_same_arguments_in_two_sessions_are_not_a_repeat(tmp_path):
+    calls = [c("a", 1, "x", args="h"), c("b", 1, "x", args="h")]
+    assert repeated_calls(source(tmp_path, sessions=s("a", "b"), calls=calls)) == []
