@@ -1166,3 +1166,16 @@ def test_no_middle_dot_in_our_wording_or_in_the_rendered_markdown():
     assert not [w for w in summary.ALL_WORDING if "\u00b7" in w]
     surf = load_file(ROOT / "tests" / "fixtures" / "bikeshop.json")
     assert "\u00b7" not in to_markdown(build_report(surf, run(surf)))
+
+
+def test_a_stored_rule_id_of_thousands_of_digits_does_not_stop_the_summary():
+    huge = "R" + "9" * 5000
+    found = [
+        fnd(huge, "warning", "a"),
+        fnd("R100", "warning", "b"),
+        fnd("R010", "warning", "c"),
+        fnd("R9", "warning", "d"),
+    ]
+    result = summarize(rep(["a", "b", "c", "d"], found))
+    assert [s.id for s in result.sections][-4:] == ["R9", "R010", "R100", huge]
+    assert [t.rule_id for t in result.ranked] == ["R9", "R010", "R100", huge]

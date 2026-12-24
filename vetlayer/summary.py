@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Literal
 
-from vetlayer.rules import RULES, SEVERITY_ORDER, Finding, rule_number
+from vetlayer.rules import RULES, SEVERITY_ORDER, Finding
 from vetlayer.rules.r5 import MIN_WORDS
 from vetlayer.surface import one_line
 
@@ -476,6 +476,13 @@ _WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight"
 _R2_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tools?")
 _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
 _SILENT_NOTES = ("no when-to-use word", "no words")
+
+
+def _order(rule_id: str) -> tuple[int, str]:
+    """A sort key for a rule id by its number (R9 before R10), without turning the digits into
+    an int: a stored report may hold an id of thousands of digits, which `int` refuses."""
+    digits = rule_id.lstrip("Rr").lstrip("0")
+    return len(digits), digits
 
 
 def _num(count: int, capital: bool = False) -> str:
@@ -945,7 +952,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         key=lambda f: (
             f.worst != "critical",
             0 if f.whole else -f.k,
-            rule_number(f.rule_id),
+            _order(f.rule_id),
         )
     )
     ranked = tuple(_make_step(f, tools, server) for f in candidates)
@@ -995,7 +1002,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
 
     sections: list[RuleSection] = []
     ids = [r for r in CATALOGUE_IDS if r in facts]
-    ids += sorted((r for r in facts if r not in CATALOGUE_IDS), key=rule_number)
+    ids += sorted((r for r in facts if r not in CATALOGUE_IDS), key=_order)
     for rule_id in ids:
         f = facts[rule_id]
         sentence_text, served = _section_sentence(f)
@@ -1050,7 +1057,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     by_tool: dict[str | None, list[tuple[int, int, int, Finding]]] = {}
     for index, found in enumerate(report.findings):
         by_tool.setdefault(found.tool, []).append(
-            (SEVERITY_ORDER.index(found.severity), rule_number(found.rule), index, found)
+            (SEVERITY_ORDER.index(found.severity), _order(found.rule), index, found)
         )
     tool_sections: list[ToolSection] = []
     sequence: list[str | None] = []
