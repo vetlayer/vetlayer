@@ -86,7 +86,11 @@ def test_the_post_is_linked_once_and_the_rules_page_is_named():
 
 
 def test_the_status_sentence_names_exactly_the_commands_that_exist():
-    built = {command.name or command.callback.__name__ for command in app.registered_commands}
+    built = {
+        command.name or command.callback.__name__
+        for command in app.registered_commands
+        if not command.hidden
+    }
     promised = set(re.findall(r"`vetlayer (\w+)`", README.split("\n## ", 1)[0]))
     status = " ".join(README[README.index("Status:") :].split())
     works = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) work today", status)

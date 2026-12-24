@@ -11,6 +11,7 @@ import typer
 
 from vetlayer import __version__
 from vetlayer.echo import header_pieces, repeats
+from vetlayer.proxy.stdio import relay_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
@@ -31,6 +32,7 @@ from vetlayer.surface import (
     load_stdio,
     load_url,
     one_line,
+    parse_command,
     parse_header,
     surface_json,
 )
@@ -402,3 +404,28 @@ def scan(
     counts = Counter(result.status for result in results)
     tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
     typer.echo(f"{len(results)} servers: {tally}")
+
+
+@app.command(hidden=True)
+def proxy(
+    stdio: Annotated[
+        str,
+        typer.Option(
+            "--stdio",
+            metavar="COMMAND",
+            help="The command that starts the MCP server; split shell-style, no shell runs.",
+        ),
+    ],
+    directory: Annotated[
+        Path,
+        typer.Option("--dir", metavar="PATH", help="Where sessions are recorded."),
+    ] = Path(".vetlayer"),
+) -> None:
+    """Relay an MCP stdio session between the client and COMMAND, recording it."""
+    try:
+        argv = parse_command(stdio)
+    except SurfaceError as exc:
+        # Only the fixed message is printed: it never repeats the command.
+        typer.echo(f"vetlayer proxy: {exc}", err=True)
+        raise typer.Exit(2) from None
+    raise typer.Exit(relay_stdio(argv, 0, 1, directory).code)
