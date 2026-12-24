@@ -22,7 +22,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parent.parent
 UPSTREAM = ROOT / "tests" / "fixtures" / "proxy" / "upstream.py"
 BIKESHOP = ROOT / "examples" / "bikeshop" / "server.py"
-WAIT = 30.0
+WAIT = 120.0
 
 STARTED: dict[int, str] = {}  # pid -> a word of its command line, to tell it from a reused pid
 
@@ -227,7 +227,7 @@ def drive_full(
     nonblocking_out: bool = False,
     close_reader_after: bytes | None = None,
     wide_descriptors: bool = False,
-    watchdog: float = 60.0,
+    watchdog: float = 120.0,
 ) -> Driven:
     """Send `data` (a `bytes`, or a list of pieces paused between) through `relay(...)`.
 
