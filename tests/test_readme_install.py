@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from test_lint_echo import VALUE, lint_url, serving
 from test_text_output import BIKESHOP, invoke
 
 from vetlayer.cli import app
@@ -62,7 +63,7 @@ def test_lint_a_server_shows_the_three_sources():
 
 def test_lint_a_server_describes_the_exit_codes_formats_and_verbose():
     text = " ".join(section("Lint a server").split())
-    assert "1 when a finding is critical, 2 when the server or file cannot be read" in text
+    assert "1 when a finding is critical" in text
     assert "`--fail-on warning` makes a warning count too" in text
     for word in ("`--format json`", "`markdown`", "`html`", "`--output`", "`--verbose`"):
         assert word in text, word
@@ -95,3 +96,37 @@ def test_the_status_sentence_names_exactly_the_commands_that_exist():
     assert set(re.findall(r"`vetlayer (\w+)`", waits.group(1))) == promised - built
     assert "Status: pre-release. The design rules are published first; the tools follow." in status
     assert "Watch this repository or check back in early 2027." in status
+
+
+# Each case that exits 2, with the phrase the README uses for it.
+EXIT_2_PHRASES = {
+    "unreadable": "the server or file cannot be read",
+    "command line": "the command line is wrong",
+    "output": "the `--output` file cannot be written",
+    "echo": "reply repeats a `--header` value",
+}
+
+
+def exit_2_runs(tmp_path):
+    """Each case that exits 2, run through the CLI: the result of each, by case."""
+    tools, name = serving("tool-name", VALUE)
+    return {
+        "unreadable": invoke("lint", "--file", str(tmp_path / "missing.json")),
+        "command line": invoke("lint", "--file", str(BIKESHOP), "--no-such-option"),
+        "two sources": invoke("lint", "--file", str(BIKESHOP), "--stdio", "python x.py"),
+        "verbose with json": invoke(
+            "lint", "--file", str(BIKESHOP), "--verbose", "--format", "json"
+        ),
+        "output": invoke(
+            "lint", "--file", str(BIKESHOP), "--output", str(tmp_path / "no" / "dir" / "r.txt")
+        ),
+        "echo": lint_url(tools, name, [f"X-Api-Key: {VALUE}"]),
+    }
+
+
+def test_every_case_that_exits_2_is_named_in_the_readme(tmp_path):
+    for case, result in exit_2_runs(tmp_path).items():
+        assert result.exit_code == 2, case
+    text = " ".join(section("Lint a server").split())
+    for case, phrase in EXIT_2_PHRASES.items():
+        assert phrase in text, case
