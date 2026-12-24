@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 from vetlayer.rules import doc_url
 from vetlayer.summary import (
-    ELLIPSIS,
     FIX_LABEL,
     NO_DESCRIPTION,
     NO_FINDINGS,
@@ -24,6 +23,7 @@ from vetlayer.summary import (
     RuleSection,
     Served,
     Text,
+    shown_name,
     summarize,
 )
 from vetlayer.surface import one_line
@@ -87,8 +87,7 @@ def _link(rule_id: str) -> str:
 
 def _name(value: str | None, capped: bool) -> str:
     """A server name or version for the heading; empty when nothing printable is left."""
-    shown = _md(value)
-    return shown + ELLIPSIS if shown and capped else shown
+    return _escape(shown_name(value, capped))
 
 
 def _table(rule: RuleSection) -> list[str]:
@@ -153,9 +152,8 @@ def _read(report: "Report") -> list[str]:
         return ["No tools."]
     items = []
     for tool in report.tools:
-        raw = one_line(tool.name, NAME_LIMIT)
-        capped = ELLIPSIS if raw and "name" in tool.capped else ""
-        items.append(f"- {_head(raw) if raw else NO_NAME}{capped}")
+        shown = shown_name(tool.name, "name" in tool.capped)
+        items.append(f"- {_head(shown) if shown else NO_NAME}")
     return ["\n".join(items)]
 
 
@@ -181,8 +179,5 @@ def to_markdown(report: "Report") -> str:
 
 def _name_for_lead(report: "Report") -> str | None:
     """The server's name as it goes into a sentence, or None when nothing is printable."""
-    printable = one_line(report.server or "", NAME_LIMIT)
-    if not printable:
-        return None
-    shown = _head(printable)
-    return shown + ELLIPSIS if "server" in report.capped else shown
+    printable = shown_name(report.server, "server" in report.capped)
+    return _head(printable) if printable else None

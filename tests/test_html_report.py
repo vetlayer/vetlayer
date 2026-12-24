@@ -647,11 +647,15 @@ def test_names_lists_longer_than_forty_close_after_forty():
         )
     ]
     body = view(sections(mini(*names, findings=found)), "rule").find("div", "rec-body")[0]
+    # the open part holds forty names that match and every name that does not: the note below
+    # it points at the dashed ones, so they are never put in the closed part
     [first, rest] = body.find("div", "names")
-    assert len(first.find("code")) == 40
+    assert len(first.find("code")) == 45
+    assert [c.text() for c in first.find("code") if "off" in c.classes] == names[45:]
     [more] = body.find("details", "more-rows")
-    assert more.find("summary")[0].text() == "Show the other 10 names"
-    assert len(rest.find("code")) == 10 and rest.parent is more
+    assert more.find("summary")[0].text() == "Show the other 5 names"
+    assert [c.text() for c in rest.find("code")] == names[40:45] and rest.parent is more
+    assert not [c for c in rest.find("code") if "off" in c.classes]
     short = sections(mini(*names[:40], findings=found[:0]))
     assert not short.find("details", "more-rows")
     many_clean = sections(mini(*names))
@@ -1503,3 +1507,53 @@ def test_the_meta_line_labels_and_command_are_cleaned_as_well_as_escaped():
 def test_a_meta_or_command_that_is_not_text_is_refused(option, value):
     with pytest.raises(ValueError, match=option):
         report_sections(clean_report(), **{option: value})
+
+
+def r1_report(matching: int, others: int):
+    names = [f"get_t{i}" for i in range(matching)] + [f"x{i}" for i in range(others)]
+    found = [
+        Finding(
+            rule="R1",
+            severity="critical",
+            message="x: y",
+            fix="y",
+            doc=doc_url("R1"),
+            evidence=[Evidence(field="name", tool=n, note="rest") for n in names[:matching]],
+        )
+    ]
+    return mini(*names, findings=found)
+
+
+def test_r1_has_two_lists_each_with_its_own_label_for_a_screen_reader():
+    body = view(sections(r1_report(5, 3)), "rule").find("div", "rec-body")[0]
+    [names] = body.find("div", "names")
+    lists = names.find("ul", "nl")
+    assert len(lists) == 2
+    labels = [ul.find("li", "vh")[0].text() for ul in lists]
+    assert labels == ["Named like an endpoint", "Not named like an endpoint"]
+    assert [len(ul.find("code")) for ul in lists] == [5, 3]
+    assert not any("off" in c.classes for c in lists[0].find("code"))
+    assert all("off" in c.classes for c in lists[1].find("code"))
+    assert all(ul.attrs.get("role") == "list" for ul in lists)
+
+
+def test_r1_with_no_names_that_miss_has_one_list_and_no_note():
+    body = view(sections(r1_report(5, 0)), "rule").find("div", "rec-body")[0]
+    assert len(body.find("ul", "nl")) == 1
+    assert "dashed" not in body.text()
+
+
+def test_r1_never_closes_the_names_that_do_not_match():
+    body = view(sections(r1_report(2, 300)), "rule").find("div", "rec-body")[0]
+    assert not body.find("details", "more-rows")
+    assert len(body.find("code", "off")) == 300
+    many = view(sections(r1_report(60, 300)), "rule").find("div", "rec-body")[0]
+    [more] = many.find("details", "more-rows")
+    assert more.find("summary")[0].text() == "Show the other 20 names"
+    assert len(more.find("code")) == 20 and not more.find("code", "off")
+    assert len(many.find("code", "off")) == 300
+
+
+def test_the_hidden_label_of_an_r1_list_is_not_turned_into_a_box_that_shows():
+    assert rule_css(".nl, .nl li")["display"] == "contents"
+    assert rule_css(".nl li.vh")["display"] == "block"  # beats `.nl li` for the label

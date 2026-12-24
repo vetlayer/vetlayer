@@ -167,6 +167,8 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
 .ev .tn { display: inline-block; margin-right: 8px; }
 .names { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 14px; }
 .names code { font-size: 14px; color: var(--ink); background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; }
+.nl, .nl li { display: contents; list-style: none; }
+.nl li.vh { display: block; }
 .names code.off { color: var(--faint); border-style: dashed; }
 .tn { font-family: var(--mono); font-size: 14px; color: var(--faint); }
 .tools { background: var(--sheet); border: 1.5px solid var(--line); border-radius: 12px; margin-top: 22px; }

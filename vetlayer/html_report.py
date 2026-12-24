@@ -27,9 +27,10 @@ from vetlayer.report_css import REPORT_CSS
 from vetlayer.rules import DOC_BASE, SEVERITY_ORDER
 from vetlayer.summary import (
     CATALOGUE_IDS,
-    ELLIPSIS,
     FIX_LABEL,
     NO_DESCRIPTION,
+    R1_MATCHING,
+    R1_OTHERS,
     RESULT_WORDS,
     ReportSummary,
     Row,
@@ -38,6 +39,7 @@ from vetlayer.summary import (
     Served,
     Text,
     ToolSection,
+    shown_name,
     summarize,
 )
 from vetlayer.surface import one_line
@@ -226,8 +228,7 @@ def _served(cell: Served) -> str:
 
 def _name_of(raw: str | None, capped: bool) -> str:
     """A name taken straight from the report: one line, cut, with a cut mark when it was cut."""
-    shown = one_line(raw or "", NAME_LIMIT)
-    return shown + ELLIPSIS if shown and capped else shown
+    return shown_name(raw, capped)
 
 
 def _lower_first(text: str) -> str:
@@ -330,6 +331,35 @@ def _names(items: list[tuple[str, bool]]) -> str:
     return out
 
 
+def _name_list(label: str, names: Sequence[str], off: bool) -> str:
+    """One list of names for R1, with a label only a screen reader gets. The list and its items
+    take no box of their own (`display: contents`), so both lists flow as one run of chips."""
+    if not names:
+        return ""
+    cls = ' class="off"' if off else ""
+    items = "".join(f'<li role="listitem"><code{cls}>{name}</code></li>' for name in names)
+    return (
+        f'<ul class="nl" role="list"><li class="vh" role="listitem">{_esc(label)}</li>{items}</ul>'
+    )
+
+
+def _r1_names(matching: Sequence[str], others: Sequence[str]) -> str:
+    """The names R1 matched, then the ones it did not (dashed), as one open run of chips.
+
+    More than `NAMES_SHOWN` matching names put the rest of them in a closed `details`. The
+    names that do not match are never put there: the note under the list points at them.
+    """
+    shown, rest = matching[:NAMES_SHOWN], matching[NAMES_SHOWN:]
+    flow = _name_list(R1_MATCHING, shown, False) + _name_list(R1_OTHERS, others, True)
+    out = f'<div class="names">{flow}</div>'
+    if rest:
+        out += (
+            f'<details class="more-rows"><summary>{_show_other(len(rest), "name")}</summary>'
+            f'<div class="names">{_name_list(R1_MATCHING, rest, False)}</div></details>'
+        )
+    return out
+
+
 def _table(rows: Sequence[Row], rule: RuleSection) -> str:
     head = (
         '<table class="ev"><thead><tr><th>Tool</th><th>As served</th>'
@@ -368,9 +398,7 @@ _SEVERAL_ROWS_A_TOOL = frozenset({"R4", "R6", "R7"})
 def _rule_body(rule: RuleSection, rules_url: str) -> str:
     out = [f"<p>{_esc(rule.sentence)}</p>"]
     if rule.id == "R1" and (rule.matching or rule.others):
-        items = [(_text(t), False) for t in rule.matching]
-        items += [(_text(t), True) for t in rule.others]
-        out.append(_names(items))
+        out.append(_r1_names([_text(t) for t in rule.matching], [_text(t) for t in rule.others]))
         if rule.others:
             which = (
                 "The dashed name is the one that does not match."

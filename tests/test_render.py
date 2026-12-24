@@ -1051,6 +1051,34 @@ def test_a_cut_parameter_name_and_type_show_the_cut_mark_in_both_formats():
     assert "<code>status\u2026</code> (string\u2026)" in render.to_html(report)
 
 
+def long_named_report() -> Report:
+    """A report stored before names were cut: no `capped`, yet the names are long."""
+    base = build_report(surface("a", name="Acme"), [])
+    tool_ = ToolReport(name="t" * 300)
+    return base.model_copy(
+        update={"server": "n" * 300, "server_version": "v" * 300, "tools": [tool_]}
+    )
+
+
+def test_a_name_longer_than_the_limit_in_an_older_report_gets_the_cut_mark_in_both_formats():
+    report = long_named_report()
+    md = render.to_markdown(report)
+    assert md.startswith(f"# {'n' * 200}\u2026 {'v' * 200}\u2026\n")
+    assert f"\n- {'t' * 200}\u2026\n" in md
+    page = render.to_html(report)
+    assert f'<h1 class="h1 sm">{"n" * 200}\u2026</h1>' in page
+    assert f"<code>{'t' * 200}\u2026</code>" in page
+    assert f"Server version {'v' * 200}\u2026." in page
+    exact = report.model_copy(update={"server": "n" * 200})
+    assert f"# {'n' * 200} " in render.to_markdown(exact)
+
+
+def test_the_lead_names_a_long_server_with_the_cut_mark_too():
+    base = build_report(surface("a", name="n" * 300), [finding("a", "m", "R9", "critical")])
+    lead = f"{'n' * 200}\u2026\u2019s only tool writes without asking a person."
+    assert lead in render.to_markdown(base) and lead in render.to_html(base)
+
+
 if __name__ == "__main__":
     GOLDEN_MD.parent.mkdir(parents=True, exist_ok=True)
     for golden, source in GOLDEN_FILES:

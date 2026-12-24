@@ -507,6 +507,17 @@ def _order(rule_id: str) -> tuple[int, str]:
     return len(digits), digits
 
 
+def shown_name(raw: str | None, capped: bool = False) -> str:
+    """A name taken straight from the report, as every format shows it: one line, printable
+    characters, cut at `NAME_SHOWN` with a cut mark. The mark is added when the report says the
+    name was cut (`capped`) and also when this cut is the one that shortens it, as in a report
+    stored before names were cut. Not escaped; empty when nothing printable is left."""
+    line = one_line(raw or "", NAME_SHOWN + 1)
+    cut = len(line) > NAME_SHOWN
+    line = line[:NAME_SHOWN]
+    return line + ELLIPSIS if line and (capped or cut) else line
+
+
 def _num(count: int, capital: bool = False) -> str:
     """One to nine as a word, else numerals."""
     if 1 <= count <= 9:
