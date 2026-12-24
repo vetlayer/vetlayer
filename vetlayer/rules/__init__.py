@@ -65,7 +65,7 @@ NOT_RUN: tuple[NotRun, ...] = (
     ),
     NotRun(
         "R10",
-        "The agent can never do more than the human behind it",
+        "The agent can never do more than the person behind it",
         "the server's auth configuration and recorded sessions",
     ),
     NotRun("R12", "Cap tool calls per session", "recorded sessions, to count the calls in each"),

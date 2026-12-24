@@ -17,7 +17,7 @@ NOT_RUN_BLOCK = (
     "Not run: 5 of the 14 rules need more than a tool list.\n"
     "  R8  Errors are instructions: needs recorded sessions, to read the error results "
     "tools return\n"
-    "  R10  The agent can never do more than the human behind it: needs the server's auth "
+    "  R10  The agent can never do more than the person behind it: needs the server's auth "
     "configuration and recorded sessions\n"
     "  R12  Cap tool calls per session: needs recorded sessions, to count the calls in each\n"
     "  R13  A playbook ships only if the plain-text version works: needs a playbook and "
