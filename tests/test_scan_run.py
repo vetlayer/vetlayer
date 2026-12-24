@@ -422,6 +422,24 @@ def test_a_name_containing_write_counts_as_write(tmp_path):
     assert row["r9_words"] == "write:2"
 
 
+def test_the_word_comes_from_the_tool_that_was_flagged_not_from_a_same_named_read():
+    schema = {"type": "object"}
+    surface = Surface(
+        tools=[
+            Tool(
+                name="dup",
+                description="Sendsx are read here",
+                inputSchema=schema,
+                annotations={"readOnlyHint": True},
+            ),
+            Tool(name="dup", description="Pays it", inputSchema=schema),
+        ]
+    )
+    report, findings = scan_module._lint_surface(surface)
+    columns = scan_module._columns(surface, report, findings)
+    assert columns["r9_words"] == columns["r11_words"] == "pay:1"
+
+
 def test_a_finding_whose_word_cannot_be_derived_counts_under_a_question_mark():
     from vetlayer.rules import Evidence, Finding
 

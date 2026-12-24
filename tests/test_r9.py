@@ -9,9 +9,9 @@ from vetlayer.rules import RULES, Evidence, run
 from vetlayer.rules.r9 import RULE
 from vetlayer.rules.words import (
     CALIBRATED_WRITE_WORDS,
-    base_write_word,
     is_confirmation_parameter,
     is_protocol_tool,
+    write_indicator_span,
 )
 from vetlayer.surface import Surface, Tool, load_file
 
@@ -513,8 +513,8 @@ def test_every_finding_of_the_bad_fixture_points_into_its_own_tool():
         if first.field == "annotations":
             assert source.annotations["destructiveHint"] is True
             continue
-        text = source.name if first.field == "name" else source.description
-        assert base_write_word(text[first.start : first.end]) is not None
+        indicator = write_indicator_span(source.name, source.description, source.annotations)
+        assert indicator[1:] == (first.field, first.start, first.end)
 
 
 def test_the_spans_survive_build_report():

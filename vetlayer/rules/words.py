@@ -313,19 +313,6 @@ def write_indicator_span(
     return None
 
 
-def base_write_word(text: str) -> str | None:
-    """The WRITE_WORDS member that `text` is a form of, else `write` if it contains `write`.
-
-    `text` is a span a write indicator pointed at: `Restore` gives `restore`, `Deletes` gives
-    `delete` (the forms are those of `_first_word_base`), `overwrite` gives `write`. None for
-    any other text.
-    """
-    base = _first_word_base(text, WRITE_WORDS)
-    if base:
-        return base
-    return _WRITE_SUBSTRING if _WRITE_SUBSTRING in text.lower() else None
-
-
 def read_indicator(
     name: str, description: str, annotations: object = None
 ) -> tuple[str, str] | None:

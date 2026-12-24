@@ -17,7 +17,6 @@ from vetlayer.rules.words import (
     TOKEN_QUALIFIER_WORDS,
     VERB_GROUPS,
     WRITE_WORDS,
-    base_write_word,
     description_similarity,
     is_confirmation_parameter,
     is_idempotency_parameter,
@@ -881,6 +880,8 @@ def test_token_spans_of_a_letter_whose_lowercase_is_longer_are_the_letters_as_wr
         ("get_export", "", None, None),
         ("overwrite_list", "", None, ("write", "name", 4, 9)),
         ("wRite", "", None, ("write", "name", 0, 5)),
+        ("reWRITEr", "", None, ("write", "name", 2, 7)),
+        ("XMLWrite", "", None, ("write", "name", 3, 8)),
         ("WRITE", "", None, ("write", "name", 0, 5)),
         ("a_FileWriter", "", None, ("write", "name", 6, 11)),
         ("ticket_tool", "Deletes the ticket.", None, ("delete", "description", 0, 7)),
@@ -899,26 +900,6 @@ def test_write_indicator_span(name, description, annotations, expected):
     assert (plain is None) == (expected is None)
     if expected:
         assert plain == expected[:2]
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("Restore", "restore"),
-        ("Deletes", "delete"),
-        ("Patches", "patch"),
-        ("write", "write"),
-        ("Writes", "write"),
-        ("overwrite", "write"),
-        ("wRite", "write"),
-        ("DELETE", "delete"),
-        ("ticket", None),
-        ("", None),
-        ("Lists", None),
-    ],
-)
-def test_base_write_word(text, expected):
-    assert base_write_word(text) == expected
 
 
 def _served_pieces():
@@ -959,4 +940,3 @@ def test_write_indicator_span_agrees_with_write_indicator(name, description, ann
         return
     text = name if where == "name" else description
     assert 0 <= start < end <= len(text)
-    assert base_write_word(text[start:end]) == word

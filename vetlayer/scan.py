@@ -26,7 +26,7 @@ from vetlayer.echo import repeats
 from vetlayer.render import Report, build_report
 from vetlayer.report_json import report_json
 from vetlayer.rules import Finding, run
-from vetlayer.rules.words import base_write_word
+from vetlayer.rules.words import write_indicator_span
 from vetlayer.surface import Surface, SurfaceError, _check_url, read_url, surface_json
 
 # Servers in flight at once, tries per server beyond the first (made only after a failure to
@@ -341,8 +341,8 @@ def _has_hint(tool_annotations: object) -> bool:
 def _write_word(surface: Surface, found: Finding) -> str:
     """The list word behind a finding's first evidence item, or `?` when none can be derived.
 
-    The item's span is cut from the name or description of the first tool the finding names
-    whose text gives a word.
+    The word is that of the first tool the finding names whose write indicator has the item's
+    field and span, so a same-named tool that is not the one flagged is never read.
     """
     item = found.evidence[0] if found.evidence else None
     if item is None or item.start is None or item.end is None:
@@ -350,10 +350,9 @@ def _write_word(surface: Surface, found: Finding) -> str:
     for tool in surface.tools:
         if tool.name != found.tool:
             continue
-        text = tool.name if item.field == "name" else tool.description
-        word = base_write_word(text[item.start : item.end]) if item.field != "parameter" else None
-        if word:
-            return word
+        indicator = write_indicator_span(tool.name, tool.description, tool.annotations)
+        if indicator and indicator[1:] == (item.field, item.start, item.end):
+            return indicator[0]
     return _UNKNOWN_WORD
 
 
