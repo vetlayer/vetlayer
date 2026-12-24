@@ -88,16 +88,16 @@ a.btn.ghost { display: inline-block; border: 1.5px solid var(--line2); border-ra
 
 /* the panel */
 .panel { background: var(--sheet); border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; }
-.digest { display: grid; grid-template-columns: repeat(3, minmax(90px, 150px)) minmax(0, 1fr); }
-.digest.five { grid-template-columns: repeat(4, minmax(90px, 150px)) minmax(0, 1fr); }
+.digest { display: grid; grid-template-columns: repeat(3, minmax(90px, 150px)) minmax(220px, 1fr); }
+.digest.five { grid-template-columns: repeat(4, minmax(90px, 150px)) minmax(220px, 1fr); }
 .digest > div { padding: 18px 22px; }
 .digest > div + div { border-left: 1px solid var(--line); }
 .digest dt { font-size: 14px; color: var(--soft); }
 .digest dd { font-family: var(--mono); font-size: 32px; line-height: 1.15; margin-top: 2px; }
 .digest .wide dd { font-family: var(--sans); font-size: 15px; line-height: 1.4; color: var(--soft); margin-top: 8px; }
-.strip { display: grid; grid-template-columns: 4fr 4fr 4fr 2fr; gap: clamp(10px, 4vw - 22px, 28px); margin: 0; padding: 18px clamp(14px, 3vw - 16px, 22px) 22px; border-top: 1px solid var(--line); }
-.strip > div { min-width: 0; }
-.strip h3 { font-size: 14.5px; font-weight: 700; color: var(--soft); padding-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip { display: grid; grid-template-columns: 4fr 4fr 4fr minmax(clamp(96px, 19vw - 72px, 170px), 2fr); gap: 0 clamp(10px, 4vw - 22px, 28px); margin: 0; padding: 18px clamp(14px, 3vw - 16px, 22px) 22px; border-top: 1px solid var(--line); }
+.strip > div { min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.strip h3 { font-size: 14.5px; font-weight: 700; color: var(--soft); padding-bottom: 8px; }
 .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 a.tile { display: grid; gap: 10px; padding: 11px clamp(4px, 1.2vw - 4px, 11px) 12px; background: var(--sheet2); border: 1.5px solid var(--sheet2); border-radius: 8px; color: var(--ink); text-decoration: none; font-family: var(--mono); font-size: 14.5px; line-height: 1; min-width: 0; }
 a.tile .g { width: 20px; height: 20px; }
@@ -199,6 +199,7 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
   .digest dd { font-size: 26px; }
   .digest > div.wide { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
   .strip { grid-template-columns: 1fr; gap: 14px; padding: 14px; }
+  .strip > div { display: block; grid-row: auto; }
   .tiles { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); }
   .block { padding: 40px 0 0; }
   .steps { grid-template-columns: 1fr; gap: 20px; }

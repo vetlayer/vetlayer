@@ -84,16 +84,16 @@ a.btn.ghost { display: inline-block; border: 1.5px solid var(--line2); border-ra
 
 /* the panel */
 .panel { background: var(--sheet); border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; }
-.digest { display: grid; grid-template-columns: repeat(3, minmax(90px, 150px)) minmax(0, 1fr); }
-.digest.five { grid-template-columns: repeat(4, minmax(90px, 150px)) minmax(0, 1fr); }
+.digest { display: grid; grid-template-columns: repeat(3, minmax(90px, 150px)) minmax(220px, 1fr); }
+.digest.five { grid-template-columns: repeat(4, minmax(90px, 150px)) minmax(220px, 1fr); }
 .digest > div { padding: 18px 22px; }
 .digest > div + div { border-left: 1px solid var(--line); }
 .digest dt { font-size: 14px; color: var(--soft); }
 .digest dd { font-family: var(--mono); font-size: 32px; line-height: 1.15; margin-top: 2px; }
 .digest .wide dd { font-family: var(--sans); font-size: 15px; line-height: 1.4; color: var(--soft); margin-top: 8px; }
-.strip { display: grid; grid-template-columns: 4fr 4fr 4fr 2fr; gap: clamp(10px, 4vw - 22px, 28px); margin: 0; padding: 18px clamp(14px, 3vw - 16px, 22px) 22px; border-top: 1px solid var(--line); }
-.strip > div { min-width: 0; }
-.strip h3 { font-size: 14.5px; font-weight: 700; color: var(--soft); padding-bottom: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip { display: grid; grid-template-columns: 4fr 4fr 4fr minmax(clamp(96px, 19vw - 72px, 170px), 2fr); gap: 0 clamp(10px, 4vw - 22px, 28px); margin: 0; padding: 18px clamp(14px, 3vw - 16px, 22px) 22px; border-top: 1px solid var(--line); }
+.strip > div { min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.strip h3 { font-size: 14.5px; font-weight: 700; color: var(--soft); padding-bottom: 8px; }
 .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 a.tile { display: grid; gap: 10px; padding: 11px clamp(4px, 1.2vw - 4px, 11px) 12px; background: var(--sheet2); border: 1.5px solid var(--sheet2); border-radius: 8px; color: var(--ink); text-decoration: none; font-family: var(--mono); font-size: 14.5px; line-height: 1; min-width: 0; }
 a.tile .g { width: 20px; height: 20px; }
@@ -195,6 +195,7 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
   .digest dd { font-size: 26px; }
   .digest > div.wide { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
   .strip { grid-template-columns: 1fr; gap: 14px; padding: 14px; }
+  .strip > div { display: block; grid-row: auto; }
   .tiles { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); }
   .block { padding: 40px 0 0; }
   .steps { grid-template-columns: 1fr; gap: 20px; }
@@ -334,7 +335,7 @@ details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
 <tr><td><code class="tn">CreateAutomation</code></td><td><code>conditionPrompt</code> (object) “Optional structured issue, project, initiative, customer, or team conditions. Use $and and $or for groups.”</td><td>Parameter &quot;conditionPrompt&quot; is a free-form object with no schema.</td></tr>
 <tr><td><code class="tn">EditAutomation</code></td><td><code>conditionPrompt</code> (object) “Optional structured issue, project, initiative, customer, or team conditions. Use $and and $or for groups. Omit to preserve existing conditions when editing.”</td><td>Parameter &quot;conditionPrompt&quot; is a free-form object with no schema.</td></tr>
 <tr><td><code class="tn">ListIssues</code></td><td><code>filter</code> (object) “Issue filter to apply on top of the view.”</td><td>Parameter &quot;filter&quot; is a free-form object with no schema.</td></tr>
-<tr><td><code class="tn">CreateIssueView</code></td><td><code>filter</code> (object) “Issue filter to apply.”</td><td>Parameter &quot;filter&quot; is a free-form object with no schema.</td></tr></tbody></table><details class="more-rows"><summary>Show the other 1 finding</summary><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">UpdateIssueView</code></td><td><code>filter</code> (object) “Updated issue filter.”</td><td>Parameter &quot;filter&quot; is a free-form object with no schema.</td></tr></tbody></table></details><p class="fix"><b>Fix</b>Replace it with a few typed parameters.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">Read rule R6</a></p></div></details>
+<tr><td><code class="tn">CreateIssueView</code></td><td><code>filter</code> (object) “Issue filter to apply.”</td><td>Parameter &quot;filter&quot; is a free-form object with no schema.</td></tr></tbody></table><details class="more-rows"><summary>Show the other finding</summary><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">UpdateIssueView</code></td><td><code>filter</code> (object) “Updated issue filter.”</td><td>Parameter &quot;filter&quot; is a free-form object with no schema.</td></tr></tbody></table></details><p class="fix"><b>Fix</b>Replace it with a few typed parameters.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">Read rule R6</a></p></div></details>
 <details class="rec-row"><summary><span class="rid">R9</span><span class="rt">Every write proposes, then confirms, then executes</span><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><span class="scope">93 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>Each of these looks like a write, and has no confirmation parameter and no propose or confirm tool beside it.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">CreateIssueLabel</code></td><td>“Create a new issue label. Only use when the user explicitly asks to create a label.”</td><td>Looks like a write (&quot;destructiveHint&quot; in its annotations) with no confirmation.</td></tr>
 <tr><td><code class="tn">UpdateIssueLabel</code></td><td>“Update an existing issue label. Only update fields the user explicitly requests.”</td><td>Looks like a write (&quot;destructiveHint&quot; in its annotations) with no confirmation.</td></tr>
 <tr><td><code class="tn">DeleteIssueLabel</code></td><td>“Delete an issue label. This is a permanent operation.”</td><td>Looks like a write (&quot;destructiveHint&quot; in its annotations) with no confirmation.</td></tr>

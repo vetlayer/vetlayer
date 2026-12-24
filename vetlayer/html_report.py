@@ -112,6 +112,11 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
+def _show_other(count: int, word: str) -> str:
+    """The line that opens the rest of a list: "Show the other tool", "Show the other 4 tools"."""
+    return f"Show the other {word}" if count == 1 else f"Show the other {count} {word}s"
+
+
 # ---------------------------------------------------------------- checked links
 
 
@@ -302,7 +307,7 @@ def _names(items: list[tuple[str, bool]]) -> str:
     rest = items[NAMES_SHOWN:]
     if rest:
         out += (
-            f'<details class="more-rows"><summary>Show the other {len(rest)} names</summary>'
+            f'<details class="more-rows"><summary>{_show_other(len(rest), "name")}</summary>'
             f"{block(rest)}</details>"
         )
     return out
@@ -333,8 +338,8 @@ def _rows(rule: RuleSection) -> str:
         # A rule that can have several rows for one tool counts findings, not tools.
         several = rule.id in _SEVERAL_ROWS_A_TOOL or rule.id not in CATALOGUE_IDS
         out += (
-            '<details class="more-rows"><summary>Show the other '
-            f"{_plural(len(rest), 'finding' if several else 'tool')}</summary>"
+            '<details class="more-rows"><summary>'
+            f"{_show_other(len(rest), 'finding' if several else 'tool')}</summary>"
             f"{_table(rest, rule)}</details>"
         )
     return out

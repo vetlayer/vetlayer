@@ -616,7 +616,7 @@ def test_eight_rows_show_and_nine_put_one_in_the_rest():
 
     assert not count(8).find("details", "more-rows")
     nine = count(9)
-    assert nine.find("details", "more-rows")[0].find("summary")[0].text() == "Show the other 1 tool"
+    assert nine.find("details", "more-rows")[0].find("summary")[0].text() == "Show the other tool"
     rows = nine.find("table")
     assert [len(t.find("tbody")[0].find("tr")) for t in rows] == [8, 1]
 
@@ -1361,3 +1361,48 @@ def test_each_row_of_a_rule_with_different_fixes_says_its_own():
     rows = sections(two_r6("cut one", "cut two")).find("tbody")[0].find("tr")
     saw = [r.find("td")[2].text() for r in rows]
     assert saw == ["Seen a. Cut one.", "Seen b. Cut two."]
+
+
+def test_the_line_that_opens_the_rest_is_singular_for_one_and_plural_for_more():
+    def rest_line(rule: str, extra: int) -> str:
+        n = 8 + extra
+        found = [finding(f"t{i}", f"m{i}", rule) for i in range(n)]
+        root = sections(mini(*[f"t{i}" for i in range(n)], findings=found))
+        return root.find("details", "more-rows")[0].find("summary")[0].text()
+
+    assert rest_line("R9", 1) == "Show the other tool"
+    assert rest_line("R9", 2) == "Show the other 2 tools"
+    assert rest_line("R4", 1) == "Show the other finding"
+    assert rest_line("R4", 2) == "Show the other 2 findings"
+    names = [f"get_t{i}" for i in range(41)]
+    many = sections(mini(*names)).find("details", "more-rows")[0]
+    assert many.find("summary")[0].text() == "Show the other name"
+    names = [f"get_t{i}" for i in range(42)]
+    many = sections(mini(*names)).find("details", "more-rows")[0]
+    assert many.find("summary")[0].text() == "Show the other 2 names"
+
+
+def rule_css(selector: str, context: str = "") -> dict[str, str]:
+    [body] = [d for c, s, d in RULES_CSS if s == selector and c == context]
+    return declarations(body)
+
+
+def test_our_own_group_headings_are_never_cut_and_the_tiles_stay_on_one_line():
+    heading = rule_css(".strip h3")
+    assert "text-overflow" not in heading
+    assert heading.get("white-space", "normal") == "normal"
+    cell = rule_css(".strip > div")
+    assert cell["display"] == "grid" and cell["grid-template-rows"] == "subgrid"
+    assert cell["grid-row"] == "span 2"
+    # the last column is given the width "Workflows and results" needs at 1280
+    last = rule_css(".strip")["grid-template-columns"]
+    assert last.startswith("4fr 4fr 4fr minmax(")
+    narrow = "@media (max-width: 640px)"
+    assert rule_css(".strip > div", narrow)["display"] == "block"
+
+
+def test_the_wide_digest_cell_keeps_room_between_the_breakpoint_and_the_full_width():
+    # at 700px with an info count the four number cells took 600px and left 60px for the
+    # sentence, which then broke into single letters
+    for selector in (".digest", ".digest.five"):
+        assert rule_css(selector)["grid-template-columns"].endswith("minmax(220px, 1fr)")
