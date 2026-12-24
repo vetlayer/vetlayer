@@ -84,8 +84,9 @@ def test_it_says_what_a_scan_sends_and_stores():
         "session, the same requests `vetlayer lint --url` makes. It calls no tool."
     ) in text
     assert (
-        "Without `--save-tool-lists` it stores the server's name and version, its tool names "
-        "and the findings, which quote parameter names; no descriptions and no schemas. "
+        "Without `--save-tool-lists` it stores the server's name and version, its tool names, "
+        "each tool's description and parameters (name, type, description and enum values, cut "
+        "to fixed limits), the three annotation hints and the findings; no raw schemas. "
         "With it, each answering server's tool list is also saved as served, with descriptions, "
         "schemas and annotations."
     ) in text
@@ -98,21 +99,34 @@ def test_what_it_says_is_stored_is_all_a_scan_stores(tmp_path):
     from url_servers import stub_server
 
     description, schema_text = "descriptionmark-4471", "schemamark-4472"
+    parameter_text = "parametermark-4473"
     tool = {
         "name": "delete_thing",
         "description": description,
         "inputSchema": {
             "type": "object",
-            "properties": {"thing_id": {"type": "string", "description": schema_text}},
+            "properties": {
+                "thing_id": {
+                    "type": "string",
+                    "description": parameter_text,
+                    "default": schema_text,
+                }
+            },
         },
     }
     with stub_server("tools") as stub:
         stub.tools = [tool]
         entry = scan.Entry(1, "Bike shop", f"{stub.origin}/mcp")
         anyio.run(partial(scan.scan_servers, [entry], tmp_path, environ={}, pause_s=0))
-    stored = " ".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
-    assert description not in stored and schema_text not in stored
-    report = json.loads(next(tmp_path.rglob("report.json")).read_text())
+    report_file = next(tmp_path.rglob("report.json"))
+    others = [p for p in tmp_path.rglob("*") if p.is_file() and p != report_file]
+    stored = " ".join(p.read_text() for p in others)
+    assert description not in stored and parameter_text not in stored
+    assert schema_text not in stored + report_file.read_text()
+    report = json.loads(report_file.read_text())
+    held = report["tools"][0]
+    assert held["description"] == description
+    assert held["parameters"][0]["description"] == parameter_text
     assert (report["server"], report["server_version"]) == ("stub", "1")
     assert [t["name"] for t in report["tools"]] == ["delete_thing"]
 

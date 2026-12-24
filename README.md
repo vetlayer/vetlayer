@@ -72,7 +72,7 @@ Each row has one status:
 - `compressed`: the server sent a compressed reply although the request asked for none; vetlayer reads uncompressed replies only.
 - `error`: anything else, for example another HTTP status, a redirect to a different address, or a reply that is not a valid tool list.
 
-A scan opens an MCP session with each server, reads its tool list and closes the session, the same requests `vetlayer lint --url` makes. It calls no tool. Without `--save-tool-lists` it stores the server's name and version, its tool names and the findings, which quote parameter names; no descriptions and no schemas. With it, each answering server's tool list is also saved as served, with descriptions, schemas and annotations.
+A scan opens an MCP session with each server, reads its tool list and closes the session, the same requests `vetlayer lint --url` makes. It calls no tool. Without `--save-tool-lists` it stores the server's name and version, its tool names, each tool's description and parameters (name, type, description and enum values, cut to fixed limits), the three annotation hints and the findings; no raw schemas. With it, each answering server's tool list is also saved as served, with descriptions, schemas and annotations.
 
 A scan runs four servers at a time, gives each attempt 15 seconds (closing the session can add up to 5 more), and sends a `vetlayer-scan/<version>` user agent. A server that cannot be connected to is tried once more after a 2 second pause; a server that does not answer in time is not tried again. It reads at most 2000 tools and 16 MiB in all from a server.
 
