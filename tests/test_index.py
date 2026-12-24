@@ -1,5 +1,6 @@
 """The index built from recorded sessions: every column of every table."""
 
+import json
 import os
 import sqlite3
 import stat
@@ -51,6 +52,7 @@ def test_the_session_row(tmp_path):
         "tool_calls": 7,
         "errors": 2,
         "end_reason": "close",
+        "last_event": session.events()[-1]["t"],
     }
 
 
@@ -273,6 +275,7 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "tool_calls",
             "errors",
             "end_reason",
+            "last_event",
         ],
         "calls": [
             "session",
@@ -420,3 +423,57 @@ def test_a_second_build_replaces_the_first(tmp_path):
     Session(tmp_path).close()
     result, path = build(tmp_path)
     assert result.sessions == 2 and len(table(path, "sessions")) == 2
+
+
+def test_last_event_of_a_closed_session_is_its_end(tmp_path):
+    main_session(tmp_path)
+    build(tmp_path)
+    [row] = table(tmp_path / "index.db", "sessions")
+    assert row["last_event"] == row["ended"] is not None
+
+
+def test_last_event_of_an_open_session_is_its_last_event(tmp_path):
+    session = Session(tmp_path)
+    initialize(session)
+    session.list_tools(SECOND_LIST)
+    build(tmp_path)
+    [row] = table(tmp_path / "index.db", "sessions")
+    assert row["ended"] is None
+    assert row["last_event"] == session.events()[-1]["t"] > row["started"]
+
+
+def test_last_event_ignores_a_torn_or_hostile_last_line(tmp_path):
+    session = Session(tmp_path)
+    initialize(session)
+    session.list_tools(SECOND_LIST)
+    last = session.events()[-1]["t"]
+    other = session.events()[0]["session"]
+    with session.recorder.path.open("a") as handle:
+        handle.write('{"t":"2030-01-01T00:00:00.000Z","kind":"zzz","session":"' + other + '"}\n')
+        handle.write('{"t":"2031-01-01T00:00:00.000Z","session":"s_x","kind":"other"}\n')
+        handle.write('{"t":"2032-01-01T00:00:00.000Z","kind":"requ')
+    build(tmp_path)
+    [row] = table(tmp_path / "index.db", "sessions")
+    assert row["last_event"] == last
+
+
+def test_last_event_uses_only_a_timestamp_in_the_recorders_format(tmp_path):
+    session = Session(tmp_path)
+    initialize(session)
+    good = session.events()[-1]["t"]
+    other = session.events()[0]["session"]
+    with session.recorder.path.open("a") as handle:
+        for stamp in ("yesterday", "2030-01-01", 5, None, "2030-01-01T00:00:00Z"):
+            handle.write(json.dumps({"t": stamp, "session": other, "kind": "other"}) + "\n")
+    build(tmp_path)
+    assert table(tmp_path / "index.db", "sessions")[0]["last_event"] == good
+
+
+def test_last_event_is_null_without_a_usable_timestamp(tmp_path):
+    session = Session(tmp_path)
+    session.close()
+    lines = session.raw().decode().splitlines()
+    path = session.recorder.path
+    path.write_text("\n".join(line.replace('"t":"2026', '"t":"x2026') for line in lines) + "\n")
+    build(tmp_path)
+    assert table(tmp_path / "index.db", "sessions")[0]["last_event"] is None
