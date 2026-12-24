@@ -309,7 +309,10 @@ def test_the_top_readme_points_at_the_request_sequence_and_the_anchor_exists():
 
 def test_the_examples_page_lists_the_request_sequence_after_the_two_sentences():
     text = _read(EXAMPLES / "README.md")
-    assert LINT_SENTENCE + " In detail, the handshake is a `server/discover` probe" in text
+    assert LINT_SENTENCE + " In detail, the handshake starts with a `server/discover` probe" in text
+    assert (
+        "A server that answers the probe with a current protocol version gets nothing more" in text
+    )
 
 
 def _keys_section() -> str:
@@ -318,11 +321,19 @@ def _keys_section() -> str:
     return match.group(1)
 
 
-@pytest.mark.parametrize("discover_status", [None, 404], ids=["probe-answered", "probe-rejected"])
+ADOPTED_PROBE = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
+
+
+@pytest.mark.parametrize(
+    "probe",
+    ["error", "http-404", "adopted"],
+    ids=["probe-error", "probe-http-404", "probe-adopted"],
+)
 @pytest.mark.parametrize("sessions", [False, True], ids=["no-session", "session"])
-def test_the_keys_section_names_every_request_a_read_sends(discover_status, sessions):
+def test_the_keys_section_names_every_request_a_read_sends(probe, sessions):
     with stub_server("pages") as stub:
-        stub.discover_status = discover_status
+        stub.discover_status = 404 if probe == "http-404" else None
+        stub.discover_result = ADOPTED_PROBE if probe == "adopted" else None
         stub.sessions = sessions
         stub.page_count = 2
         sent = [("Authorization", "Bearer placeholder")]
@@ -332,14 +343,19 @@ def test_the_keys_section_names_every_request_a_read_sends(discover_status, sess
         methods = set(stub.methods)
         verbs = {verb for verb, _, _ in stub.requests} - {"POST"}
         carried = [dict(headers).get("Authorization") for _, _, headers in stub.requests]
-    assert {"initialize", "notifications/initialized", "tools/list"} <= methods
+    assert {"server/discover", "tools/list"} <= methods
+    if probe == "adopted":
+        assert not {"initialize", "notifications/initialized"} & methods
+    else:
+        assert {"initialize", "notifications/initialized"} <= methods
     assert carried and all(value == "Bearer placeholder" for value in carried)
     section = _keys_section()
     for method in methods:
         assert f"`{method}`" in section, method
     for verb in verbs:
         assert f"`{verb}`" in section, verb
-    assert ("DELETE" in verbs) is sessions
+    # A server that adopts the probe never issues a session id, so there is nothing to delete.
+    assert ("DELETE" in verbs) is (sessions and probe != "adopted")
 
 
 def test_no_published_text_says_lint_only_calls_some_methods():

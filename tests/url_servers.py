@@ -146,6 +146,7 @@ class Stub:
         self.declared_length = 0
         self.content_encoding = ""
         self.discover_status: int | None = None
+        self.discover_result: dict | None = None
         self.initialize_mode = "ok"
         self.get_status = 405
         self.delete_status = 405
@@ -228,7 +229,10 @@ class Stub:
                 message = json.loads(body)
                 method, msg_id = message.get("method"), message.get("id")
                 stub.methods.append(str(method))
-                if method == "server/discover" and stub.discover_status is not None:
+                if method == "server/discover" and stub.discover_result is not None:
+                    reply = {"jsonrpc": "2.0", "id": msg_id, "result": stub.discover_result}
+                    self._reply_json(reply)
+                elif method == "server/discover" and stub.discover_status is not None:
                     self._send(stub.discover_status, b"", "text/plain")
                 elif msg_id is None:
                     self._send(202, b"", "text/plain")
@@ -349,6 +353,12 @@ class Stub:
                         "tools": [{"name": f"t{page}", "inputSchema": {"type": "object"}}],
                         "nextCursor": str(page + 1),
                     }
+                if stub.discover_result is not None:
+                    result = {
+                        "ttlMs": 0,
+                        "cacheScope": "private",
+                        "resultType": "complete",
+                    } | result
                 self._reply_json({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
             def _notify_then_reply(self, msg_id) -> None:
