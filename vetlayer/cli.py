@@ -24,6 +24,7 @@ from vetlayer.rules import (
     run,
 )
 from vetlayer.scan import (
+    ConnectionDownError,
     Result,
     ScanFileError,
     ScanOutputError,
@@ -400,7 +401,10 @@ def scan(
     <DIR>/<host>/tools-list.json, its tool list as served, in the shape `lint --file` reads;
     nothing from the request is written. `header_env` names an environment variable whose
     value is sent as a bearer token to that server only. Exits 0 when the scan ran to the
-    end, whatever the servers answered, and 2 when the file or the output directory cannot be used.
+    end, whatever the servers answered, 2 when the file or the output directory cannot be
+    used, and 3 when 20 results in a row never reached their server and a check of this
+    machine's own connection failed: the scan stops, the rows of those 20 are taken back, and
+    the same command with --resume goes on.
     """
     if ctx.args:
         raise typer.BadParameter("unexpected extra arguments or an unknown option.")
@@ -420,5 +424,13 @@ def scan(
     except (ScanFileError, ScanOutputError) as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
+    except ConnectionDownError as down:
+        typer.echo(
+            "vetlayer: the connection of this machine looks down: "
+            f"stopped after {down.added} results; the last {down.taken_back} were taken back. "
+            "Run the same command with --resume.",
+            err=True,
+        )
+        raise typer.Exit(3) from None
     tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
     typer.echo(f"{counts.total()} servers: {tally} ({len(results)} in this run)")

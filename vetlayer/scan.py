@@ -12,7 +12,9 @@ import csv
 import heapq
 import io
 import math
+import os
 import re
+import tempfile
 import time
 import unicodedata
 from collections import Counter, deque
@@ -45,6 +47,16 @@ MAX_RETRIES = 1
 TIMEOUT_S = 15.0
 RETRY_PAUSE_S = 2.0
 DOMAIN_PAUSE_S = 1.0
+
+# After `OUTAGE_STREAK` results in a row that never reached their server (the error kinds
+# `CONNECTION_KINDS`), the scan checks this machine's own connection: a name lookup and a TCP
+# connection to `CHECK_PORT` of each of `CHECK_HOSTS`, `CHECK_TIMEOUT_S` seconds each at most,
+# nothing sent after the handshake. These two public hosts are never in a servers list.
+OUTAGE_STREAK = 20
+CONNECTION_KINDS = frozenset({"unreachable", "timeout"})
+CHECK_HOSTS = ("one.one.one.one", "dns.google")
+CHECK_PORT = 443
+CHECK_TIMEOUT_S = 5.0
 
 CSV_COLUMNS = (
     "server",
@@ -273,6 +285,19 @@ class ScanOutputError(Exception):
     """The output directory or the summary file cannot be used; the message echoes no path."""
 
 
+class ConnectionDownError(Exception):
+    """The scan stopped because this machine's own connection is down.
+
+    `added` is the number of rows this run added before the streak that was taken back, and
+    `taken_back` the number of rows of that streak, which were removed from `summary.csv`.
+    """
+
+    def __init__(self, added: int, taken_back: int) -> None:
+        super().__init__("The connection of this machine is down.")
+        self.added = added
+        self.taken_back = taken_back
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What linting one server gave; the files and the row are made from it."""
@@ -282,6 +307,7 @@ class Outcome:
     report_text: str = ""
     tools_list_text: str = ""
     columns: Mapping[str, str] | None = None
+    kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -483,16 +509,40 @@ async def _lint_entry(
         if exc.kind == "auth":
             sent = any(name == "Authorization" for name, _ in _headers(entry, environ))
             outcome = Outcome(
-                "auth_required", message=AUTH_MESSAGE_KEY_REFUSED if sent else AUTH_MESSAGE_NO_KEY
+                "auth_required",
+                message=AUTH_MESSAGE_KEY_REFUSED if sent else AUTH_MESSAGE_NO_KEY,
+                kind=exc.kind,
             )
         else:
-            outcome = Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc))
+            outcome = Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc), kind=exc.kind)
     except Exception:
         # The exception text is dropped: it can quote the server or the request.
-        outcome = Outcome("error", message=UNEXPECTED_MESSAGE)
+        outcome = Outcome("error", message=UNEXPECTED_MESSAGE, kind="error")
     if _repeats_key(outcome, served, key):
-        return Outcome("error", message=ECHOED_KEY_MESSAGE)
+        return Outcome("error", message=ECHOED_KEY_MESSAGE, kind="error")
     return outcome
+
+
+async def connection_is_up(
+    hosts: Sequence[str] = CHECK_HOSTS,
+    port: int = CHECK_PORT,
+    timeout_s: float = CHECK_TIMEOUT_S,
+) -> bool:
+    """Whether this machine can reach the network: a TCP connection to one of `hosts` works.
+
+    Each host gets a name lookup and a connection to `port`, `timeout_s` seconds at most, and
+    the connection is closed at once, with nothing sent. The first host that connects makes it
+    up; it is down when none does.
+    """
+    for host in hosts:
+        try:
+            with anyio.fail_after(timeout_s):
+                stream = await anyio.connect_tcp(host, port)
+        except Exception:
+            continue
+        await stream.aclose()
+        return True
+    return False
 
 
 # --- the output ---------------------------------------------------------------------------------
@@ -689,6 +739,24 @@ class _Summary:
         self.size += len(data)
         return start
 
+    def truncate(self, offset: int) -> None:
+        """Keep the first `offset` bytes only, by writing a new file and replacing the old one."""
+        self._handle.close()
+        try:
+            data = self.path.read_bytes()[:offset]
+            descriptor, name = tempfile.mkstemp(dir=self.path.parent, prefix=".summary-")
+            try:
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(data)
+                os.replace(name, self.path)
+            except BaseException:
+                Path(name).unlink(missing_ok=True)
+                raise
+        except OSError:
+            raise _write_failure() from None
+        self._handle = self._open()
+        self.size = len(data)
+
     def close(self) -> None:
         self._handle.close()
 
@@ -713,6 +781,7 @@ async def scan_servers(
     monotonic: Callable[[], float] | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
     domain_pause_s: float | None = None,
+    check_connection: Callable[[], Awaitable[bool]] | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
@@ -732,10 +801,17 @@ async def scan_servers(
     starts when a slot is free. `lint_entry` replaces the step that contacts one server,
     `monotonic` and `sleep` the clock and the wait, which default to `time.monotonic` and
     `anyio.sleep`.
+
+    After `OUTAGE_STREAK` results in a row whose server was never reached (error kinds in
+    `CONNECTION_KINDS`), `check_connection` (default `connection_is_up`) says whether this
+    machine is online. If it is, the count starts again. If it is not, no further entry is
+    started, those in flight get no row, the rows of the streak are taken back out of
+    `summary.csv`, and ConnectionDownError is raised.
     """
     pause = RETRY_PAUSE_S if pause_s is None else pause_s
     domain_pause = DOMAIN_PAUSE_S if domain_pause_s is None else domain_pause_s
     now = monotonic or time.monotonic
+    is_up = check_connection or connection_is_up
     nap = sleep or anyio.sleep
     existing = prepare_output(out_dir, resume)
     directories = _free_directories(
@@ -757,6 +833,7 @@ async def scan_servers(
     )
     results: list[Result] = []
     summary = _Summary(out_dir)
+    streak: deque[int] = deque()
 
     # Each domain's entries in list order; `ready` holds the free domains by the list position
     # of their first entry, `waiting` the domains in their pause by the time it ends.
@@ -779,15 +856,25 @@ async def scan_servers(
             await nap(seconds)
             finished_in.send_nowait(None)
 
-    def record(entry: Entry, directory: str, outcome: Outcome) -> None:
+    async def record(entry: Entry, directory: str, outcome: Outcome) -> None:
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         _store(outcome, out_dir / directory)
         row = _row(entry, outcome, linted_at, directory)
-        summary.append(row)
+        offset = summary.append(row)
         result = Result(entry, outcome.status, row)
         results.append(result)
         if on_result is not None:
             on_result(result)
+        if outcome.kind not in CONNECTION_KINDS:
+            streak.clear()
+            return
+        streak.append(offset)
+        if len(streak) == OUTAGE_STREAK:
+            if await is_up():
+                streak.clear()
+                return
+            summary.truncate(streak[0])
+            raise ConnectionDownError(len(results) - len(streak), len(streak))
 
     try:
         with finished_in, finished_out, contextlib.closing(summary):
@@ -825,12 +912,12 @@ async def scan_servers(
                         )
                     else:
                         del queues[domain]
-                    record(entry, directory, outcome)
+                    await record(entry, directory, outcome)
                 if alarm_scope is not None:
                     alarm_scope.cancel()
     except BaseExceptionGroup as failure:
         for leaf in failure.exceptions:
-            if isinstance(leaf, ScanOutputError):
+            if isinstance(leaf, ScanOutputError | ConnectionDownError):
                 raise leaf from None
         raise
     return results
