@@ -69,7 +69,7 @@ Every finding below is about the tool definitions a server lists (names, descrip
 
 **GitHub.** The server lists 47 tools, close to twice the budget of 25 the rules allow for an always-on surface, so the first question is which tools an agent needs loaded all the time. In their definitions, 17 write tools have no confirmation parameter or propose/confirm tool and no idempotency key, and 27 descriptions are under 20 words.
 
-**Linear.** The server lists 139 tools, more than five times the budget of 25. Its own annotations mark 93 of them with `destructiveHint`, which the rules read as a write; in their definitions, none of the 93 has a confirmation parameter, a propose/confirm tool or an idempotency key. Beyond that, 62 descriptions are under 20 words and 9 parameters are free-form objects such as `filter`.
+**Linear.** The server lists 139 tools, more than five times the budget of 25. Its own annotations mark 93 of them with `destructiveHint`, which the rules read as a write; in their definitions, none of the 93 has a confirmation parameter, a propose/confirm tool or an idempotency key, though 3 of the 93 set `idempotentHint`, which R11 accepts in place of a key. Beyond that, 62 descriptions are under 20 words and 9 parameters are free-form objects such as `filter`.
 
 **Stripe.** The server lists 11 tools, inside the budget of 25, and this is the shortest report of the three. The general write tool, `stripe_api_write`, has a confirmation parameter, so the single critical finding is `send_stripe_feedback`, whose definition has none and no propose/confirm tool. The 8 warnings include 2 general API tools that take a free-form `parameters` object and 2 descriptions under 20 words.
 
