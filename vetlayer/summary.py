@@ -245,6 +245,7 @@ WHOLE_SURFACE = "The whole surface"
 WHOLE_SURFACE_CHIP = "whole surface"
 ONE_PAIR = "1 pair"
 FALLBACK_LEAD = "Start with {id}: {title}."
+UNKNOWN_LEAD = "Start with {id}."
 NOTHING_TO_FIX = "Nothing to fix. Every rule that reads a tool list came back clean."
 NOTHING_FIRST = "Nothing to fix first. What was found is for information only."
 NO_TOOLS = "The server listed no tools, so there was nothing to check."
@@ -299,6 +300,7 @@ def _collect_wording() -> tuple[str, ...]:
             WHOLE_SURFACE_CHIP,
             ONE_PAIR,
             FALLBACK_LEAD,
+            UNKNOWN_LEAD,
             NOTHING_TO_FIX,
             NOTHING_FIRST,
             NO_TOOLS,
@@ -952,7 +954,8 @@ def _make_step(facts: _Facts, tools: int, server: str | None) -> Step:
     sentence, served = _step_sentence(facts, args)
     if not facts.ok:
         heading = _title(facts.rule_id)
-        lead = FALLBACK_LEAD.format(id=facts.rule_id, title=heading)
+        known = facts.rule_id in TITLES
+        lead = (FALLBACK_LEAD if known else UNKNOWN_LEAD).format(id=facts.rule_id, title=heading)
     else:
         row = WORDING[facts.rule_id]
         heading = facts.heading or (row.heading_one if _single(facts) else row.heading)

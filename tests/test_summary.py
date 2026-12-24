@@ -431,7 +431,7 @@ def test_the_fallback_step_sentence_is_the_first_findings_seen_as_a_sentence():
     step = step_of(result, "R99")
     assert (step.heading, step.sentence, step.chip) == ("R99", "The thing: is odd.", "R99, 2 tools")
     assert step.served
-    assert result.lead == "Start with R99: R99."
+    assert result.lead == "Start with R99."
 
 
 def test_a_finding_for_r8_is_a_step_with_the_catalogue_title_and_the_fallback_wording():
