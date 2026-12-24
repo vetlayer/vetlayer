@@ -15,11 +15,12 @@ from proxy_support import (
     WAIT,
     assert_dead,
     proxy_argv,
+    read_all,
     read_line,
     read_pid,
     run_direct,
     run_proxy,
-    start_proxy,
+    running_proxy,
     upstream_command,
     wait_until,
 )
@@ -32,24 +33,26 @@ NAME = "zq-no-such-tool-3307"
 async def scripted_session(params: StdioServerParameters) -> dict:
     """Initialize, list, read, write, a failing call and a call to an unknown tool."""
     out: dict = {}
-    async with Client(params, mode="auto") as client:
-        out["server"] = client.server_info.name if client.server_info else None
-        out["protocol"] = client.protocol_version
-        listing = await client.list_tools()
-        out["tools"] = [t.model_dump(mode="json", by_alias=True) for t in listing.tools]
-        calls = [
-            ("read", "get_tickets", {"status": STATUS}),
-            ("write", "post_ticket_comments", {"ticket_id": 1, "comment": COMMENT}),
-            ("error", "get_ticket_by_id", {"ticket_id": 987654}),
-            ("unknown", NAME, {"x": 1}),
-        ]
-        for label, name, arguments in calls:
-            result = await client.call_tool(name, arguments)
-            out[label] = (
-                [block.model_dump(mode="json") for block in result.content],
-                result.is_error,
-            )
+    with anyio.fail_after(60):
+        async with Client(params, mode="auto") as client:
+            await _script(client, out)
     return out
+
+
+async def _script(client: Client, out: dict) -> None:
+    out["server"] = client.server_info.name if client.server_info else None
+    out["protocol"] = client.protocol_version
+    listing = await client.list_tools()
+    out["tools"] = [t.model_dump(mode="json", by_alias=True) for t in listing.tools]
+    calls = [
+        ("read", "get_tickets", {"status": STATUS}),
+        ("write", "post_ticket_comments", {"ticket_id": 1, "comment": COMMENT}),
+        ("error", "get_ticket_by_id", {"ticket_id": 987654}),
+        ("unknown", NAME, {"x": 1}),
+    ]
+    for label, name, arguments in calls:
+        result = await client.call_tool(name, arguments)
+        out[label] = ([block.model_dump(mode="json") for block in result.content], result.is_error)
 
 
 def bikeshop_params() -> StdioServerParameters:
@@ -146,81 +149,47 @@ def test_g_stdout_holds_only_upstream_bytes(tmp_path):
 
 def test_d_client_eof_ends_the_session_with_the_child_exit_code(tmp_path):
     pid_file = tmp_path / "pid"
-    proxied = run_proxy(
-        upstream_command("echo"), tmp_path / "d", b"x\n", env={"PROXY_PID_FILE": str(pid_file)}
-    )
+    proxied = run_proxy(upstream_command("echo"), tmp_path / "d", b"x\n", pid_file=pid_file)
     assert proxied.returncode == 0
     assert_dead(read_pid(pid_file))
 
 
 def test_d_child_exits_by_itself_while_the_client_is_connected(tmp_path):
     pid_file = tmp_path / "pid"
-    proc = start_proxy(
-        upstream_command("exit3"), tmp_path / "d", env={"PROXY_PID_FILE": str(pid_file)}
-    )
-    try:
-        assert proc.stdout.read() == b"bye\n"
+    with running_proxy(upstream_command("exit3"), tmp_path / "d", pid_file) as proc:
+        assert read_all(proc.stdout) == b"bye\n"
         assert proc.wait(timeout=WAIT) == 3
-        assert proc.stderr.read() == b""
-    finally:
-        proc.kill()
-        proc.wait()
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            stream.close()
+        assert read_all(proc.stderr) == b""
     assert_dead(read_pid(pid_file))
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
 def test_d_a_signal_ends_the_child_and_exits_128_plus_the_signal(sig, tmp_path):
     pid_file = tmp_path / "pid"
-    proc = start_proxy(
-        upstream_command("sleeper"), tmp_path / "d", env={"PROXY_PID_FILE": str(pid_file)}
-    )
-    try:
+    with running_proxy(upstream_command("sleeper"), tmp_path / "d", pid_file) as proc:
         assert read_line(proc.stdout) == b"ready\n"
         proc.send_signal(sig)
         assert proc.wait(timeout=WAIT) == 128 + sig
-        assert b"Traceback" not in proc.stderr.read()
-    finally:
-        proc.kill()
-        proc.wait()
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            stream.close()
+        assert b"Traceback" not in read_all(proc.stderr)
     assert_dead(read_pid(pid_file))
 
 
 def test_d_a_child_that_ignores_sigterm_is_killed(tmp_path):
     pid_file = tmp_path / "pid"
-    proc = start_proxy(
-        upstream_command("stubborn"), tmp_path / "d", env={"PROXY_PID_FILE": str(pid_file)}
-    )
-    try:
+    with running_proxy(upstream_command("stubborn"), tmp_path / "d", pid_file) as proc:
         assert read_line(proc.stdout) == b"ready\n"
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=WAIT) == 128 + signal.SIGTERM
-    finally:
-        proc.kill()
-        proc.wait()
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            stream.close()
     assert_dead(read_pid(pid_file))
 
 
 def test_d_a_client_that_stops_reading_ends_the_session_quietly(tmp_path):
     pid_file = tmp_path / "pid"
-    proc = start_proxy(
-        upstream_command("chatty"), tmp_path / "d", env={"PROXY_PID_FILE": str(pid_file)}
-    )
-    try:
+    with running_proxy(upstream_command("chatty"), tmp_path / "d", pid_file) as proc:
         assert read_line(proc.stdout).startswith(b"{")
         proc.stdout.close()
         assert proc.wait(timeout=WAIT) == 0
-        assert b"Traceback" not in proc.stderr.read()
-    finally:
-        proc.kill()
-        proc.wait()
-        proc.stdin.close()
-        proc.stderr.close()
+        assert b"Traceback" not in read_all(proc.stderr)
     assert_dead(read_pid(pid_file))
 
 
@@ -325,7 +294,9 @@ def test_i_proxy_is_not_listed_but_has_help():
 
 
 def test_the_stdio_option_is_required():
-    assert vetlayer("proxy").returncode == 2
+    refused = vetlayer("proxy")
+    assert refused.returncode == 2
+    assert "--stdio" in refused.stderr
 
 
 def test_wait_until_is_bounded():

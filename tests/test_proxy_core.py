@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
-from proxy_support import UPSTREAM, assert_dead, read_pid
+from proxy_support import UPSTREAM, assert_dead, kill_pid_file, read_pid
 
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import OVERSIZE, LineSplitter, Outcome, Timings, relay_stdio
@@ -19,17 +19,38 @@ def argv(mode: str) -> list[str]:
     return [sys.executable, str(UPSTREAM), mode]
 
 
+WATCHDOG = 60.0
+
+
 def drive(
-    mode: str, data: bytes, directory: Path, timings: Timings = FAST, *, eof: bool = True
+    mode: str,
+    data: bytes,
+    directory: Path,
+    timings: Timings = FAST,
+    *,
+    eof: bool = True,
+    pid_file: Path | None = None,
 ) -> tuple[Outcome, bytes]:
     """Send `data`, then EOF unless `eof` is false, through `relay_stdio`.
 
     Returns the outcome and what came out. Without EOF the client stays connected until the
-    relay has returned.
+    relay has returned. A watchdog kills the upstream if the relay has not returned within
+    `WATCHDOG` seconds, and the test then fails.
     """
+    pid_file = pid_file or directory.parent / f"{directory.name}.pid"
+    previous = os.environ.get("PROXY_PID_FILE")
+    os.environ["PROXY_PID_FILE"] = str(pid_file)
     in_r, in_w = os.pipe()
     out_r, out_w = os.pipe()
     received: list[bytes] = []
+    fired = threading.Event()
+
+    def bark() -> None:
+        fired.set()
+        kill_pid_file(pid_file)
+
+    watchdog = threading.Timer(WATCHDOG, bark)
+    watchdog.start()
 
     def read_out() -> None:
         while chunk := os.read(out_r, 65536):
@@ -37,24 +58,34 @@ def drive(
 
     def write_in() -> None:
         view = memoryview(data)
-        while view:
-            view = view[os.write(in_w, view) :]
+        try:
+            while view:
+                view = view[os.write(in_w, view) :]
+        except OSError:
+            pass
         if eof:
             os.close(in_w)
 
-    readers = [threading.Thread(target=read_out), threading.Thread(target=write_in)]
-    for thread in readers:
+    helpers = [threading.Thread(target=read_out), threading.Thread(target=write_in)]
+    for thread in helpers:
         thread.start()
     try:
         outcome = relay_stdio(argv(mode), in_r, out_w, directory, timings=timings)
     finally:
+        watchdog.cancel()
+        kill_pid_file(pid_file)
         os.close(out_w)
-        for thread in readers:
+        for thread in helpers:
             thread.join(30)
         if not eof:
             os.close(in_w)
         os.close(in_r)
         os.close(out_r)
+        if previous is None:
+            os.environ.pop("PROXY_PID_FILE", None)
+        else:
+            os.environ["PROXY_PID_FILE"] = previous
+    assert not fired.is_set(), "the relay did not return in time"
     return outcome, b"".join(received)
 
 
@@ -204,8 +235,7 @@ def test_f_a_recorder_that_cannot_be_made_still_relays(tmp_path, capfd):
 
 def test_d_a_child_that_ignores_eof_and_sigterm_is_killed(tmp_path, monkeypatch):
     pid_file = tmp_path / "pid"
-    monkeypatch.setenv("PROXY_PID_FILE", str(pid_file))
-    outcome, out = drive("stubborn", b"", tmp_path / "d")
+    outcome, out = drive("stubborn", b"", tmp_path / "d", pid_file=pid_file)
     assert out == b"ready\n"
     assert outcome.code == 128 + 9
     assert_dead(read_pid(pid_file))
@@ -232,8 +262,7 @@ def test_d_a_child_that_closes_stdout_and_lingers_is_ended_while_the_client_is_c
     tmp_path, monkeypatch
 ):
     pid_file = tmp_path / "pid"
-    monkeypatch.setenv("PROXY_PID_FILE", str(pid_file))
-    outcome, out = drive("lingers", b"", tmp_path / "d", eof=False)
+    outcome, out = drive("lingers", b"", tmp_path / "d", eof=False, pid_file=pid_file)
     assert out == b""
     assert outcome.code == 128 + 15
     assert_dead(read_pid(pid_file))
@@ -244,3 +273,11 @@ def test_d_a_child_that_exits_by_itself_gives_its_code_while_the_client_is_conne
     outcome, out = drive("exit3", b"", tmp_path, eof=False)
     assert out == b"bye\n"
     assert outcome.code == 3
+
+
+def test_a_write_that_takes_only_part_of_the_data_is_repeated(tmp_path, monkeypatch):
+    real = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: real(fd, bytes(data[:5])))
+    outcome, out = drive("echo", MESSAGES, tmp_path)
+    assert out == MESSAGES
+    assert outcome.code == 0
