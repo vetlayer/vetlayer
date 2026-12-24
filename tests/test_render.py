@@ -952,6 +952,27 @@ def test_a_report_with_no_definition_anywhere_shows_a_dash_in_both_formats():
     assert "No description" not in render.to_html(older)
 
 
+def test_a_name_with_nothing_printable_in_what_was_read_cannot_start_a_list():
+    report = build_report(surface("\x1b\t", "ok"), [])
+    read = render.to_markdown(report).split("## What was read\n\n", 1)[1]
+    assert read == "- \\-\n- ok\n"
+    capped = ToolReport(name="\x1b", capped=["name"])
+    report = report.model_copy(update={"tools": [capped]})
+    assert render.to_markdown(report).endswith("- \\-\n")
+
+
+@pytest.mark.parametrize("fmt", [render.to_markdown, render.to_html])
+def test_a_stored_report_with_huge_numbers_still_renders(fmt):
+    huge_id = "R" + "9" * 5000
+    base = build_report(surface("a", "b"), [finding("a", "m", huge_id)])
+    data = base.model_dump()
+    data["summary"]["tools"] = 10**5000
+    data["summary"]["info"] = -(10**5000)
+    page = fmt(Report.model_validate(data))
+    assert "tools" in page
+    assert render.to_markdown(base) and render.to_html(base)
+
+
 if __name__ == "__main__":
     GOLDEN_MD.parent.mkdir(parents=True, exist_ok=True)
     for golden, source in GOLDEN_FILES:

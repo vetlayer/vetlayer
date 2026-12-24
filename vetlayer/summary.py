@@ -32,6 +32,7 @@ TOOL_LINE_SHOWN = 90  # characters of it on a tool's line in the By tool list
 NAME_SHOWN = 200
 MESSAGE_SHOWN = 400
 MAX_STEPS = 3
+COUNT_LIMIT = 2**63 - 1
 ELLIPSIS = "\u2026"
 
 # ---------------------------------------------------------------- the catalogue
@@ -493,6 +494,12 @@ _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
 _SILENT_NOTES = ("no when-to-use word", "no words")
 
 
+def clamp(count: int) -> int:
+    """`count` held to the range of a stored number. Python refuses to print an integer of more
+    than 4300 digits, and a stored report can hold one; no report holds a count this large."""
+    return max(-COUNT_LIMIT, min(COUNT_LIMIT, count))
+
+
 def _order(rule_id: str) -> tuple[int, str]:
     """A sort key for a rule id by its number (R9 before R10), without turning the digits into
     an int: a stored report may hold an id of thousands of digits, which `int` refuses."""
@@ -606,6 +613,9 @@ def _window(full: str, a: int | None, b: int | None, limit: int, capped: bool) -
     )
 
 
+Flat = tuple[str, int | None, int | None]
+
+
 def _make_text(
     raw: str,
     span: tuple[int, int] | None,
@@ -613,24 +623,44 @@ def _make_text(
     collapse: bool,
     limit: int,
     capped: bool,
+    cache: dict[tuple, Flat] | None = None,
+    key: tuple = (),
 ) -> Text | None:
     """The shown text of `raw` (None when nothing printable is left).
 
     A span is used only when `0 <= start < end <= len(raw)`; any other offsets are ignored.
+    With a `cache`, the cleaned text of one (`key`, span) is worked out once: `key` says which
+    string `raw` is (its tool, field and parameter), so the same description is not walked again
+    for every finding of its tool.
     """
     start = end = None
     if span is not None and 0 <= span[0] < span[1] <= len(raw):
         start, end = span
-    full, a, b = _flatten(raw, start, end, collapse)
+    if cache is None:
+        full, a, b = _flatten(raw, start, end, collapse)
+    else:
+        slot = (*key, start, end, collapse)
+        flat = cache.get(slot)
+        if flat is None:
+            flat = cache[slot] = _flatten(raw, start, end, collapse)
+        full, a, b = flat
     if not full:
         # A description that was cut to nothing still shows the cut.
         return Text(before=ELLIPSIS) if capped and collapse else None
     return _window(full, a, b, limit, capped)
 
 
-def _name_text(raw: str, span: tuple[int, int] | None, capped: bool) -> Text:
+def _name_text(
+    raw: str,
+    span: tuple[int, int] | None,
+    capped: bool,
+    cache: dict[tuple, Flat] | None = None,
+    key: tuple = (),
+) -> Text:
     """A tool name as shown: "-" when nothing printable is left."""
-    text = _make_text(raw, span, collapse=False, limit=NAME_SHOWN, capped=capped)
+    text = _make_text(
+        raw, span, collapse=False, limit=NAME_SHOWN, capped=capped, cache=cache, key=key
+    )
     return text if text is not None else Text(before="-")
 
 
@@ -650,7 +680,12 @@ def _holds_definitions(tools: "list[ToolReport]") -> bool:
     return any(t.description or t.parameters or t.capped for t in tools)
 
 
-def _served(found: Finding, tools: dict[str, "ToolReport"], defined: bool = True) -> Served:
+def _served(
+    found: Finding,
+    tools: dict[str, "ToolReport"],
+    defined: bool = True,
+    cache: dict[tuple, Flat] | None = None,
+) -> Served:
     held = tools.get(found.tool) if found.tool is not None else None
     if held is None or not defined:
         return Served("none")
@@ -673,6 +708,8 @@ def _served(found: Finding, tools: dict[str, "ToolReport"], defined: bool = True
             collapse=True,
             limit=DESCRIPTION_SHOWN,
             capped="description" in kept.capped,
+            cache=cache,
+            key=(found.tool, "parameter", name),
         )
         return Served("parameter", text, shown, kind)
     text = _make_text(
@@ -681,6 +718,8 @@ def _served(found: Finding, tools: dict[str, "ToolReport"], defined: bool = True
         collapse=True,
         limit=DESCRIPTION_SHOWN,
         capped="description" in held.capped,
+        cache=cache,
+        key=(found.tool, "description"),
     )
     return Served("description", text)
 
@@ -953,10 +992,11 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     the lead says "this server".
     """
     server = server or None
-    tools = report.summary.tools
+    tools = clamp(report.summary.tools)
     held = {t.name: t for t in report.tools}
     order = {name: index for index, name in enumerate(held)}
     defined = _holds_definitions(report.tools)
+    flat: dict[tuple, Flat] = {}  # cleaned text by (tool, field, span), for this call only
 
     grouped: dict[str, list[Finding]] = {}
     for found in report.findings:
@@ -1055,8 +1095,14 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         if known is None:
             name = tool_text(found.tool)
         else:
-            name = _name_text(known.name, _span_of(found, "name"), "name" in known.capped)
-        return Row(found.severity, name, seen, fix, _served(found, held, defined))
+            name = _name_text(
+                known.name,
+                _span_of(found, "name"),
+                "name" in known.capped,
+                flat,
+                (found.tool, "name"),
+            )
+        return Row(found.severity, name, seen, fix, _served(found, held, defined, flat))
 
     sections: list[RuleSection] = []
     ids = [r for r in CATALOGUE_IDS if r in facts]
@@ -1138,6 +1184,8 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
                 collapse=True,
                 limit=TOOL_LINE_SHOWN,
                 capped="description" in known.capped,
+                cache=flat,
+                key=(name, "description"),
             )
         tool_sections.append(
             ToolSection(
@@ -1153,7 +1201,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         line = (NOT_FOUND_TOOLS_ONE if without == 1 else NOT_FOUND_TOOLS).format(c=without)
 
     summary = report.summary
-    numbers = Numbers(summary.tools, summary.critical, summary.warning, summary.info)
+    numbers = Numbers(tools, clamp(summary.critical), clamp(summary.warning), clamp(summary.info))
     numbers_line = (
         f"{_plural(numbers.tools, 'tool')}, {numbers.critical} critical, "
         f"{_plural(numbers.warnings, 'warning')}"

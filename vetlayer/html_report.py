@@ -503,12 +503,12 @@ def report_sections(
     links = _check_actions(actions)
     base = _check_rules_url(rules_url)
     name = _name_of(report.server, "server" in report.capped)
+    summary = summarize(report, server=name or None)
     if meta is None:
         version = _name_of(report.server_version, "server_version" in report.capped)
-        meta = f"{_plural(report.summary.tools, 'tool')} read."
+        meta = f"{_plural(summary.numbers.tools, 'tool')} read."
         if version:
             meta += f" Server version {version}."
-    summary = summarize(report, server=name or None)
     parts = [
         SPRITE,
         _head(name or "server", meta, links),

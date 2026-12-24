@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 NAME_LIMIT = 200
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
 _WWW = re.compile(r"www\.", re.IGNORECASE)
+NO_NAME = r"\-"  # a bare "-" would start a nested list on GitHub
 _LINE_START = re.compile(r"^(?:([-+=])|([0-9]+)([.)]))")
 
 
@@ -154,7 +155,7 @@ def _read(report: "Report") -> list[str]:
     for tool in report.tools:
         raw = one_line(tool.name, NAME_LIMIT)
         capped = ELLIPSIS if raw and "name" in tool.capped else ""
-        items.append(f"- {_head(raw) if raw else '-'}{capped}")
+        items.append(f"- {_head(raw) if raw else NO_NAME}{capped}")
     return ["\n".join(items)]
 
 

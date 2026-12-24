@@ -1395,3 +1395,54 @@ def test_two_tools_of_the_same_name_are_accepted_as_two_tools():
     result = summarize(rep(["a", "a"], [pair]))
     assert by_id(result, "R4").where == "1 pair"
     assert step_of(result, "R4").sentence == "2 tools look like the same action as another tool."
+
+
+# ---------------------------------------------------------------- fixes 1, section D
+
+
+def test_a_description_is_flattened_once_for_all_the_findings_of_a_tool(monkeypatch):
+    calls = []
+    real = summary._flatten
+
+    def counting(raw, start, end, collapse):
+        calls.append((len(raw), start, end, collapse))
+        return real(raw, start, end, collapse)
+
+    monkeypatch.setattr(summary, "_flatten", counting)
+    long = "word " * 2000
+    tool = ToolReport(name="a", description=long)
+    found = [fnd(f"R{n}", "warning", "a") for n in (5, 6, 7, 9, 11)]
+    found += [fnd("R4", "info", "a") for _ in range(20)]
+    result = summarize(defined_report(tool, findings=found))
+    assert sum(len(s.rows) for s in result.sections) == 25
+    described = [c for c in calls if c[0] == len(long)]
+    assert len(described) == 1, described
+    # a second span on the same tool is a second key
+    calls.clear()
+    spans = [
+        fnd(
+            "R5", "warning", "a", evidence=[Evidence(field="description", start=0, end=4, note="x")]
+        ),
+        fnd(
+            "R5", "warning", "a", evidence=[Evidence(field="description", start=0, end=4, note="x")]
+        ),
+        fnd(
+            "R5", "warning", "a", evidence=[Evidence(field="description", start=5, end=9, note="x")]
+        ),
+    ]
+    surf = Surface(
+        server_name="s",
+        server_version=None,
+        tools=[Tool(name="a", description=long[:1500], input_schema={})],
+    )
+    summarize(build_report(surf, spans))
+    assert len([c for c in calls if c[0] == 1500]) == 3  # none, (0, 4), (5, 9)
+
+
+def test_the_flatten_cache_does_not_outlive_one_summarize_call():
+    tool = ToolReport(name="a", description="One.")
+    first = summarize(defined_report(tool, findings=[fnd("R5", "warning", "a")]))
+    changed = ToolReport(name="a", description="Two.")
+    second = summarize(defined_report(changed, findings=[fnd("R5", "warning", "a")]))
+    assert section(first, "R5").rows[0].served.text.plain == "One."
+    assert section(second, "R5").rows[0].served.text.plain == "Two."
