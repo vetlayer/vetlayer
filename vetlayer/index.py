@@ -26,18 +26,26 @@ Tables (a `NULL` is an unknown):
   a closed session it equals `ended`. It is NULL when no accepted event had one.
   `tool_calls` is the number of rows in `calls`, `errors` the number of those with `ok` 0.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
-  response (the response carries `method` and `tool` only when the recorder paired it, and
-  both must match). `ok`, `ms`, `bytes` and `error_code` are NULL without a response.
-  `is_write` is 1 or 0 from the class that the session's most recent `tools` event gave the
-  tool, NULL when unknown. `guarded` and `confirmed` are always NULL (the guard is not built).
+  response (a response is attached only when it carries no `unpaired` field and its `method`
+  and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
+  `is_write` is 1 or 0 from the `class` of the call's own request event (`write` 1, `read` 0),
+  NULL when that is null, missing or anything else. `guarded` and `confirmed` are always NULL
+  (the guard is not built).
   Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
   `t` (the request's timestamp).
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
-  only ever called, which is `<unlisted>`), and `is_write` comes from the most recent `tools`
-  event that listed it. `first_seen` and `last_seen` are the earliest and latest timestamps of
-  a listing or a call request.
+  only ever called by name, such as `<unlisted>`), and `is_write` comes from the most recent
+  `tools` event that listed it by name; a tool no `tools` event named (its event had shrunk to a
+  size marker) takes the class on its most recent call, and a listing wins over a call. The
+  most recent is by timestamp, then session id, then `seq`. `first_seen` and `last_seen` are the
+  earliest and latest timestamps of a listing or a call request.
+
+A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
+only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
+prints as text. A `note` event whose `what` is one of the recorder's `NOTES` is known and
+ignored by the tables; any other `note` is a skipped line.
 
 `PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.
 """
@@ -54,7 +62,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS
+from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS, NOTES
 
 __all__ = [
     "SCHEMA",
@@ -75,7 +83,7 @@ MAX_COUNT = 2**53
 END_REASONS = ("close", "timeout", "error")
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
-    | {"truncated"}
+    | {"truncated", "note"}
 )
 SCHEMA = (
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
@@ -138,6 +146,11 @@ def _text(value: object) -> str | None:
     return value
 
 
+def _stamp(value: object) -> str | None:
+    """A timestamp in the recorder's format, else None; such stamps compare as text."""
+    return value if isinstance(value, str) and _STAMP.fullmatch(value) else None
+
+
 def _label(value: object, *markers: str) -> str | None:
     """A name or version as recorded; a marker stands for text the recorder withheld."""
     text = _text(value)
@@ -197,6 +210,8 @@ class _Tool:
     listed: int = 0
     write: int | None = None
     listing: tuple[str, str, int] | None = None  # (t, session, seq) of the latest listing
+    call_write: int | None = None  # the class on the most recent call
+    call_key: tuple[str, str, int] | None = None
 
     def touch(self, moment: str | None) -> None:
         if moment is not None:
@@ -241,7 +256,6 @@ class _Session:
     lines_skipped: int = 0
     _seqs: set[int] = field(default_factory=set)
     _open: dict[tuple[str, object], _Open] = field(default_factory=dict)
-    _classes: dict[str, int | None] = field(default_factory=dict)
     _initialized: bool = False
     _ended: bool = False
 
@@ -257,20 +271,23 @@ class _Session:
 
     def see(self, event: dict[str, Any]) -> None:
         """Note the time of an accepted event if it is in the recorder's format."""
-        moment = event.get("t")
-        if isinstance(moment, str) and _STAMP.fullmatch(moment):
+        moment = _stamp(event.get("t"))
+        if moment is not None:
             self.last_event = moment
 
     def take(self, event: dict[str, Any]) -> bool:
         """Add one event of a known kind; False when it lacks what its kind needs."""
         kind = event["kind"]
-        moment = _text(event.get("t"))
+        moment = _stamp(event.get("t"))
         if kind == "request":
             return self._request(event, moment)
         if kind == "response":
             return self._response(event)
         if kind == "tools":
             return self._tools(event, moment)
+        if kind == "note":
+            what = event.get("what")
+            return isinstance(what, str) and what in NOTES
         if kind == "session_end":
             if self._ended:
                 return False
@@ -312,12 +329,17 @@ class _Session:
         if len(self.calls) >= MAX_CALLS_PER_SESSION:
             return False
         self._seqs.add(seq)
-        call = _Call(seq, tool, moment, _text(event.get("args_hash")), self._classes.get(tool))
+        call = _Call(
+            seq, tool, moment, _text(event.get("args_hash")), _write_flag(event.get("class"))
+        )
         self.calls.append(call)
         stat_ = self.tool(tool)
         if stat_ is not None:
             stat_.calls += 1
             stat_.touch(moment)
+            key_ = (moment or "", self.id, seq)
+            if stat_.call_key is None or key_ > stat_.call_key:
+                stat_.call_key, stat_.call_write = key_, call.is_write
         if key is not None:
             self._open[key] = _Open("tools/call", call)
         return True
@@ -329,7 +351,7 @@ class _Session:
         side = event.get("from")
         requester = _SIDES.get(side) if isinstance(side, str) else None
         entry = self._open.get((requester, pair_id[0])) if pair_id[1] else None
-        if entry is None or event.get("method") != entry.method:
+        if entry is None or "unpaired" in event or event.get("method") != entry.method:
             return True
         call = entry.call
         if call is not None and event.get("tool") != call.tool:
@@ -357,7 +379,6 @@ class _Session:
         if "tools" not in event:
             return False
         listed = event["tools"]
-        self._classes = {}
         if not isinstance(listed, list):
             return True
         seq = _count(event.get("seq"), -1) or 0
@@ -368,7 +389,6 @@ class _Session:
             if found is None or name is None:
                 continue
             write = _write_flag(entry.get("class"))
-            self._classes[name] = write
             found.listed = 1
             found.touch(moment)
             if found.listing is None or key > found.listing:
@@ -413,7 +433,7 @@ def _read(handle: Any, name: str) -> _Session | None:
             )
             if not acceptable:
                 return None
-            session = _Session(name, started=_text(event.get("t")))
+            session = _Session(name, started=_stamp(event.get("t")))
             session.see(event)
             continue
         kind = event.get("kind")
@@ -509,6 +529,10 @@ def _merge(sessions: list[_Session]) -> dict[str, _Tool]:
             into.listed = max(into.listed, tool.listed)
             if tool.listing is not None and (into.listing is None or tool.listing > into.listing):
                 into.listing, into.write = tool.listing, tool.write
+            if tool.call_key is not None and (
+                into.call_key is None or tool.call_key > into.call_key
+            ):
+                into.call_key, into.call_write = tool.call_key, tool.call_write
     return merged
 
 
@@ -551,11 +575,16 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
     )
 
 
+def _tool_write(tool: _Tool) -> int | None:
+    """The class of a listed tool comes from its latest listing, else from its latest call."""
+    return tool.write if tool.listing is not None else tool.call_write
+
+
 def _insert_tools(connection: sqlite3.Connection, tools: dict[str, _Tool]) -> None:
     connection.executemany(
         _INSERT_TOOL,
         (
-            (name, t.first, t.last, t.calls, t.errors, t.listed, t.write)
+            (name, t.first, t.last, t.calls, t.errors, t.listed, _tool_write(t))
             for name, t in sorted(tools.items())
         ),
     )

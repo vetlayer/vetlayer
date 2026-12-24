@@ -99,7 +99,7 @@ def test_the_calls_rows(tmp_path):
     assert silent["is_write"] == 0
     assert flipped["is_write"] == 1 and flipped["ok"] == 1
     assert silent["args_hash"] == flipped["args_hash"] is not None
-    assert gone["is_write"] is None and gone["ok"] == 1
+    assert gone["is_write"] == 0 and gone["ok"] == 1
 
 
 def test_the_tools_seen_rows(tmp_path):
