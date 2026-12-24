@@ -11,6 +11,8 @@ import typer
 
 from vetlayer import __version__
 from vetlayer.echo import header_pieces, repeats
+from vetlayer.index import OVER_CAP, ReindexError
+from vetlayer.index import reindex as rebuild_index
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
@@ -402,3 +404,30 @@ def scan(
     counts = Counter(result.status for result in results)
     tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
     typer.echo(f"{len(results)} servers: {tally}")
+
+
+@app.command(hidden=True)
+def reindex(
+    directory: Annotated[
+        Path,
+        typer.Option("--dir", metavar="PATH", help="The recording directory."),
+    ] = Path(".vetlayer"),
+) -> None:
+    """Rebuild the index from the recorded sessions.
+
+    Reads <PATH>/sessions/*.jsonl and writes <PATH>/index.db, replacing the old index only when
+    the new one is complete. Prints counts only. Exits 0 when the index was built, whatever
+    files were skipped, and 2 when the directory cannot be read or the index cannot be written.
+    """
+    try:
+        result = rebuild_index(directory)
+    except ReindexError as exc:
+        typer.echo(f"vetlayer: {exc}", err=True)
+        raise typer.Exit(2) from None
+    typer.echo(f"sessions indexed: {result.sessions}")
+    typer.echo(f"files skipped: {result.files_skipped}")
+    typer.echo(f"lines skipped: {result.lines_skipped}")
+    typer.echo(f"calls: {result.calls}")
+    typer.echo(f"distinct tools: {result.tools}")
+    if result.over_cap:
+        typer.echo(f"vetlayer: {OVER_CAP}", err=True)
