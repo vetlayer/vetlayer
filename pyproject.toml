@@ -1,11 +1,23 @@
 [project]
 name = "vetlayer"
-version = "0.0.1"
+version = "0.1.0"
 description = "Vetlayer vets the MCP server your customers' AI agents use."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 authors = [{ name = "Nick Wisehart" }]
+keywords = ["mcp", "model-context-protocol", "lint", "ai-agents", "tool-design"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "mcp>=2.4,<3",
     "anyio>=4.9",
@@ -14,6 +26,12 @@ dependencies = [
     "httpx2>=2.10",
     "pyyaml>=6.0",
 ]
+
+[project.urls]
+Homepage = "https://vetlayer.dev"
+Repository = "https://github.com/vetlayer/vetlayer"
+Rules = "https://vetlayer.dev/rules"
+Issues = "https://github.com/vetlayer/vetlayer/issues"
 
 [project.scripts]
 vetlayer = "vetlayer.cli:app"
@@ -30,6 +48,22 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vetlayer"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "vetlayer/",
+    "tests/",
+    "examples/",
+    "scripts/",
+    "docs/",
+    "README.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "NOTICE",
+    "pyproject.toml",
+    "uv.lock",
+    "servers.yaml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

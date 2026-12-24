@@ -90,7 +90,7 @@ def test_the_wheel_ships_the_package_and_not_the_scripts():
     wheel = _pyproject()["tool"]["hatch"]["build"]["targets"]["wheel"]
     assert wheel["packages"] == ["vetlayer"]
     assert "include" not in wheel and "force-include" not in wheel
-    assert "scripts" not in str(_pyproject()["tool"]["hatch"]["build"])
+    assert "scripts" not in str(wheel)
 
 
 def test_ci_checks_formatting():
