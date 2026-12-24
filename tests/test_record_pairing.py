@@ -319,9 +319,55 @@ GAP_BREAKERS = {
 }
 
 
+ID_CAUSES = {
+    name: "id"
+    for name in (
+        "float id",
+        "id 2**31",
+        "negative id",
+        "bool id",
+        "null id",
+        "container id",
+        "accented id",
+        "lone surrogate id",
+        "empty string id",
+        "129 character id",
+    )
+}
+CAUSES = {
+    **ID_CAUSES,
+    "integer then string": "kind",
+    "string then integer": "kind",
+    "no jsonrpc": "shape",
+    "jsonrpc 1.0": "shape",
+    "jsonrpc number": "shape",
+    "method not a string": "shape",
+    "upper case ID": "keys",
+    "upper case Method": "keys",
+    "Id beside id": "keys",
+    "Params key": "keys",
+    "response without result": "shape",
+    "object that is nothing": "keys",
+    "empty object": "shape",
+    "batch past the cap": "batch",
+    "batch item that is an array": "batch",
+    "batch item that is a scalar": "batch",
+    "ambiguous message": "parse",
+}
+
+
+def test_every_breaker_has_a_cause():
+    assert set(CAUSES) == set(GAP_BREAKERS)
+
+
 @pytest.mark.parametrize("breaker", list(GAP_BREAKERS), ids=list(GAP_BREAKERS))
 def test_a_gap_on_the_requesting_stream_stops_pairing(tmp_path, breaker):
     session = named(tmp_path)
+    for message in GAP_BREAKERS[breaker]:
+        session.client(message)
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == CAUSES[breaker]
+    session = named(tmp_path / "again")
     for message in GAP_BREAKERS[breaker]:
         session.client(message)
     victims(session)
@@ -425,6 +471,15 @@ def test_the_pending_limit_is_a_gap_not_an_eviction(session, monkeypatch):
     assert session.last()["pairing_stopped"]["client"]["cause"] == "limit"
 
 
+def test_the_pending_limit_also_stops_the_servers_requests(session, monkeypatch):
+    monkeypatch.setattr(record, "MAX_PENDING", 1)
+    for number in (1, 2):
+        session.server({"jsonrpc": "2.0", "id": number, "method": "ping"})
+    session.close()
+    assert session.last()["pairing_stopped"]["server"]["cause"] == "limit"
+    assert session.last()["pairing_stopped"]["client"] is None
+
+
 def test_the_pending_limit_does_not_count_a_joining_request(tmp_path, monkeypatch):
     monkeypatch.setattr(record, "MAX_PENDING", 1)
     session = Session(tmp_path)
@@ -489,14 +544,37 @@ def test_session_end_without_a_gap_says_so(session):
     assert "untracked" not in session.last()
 
 
-def test_a_non_object_top_level_value_is_not_a_gap(session):
-    session.client("hello")
-    session.client(5)
-    session.client([])
-    session.client(None)
+@pytest.mark.parametrize("value", ["hello", 5, [], None, 1.5, True])
+def test_a_non_object_top_level_value_is_not_plain_and_is_a_gap(session, value):
+    session.client(value)
     ping(session, 1)
     pong(session, 1)
-    assert methods(session) == ["ping"]
+    assert methods(session) == [None]
+    assert session.of_kind("response")[0]["unpaired"] == "gap"
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "shape"
+
+
+def test_a_string_id_after_a_string_start_makes_an_integer_id_the_other_kind(session):
+    ping(session, "a")
+    ping(session, 2)
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "kind"
+    assert [e["id"] for e in session.of_kind("request")] == ["#0"]
+
+
+def test_a_request_with_an_id_that_is_not_canonical_is_written_bare(session):
+    ping(session, 1)
+    session.client({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
+    assert session.last()["kind"] == "other"
+
+
+def test_a_batch_past_the_cap_is_counted_as_dropped_and_stops_pairing(session, monkeypatch):
+    monkeypatch.setattr(record, "MAX_BATCH", 2)
+    session.client([{"jsonrpc": "2.0", "method": "notifications/x"}] * 3)
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "batch"
+    assert session.last()["dropped"] == 1
 
 
 def test_ambiguous_writes_an_other_event_with_nothing_from_the_message(session):
