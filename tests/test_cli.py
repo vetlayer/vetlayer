@@ -691,7 +691,7 @@ def test_info_in_markdown(tmp_path):
     assert "Nothing to fix first. What was found is for information only." in lines
     assert "1 found something, 8 are clean, and 5 need a recorded session." in lines
     assert lines[lines.index("## Findings") + 2].startswith("### [R5](")
-    assert "Info \u00b7 1 tool" in lines
+    assert "Info, 1 tool" in lines
     assert "1 description is long enough but says nothing about when to use the tool." in lines
     rows = [line for line in lines if line.startswith("| search\\_tickets")]
     assert len(rows) == 1

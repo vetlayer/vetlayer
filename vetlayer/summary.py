@@ -106,7 +106,7 @@ WORDING: dict[str, Wording] = {
         ),
         lead="{K} of {s}’s {N} tools are named like REST endpoints.",
         lead_one="{K} of {s}’s {N} tools is named like a REST endpoint.",
-        lead_only="{s}’s only tool is named like a REST endpoint.",
+        lead_only="{S}’s only tool is named like a REST endpoint.",
     ),
     "R2": Wording(
         heading="Fold the reads into fewer, broader tools",

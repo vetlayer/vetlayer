@@ -27,18 +27,18 @@
 
 17 of github-mcp-server’s 47 tools write without asking a person.
 
-1. **Put a confirmation step in front of the 17 writes** [R9, 17 tools]
+1. **Put a confirmation step in front of the 17 writes** (R9, 17 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
-2. **Cut the always-on surface** [R3, whole surface]
+2. **Cut the always-on surface** (R3, whole surface)
    47 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
-3. **Say when to use each tool** [R5, 27 tools]
+3. **Say when to use each tool** (R5, 27 tools)
    27 descriptions are too thin to choose from.
 
 ## Findings
 
 ### [R3](https://vetlayer.dev/rules#r3) Budget the always-on surface
 
-Critical · The whole surface
+Critical, the whole surface
 
 47 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
 
@@ -46,7 +46,7 @@ Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface
 
 ### [R4](https://vetlayer.dev/rules#r4) Do not ship the same action under two names
 
-Warning · 6 tools
+Warning, 6 tools
 
 6 tools share an action with another tool.
 
@@ -60,7 +60,7 @@ Fix: Keep one tool and remove or rename the other.
 
 ### [R5](https://vetlayer.dev/rules#r5) A description says when to use the tool and when not to
 
-Warning · 27 tools, 4 info
+Warning, 27 tools, 4 info
 
 27 descriptions are under 20 words. 4 more are long enough but say nothing about when to use the tool.
 
@@ -100,7 +100,7 @@ Warning · 27 tools, 4 info
 
 ### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes
 
-Critical · 17 tools
+Critical, 17 tools
 
 Each of these looks like a write, and has no confirmation parameter and no propose or confirm tool beside it.
 
@@ -128,7 +128,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 ### [R11](https://vetlayer.dev/rules#r11) Writes are idempotent
 
-Warning · 17 tools
+Warning, 17 tools
 
 Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
 

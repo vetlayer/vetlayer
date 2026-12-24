@@ -27,18 +27,18 @@
 
 One of stripe-mcp’s 11 tools writes without asking a person.
 
-1. **Put a confirmation step in front of the write** [R9, 1 tool]
+1. **Put a confirmation step in front of the write** (R9, 1 tool)
    It has no confirmation parameter, and no propose or confirm tool sits beside it.
-2. **Keep one tool per action** [R4, 1 pair]
+2. **Keep one tool per action** (R4, 1 pair)
    2 tools share an action with another tool.
-3. **Say when to use each tool** [R5, 2 tools]
+3. **Say when to use each tool** (R5, 2 tools)
    2 descriptions are too thin to choose from.
 
 ## Findings
 
 ### [R2](https://vetlayer.dev/rules#r2) A direct tool only where a record moves
 
-Warning · The whole surface
+Warning, the whole surface
 
 8 tools read and 2 write.
 
@@ -46,7 +46,7 @@ Fix: Fold the reads into a few broad search tools with filters, and keep one too
 
 ### [R4](https://vetlayer.dev/rules#r4) Do not ship the same action under two names
 
-Warning · 1 pair
+Warning, 1 pair
 
 Two tools do the same thing under different names.
 
@@ -58,7 +58,7 @@ Fix: Keep one tool and remove or rename the other.
 
 ### [R5](https://vetlayer.dev/rules#r5) A description says when to use the tool and when not to
 
-Warning · 2 tools
+Warning, 2 tools
 
 2 descriptions are under 20 words.
 
@@ -71,7 +71,7 @@ Fix: Say what the tool does, when to use it, what to use instead in near cases, 
 
 ### [R6](https://vetlayer.dev/rules#r6) Six required parameters at most
 
-Warning · 2 tools
+Warning, 2 tools
 
 2 tools ask for more than six required parameters or take a free-form object.
 
@@ -84,7 +84,7 @@ Fix: Replace it with a few typed parameters.
 
 ### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes
 
-Critical · 1 tool
+Critical, 1 tool
 
 It looks like a write, and has no confirmation parameter and no propose or confirm tool beside it.
 
@@ -96,7 +96,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 ### [R11](https://vetlayer.dev/rules#r11) Writes are idempotent
 
-Warning · 2 tools
+Warning, 2 tools
 
 Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
 

@@ -1158,3 +1158,11 @@ def test_a_rows_name_is_marked_where_the_evidence_says_and_the_text_where_it_say
     assert r9.served.text.span == "Delete"  # any item on the tool with offsets marks its field
     [r5] = section(result, "R5").rows
     assert not r5.tool.marked and not r5.served.text.marked  # a span on another tool is not used
+
+
+def test_no_middle_dot_in_our_wording_or_in_the_rendered_markdown():
+    from vetlayer.render import to_markdown
+
+    assert not [w for w in summary.ALL_WORDING if "\u00b7" in w]
+    surf = load_file(ROOT / "tests" / "fixtures" / "bikeshop.json")
+    assert "\u00b7" not in to_markdown(build_report(surf, run(surf)))

@@ -105,7 +105,7 @@ def _table(rule: RuleSection) -> list[str]:
 def _section(rule: RuleSection) -> list[str]:
     blocks = [
         f"### {_link(rule.id)} {_escape(rule.title)}",
-        f"{rule.result_word} \u00b7 {rule.where}",
+        f"{rule.result_word}, {rule.where[0].lower()}{rule.where[1:]}",
         _head(rule.sentence) if rule.served else rule.sentence,
     ]
     if rule.id == "R1":
@@ -139,7 +139,7 @@ def _steps(summary: ReportSummary) -> list[str]:
         for number, step in enumerate(summary.steps, 1):
             sentence = _head(step.sentence) if step.served else step.sentence
             items.append(
-                f"{number}. **{_escape(step.heading)}** [{_escape(step.chip)}]\n   {sentence}"
+                f"{number}. **{_escape(step.heading)}** ({_escape(step.chip)})\n   {sentence}"
             )
         blocks.append("\n".join(items))
     if summary.ci_sentence and summary.ci_command:

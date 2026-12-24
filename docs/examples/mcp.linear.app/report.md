@@ -27,18 +27,18 @@
 
 93 of linear-agent’s 139 tools write without asking a person.
 
-1. **Put a confirmation step in front of the 93 writes** [R9, 93 tools]
+1. **Put a confirmation step in front of the 93 writes** (R9, 93 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
-2. **Cut the always-on surface** [R3, whole surface]
+2. **Cut the always-on surface** (R3, whole surface)
    139 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
-3. **Make the 93 writes safe to retry** [R11, 93 tools]
+3. **Make the 93 writes safe to retry** (R11, 93 tools)
    None takes an idempotency key, so a retried call repeats the write.
 
 ## Findings
 
 ### [R3](https://vetlayer.dev/rules#r3) Budget the always-on surface
 
-Critical · The whole surface
+Critical, the whole surface
 
 139 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
 
@@ -46,7 +46,7 @@ Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface
 
 ### [R4](https://vetlayer.dev/rules#r4) Do not ship the same action under two names
 
-Warning · 13 tools
+Warning, 13 tools
 
 13 tools share an action with another tool.
 
@@ -68,7 +68,7 @@ Fix: Keep one tool and remove or rename the other.
 
 ### [R5](https://vetlayer.dev/rules#r5) A description says when to use the tool and when not to
 
-Warning · 62 tools, 26 info
+Warning, 62 tools, 26 info
 
 62 descriptions are under 20 words. 26 more are long enough but say nothing about when to use the tool.
 
@@ -165,7 +165,7 @@ Warning · 62 tools, 26 info
 
 ### [R6](https://vetlayer.dev/rules#r6) Six required parameters at most
 
-Warning · 9 tools
+Warning, 9 tools
 
 9 tools ask for more than six required parameters or take a free-form object.
 
@@ -185,7 +185,7 @@ Fix: Replace it with a few typed parameters.
 
 ### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes
 
-Critical · 93 tools
+Critical, 93 tools
 
 Each of these looks like a write, and has no confirmation parameter and no propose or confirm tool beside it.
 
@@ -289,7 +289,7 @@ Fix: Add a confirmation token parameter or a sibling propose/confirm tool, so it
 
 ### [R11](https://vetlayer.dev/rules#r11) Writes are idempotent
 
-Warning · 93 tools
+Warning, 93 tools
 
 Each of these looks like a write and takes no idempotency key, so a retried call repeats the write.
 
