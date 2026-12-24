@@ -80,6 +80,15 @@ def test_the_origin_check_wants_the_module_inside_the_environment(tmp_path):
     assert smoke.check_origin(proc(b"", code=1), tmp_path / "venv")
 
 
+def test_the_command_check_wants_the_command_inside_the_environment(tmp_path):
+    venv = tmp_path / "venv"
+    assert smoke.check_command(str(venv / "bin" / "vetlayer"), venv) is None
+    outside = smoke.check_command(str(ROOT / ".venv" / "bin" / "vetlayer"), venv)
+    assert outside and str(ROOT / ".venv" / "bin" / "vetlayer") in outside and str(venv) in outside
+    missing = smoke.check_command(None, venv)
+    assert missing and str(venv) in missing
+
+
 def test_the_first_failed_check_is_named_and_stops_the_run(capsys):
     calls = []
 
@@ -113,7 +122,7 @@ def test_no_argument_is_a_usage_error():
 def _offline_install_works(wheel: Path) -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         venv = Path(tmp) / "venv"
-        if subprocess.run(["uv", "venv", "-q", str(venv)], capture_output=True).returncode:
+        if subprocess.run(smoke.venv_command(venv), capture_output=True).returncode:
             return False
         done = subprocess.run(
             [
@@ -144,7 +153,7 @@ def test_the_built_wheel_passes_the_smoke_run(built_dist):
         timeout=600,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.count("OK ") == 4
+    assert result.stdout.count("OK ") == 5
 
 
 def test_the_environment_is_made_for_python_3_12(tmp_path):

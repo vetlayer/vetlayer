@@ -1,4 +1,5 @@
-"""Fixtures shared by the test modules that read the bike shop over streamable HTTP."""
+"""Fixtures shared by several test modules: the bike shop over streamable HTTP, and the wheel
+and sdist that `uv build` makes from this repository."""
 
 import shutil
 import subprocess

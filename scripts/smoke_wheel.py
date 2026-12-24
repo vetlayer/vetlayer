@@ -9,6 +9,7 @@ check is printed. Only the standard library and `uv` are needed.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,15 @@ EXPECTED_TEXT = ROOT / "tests" / "fixtures" / "text" / "bikeshop.txt"
 USAGE = "usage: smoke_wheel.py WHEEL"
 TIMEOUT_S = 300
 PYTHON = "3.12"  # the oldest interpreter the package supports
+
+
+def check_command(found: str | None, venv: Path) -> str | None:
+    """The `vetlayer` command found on PATH must live in the environment's own `bin`."""
+    if found is None:
+        return f"no vetlayer command on PATH; expected one in {venv}"
+    if not Path(found).absolute().is_relative_to(venv.absolute()):
+        return f"the vetlayer command is {found}, not one inside the environment {venv}"
+    return None
 
 
 def check_version(done, version: str) -> str | None:
@@ -106,6 +116,10 @@ def main(argv: list[str]) -> int:
         lint = ["vetlayer", "lint", "--stdio", BIKESHOP_COMMAND]
         return run_checks(
             [
+                (
+                    "command location",
+                    lambda: check_command(shutil.which("vetlayer", path=env["PATH"]), venv),
+                ),
                 ("version", lambda: check_version(_run(["vetlayer", "--version"], env), version)),
                 (
                     "text report",
