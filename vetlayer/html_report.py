@@ -86,7 +86,7 @@ _SYMBOLS = {
     ),
 }
 SPRITE = (
-    '<svg class="sprite" aria-hidden="true" focusable="false">'
+    '<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">'
     + "".join(
         f'<symbol id="vl-{name}" viewBox="0 0 16 16">{shapes}</symbol>'
         for name, shapes in _SYMBOLS.items()
@@ -385,7 +385,13 @@ def _rows(rule: RuleSection) -> str:
     out = _table(shown, rule)
     if rest:
         # A rule that can have several rows for one tool counts findings, not tools.
-        several = rule.id in _SEVERAL_ROWS_A_TOOL or rule.id not in CATALOGUE_IDS
+        # A row for the whole surface, or two rows for one tool name, is not "a tool" either.
+        several = (
+            rule.id in _SEVERAL_ROWS_A_TOOL
+            or rule.id not in CATALOGUE_IDS
+            or any(row.whole for row in rest)
+            or len({row.tool.plain for row in rest}) < len(rest)
+        )
         out += (
             '<details class="more-rows"><summary>'
             f"{_show_other(len(rest), 'finding' if several else 'tool')}</summary>"
@@ -511,20 +517,27 @@ def _findings(summary: ReportSummary, rules_url: str) -> str:
     )
 
 
-def _read(report: "Report") -> str:
+def _read(report: "Report", listed: int) -> str:
+    """What was read. `listed` is the number of tools the server listed, repeats included."""
     if not report.tools:
         sentence, names = "No tools.", ""
     else:
-        count = len(report.tools)
-        sentence = (
-            "The tool name, as the server lists it."
-            if count == 1
-            else f"The {count} tool names, in the order the server lists them."
+        # Names that print alike are listed once: the report cannot tell them apart.
+        shown = list(
+            dict.fromkeys(
+                _name_of(tool.name, "name" in tool.capped) or "-" for tool in report.tools
+            )
         )
-        items = [
-            (_esc(_name_of(tool.name, "name" in tool.capped) or "-"), False)
-            for tool in report.tools
-        ]
+        count, tools = len(shown), max(listed, len(report.tools))
+        if count == tools == 1:
+            sentence = "The tool name, as the server lists it."
+        elif count == 1:
+            sentence = f"The {tools} tools all have the same name."
+        elif count < tools:
+            sentence = f"The {count} different tool names, in the order the server lists them."
+        else:
+            sentence = f"The {count} tool names, in the order the server lists them."
+        items = [(_esc(name), False) for name in shown]
         names = _names(items)
     return (
         '<section class="block"><div class="wrap"><h2 class="h2">What was read</h2>'
@@ -570,7 +583,7 @@ def report_sections(
         _head(name or "server", meta, links),
         _panel(summary, base),
         _start(summary, ci_command),
-        _read(report) if summary.clean else _findings(summary, base),
+        _read(report, summary.numbers.tools) if summary.clean else _findings(summary, base),
     ]
     return "\n".join(parts) + "\n"
 

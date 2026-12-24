@@ -1554,3 +1554,44 @@ def test_a_span_in_a_name_after_leading_spaces_marks_the_same_characters():
     assert shown("  ab_cd", (2, 4), collapse=False, limit=200) == ("", "ab", "_cd")
     assert shown(" \t x_y", (3, 4), collapse=False, limit=200) == ("", "x", "_y")
     assert shown("  ", (0, 2), collapse=False, limit=200) is None
+
+
+# ---------------------------------------------------------------- fixes 2: rows and look-ups
+
+
+def test_a_single_whole_surface_finding_keeps_its_row_unless_the_rule_is_r1_r2_or_r3():
+    for rule in ("R5", "R9", "R99", "R4"):
+        result = summarize(rep(["a"], [fnd(rule, "warning", None)]))
+        [row] = section(result, rule).rows
+        assert row.whole and row.tool.plain == "The whole surface" and row.seen == "Seen."
+    for rule in ("R1", "R2", "R3"):
+        result = summarize(rep(["a"], [fnd(rule, "warning", None)]))
+        assert section(result, rule).rows == ()
+
+
+def test_the_parameters_of_a_tool_are_looked_up_in_a_dict_not_searched_for_each_finding():
+    reads = []
+
+    class Counting(ParameterReport):
+        def __getattribute__(self, name):
+            if name == "name":
+                reads.append(1)
+            return super().__getattribute__(name)
+
+    params = [
+        Counting(name=f"p{i}", required=False, type="string", description="d", enum=None, capped=[])
+        for i in range(60)
+    ]
+    tool = ToolReport(name="a", description="d", parameters=params)
+    found = [
+        fnd(
+            "R7",
+            "warning",
+            "a",
+            evidence=[Evidence(field="parameter", parameter=f"p{i % 60}", note="x")],
+        )
+        for i in range(300)
+    ]
+    result = summarize(held_with(tool, findings=found))
+    assert len(section(result, "R7").rows) == 300
+    assert len(reads) <= 60 * 2, len(reads)  # a linear search would read about 9000

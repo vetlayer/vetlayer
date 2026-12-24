@@ -1588,3 +1588,79 @@ def test_the_clean_lead_has_room_for_its_sentence_and_the_others_do_not():
     assert sections(bikeshop_report()).find("p", "lead")[0].classes == ["lead"]
     empty = sections(mini()).find("p", "lead")[0]
     assert empty.classes == ["lead", "long"]
+
+
+# ---------------------------------------------------------------- fixes 2: counting words
+
+
+def rest_summary(report) -> str:
+    return sections(report).find("details", "more-rows")[0].find("summary")[0].text()
+
+
+def test_the_rest_of_a_list_says_findings_when_its_tools_are_not_all_different():
+    n = 10
+    names = [f"t{i}" for i in range(n)]
+    # the last two rows of R9 are for tools of one name: the rest holds one tool name twice
+    same = [finding(f"t{i}", "m", "R9", "critical") for i in range(8)]
+    same += [finding("t8", "m", "R9", "critical"), finding("t8", "n", "R9", "critical")]
+    assert rest_summary(mini(*names, findings=same)) == "Show the other 2 findings"
+    different = [finding(f"t{i}", "m", "R9", "critical") for i in range(10)]
+    assert rest_summary(mini(*names, findings=different)) == "Show the other 2 tools"
+    # a tool name that is in the first eight and again in the rest does not matter
+    mixed = [finding(f"t{i % 8}", "m", "R9", "critical") for i in range(9)]
+    assert rest_summary(mini(*names, findings=mixed)) == "Show the other tool"
+
+
+def test_the_rest_of_a_list_says_findings_when_a_row_is_the_whole_surface():
+    names = [f"t{i}" for i in range(4)]
+    found = [finding(None, f"m{i}", "R5") for i in range(10)]
+    assert rest_summary(mini(*names, findings=found)) == "Show the other 2 findings"
+    found = [finding(f"t{i % 4}", "m", "R5") for i in range(8)] + [finding(None, "w", "R5", "info")]
+    assert rest_summary(mini(*names, findings=found)) == "Show the other finding"
+
+
+def test_r7_counts_findings_in_the_rest_even_when_its_tools_differ():
+    names = [f"t{i}" for i in range(10)]
+    found = [finding(f"t{i}", "m", "R7") for i in range(10)]
+    assert rest_summary(mini(*names, findings=found)) == "Show the other 2 findings"
+
+
+def test_a_rule_the_catalogue_does_not_hold_counts_findings_in_the_rest():
+    names = [f"t{i}" for i in range(10)]
+    found = [finding(f"t{i}", "m", "R99") for i in range(10)]
+    assert rest_summary(mini(*names, findings=found)) == "Show the other 2 findings"
+
+
+def test_a_single_whole_surface_finding_keeps_its_row_unless_the_rule_is_r1_r2_or_r3():
+    for rule in ("R5", "R9", "R99"):
+        root = view(sections(mini("a", findings=[finding(None, "odd thing seen", rule)])), "rule")
+        [row] = root.find("tbody")[0].find("tr")
+        assert row.find("td")[0].text() == "The whole surface"
+        assert "Odd thing seen." in row.find("td")[2].text()
+    for rule in ("R3", "R2"):
+        root = view(sections(mini("a", findings=[finding(None, "odd thing seen", rule)])), "rule")
+        assert not root.find("table")
+
+
+def test_the_tool_names_sentence_says_different_when_names_repeat():
+    def sentence(*names: str) -> str:
+        return sections(mini(*names)).find("p", "sub")[1].text()
+
+    assert sentence("a", "b", "c") == "The 3 tool names, in the order the server lists them."
+    assert sentence("a") == "The tool name, as the server lists it."
+    assert sentence("a", "b", "a") == (
+        "The 2 different tool names, in the order the server lists them."
+    )
+    assert sentence("a", "a") == "The 2 tools all have the same name."
+    page = sections(mini("a", "b", "a"))
+    assert [c.text() for c in page.find("div", "names")[0].find("code")] == ["a", "b"]
+
+
+def test_the_sprite_has_no_size_of_its_own_so_a_page_without_our_css_leaves_no_gap():
+    from vetlayer.html_report import SPRITE
+
+    assert 'width="0" height="0"' in SPRITE
+    page = report_sections(clean_report())
+    assert re.search(
+        r'<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0"', page
+    )

@@ -16,14 +16,14 @@ server's name inside a lead is given by the caller already formatted for its for
 
 import re
 from dataclasses import dataclass, fields
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from vetlayer.rules import RULES, SEVERITY_ORDER, Finding
 from vetlayer.rules.r5 import MIN_WORDS
 from vetlayer.surface import one_line
 
 if TYPE_CHECKING:
-    from vetlayer.render import Report, ToolReport
+    from vetlayer.render import ParameterReport, Report, ToolReport
 
 Result = Literal["critical", "warning", "info", "clean", "needs"]
 
@@ -488,6 +488,7 @@ class ReportSummary:
 
 # ---------------------------------------------------------------- small helpers
 
+_WHOLE_WITHOUT_ROW = frozenset({"R1", "R2", "R3"})
 _WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _R2_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tools?")
 _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
@@ -634,7 +635,7 @@ def _make_text(
     collapse: bool,
     limit: int,
     capped: bool,
-    cache: dict[tuple, Flat] | None = None,
+    cache: dict[tuple, Any] | None = None,
     key: tuple = (),
 ) -> Text | None:
     """The shown text of `raw` (None when nothing printable is left).
@@ -665,7 +666,7 @@ def _name_text(
     raw: str,
     span: tuple[int, int] | None,
     capped: bool,
-    cache: dict[tuple, Flat] | None = None,
+    cache: dict[tuple, Any] | None = None,
     key: tuple = (),
 ) -> Text:
     """A tool name as shown: "-" when nothing printable is left."""
@@ -691,11 +692,25 @@ def _holds_definitions(tools: "list[ToolReport]") -> bool:
     return any(t.description or t.parameters or t.capped for t in tools)
 
 
+def _parameters(held: "ToolReport", cache: dict[tuple, Any] | None) -> dict[str, "ParameterReport"]:
+    """The parameters of a tool by name (the first of a name), worked out once per `summarize`
+    call: a tool with many findings would otherwise search its parameters for each one."""
+    slot = (id(held), "parameters")
+    found = cache.get(slot) if cache is not None else None
+    if found is None:
+        found = {}
+        for parameter in reversed(held.parameters):
+            found[parameter.name] = parameter
+        if cache is not None:
+            cache[slot] = found
+    return found
+
+
 def _served(
     found: Finding,
     tools: dict[str, "ToolReport"],
     defined: bool = True,
-    cache: dict[tuple, Flat] | None = None,
+    cache: dict[tuple, Any] | None = None,
 ) -> Served:
     held = tools.get(found.tool) if found.tool is not None else None
     if held is None or not defined:
@@ -704,7 +719,7 @@ def _served(
     own = first is not None and (first.tool is None or first.tool == found.tool)
     if first is not None and own and first.field == "parameter" and first.parameter is not None:
         name = first.parameter
-        kept = next((p for p in held.parameters if p.name == name), None)
+        kept = _parameters(held, cache).get(name)
         shown = one_line(name, NAME_SHOWN) or "-"
         if kept is None:
             return Served("parameter", None, shown, "", True)
@@ -1007,7 +1022,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     held = {t.name: t for t in report.tools}
     order = {name: index for index, name in enumerate(held)}
     defined = _holds_definitions(report.tools)
-    flat: dict[tuple, Flat] = {}  # cleaned text by (tool, field, span), for this call only
+    flat: dict[tuple, Any] = {}  # cleaned text by (tool, field, span), for this call only
 
     grouped: dict[str, list[Finding]] = {}
     for found in report.findings:
@@ -1024,7 +1039,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
             f = facts.get(rule_id)
             result: Result
             if f is not None:
-                result = f.worst  # type: ignore[assignment]
+                result = f.worst
                 counts["found"] += 1
             elif rule_id in REGISTERED:
                 result = "clean"
@@ -1130,7 +1145,10 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
             ),
         )
         findings = [found for _, found in ordered]
-        rows = () if f.whole and len(findings) == 1 else tuple(row_of(found) for found in findings)
+        # One finding for the tool list as a whole needs no table, for R1, R2 and R3: their
+        # sentence says it all. Any other rule keeps its row, whose message is what it saw.
+        bare = f.whole and len(findings) == 1 and rule_id in _WHOLE_WITHOUT_ROW
+        rows = () if bare else tuple(row_of(found) for found in findings)
         raw_fixes = {found.fix for found in findings}
         per_row = len(raw_fixes) > 1
         shared = "" if per_row else seen_and_fix(findings[0])[1]
