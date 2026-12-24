@@ -574,6 +574,17 @@ def test_lint_json_on_the_clean_file():
     assert document["summary"]["tools"] == 11
 
 
+def test_the_clean_bike_shop_json_holds_no_evidence_key_and_every_tool_its_definition():
+    result = lint_file(FIXTURES / "bikeshop_clean.json", "--format", "json")
+    assert result.exit_code == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert document["findings"] == []
+    assert all(t["findings"] == [] for t in document["tools"])
+    assert '"evidence"' not in result.stdout
+    for t in document["tools"]:
+        assert {"description", "parameters", "annotations", "capped"} <= t.keys()
+
+
 def test_lint_json_server_is_null_without_a_name():
     result = lint_file(FIXTURES / "r9" / "bad.json", "--json")
     assert result.exit_code == 1, result.stderr
