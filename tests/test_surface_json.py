@@ -76,3 +76,19 @@ def test_the_text_is_compact_with_the_wire_names():
 def test_a_field_that_is_not_set_is_left_out():
     data = json.loads(surface_json(surface(tool("x"))))
     assert set(data["tools"][0]) == {"name", "description", "inputSchema"}
+
+
+def test_the_order_of_keys_is_kept():
+    original = surface(
+        tool("x", "d", {"zeta": {"type": "string"}, "alpha": {"type": "string"}}, ["zeta"])
+    )
+    data = json.loads(surface_json(original))
+    properties = data["tools"][0]["inputSchema"]["properties"]
+    assert list(properties) == ["zeta", "alpha"]
+    assert list(data["tools"][0]) == ["name", "description", "inputSchema"]
+
+
+def test_the_text_has_no_space_after_a_separator():
+    for make in (hostile_surface, lambda: load_file(BIKESHOP_JSON)):
+        text = surface_json(make())
+        assert text == json.dumps(json.loads(text), ensure_ascii=True, separators=(",", ":")) + "\n"

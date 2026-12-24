@@ -287,7 +287,7 @@ def surface_json(surface: Surface) -> str:
         if (value := getattr(surface, key)) is not None
     }
     document["tools"] = [_tool_document(tool) for tool in surface.tools]
-    return json.dumps(document, ensure_ascii=True) + "\n"
+    return json.dumps(document, ensure_ascii=True, separators=(",", ":")) + "\n"
 
 
 def _tool_document(tool: Tool) -> dict[str, Any]:
