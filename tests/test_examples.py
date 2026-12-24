@@ -455,3 +455,49 @@ def test_examples_readme_dates_the_run_by_the_commit_that_last_changed_the_files
 def test_uncounted_tools_sentence_gives_examples_and_not_a_complete_list():
     bullet = _bullet(_read(EXAMPLES / "README.md"), "The write rules")
     assert "that leaves out, for example, `fork_repository`" in bullet
+
+
+def _all_findings(report: Report):
+    yield from report.findings
+    for held in report.tools:
+        yield from held.findings
+
+
+def check_findings_carry_fix_and_evidence(report: Report) -> None:
+    from vetlayer.rules.words import WRITE_WORDS
+
+    tools = {t.name: t for t in report.tools}
+    for found in _all_findings(report):
+        where = f"{found.rule} {found.tool}"
+        assert found.fix, where
+        assert found.evidence, where
+        for item in found.evidence:
+            if item.start is None:
+                continue
+            owner = tools[item.tool or found.tool]
+            if item.field == "name":
+                text = owner.name
+            elif item.field == "description":
+                text = owner.description
+            else:
+                text = next(p.description for p in owner.parameters if p.name == item.parameter)
+            assert 0 <= item.start < item.end <= len(text), where
+            if found.rule in ("R9", "R11") and item.field == "name":
+                sliced = text[item.start : item.end].lower()
+                assert sliced == "write" or any(w in sliced for w in WRITE_WORDS), (where, sliced)
+
+
+def check_report_is_as_written(text: str) -> None:
+    from vetlayer.report_json import report_json
+
+    assert report_json(Report.model_validate_json(text)) == text
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_report_json_is_byte_for_byte_what_the_tool_writes(host):
+    check_report_is_as_written(_read(EXAMPLES / host / "report.json"))
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_finding_has_a_fix_and_evidence_that_indexes_the_held_text(host):
+    check_findings_carry_fix_and_evidence(_report(host))
