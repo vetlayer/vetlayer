@@ -21,6 +21,7 @@ BIKESHOP_COMMAND = "python examples/bikeshop/server.py"
 EXPECTED_TEXT = ROOT / "tests" / "fixtures" / "text" / "bikeshop.txt"
 USAGE = "usage: smoke_wheel.py WHEEL"
 TIMEOUT_S = 300
+PYTHON = "3.12"  # the oldest interpreter the package supports
 
 
 def check_version(done, version: str) -> str | None:
@@ -56,6 +57,10 @@ def check_origin(done, venv: Path) -> str | None:
     return None
 
 
+def venv_command(venv: Path) -> list[str]:
+    return ["uv", "venv", "-q", "--python", PYTHON, str(venv)]
+
+
 def run_checks(checks: list[tuple[str, Callable[[], str | None]]]) -> int:
     """Run each check in order; stop at the first that returns a problem."""
     for name, check in checks:
@@ -84,7 +89,7 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         venv = Path(tmp) / "venv"
         python = venv / "bin" / "python"
-        made = subprocess.run(["uv", "venv", "-q", str(venv)], capture_output=True, check=False)
+        made = subprocess.run(venv_command(venv), capture_output=True, check=False)
         if made.returncode:
             print("FAILED create environment: uv venv failed", file=sys.stderr)
             return 1

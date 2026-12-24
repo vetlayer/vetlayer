@@ -145,3 +145,10 @@ def test_the_built_wheel_passes_the_smoke_run(built_dist):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("OK ") == 4
+
+
+def test_the_environment_is_made_for_python_3_12(tmp_path):
+    command = smoke.venv_command(tmp_path / "venv")
+    assert command[:2] == ["uv", "venv"]
+    assert command[command.index("--python") + 1] == "3.12"
+    assert command[-1] == str(tmp_path / "venv")
