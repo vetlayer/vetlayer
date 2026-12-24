@@ -1098,6 +1098,8 @@ def test_a_failure_to_serialise_is_an_error_row_and_the_scan_goes_on(tmp_path, m
 # Built at run time from harmless pieces.
 ECHO_KEY = "echo" + "key-" + "93817"
 AWKWARD_KEY = 'echo"key\\' + "93817"
+# Longer than the 60 characters a finding message quotes of a parameter name.
+LONG_KEY = "zqxvk9wp-" + "m4n7" * 15
 
 
 def tree_bytes(out) -> bytes:
@@ -1124,6 +1126,21 @@ def echoing_tool(where, key):
         return tool_dict("list_things", f"Signed in with Bearer {key}")
     if where == "name":
         return tool_dict(f"list_{key}")
+    if where == "title":
+        return {**tool_dict("list_things"), "title": f"Things {key}"}
+    if where == "annotation":
+        return tool_dict("list_things", annotations={"title": f"Things {key}"})
+    if where in ("parameter-description", "enum", "default"):
+        shapes = {
+            "parameter-description": {"type": "string", "description": key},
+            "enum": {"type": "string", "enum": ["a", key]},
+            "default": {"type": "string", "default": key},
+        }
+        return {
+            "name": "get_thing",
+            "description": "d",
+            "inputSchema": {"type": "object", "properties": {"x": shapes[where]}},
+        }
     return {
         "name": "get_thing",
         "description": "d",
@@ -1135,13 +1152,36 @@ def echoing_tool(where, key):
     ("where", "key", "flags"),
     [
         ("description", ECHO_KEY, ("--save-tool-lists",)),
+        ("description", ECHO_KEY, ()),
         ("name", ECHO_KEY, ()),
         ("name", ECHO_KEY, ("--save-tool-lists",)),
         ("parameter", ECHO_KEY, ()),
+        ("parameter", LONG_KEY, ()),
+        ("parameter", LONG_KEY, ("--save-tool-lists",)),
+        ("parameter-description", ECHO_KEY, ()),
+        ("annotation", ECHO_KEY, ()),
+        ("title", ECHO_KEY, ()),
+        ("enum", ECHO_KEY, ()),
+        ("default", ECHO_KEY, ()),
         ("server", ECHO_KEY, ()),
         ("description", AWKWARD_KEY, ("--save-tool-lists",)),
     ],
-    ids=["description", "name", "name-saved", "parameter", "server-name", "awkward-key"],
+    ids=[
+        "description-saved",
+        "description",
+        "name",
+        "name-saved",
+        "parameter",
+        "long-parameter",
+        "long-parameter-saved",
+        "parameter-description",
+        "annotation",
+        "title",
+        "enum",
+        "default",
+        "server-name",
+        "awkward-key",
+    ],
 )
 def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
     where, key, flags, tmp_path, monkeypatch
@@ -1165,7 +1205,7 @@ def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
     kept = by_url[f"http://127.0.0.1:{good_port}/mcp"]
     assert kept["status"] == "ok"
     assert (server_directory(out, good_port) / "report.json").is_file()
-    for form in (key, json.dumps(key)[1:-1]):
+    for form in (key, json.dumps(key)[1:-1], key[:20]):
         assert form.encode() not in tree_bytes(out)
         assert form not in result.stdout + result.stderr
     assert result.exit_code == 0

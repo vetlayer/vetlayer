@@ -385,30 +385,35 @@ def _columns(report: Report, indicators: Mapping[str, object], flags: Sequence[W
     }
 
 
-def _ok(surface: Surface, save_tool_lists: bool) -> Outcome:
-    """The outcome of a surface that was read. The tool list is built from the surface alone."""
+def _ok(surface: Surface, served: str, save_tool_lists: bool) -> Outcome:
+    """The outcome of a surface that was read. `served` is `surface_json(surface)`."""
     report, flags = _lint_surface(surface)
     indicators = _indicators(surface, report, flags)
     return Outcome(
         "ok",
         report_text=report_json(report),
         indicators_text=json.dumps(indicators, indent=2, ensure_ascii=True) + "\n",
-        tools_list_text=surface_json(surface) if save_tool_lists else "",
+        tools_list_text=served if save_tool_lists else "",
         columns=_columns(report, indicators, flags),
     )
 
 
-def _repeats_key(outcome: Outcome, key: str) -> bool:
-    """Whether `key` occurs in any text that would be written for `outcome`.
+def _repeats_key(outcome: Outcome, served: str, key: str) -> bool:
+    """Whether `key` occurs in what the server served or in any text that would be written.
 
-    The key is looked for as sent and as JSON writes it inside a string, which differs when it
-    holds `"` or `\\`. The match is exact and case-sensitive, and covers the whole value: a copy
-    that is encoded, split or altered is not caught. An empty key matches nothing.
+    `served` is the surface as `surface_json` writes it, so it holds every name, title,
+    description, schema and annotation the server sent; the texts to be written are searched too,
+    because a finding quotes the surface in its own words. The key is looked for as sent and as
+    JSON writes it inside a string, which differs when it holds `"` or `\\`. The match is exact
+    and case-sensitive, and covers the whole value: a copy that is encoded, split or altered is
+    not caught. An empty key matches nothing. A very short key matches almost any server, which
+    is then refused rather than written.
     """
     if not key:
         return False
     forms = {key, json.dumps(key)[1:-1]}
     texts = (
+        served,
         outcome.report_text,
         outcome.indicators_text,
         outcome.tools_list_text,
@@ -428,8 +433,10 @@ async def _lint_entry(
     """Lint one server. A failure of any kind becomes an outcome with a fixed message."""
     try:
         surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
-        outcome = _ok(surface, save_tool_lists)
-        if _repeats_key(outcome, _key_of(entry, environ)):
+        key = _key_of(entry, environ)
+        served = surface_json(surface) if save_tool_lists or key else ""
+        outcome = _ok(surface, served, save_tool_lists)
+        if _repeats_key(outcome, served, key):
             return Outcome("error", message=ECHOED_KEY_MESSAGE)
         return outcome
     except SurfaceError as exc:
