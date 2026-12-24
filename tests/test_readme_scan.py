@@ -33,7 +33,7 @@ def test_it_lists_exactly_the_columns_of_the_csv_header():
     assert tuple(re.findall(r"`([a-z0-9_]+)`", line.split(":", 1)[1])) == scan.CSV_COLUMNS
 
 
-def test_it_names_the_four_statuses_one_per_line():
+def test_it_names_every_status_one_per_line():
     lines = section().splitlines()
     for status in STATUSES:
         assert [x for x in lines if x.startswith(f"- `{status}`")], status
@@ -44,7 +44,12 @@ def test_it_states_the_limits_the_module_enforces():
     assert f"{NUMBER_WORDS[scan.CONCURRENCY]} servers at a time" in text
     assert f"gives each attempt {scan.TIMEOUT_S:g} seconds" in text
     assert f"closing the session can add up to {_close_grace()} more" in text
-    assert f"at most {NUMBER_WORDS[scan.MAX_RETRIES]} retries" in text
+    assert scan.MAX_RETRIES == 1
+    assert (
+        f"a server that cannot be connected to is tried once more after a "
+        f"{scan.RETRY_PAUSE_S:g} second pause"
+    ) in text.lower()
+    assert "a server that does not answer in time is not tried again" in text.lower()
     assert "vetlayer-scan/<version>" in text
 
 
@@ -52,7 +57,8 @@ def test_it_gives_the_command_and_points_to_the_starting_list():
     text = section()
     assert "vetlayer scan --servers servers.yaml --out scan-out" in text
     assert "`servers.yaml`" in text
-    for name in ("report.json", "write_indicators.json", "summary.csv"):
+    assert "vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists" in text
+    for name in ("report.json", "write_indicators.json", "tools-list.json", "summary.csv"):
         assert re.search(rf"`[^`]*{re.escape(name)}`", text), name
 
 
@@ -78,8 +84,10 @@ def test_it_says_what_a_scan_sends_and_stores():
         "session, the same requests `vetlayer lint --url` makes. It calls no tool."
     ) in text
     assert (
-        "It stores the server's name and version, its tool names and the findings, which "
-        "quote parameter names; no descriptions and no schemas."
+        "Without `--save-tool-lists` it stores the server's name and version, its tool names "
+        "and the findings, which quote parameter names; no descriptions and no schemas. "
+        "With it, each answering server's tool list is also saved as served, with descriptions, "
+        "schemas and annotations."
     ) in text
 
 
@@ -109,6 +117,43 @@ def test_what_it_says_is_stored_is_all_a_scan_stores(tmp_path):
     assert [t["name"] for t in report["tools"]] == ["delete_thing"]
 
 
+def test_what_it_says_the_flag_saves_is_what_the_flag_saves(tmp_path):
+    from functools import partial
+
+    import anyio
+    from url_servers import stub_server
+
+    description = "descriptionmark-4481"
+    tool = {
+        "name": "delete_thing",
+        "description": description,
+        "inputSchema": {"type": "object"},
+        "annotations": {"destructiveHint": True},
+    }
+    with stub_server("tools") as stub:
+        stub.tools = [tool]
+        entry = scan.Entry(1, "Bike shop", f"{stub.origin}/mcp")
+        anyio.run(
+            partial(
+                scan.scan_servers, [entry], tmp_path, environ={}, pause_s=0, save_tool_lists=True
+            )
+        )
+    saved = json.loads(next(tmp_path.rglob("tools-list.json")).read_text())
+    assert saved["server_name"] == "stub"
+    assert saved["tools"][0]["description"] == description
+    assert saved["tools"][0]["annotations"] == {"destructiveHint": True}
+    assert "inputSchema" in saved["tools"][0]
+
+
+def test_it_describes_the_saved_tool_lists():
+    text = " ".join(section().split())
+    assert (
+        "`<host>/tools-list.json`, only with `--save-tool-lists`: the server's name, version and "
+        "tool list as served, with descriptions, schemas and annotations, in the shape "
+        "`vetlayer lint --file` reads. Nothing from the request is in it."
+    ) in text
+
+
 def test_it_says_which_marks_count_as_a_write_indicator():
     text = " ".join(section().split())
     assert (
@@ -133,6 +178,10 @@ STATUS_MEANINGS = {
     "ok": "the tool list was read and the report written.",
     "auth_required": "the server answered HTTP 401 or 403.",
     "unreachable": "no connection, or no answer in time.",
+    "compressed": (
+        "the server sent a compressed reply although the request asked for none; "
+        "vetlayer reads uncompressed replies only."
+    ),
     "error": (
         "anything else, for example another HTTP status, a redirect to a different address, "
         "or a reply that is not a valid tool list."
@@ -157,9 +206,10 @@ def test_its_example_file_loads_and_uses_invented_hosts(tmp_path):
     assert all(entry.url.split("/")[2].endswith(".example") for entry in entries)
 
 
-def test_the_help_mentions_both_options():
+def test_the_help_mentions_the_options():
     result = invoke("scan", "--help")
-    assert "--servers" in result.stdout and "--out" in result.stdout
+    for option in ("--servers", "--out", "--save-tool-lists"):
+        assert option in result.stdout
 
 
 def test_it_says_why_the_file_never_holds_a_key():
@@ -167,4 +217,12 @@ def test_it_says_why_the_file_never_holds_a_key():
     assert (
         "The file never holds a key: the format has no place for one, and a URL with userinfo "
         "or a query is refused."
+    ) in text
+
+
+def test_it_says_what_happens_when_a_reply_repeats_the_key():
+    text = " ".join(section().split())
+    assert (
+        "If a server's reply repeats the key sent to it, nothing is written for that server "
+        "and its row is `error`."
     ) in text

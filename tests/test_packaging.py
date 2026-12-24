@@ -91,3 +91,8 @@ def test_the_wheel_ships_the_package_and_not_the_scripts():
     assert wheel["packages"] == ["vetlayer"]
     assert "include" not in wheel and "force-include" not in wheel
     assert "scripts" not in str(_pyproject()["tool"]["hatch"]["build"])
+
+
+def test_ci_checks_formatting():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert "uv run ruff format --check" in ci

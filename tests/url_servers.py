@@ -8,6 +8,7 @@ import asyncio
 import importlib.util
 import json
 import socket
+import struct
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -40,6 +41,70 @@ def closed_port() -> Iterator[int]:
     yield port
 
 
+class RawReply:
+    """A loopback socket that reads a request, writes `reply` verbatim and closes cleanly.
+
+    `attempts` counts the connections it accepted. It speaks no HTTP of its own, so `reply`
+    can be anything a confused port might send.
+    """
+
+    def __init__(self, reply: bytes) -> None:
+        self.reply = reply
+        self.attempts = 0
+        self._listener = socket.socket()
+        self._listener.bind(("127.0.0.1", 0))
+        self._listener.listen(16)
+        self._listener.settimeout(0.05)
+        self.port = self._listener.getsockname()[1]
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def _serve(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                conn, _ = self._listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            self.attempts += 1
+            with conn:
+                conn.settimeout(2)
+                try:
+                    conn.recv(65536)
+                    conn.sendall(self.reply)
+                    # Reading to the end of the client's side before closing keeps unread
+                    # request bytes from turning the close into a reset.
+                    conn.shutdown(socket.SHUT_WR)
+                    while conn.recv(65536):
+                        pass
+                except OSError:
+                    pass
+
+    def stop(self) -> None:
+        self._stopped.set()
+        self._thread.join(5)
+        self._listener.close()
+
+
+@contextmanager
+def raw_reply_server(reply: bytes) -> Iterator[RawReply]:
+    server = RawReply(reply)
+    server._thread.start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+NOT_HTTP = b"SSH-2.0-OpenSSH_9.0\r\n"
+BAD_HEADER_LINE = b"HTTP/1.1 200 OK\r\nBad Header Line\r\n\r\n"
+
+
 class _QuietServer(ThreadingHTTPServer):
     """Does not print a traceback when a client drops the connection mid-request."""
 
@@ -53,7 +118,9 @@ class Stub:
     """A stdlib HTTP server in a thread. `requests` logs every request it received.
 
     `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
-    "html", "bad-json", "hang", or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
+    "html", "bad-json", "hang", "reset" (accept the request, then reset the connection without
+    answering), "close" (accept the request, then close the connection cleanly without answering),
+    or a JSON-RPC speaking mode ("rpc-error", "invalid-result",
     "endless", "notify"), or "tools": a server that answers every tools/list with the one page
     of tool definitions in `tools` (wire-shaped dicts). Error bodies, reason phrases and
     JSON-RPC error text all reflect the request's headers and target.
@@ -70,6 +137,7 @@ class Stub:
         self.mode = mode
         self.requests: list[tuple[str, str, list[tuple[str, str]]]] = []
         self.tools: list[dict] = []
+        self.server_name = "stub"
         self.methods: list[str] = []
         self.page_size = 1
         self.raw_body = lambda msg_id: b""
@@ -78,6 +146,7 @@ class Stub:
         self.declared_length = 0
         self.content_encoding = ""
         self.discover_status: int | None = None
+        self.discover_result: dict | None = None
         self.initialize_mode = "ok"
         self.get_status = 405
         self.delete_status = 405
@@ -141,6 +210,12 @@ class Stub:
                     self._send(200, b"{not json", "application/json")
                 elif mode == "hang":
                     stub._release.wait()
+                elif mode in ("reset", "close"):
+                    if mode == "reset":
+                        linger = struct.pack("ii", 1, 0)
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                    self.close_connection = True
+                    self.connection.close()
                 else:
                     self._rpc(body)
 
@@ -154,7 +229,10 @@ class Stub:
                 message = json.loads(body)
                 method, msg_id = message.get("method"), message.get("id")
                 stub.methods.append(str(method))
-                if method == "server/discover" and stub.discover_status is not None:
+                if method == "server/discover" and stub.discover_result is not None:
+                    reply = {"jsonrpc": "2.0", "id": msg_id, "result": stub.discover_result}
+                    self._reply_json(reply)
+                elif method == "server/discover" and stub.discover_status is not None:
                     self._send(stub.discover_status, b"", "text/plain")
                 elif msg_id is None:
                     self._send(202, b"", "text/plain")
@@ -171,7 +249,7 @@ class Stub:
                             "result": {
                                 "protocolVersion": message["params"]["protocolVersion"],
                                 "capabilities": {"tools": {}},
-                                "serverInfo": {"name": "stub", "version": "1"},
+                                "serverInfo": {"name": stub.server_name, "version": "1"},
                             },
                         },
                         extra=session,
@@ -275,6 +353,12 @@ class Stub:
                         "tools": [{"name": f"t{page}", "inputSchema": {"type": "object"}}],
                         "nextCursor": str(page + 1),
                     }
+                if stub.discover_result is not None:
+                    result = {
+                        "ttlMs": 0,
+                        "cacheScope": "private",
+                        "resultType": "complete",
+                    } | result
                 self._reply_json({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
             def _notify_then_reply(self, msg_id) -> None:

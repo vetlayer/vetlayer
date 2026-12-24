@@ -48,7 +48,12 @@ def test_the_comment_states_the_limits_the_module_enforces():
     assert f"closing the session can add up to {grace:g} more" in text
     assert f"at most {surface.MAX_TOOLS} tools" in text
     assert f"{surface.MAX_READ_BYTES // 2**20} MiB in all" in text
-    assert f"at most {NUMBER_WORDS[scan.MAX_RETRIES]} retries" in text
+    assert scan.MAX_RETRIES == 1
+    assert (
+        f"a server that cannot be connected to is tried once more after a "
+        f"{scan.RETRY_PAUSE_S:g} second pause"
+    ) in text
+    assert "a server that does not answer in time is not tried again" in text
     assert "vetlayer-scan/<version>" in text
 
 

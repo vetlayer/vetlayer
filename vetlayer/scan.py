@@ -1,9 +1,10 @@
 """Lint many servers over streamable HTTP and keep a small record of each result.
 
 The servers file names each server and, optionally, the environment variable that holds its
-bearer token; it never holds a credential. Nothing is stored but the report, a count of write
-indicators and one summary row per server, and nothing is sent anywhere but to the listed
-servers.
+bearer token; it never holds a credential. Each server that answers gets its report and a
+count of write indicators, and with `save_tool_lists` also the tool list as served; every
+server gets one summary row. Nothing from a request is stored, and nothing is sent anywhere but
+to the listed servers.
 """
 
 import csv
@@ -25,11 +26,12 @@ from vetlayer import __version__
 from vetlayer.render import Report, build_report
 from vetlayer.report_json import report_json
 from vetlayer.rules import WriteFlag, finding_sort_key, r9, r11, run
-from vetlayer.surface import Surface, SurfaceError, _check_url, read_url
+from vetlayer.surface import Surface, SurfaceError, _check_url, read_url, surface_json
 
-# Servers in flight at once, tries per server beyond the first, and the wait for one try.
+# Servers in flight at once, tries per server beyond the first (made only after a failure to
+# connect, never after a timeout), the wait for one try, and the pause before a retry.
 CONCURRENCY = 4
-MAX_RETRIES = 2
+MAX_RETRIES = 1
 TIMEOUT_S = 15.0
 RETRY_PAUSE_S = 2.0
 
@@ -59,7 +61,17 @@ AUTH_MESSAGE_NO_KEY = (
 AUTH_MESSAGE_KEY_REFUSED = (
     "The server refused the key from this entry's header_env variable (HTTP 401 or 403)."
 )
-_STATUS_OF_KIND = {"auth": "auth_required", "unreachable": "unreachable", "error": "error"}
+ECHOED_KEY_MESSAGE = (
+    "The server's reply repeats the key from this entry's header_env variable; "
+    "nothing was written for this server."
+)
+_STATUS_OF_KIND = {
+    "auth": "auth_required",
+    "unreachable": "unreachable",
+    "timeout": "unreachable",
+    "compressed": "compressed",
+    "error": "error",
+}
 _HINT_KEYS = ("readOnlyHint", "destructiveHint")
 UNSENDABLE_MESSAGE = (
     "The value of this entry's header_env variable cannot be sent as an HTTP header."
@@ -256,6 +268,7 @@ class Outcome:
     message: str = ""
     report_text: str = ""
     indicators_text: str = ""
+    tools_list_text: str = ""
     columns: Mapping[str, str] | None = None
 
 
@@ -272,6 +285,13 @@ def _user_agent() -> str:
     return f"vetlayer-scan/{__version__} (+https://vetlayer.dev)"
 
 
+def _key_of(entry: Entry, environ: Mapping[str, str]) -> str:
+    """The key this entry sends: the value of its `header_env` variable, stripped of surrounding
+    whitespace. It is empty when the entry names no variable or the variable is unset or blank.
+    """
+    return (environ.get(entry.header_env, "") if entry.header_env else "").strip()
+
+
 def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     """The User-Agent, and a bearer token when `header_env` names a variable that is set.
 
@@ -279,7 +299,7 @@ def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     A value that is not printable ASCII cannot be sent, and is refused before any request.
     """
     headers = [("User-Agent", _user_agent())]
-    value = (environ.get(entry.header_env, "") if entry.header_env else "").strip()
+    value = _key_of(entry, environ)
     if value:
         if not _SENDABLE.fullmatch(value):
             raise SurfaceError(UNSENDABLE_MESSAGE)
@@ -290,7 +310,10 @@ def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
 async def _read(
     entry: Entry, environ: Mapping[str, str], timeout_s: float, max_retries: int, pause_s: float
 ) -> Surface:
-    """Read the surface, trying again only after a server that could not be reached."""
+    """Read the surface, trying again after a failure to connect, at most `max_retries` times.
+
+    A server that did not answer in time is not tried again, nor is any other failure.
+    """
     headers = _headers(entry, environ)
     for attempt in range(max_retries + 1):
         try:
@@ -362,34 +385,85 @@ def _columns(report: Report, indicators: Mapping[str, object], flags: Sequence[W
     }
 
 
-def _ok(surface: Surface) -> Outcome:
+def _ok(surface: Surface, served: str, save_tool_lists: bool) -> Outcome:
+    """The outcome of a surface that was read. `served` is `surface_json(surface)`."""
     report, flags = _lint_surface(surface)
     indicators = _indicators(surface, report, flags)
     return Outcome(
         "ok",
         report_text=report_json(report),
         indicators_text=json.dumps(indicators, indent=2, ensure_ascii=True) + "\n",
+        tools_list_text=served if save_tool_lists else "",
         columns=_columns(report, indicators, flags),
     )
 
 
+def _holds_key(key: str, *texts: str) -> bool:
+    """Whether `key` occurs in any of `texts`, as sent or as JSON writes it inside a string.
+
+    The two forms differ when the key holds `"` or `\\`. The match is exact and
+    case-sensitive. An empty key matches nothing.
+    """
+    if not key:
+        return False
+    forms = {key, json.dumps(key)[1:-1]}
+    return any(form in text for form in forms for text in texts)
+
+
+def _repeats_key(outcome: Outcome, served: str, key: str) -> bool:
+    """Whether `key` occurs in what the server served or in any text that would be written.
+
+    `served` is the surface as `surface_json` writes it, so it holds every name, title,
+    description, schema and annotation the server sent; the texts to be written, the row's
+    message among them, are searched too, because a finding quotes the surface in its own
+    words. The match covers the whole value: a copy that is encoded, split or altered is not
+    caught. A very short key matches almost any server, which is then refused rather than
+    written.
+    """
+    return _holds_key(
+        key,
+        served,
+        outcome.message,
+        outcome.report_text,
+        outcome.indicators_text,
+        outcome.tools_list_text,
+        *(outcome.columns or {}).values(),
+    )
+
+
 async def _lint_entry(
-    entry: Entry, environ: Mapping[str, str], timeout_s: float, max_retries: int, pause_s: float
+    entry: Entry,
+    environ: Mapping[str, str],
+    timeout_s: float,
+    max_retries: int,
+    pause_s: float,
+    save_tool_lists: bool,
 ) -> Outcome:
-    """Lint one server. A failure of any kind becomes an outcome with a fixed message."""
+    """Lint one server. A failure of any kind becomes an outcome with a fixed message.
+
+    No outcome carries the key the entry sent, in its message or anywhere else: one that does
+    is replaced by `ECHOED_KEY_MESSAGE`.
+    """
+    key = _key_of(entry, environ)
+    served = ""
     try:
         surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
-        return _ok(surface)
+        served = surface_json(surface) if save_tool_lists or key else ""
+        outcome = _ok(surface, served, save_tool_lists)
     except SurfaceError as exc:
         if exc.kind == "auth":
             sent = any(name == "Authorization" for name, _ in _headers(entry, environ))
-            return Outcome(
+            outcome = Outcome(
                 "auth_required", message=AUTH_MESSAGE_KEY_REFUSED if sent else AUTH_MESSAGE_NO_KEY
             )
-        return Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc))
+        else:
+            outcome = Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc))
     except Exception:
         # The exception text is dropped: it can quote the server or the request.
-        return Outcome("error", message=UNEXPECTED_MESSAGE)
+        outcome = Outcome("error", message=UNEXPECTED_MESSAGE)
+    if _repeats_key(outcome, served, key):
+        return Outcome("error", message=ECHOED_KEY_MESSAGE)
+    return outcome
 
 
 # --- the output ---------------------------------------------------------------------------------
@@ -449,10 +523,13 @@ def _store(outcome: Outcome, directory: Path) -> None:
         return
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        for name, text in (
+        files = [
             ("report.json", outcome.report_text),
             ("write_indicators.json", outcome.indicators_text),
-        ):
+        ]
+        if outcome.tools_list_text:
+            files.append(("tools-list.json", outcome.tools_list_text))
+        for name, text in files:
             with open(directory / name, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
     except OSError:
@@ -494,15 +571,18 @@ async def scan_servers(
     timeout_s: float = TIMEOUT_S,
     max_retries: int = MAX_RETRIES,
     pause_s: float | None = None,
+    save_tool_lists: bool = False,
     clock: Callable[[], datetime] = _utc_now,
     on_result: Callable[[Result], None] | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
     `environ` is where `header_env` names are looked up. `pause_s` defaults to `RETRY_PAUSE_S`,
-    read when the scan starts. A summary row is appended as each
-    server finishes; the results come back in that order. Raises ScanOutputError when the
-    output cannot be written. Nothing a server or a failure says is recorded.
+    read when the scan starts. With `save_tool_lists`, each server that is `ok` also gets
+    `tools-list.json` beside its report, in the shape `load_file` reads. A summary row is
+    appended as each server finishes; the results come back in that order. Raises
+    ScanOutputError when the output cannot be written. Nothing a server or a failure says is
+    recorded.
     """
     pause = RETRY_PAUSE_S if pause_s is None else pause_s
     prepare_output(out_dir)
@@ -513,7 +593,9 @@ async def scan_servers(
 
     async def work(entry: Entry, directory: str) -> None:
         async with limiter:
-            outcome = await _lint_entry(entry, environ, timeout_s, max_retries, pause)
+            outcome = await _lint_entry(
+                entry, environ, timeout_s, max_retries, pause, save_tool_lists
+            )
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         async with writer:
             _store(outcome, out_dir / directory)

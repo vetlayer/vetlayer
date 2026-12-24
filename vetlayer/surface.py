@@ -65,11 +65,18 @@ class Surface(BaseModel):
 class SurfaceError(Exception):
     """The surface could not be read. The message is one line saying what to do next.
 
-    `kind` is "auth" when the server refused the credentials (HTTP 401 or 403), "unreachable"
-    when no connection was made or no answer came in time, and "error" for everything else.
+    `kind` is "auth" when the server refused the credentials (HTTP 401 or 403); "unreachable"
+    when the connection failed (name lookup, refusal, TLS) or was reset before an answer came;
+    "timeout" when no answer came in time, including a connect that took too long;
+    "compressed" when the server sent a compressed reply although none was asked for; and
+    "error" for everything else.
     """
 
-    def __init__(self, message: str, kind: Literal["auth", "unreachable", "error"] = "error"):
+    def __init__(
+        self,
+        message: str,
+        kind: Literal["auth", "unreachable", "timeout", "compressed", "error"] = "error",
+    ):
         super().__init__(message)
         self.kind = kind
 
@@ -175,7 +182,7 @@ async def read_url(
         raise tap.failure(label) or SurfaceError(
             f"No answer from {label} within {timeout_s:g}s; check that it speaks MCP over "
             "streamable HTTP, or raise the timeout.",
-            kind="unreachable",
+            kind="timeout",
         ) from None
     except Exception as exc:
         failure = tap.failure(label)
@@ -267,6 +274,35 @@ def load_file(path: str | os.PathLike[str]) -> Surface:
         ) from exc
 
 
+def surface_json(surface: Surface) -> str:
+    """The surface as one line of ASCII JSON, ending in a newline, that `load_file` reads back.
+
+    Compact ASCII JSON is at most a small multiple of the bytes that were read, which the read
+    limit already bounds; indenting would multiply the size of a deeply nested schema.
+    A field that is not set is left out.
+    """
+    document: dict[str, Any] = {
+        key: value
+        for key in ("server_name", "server_version", "protocol_version")
+        if (value := getattr(surface, key)) is not None
+    }
+    document["tools"] = [_tool_document(tool) for tool in surface.tools]
+    return json.dumps(document, ensure_ascii=True, separators=(",", ":")) + "\n"
+
+
+def _tool_document(tool: Tool) -> dict[str, Any]:
+    document: dict[str, Any] = {"name": tool.name}
+    if tool.title is not None:
+        document["title"] = tool.title
+    document["description"] = tool.description
+    document["inputSchema"] = tool.input_schema
+    if tool.output_schema is not None:
+        document["outputSchema"] = tool.output_schema
+    if tool.annotations is not None:
+        document["annotations"] = tool.annotations
+    return document
+
+
 async def _read_stdio_kw(command: str, timeout_s: float) -> Surface:
     return await read_stdio(command, timeout_s=timeout_s)
 
@@ -321,7 +357,11 @@ def _invalid_result(exc: ValidationError, prefix: tuple[str | int, ...]) -> Surf
 
 
 def _locations(exc: ValidationError, prefix: tuple[str | int, ...]) -> str:
-    """Up to three `location: error type` pairs from a validation failure, without values."""
+    """Up to three `location: error type` pairs from a validation failure, without values.
+
+    A location holds only list indexes and field names from `_LOCATION_WORDS`; every other
+    part, including a dictionary key the server chose, is written as `*`.
+    """
     locations: list[str] = []
     for error in exc.errors(include_input=False, include_url=False):
         location = f"{_format_loc(prefix + tuple(error['loc']))}: {error['type']}"
@@ -330,13 +370,34 @@ def _locations(exc: ValidationError, prefix: tuple[str | int, ...]) -> str:
     return "; ".join(locations[:3])
 
 
+def _field_names(model: type[BaseModel]) -> set[str]:
+    return {
+        name for field, info in model.model_fields.items() for name in (field, info.alias) if name
+    }
+
+
+# The only text a location may echo: the wire and Python names of the fields of `Tool` and
+# `Surface`, and the fixed field names of the SDK's tools/list result that a location can name.
+_LOCATION_WORDS = frozenset(
+    _field_names(Tool)
+    | _field_names(Surface)
+    | {"tools", "properties", "required", "result", "nextCursor", "type", "items", "enum"}
+)
+
+
 def _format_loc(loc: tuple[str | int, ...]) -> str:
+    """A location such as `tools[0].inputSchema`, cut to 100 characters.
+
+    An integer is a list index. A string is echoed only when it is in `_LOCATION_WORDS`, so no
+    text from the server can appear, however deeply nested; any other string is written as `*`.
+    """
     text = ""
     for part in loc:
         if isinstance(part, int):
             text += f"[{part}]"
         else:
-            text += f".{part}" if text else str(part)
+            word = part if part in _LOCATION_WORDS else "*"
+            text += f".{word}" if text else word
     return text[:100]
 
 
@@ -517,7 +578,8 @@ class _ResponseGuard:
         if self.compressed:
             return SurfaceError(
                 f"{_start(label)} sent a compressed reply although vetlayer asks for none; "
-                "vetlayer reads uncompressed replies only."
+                "vetlayer reads uncompressed replies only.",
+                kind="compressed",
             )
         return None
 
@@ -559,11 +621,17 @@ def _describe_url_failure(exc: BaseException, label: str, status: int | None) ->
         return SurfaceError(
             f"No answer from {label}; check that it speaks MCP over streamable HTTP, "
             "or raise the timeout.",
-            kind="unreachable",
+            kind="timeout",
         )
     if any(isinstance(leaf, httpx2.ConnectError) for leaf in leaves):
         return SurfaceError(
             f"Could not connect to {label}; check the URL and that the server is reachable.",
+            kind="unreachable",
+        )
+    if any(isinstance(leaf, httpx2.NetworkError) for leaf in leaves):
+        return SurfaceError(
+            f"The connection to {label} was reset before an answer came; "
+            "check that the server is up and try again.",
             kind="unreachable",
         )
     if any(isinstance(leaf, MCPError) for leaf in leaves) and status is not None:

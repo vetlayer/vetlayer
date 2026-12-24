@@ -1,6 +1,7 @@
 """`vetlayer scan`: arguments, output lines, exit codes and one real process."""
 
 import csv
+import gzip
 import json
 import time
 from pathlib import Path
@@ -93,7 +94,7 @@ def test_the_command_gives_each_attempt_the_documented_timeout(tmp_path, monkeyp
     monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0)
     result = scan(tmp_path, ("a", "https://a.example/mcp"))
     assert result.exit_code == 0
-    assert seen == [scan_module.TIMEOUT_S] * 3 == [15.0] * 3
+    assert seen == [scan_module.TIMEOUT_S] * 2 == [15.0] * 2
 
 
 def test_a_name_with_nothing_printable_is_shown_as_a_dash(tmp_path):
@@ -157,7 +158,9 @@ def test_a_summary_with_another_header_is_exit_2(tmp_path):
 def test_an_empty_list_prints_only_the_total(tmp_path):
     result = invoke("scan", "--servers", str(servers_file(tmp_path)), "--out", str(tmp_path / "o"))
     assert result.exit_code == 0
-    assert result.stdout == "0 servers: 0 ok, 0 auth_required, 0 unreachable, 0 error\n"
+    assert (
+        result.stdout == "0 servers: 0 ok, 0 auth_required, 0 unreachable, 0 compressed, 0 error\n"
+    )
     assert result.stderr == ""
     with open(tmp_path / "o" / "summary.csv", newline="") as handle:
         assert list(csv.reader(handle)) == [list(scan_module.CSV_COLUMNS)]
@@ -190,17 +193,33 @@ def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path
     assert by_status["auth_required"] == "auth_required  Locked shop"
     assert by_status["unreachable"] == "unreachable  Gone shop"
     assert by_status["error"] == "error  Broken shop"
-    assert lines[4] == "4 servers: 1 ok, 1 auth_required, 1 unreachable, 1 error"
+    assert lines[4] == "4 servers: 1 ok, 1 auth_required, 1 unreachable, 0 compressed, 1 error"
+
+
+def test_a_compressed_reply_is_one_line_and_is_counted_in_the_tally(tmp_path):
+    with stub_server("raw") as stub:
+        stub.raw_body = lambda msg_id: gzip.compress(b"{}")
+        stub.content_encoding = "gzip"
+        result = scan(tmp_path, ("Squeezed shop", f"{stub.origin}/mcp"))
+        lint = invoke("lint", "--url", f"{stub.origin}/mcp")
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "compressed  Squeezed shop",
+        "1 servers: 0 ok, 0 auth_required, 0 unreachable, 1 compressed, 0 error",
+    ]
+    assert lint.exit_code == 2
+    assert "sent a compressed reply although vetlayer asks for none" in lint.stderr
 
 
 def test_the_command_waits_for_the_pause_the_module_holds_when_it_runs(tmp_path, monkeypatch):
-    monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0.05)
+    monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0.3)
     with closed_port() as port:
         started = time.monotonic()
         result = scan(tmp_path, ("Gone shop", f"http://127.0.0.1:{port}/mcp"))
         elapsed = time.monotonic() - started
     assert result.exit_code == 0
-    assert 0.1 <= elapsed < 0.1 + 1.0
+    # The count and placement of the pauses are asserted in tests/test_scan_run.py.
+    assert elapsed >= 0.3
 
 
 def test_the_ok_line_agrees_with_the_report(tmp_path):
@@ -250,7 +269,8 @@ def test_an_unexpected_failure_is_recorded_without_text_or_traceback(tmp_path, m
     assert "Traceback" not in result.stdout
     assert TOKEN_MARK not in result.stdout
     assert (
-        result.stdout.splitlines()[-1] == "2 servers: 0 ok, 0 auth_required, 0 unreachable, 2 error"
+        result.stdout.splitlines()[-1]
+        == "2 servers: 0 ok, 0 auth_required, 0 unreachable, 0 compressed, 2 error"
     )
     with open(tmp_path / "out" / "summary.csv", newline="") as handle:
         messages = {row["message"] for row in csv.DictReader(handle)}
@@ -289,9 +309,45 @@ def test_the_console_script_scans_a_loopback_server(tmp_path):
     assert result.stderr == ""
     assert result.stdout.splitlines()[0].startswith("ok  Good shop  2 tools, ")
     assert (
-        result.stdout.splitlines()[-1] == "1 servers: 1 ok, 0 auth_required, 0 unreachable, 0 error"
+        result.stdout.splitlines()[-1]
+        == "1 servers: 1 ok, 0 auth_required, 0 unreachable, 0 compressed, 0 error"
     )
     directory = tmp_path / "out" / f"127.0.0.1_{good.port}"
     assert json.loads((directory / "report.json").read_text())["summary"]["tools"] == 2
     assert json.loads((directory / "write_indicators.json").read_text())["findings"]
     assert len(agents) == 1 and agents.pop().startswith("vetlayer-scan/")
+
+
+# --- --save-tool-lists ----------------------------------------------
+
+
+def test_scan_help_names_save_tool_lists():
+    result = invoke("scan", "--help")
+    assert "--save-tool-lists" in result.stdout
+    assert "tools-list.json" in result.stdout
+
+
+def test_the_flag_changes_what_is_written_and_nothing_that_is_printed(tmp_path):
+    marked = {
+        "name": "delete_servedmark-3391",
+        "description": "Deletes servedmark-3391",
+        "inputSchema": {"type": "object"},
+    }
+    with stub_server("tools") as good:
+        good.tools = [marked, tool("list_tickets")]
+        entry = ("Good shop", f"{good.origin}/mcp")
+        plain = scan(tmp_path, entry, out="plain")
+        saved = invoke(
+            "scan",
+            "--servers",
+            str(tmp_path / "servers.yaml"),
+            "--out",
+            str(tmp_path / "saved"),
+            "--save-tool-lists",
+        )
+        directory = tmp_path / "saved" / f"127.0.0.1_{good.port}"
+    assert saved.exit_code == 0
+    assert (saved.stdout, saved.stderr) == (plain.stdout, plain.stderr)
+    assert "servedmark-3391" not in saved.stdout + saved.stderr
+    assert "servedmark-3391" in (directory / "tools-list.json").read_text()
+    assert not list((tmp_path / "plain").rglob("tools-list.json"))

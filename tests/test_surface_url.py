@@ -10,12 +10,22 @@ from contextlib import ExitStack
 import httpx2
 import pytest
 from test_surface import SERVER, command_for
-from url_servers import GENEROUS_TIMEOUT_S, NOTIFIED, REFLECTED, closed_port, stub_server
+from url_servers import (
+    BAD_HEADER_LINE,
+    GENEROUS_TIMEOUT_S,
+    NOT_HTTP,
+    NOTIFIED,
+    REFLECTED,
+    closed_port,
+    raw_reply_server,
+    stub_server,
+)
 
 from vetlayer.surface import (
     SurfaceError,
     _describe_url_failure,
     _quiet_logging,
+    _ResponseGuard,
     _url_label,
     load_file,
     load_stdio,
@@ -169,13 +179,13 @@ def test_every_failure_is_one_clean_line(mode, fragments):
     assert exc.__cause__ is None and exc.__suppress_context__
 
 
-def test_a_timeout_of_the_http_library_is_unreachable():
+def test_a_timeout_of_the_http_library_is_a_timeout():
     # The client's own read timeout is never shorter than the read's overall one, so only a
     # direct call reaches this branch.
     request = httpx2.Request("POST", "https://a.example/mcp")
     group = ExceptionGroup("failed", [httpx2.ReadTimeout("slow", request=request)])
     exc = _describe_url_failure(group, "https://a.example", None)
-    assert exc.kind == "unreachable"
+    assert exc.kind == "timeout"
     assert str(exc) == (
         "No answer from https://a.example; check that it speaks MCP over streamable HTTP, "
         "or raise the timeout."
@@ -514,10 +524,53 @@ def test_a_refused_connection_is_unreachable():
     assert caught.value.kind == "unreachable"
 
 
-def test_a_silent_server_is_unreachable():
+def test_a_silent_server_is_a_timeout():
     with stub_server("hang") as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=0.3)
+    assert caught.value.kind == "timeout"
+
+
+def test_a_reset_connection_is_unreachable():
+    with stub_server("reset") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
     assert caught.value.kind == "unreachable"
+    assert str(caught.value) == (
+        f"The connection to {stub.origin} was reset before an answer came; "
+        "check that the server is up and try again."
+    )
+
+
+HANDSHAKE_MESSAGE = (
+    "did not complete the MCP handshake; check that the URL is a streamable HTTP MCP endpoint."
+)
+
+
+def test_a_clean_close_without_an_answer_is_a_handshake_error():
+    with stub_server("close") as stub, pytest.raises(SurfaceError) as caught:
+        load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "error"
+    assert str(caught.value) == f"{stub.origin} {HANDSHAKE_MESSAGE}"
+
+
+@pytest.mark.parametrize("reply", [NOT_HTTP, BAD_HEADER_LINE], ids=["not-http", "bad-header"])
+def test_a_malformed_or_non_http_reply_is_a_handshake_error(reply):
+    with raw_reply_server(reply) as server, pytest.raises(SurfaceError) as caught:
+        load_url(f"{server.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    assert caught.value.kind == "error"
+    assert str(caught.value) == f"{server.origin} {HANDSHAKE_MESSAGE}"
+
+
+def test_a_connect_timeout_is_a_timeout_not_unreachable():
+    request = httpx2.Request("POST", "https://a.example/mcp")
+    group = ExceptionGroup("failed", [httpx2.ConnectTimeout("slow", request=request)])
+    assert _describe_url_failure(group, "https://a.example", None).kind == "timeout"
+
+
+def test_a_compressed_reply_is_kind_compressed():
+    guard = _ResponseGuard(1024)
+    guard.compressed = True
+    failure = guard.failure("https://a.example")
+    assert failure is not None and failure.kind == "compressed"
 
 
 def test_a_malformed_url_is_an_error():
@@ -539,7 +592,7 @@ def test_a_refused_probe_then_a_silent_initialize_is_a_timeout_not_auth():
     with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
         load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=0.3)
     assert "server/discover" in stub.methods and "initialize" in stub.methods
-    assert caught.value.kind == "unreachable"
+    assert caught.value.kind == "timeout"
     assert str(caught.value).startswith("No answer from")
     assert "401" not in str(caught.value)
 
@@ -585,4 +638,62 @@ def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
         stub.get_status = stub.delete_status = 401
         stub.hang_list = True
         load_url(f"{stub.origin}/mcp", timeout_s=0.5)
-    assert caught.value.kind == "unreachable"
+    assert caught.value.kind == "timeout"
+
+
+# --- a location in an error message never holds text the server chose ----------------------
+
+LOCATION_MARKER = "MARKER-" + "xyz-4417"
+
+
+def serving_a_tool_with_a_bad_property(stack: ExitStack):
+    """A stub whose tool lists a property whose definition is the number 5.
+
+    The handshake succeeds, then the SDK validates the tools/list result and names the
+    property by its key.
+    """
+    stub = stack.enter_context(stub_server("tools"))
+    stub.tools = [
+        {
+            "name": "get_thing",
+            "description": "d",
+            "inputSchema": {"type": "object", "properties": {LOCATION_MARKER: 5}},
+        }
+    ]
+    return stub
+
+
+def test_a_location_names_fields_and_never_a_key_the_server_chose():
+    with ExitStack() as stack:
+        stub = serving_a_tool_with_a_bad_property(stack)
+        with pytest.raises(SurfaceError) as excinfo:
+            load_url(stub.origin + "/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    message = str(excinfo.value)
+    assert LOCATION_MARKER not in message
+    assert "tools[0].inputSchema.properties.*" in message
+
+
+def test_lint_url_does_not_print_a_key_the_server_chose():
+    from test_cli import invoke
+
+    with ExitStack() as stack:
+        stub = serving_a_tool_with_a_bad_property(stack)
+        result = invoke("lint", "--url", stub.origin + "/mcp")
+    assert result.exit_code == 2
+    assert LOCATION_MARKER not in result.stdout + result.stderr
+    assert "tools[0].inputSchema.properties.*" in result.stderr
+
+
+def test_format_loc_echoes_only_known_field_names():
+    from vetlayer.surface import _format_loc
+
+    loc = ("tools", 0, "inputSchema", "properties", LOCATION_MARKER, "dict[str,any]")
+    assert _format_loc(loc) == "tools[0].inputSchema.properties.*.*"
+    assert _format_loc(("tools", 12, "input_schema")) == "tools[12].input_schema"
+    assert _format_loc((LOCATION_MARKER,)) == "*"
+
+
+def test_format_loc_is_cut_at_one_hundred_characters():
+    from vetlayer.surface import _format_loc
+
+    assert len(_format_loc(("tools", *(0,) * 60))) == 100

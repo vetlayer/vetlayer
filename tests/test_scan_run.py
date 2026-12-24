@@ -4,6 +4,7 @@ Every server is on 127.0.0.1 or replaced by a function; nothing here leaves the 
 """
 
 import csv
+import gzip
 import json
 import time
 from datetime import UTC, datetime
@@ -12,7 +13,16 @@ from pathlib import Path
 
 import anyio
 import pytest
-from url_servers import GENEROUS_TIMEOUT_S, REFLECTED, BikeshopServer, closed_port, stub_server
+from url_servers import (
+    BAD_HEADER_LINE,
+    GENEROUS_TIMEOUT_S,
+    NOT_HTTP,
+    REFLECTED,
+    BikeshopServer,
+    closed_port,
+    raw_reply_server,
+    stub_server,
+)
 
 from vetlayer import __version__
 from vetlayer import scan as scan_module
@@ -685,7 +695,7 @@ def test_the_clock_is_read_when_a_servers_result_is_complete(monkeypatch, tmp_pa
 
 
 def test_the_constants_are_the_documented_ones():
-    assert (CONCURRENCY, MAX_RETRIES, scan_module.TIMEOUT_S) == (4, 2, 15.0)
+    assert (CONCURRENCY, MAX_RETRIES, scan_module.TIMEOUT_S) == (4, 1, 15.0)
 
 
 def test_never_more_than_four_servers_are_in_flight(monkeypatch, tmp_path):
@@ -705,30 +715,38 @@ def test_never_more_than_four_servers_are_in_flight(monkeypatch, tmp_path):
     assert len(rows(tmp_path)) == 12
 
 
-def test_an_unreachable_server_is_tried_three_times_then_recorded(monkeypatch, tmp_path):
+def test_an_unreachable_server_is_tried_twice_then_recorded(monkeypatch, tmp_path):
     async def behaviour(url, call):
         raise SurfaceError("Could not connect.", kind="unreachable")
 
     calls = fake_read_url(monkeypatch, behaviour)
     go(entries_for("https://a.example/mcp"), tmp_path)
-    assert len(calls) == 3
+    assert len(calls) == 2
     assert rows(tmp_path)[0]["status"] == "unreachable"
 
 
-def test_a_server_that_fails_twice_then_answers_is_ok(monkeypatch, tmp_path):
+def test_a_server_that_fails_once_then_answers_is_ok(monkeypatch, tmp_path):
     async def behaviour(url, call):
-        if call <= 2:
+        if call <= 1:
             raise SurfaceError("Could not connect.", kind="unreachable")
         return one_tool_surface()
 
     calls = fake_read_url(monkeypatch, behaviour)
     go(entries_for("https://a.example/mcp"), tmp_path)
-    assert len(calls) == 3
+    assert len(calls) == 2
     [row] = rows(tmp_path)
     assert row["status"] == "ok" and row["message"] == ""
 
 
-@pytest.mark.parametrize(("kind", "status"), [("auth", "auth_required"), ("error", "error")])
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("auth", "auth_required"),
+        ("timeout", "unreachable"),
+        ("compressed", "compressed"),
+        ("error", "error"),
+    ],
+)
 def test_only_an_unreachable_server_is_retried(kind, status, monkeypatch, tmp_path):
     async def behaviour(url, call):
         raise SurfaceError("Refused.", kind=kind)
@@ -739,7 +757,49 @@ def test_only_an_unreachable_server_is_retried(kind, status, monkeypatch, tmp_pa
     assert rows(tmp_path)[0]["status"] == status
 
 
-def test_a_401_costs_one_session_attempt_not_three(tmp_path):
+def test_a_compressed_reply_is_its_own_status_with_one_attempt_and_no_directory(tmp_path):
+    with stub_server("raw") as stub:
+        stub.raw_body = lambda msg_id: gzip.compress(b"{}")
+        stub.content_encoding = "gzip"
+        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        initializes = stub.methods.count("initialize")
+    assert initializes == 1
+    assert results[0].status == "compressed"
+    [row] = rows(tmp_path)
+    assert row["status"] == "compressed"
+    assert row["message"].endswith("vetlayer reads uncompressed replies only.")
+    assert row["directory"] == ""
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_reset_connection_is_tried_twice_and_recorded_unreachable(tmp_path):
+    with stub_server("reset") as stub:
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        posts = len(stub.requests)
+    assert posts == 2
+    [row] = rows(tmp_path)
+    assert row["status"] == "unreachable"
+    assert row["message"].startswith("The connection to")
+
+
+def test_a_clean_close_is_tried_once_and_recorded_error(tmp_path):
+    with stub_server("close") as stub:
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path)
+        posts = len(stub.requests)
+    assert posts == 1
+    assert rows(tmp_path)[0]["status"] == "error"
+
+
+@pytest.mark.parametrize("reply", [NOT_HTTP, BAD_HEADER_LINE], ids=["not-http", "bad-header"])
+def test_a_non_http_reply_is_tried_once_and_recorded_error(reply, tmp_path):
+    with raw_reply_server(reply) as server:
+        go(entries_for(f"{server.origin}/mcp"), tmp_path)
+        attempts = server.attempts
+    assert attempts == 1
+    assert rows(tmp_path)[0]["status"] == "error"
+
+
+def test_a_401_costs_one_session_attempt_not_two(tmp_path):
     from vetlayer.surface import load_url
 
     with stub_server("401") as single:
@@ -751,36 +811,60 @@ def test_a_401_costs_one_session_attempt_not_three(tmp_path):
         assert len(stub.requests) == one_attempt
 
 
-def test_a_refused_probe_then_a_silent_initialize_is_retried_and_recorded_unreachable(tmp_path):
+def test_a_refused_probe_then_a_silent_initialize_is_not_retried_and_recorded_unreachable(
+    tmp_path,
+):
     with stub_server("tools") as stub:
         stub.discover_status = 401
         stub.initialize_mode = "hang"
         results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.3)
-        assert stub.methods.count("initialize") == MAX_RETRIES + 1 == 3
+        assert stub.methods.count("initialize") == 1
     assert results[0].status == "unreachable"
     [row] = rows(tmp_path)
     assert row["status"] == "unreachable"
     assert row["message"].startswith("No answer from")
 
 
-def test_the_pause_between_attempts_is_taken_and_none_follows_the_last(monkeypatch, tmp_path):
-    async def behaviour(url, call):
-        raise SurfaceError("Could not connect.", kind="unreachable")
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("unreachable", ["read", ("sleep", 0.15), "read"]), ("timeout", ["read"])],
+)
+def test_one_pause_separates_the_two_attempts_and_none_follows_the_last(
+    kind, expected, monkeypatch, tmp_path
+):
+    log: list = []
 
-    fake_read_url(monkeypatch, behaviour)
-    started = time.monotonic()
-    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.05)
-    elapsed = time.monotonic() - started
-    assert 0.1 <= elapsed < 0.1 + 0.14
+    async def fake_read(url, *, headers=(), timeout_s=30.0):
+        log.append("read")
+        raise SurfaceError("Failed.", kind=kind)
+
+    async def fake_sleep(seconds):
+        log.append(("sleep", seconds))
+
+    monkeypatch.setattr(scan_module, "read_url", fake_read)
+    monkeypatch.setattr(scan_module.anyio, "sleep", fake_sleep)
+    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=0.15)
+    assert log == expected
 
 
-def test_each_attempt_has_its_own_timeout_and_a_silent_server_is_unreachable(tmp_path):
+def test_a_silent_server_gets_one_timeout_and_is_recorded_unreachable(tmp_path):
     with stub_server("hang") as stub:
         started = time.monotonic()
         results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.05)
     assert time.monotonic() - started < 10
     assert results[0].status == "unreachable"
     assert rows(tmp_path)[0]["message"].startswith("No answer from")
+
+
+def test_a_timeout_is_tried_once_and_recorded_unreachable(monkeypatch, tmp_path):
+    async def behaviour(url, call):
+        raise SurfaceError("No answer.", kind="timeout")
+
+    calls = fake_read_url(monkeypatch, behaviour)
+    go(entries_for("https://a.example/mcp"), tmp_path, pause_s=5)
+    assert len(calls) == 1
+    [row] = rows(tmp_path)
+    assert row["status"] == "unreachable" and row["message"] == "No answer."
 
 
 def test_the_timeout_reaches_every_attempt(monkeypatch, tmp_path):
@@ -792,7 +876,7 @@ def test_the_timeout_reaches_every_attempt(monkeypatch, tmp_path):
 
     monkeypatch.setattr(scan_module, "read_url", fake)
     go(entries_for("https://a.example/mcp"), tmp_path, timeout_s=1.25)
-    assert seen == [1.25, 1.25, 1.25]
+    assert seen == [1.25, 1.25]
 
 
 def test_without_a_timeout_argument_every_attempt_gets_the_documented_one(monkeypatch, tmp_path):
@@ -805,12 +889,12 @@ def test_without_a_timeout_argument_every_attempt_gets_the_documented_one(monkey
     monkeypatch.setattr(scan_module, "read_url", fake)
     entries = entries_for("https://a.example/mcp")
     anyio.run(partial(scan_servers, entries, tmp_path, environ={}, pause_s=0, clock=CLOCK))
-    assert seen == [scan_module.TIMEOUT_S] * 3 == [15.0] * 3
+    assert seen == [scan_module.TIMEOUT_S] * 2 == [15.0] * 2
 
 
 def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, tmp_path):
     async def behaviour(url, call):
-        if call <= 2:
+        if call <= 1:
             raise SurfaceError("Could not connect.", kind="unreachable")
         return one_tool_surface()
 
@@ -820,7 +904,7 @@ def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, t
         tmp_path,
         environ={"TOKEN_VAR": "t"},
     )
-    assert len(calls) == 3
+    assert len(calls) == 2
     for _, headers in calls:
         assert ("User-Agent", AGENT) in headers
         assert ("Authorization", "Bearer t") in headers
@@ -861,3 +945,392 @@ def test_a_result_is_reported_as_each_server_finishes(monkeypatch, tmp_path):
     )
     assert seen == [2, 1]
     assert [r["server"] for r in rows(tmp_path)] == ["Server 2", "Server 1"]
+
+
+# --- --save-tool-lists ----------------------------------------------------------------------------
+
+HOSTILE_TEXT = "x\x1b[2K\u202eevil\u2028z\u00e9\u4e2d"
+LIST_MARK = "toolmark-7742"
+
+
+def hostile_tools():
+    return [
+        {
+            "name": f"delete_{HOSTILE_TEXT}_{LIST_MARK}",
+            "title": f"T {HOSTILE_TEXT}",
+            "description": f"Deletes {HOSTILE_TEXT} {LIST_MARK}",
+            "inputSchema": {
+                "type": "object",
+                "properties": {f"p{HOSTILE_TEXT}": {"type": "string", "description": "d"}},
+            },
+            "annotations": {"title": HOSTILE_TEXT, "readOnlyHint": False},
+        },
+        tool_dict("list_things"),
+    ]
+
+
+def server_directory(out, port):
+    return Path(out) / f"127.0.0.1_{port}"
+
+
+def lint_saved(directory):
+    from test_cli import invoke
+
+    return invoke("lint", "--file", str(directory / "tools-list.json"), "--format", "json")
+
+
+def test_the_flag_is_off_by_default(shops, tmp_path):
+    go(entries_for(shops[0].url), tmp_path)
+    assert not list(tmp_path.rglob("tools-list.json"))
+
+
+def test_a_saved_list_lints_to_the_bytes_of_the_report(shops, tmp_path):
+    go(entries_for(shops[0].url), tmp_path, save_tool_lists=True)
+    directory = server_directory(tmp_path, shops[0].port)
+    assert sorted(p.name for p in directory.iterdir()) == [
+        "report.json",
+        "tools-list.json",
+        "write_indicators.json",
+    ]
+    lint = lint_saved(directory)
+    assert lint.exit_code == 1
+    assert lint.stdout.encode() == (directory / "report.json").read_bytes()
+
+
+def test_a_saved_hostile_list_lints_to_the_bytes_of_the_report(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = hostile_tools()
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+        directory = server_directory(tmp_path, stub.port)
+    lint = lint_saved(directory)
+    assert lint.exit_code in (0, 1)
+    assert lint.stdout.encode() == (directory / "report.json").read_bytes()
+    saved = (directory / "tools-list.json").read_bytes()
+    assert saved.isascii() and LIST_MARK.encode() in saved
+
+
+def test_a_saved_list_holds_nothing_from_the_request(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("list_things")]
+        go(
+            [Entry(1, "Entry-name-mark", f"{stub.origin}/path-mark/mcp", "TOKEN_VAR")],
+            tmp_path,
+            environ={"TOKEN_VAR": TOKEN_MARK},
+            save_tool_lists=True,
+        )
+        directory = server_directory(tmp_path, stub.port)
+    text = (directory / "tools-list.json").read_text(encoding="utf-8")
+    assert '"list_things"' in text
+    for absent in (
+        TOKEN_MARK,
+        "TOKEN_VAR",
+        "Authorization",
+        "Bearer",
+        "User-Agent",
+        "vetlayer-scan",
+        "Entry-name-mark",
+        "path-mark",
+    ):
+        assert absent not in text, absent
+
+
+def test_a_server_over_the_tool_limit_gets_no_saved_list(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict(f"tool_{n}") for n in range(2001)]
+        [result] = go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+    assert result.status == "error"
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_server_over_the_byte_limit_gets_no_saved_list(tmp_path, monkeypatch):
+    real = scan_module.read_url
+
+    async def small(url, *, headers=(), timeout_s=30.0):
+        return await real(url, headers=headers, timeout_s=timeout_s, max_read_bytes=2000)
+
+    monkeypatch.setattr(scan_module, "read_url", small)
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict(f"tool_{n}", "word " * 100) for n in range(20)]
+        [result] = go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+    assert result.status == "error"
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_server_that_is_not_ok_gets_no_saved_list(tmp_path):
+    with stub_server("401") as stub:
+        go(entries_for(f"{stub.origin}/mcp"), tmp_path, save_tool_lists=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
+
+
+def test_a_failure_to_serialise_is_an_error_row_and_the_scan_goes_on(tmp_path, monkeypatch):
+    real = scan_module.surface_json
+    calls = []
+
+    def flaky(surface):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError(f"leaky {TOKEN_MARK}")
+        return real(surface)
+
+    monkeypatch.setattr(scan_module, "surface_json", flaky)
+    with stub_server("tools") as first, stub_server("tools") as second:
+        for stub in (first, second):
+            stub.tools = [tool_dict("list_things")]
+        results = go(
+            entries_for(f"{first.origin}/mcp", f"{second.origin}/mcp"),
+            tmp_path,
+            save_tool_lists=True,
+        )
+        ports = {first.port, second.port}
+    by_status = sorted(r.status for r in results)
+    assert by_status == ["error", "ok"]
+    [bad] = [r for r in results if r.status == "error"]
+    assert bad.row["message"] == scan_module.UNEXPECTED_MESSAGE
+    assert TOKEN_MARK not in tree_text(tmp_path)
+    directories = [p for p in tmp_path.iterdir() if p.is_dir()]
+    assert len(directories) == 1
+    assert (directories[0] / "tools-list.json").is_file()
+    assert len(ports) == 2
+
+
+# --- a key the server repeats is never written ----------------------------------------------------
+
+# Built at run time from harmless pieces.
+ECHO_KEY = "echo" + "key-" + "93817"
+AWKWARD_KEY = 'echo"key\\' + "93817"
+# Longer than the 60 characters a finding message quotes of a parameter name.
+LONG_KEY = "zqxvk9wp-" + "m4n7" * 15
+
+
+def tree_bytes(out) -> bytes:
+    return b"\n".join(path.read_bytes() for path in sorted(Path(out).rglob("*")) if path.is_file())
+
+
+def run_scan_cli(tmp_path, monkeypatch, urls, key, *flags):
+    """`vetlayer scan` on `urls`; the first entry sends `key`. Returns the CLI result."""
+    from test_cli import invoke
+
+    monkeypatch.setenv("ECHO_VAR", key)
+    lines = ["servers:"]
+    for number, url in enumerate(urls, start=1):
+        lines += [f"  - name: Server {number}", f"    url: {url}"]
+        if number == 1:
+            lines.append("    header_env: ECHO_VAR")
+    servers = tmp_path / "servers.yaml"
+    servers.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return invoke("scan", "--servers", str(servers), "--out", str(tmp_path / "out"), *flags)
+
+
+def echoing_tool(where, key):
+    if where == "description":
+        return tool_dict("list_things", f"Signed in with Bearer {key}")
+    if where == "name":
+        return tool_dict(f"list_{key}")
+    if where == "title":
+        return {**tool_dict("list_things"), "title": f"Things {key}"}
+    if where == "annotation":
+        return tool_dict("list_things", annotations={"title": f"Things {key}"})
+    if where in ("parameter-description", "enum", "default"):
+        shapes = {
+            "parameter-description": {"type": "string", "description": key},
+            "enum": {"type": "string", "enum": ["a", key]},
+            "default": {"type": "string", "default": key},
+        }
+        return {
+            "name": "get_thing",
+            "description": "d",
+            "inputSchema": {"type": "object", "properties": {"x": shapes[where]}},
+        }
+    if where == "invalid-parameter":
+        return {
+            "name": "get_thing",
+            "description": "d",
+            "inputSchema": {"type": "object", "properties": {key: 5}},
+        }
+    return {
+        "name": "get_thing",
+        "description": "d",
+        "inputSchema": {"type": "object", "properties": {key: {"type": "object"}}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("where", "key", "flags"),
+    [
+        ("description", ECHO_KEY, ("--save-tool-lists",)),
+        ("description", ECHO_KEY, ()),
+        ("name", ECHO_KEY, ()),
+        ("name", ECHO_KEY, ("--save-tool-lists",)),
+        ("parameter", ECHO_KEY, ()),
+        ("parameter", LONG_KEY, ()),
+        ("parameter", LONG_KEY, ("--save-tool-lists",)),
+        ("parameter-description", ECHO_KEY, ()),
+        ("annotation", ECHO_KEY, ()),
+        ("title", ECHO_KEY, ()),
+        ("enum", ECHO_KEY, ()),
+        ("default", ECHO_KEY, ()),
+        ("server", ECHO_KEY, ()),
+        ("description", AWKWARD_KEY, ("--save-tool-lists",)),
+        ("description", AWKWARD_KEY, ()),
+        ("invalid-parameter", ECHO_KEY, ()),
+        ("invalid-parameter", ECHO_KEY, ("--save-tool-lists",)),
+        ("invalid-parameter", LONG_KEY, ()),
+    ],
+    ids=[
+        "description-saved",
+        "description",
+        "name",
+        "name-saved",
+        "parameter",
+        "long-parameter",
+        "long-parameter-saved",
+        "parameter-description",
+        "annotation",
+        "title",
+        "enum",
+        "default",
+        "server-name",
+        "awkward-key",
+        "awkward-key-unsaved",
+        "invalid-parameter",
+        "invalid-parameter-saved",
+        "invalid-long-parameter",
+    ],
+)
+def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
+    where, key, flags, tmp_path, monkeypatch
+):
+    with stub_server("tools") as bad, stub_server("tools") as good:
+        bad.tools = [echoing_tool(where, key)]
+        if where == "server":
+            bad.server_name = f"srv-{key}"
+        good.tools = [tool_dict("list_things")]
+        result = run_scan_cli(
+            tmp_path, monkeypatch, [f"{bad.origin}/mcp", f"{good.origin}/mcp"], key, *flags
+        )
+        bad_port, good_port = bad.port, good.port
+    out = tmp_path / "out"
+    by_url = {row["url"]: row for row in rows(out)}
+    refused = by_url[f"http://127.0.0.1:{bad_port}/mcp"]
+    assert refused["status"] == "error"
+    if where == "invalid-parameter":
+        # The server's reply is refused as invalid; the message names a location, not the key.
+        assert "not valid" in refused["message"]
+    else:
+        assert refused["message"] == scan_module.ECHOED_KEY_MESSAGE
+    assert refused["directory"] == "" and refused["tools"] == ""
+    assert not server_directory(out, bad_port).exists()
+    kept = by_url[f"http://127.0.0.1:{good_port}/mcp"]
+    assert kept["status"] == "ok"
+    assert (server_directory(out, good_port) / "report.json").is_file()
+    for form in (key, json.dumps(key)[1:-1], key[:20]):
+        assert form.encode() not in tree_bytes(out)
+        assert form not in result.stdout + result.stderr
+    assert result.exit_code == 0
+
+
+@pytest.mark.parametrize("key", [ECHO_KEY, AWKWARD_KEY], ids=["plain", "awkward"])
+@pytest.mark.parametrize("encoded", [False, True], ids=["as-sent", "json-escaped"])
+@pytest.mark.parametrize("flags", [(), ("--save-tool-lists",)], ids=["unsaved", "saved"])
+def test_an_error_message_that_holds_the_key_is_replaced(
+    key, encoded, flags, tmp_path, monkeypatch
+):
+    if encoded and key == ECHO_KEY:
+        pytest.skip("the escaped form of a plain key is the key")
+    shown = json.dumps(key)[1:-1] if encoded else key
+
+    async def echoing(url, calls):
+        raise SurfaceError(f"The server said: {shown} is not valid.")
+
+    fake_read_url(monkeypatch, echoing)
+    result = run_scan_cli(tmp_path, monkeypatch, ["http://127.0.0.1:9/mcp"], key, *flags)
+    out = tmp_path / "out"
+    [row] = rows(out)
+    assert row["status"] == "error"
+    assert row["message"] == scan_module.ECHOED_KEY_MESSAGE
+    for form in (key, json.dumps(key)[1:-1], key[:20]):
+        assert form.encode() not in tree_bytes(out)
+        assert form not in result.stdout + result.stderr
+
+
+def test_the_other_servers_files_are_unchanged_by_a_refusal(tmp_path, monkeypatch):
+    with stub_server("tools") as bad, stub_server("tools") as good:
+        bad.tools = [echoing_tool("name", ECHO_KEY)]
+        good.tools = [tool_dict("list_things")]
+        run_scan_cli(tmp_path, monkeypatch, [f"{bad.origin}/mcp", f"{good.origin}/mcp"], ECHO_KEY)
+        port = good.port
+        alone = tmp_path / "alone"
+        go(entries_for(f"{good.origin}/mcp"), alone)
+    kept = server_directory(tmp_path / "out", port)
+    for name in ("report.json", "write_indicators.json"):
+        assert (kept / name).read_bytes() == (server_directory(alone, port) / name).read_bytes()
+
+
+OTHER_KEY = "other" + "key-" + "55102"
+
+
+def echoes_in_name_and_description(key):
+    return [tool_dict(f"list_{key}", f"Mentions {key} and Bearer x")]
+
+
+def test_a_server_without_a_key_is_never_refused_for_its_text(tmp_path):
+    with stub_server("tools") as sender, stub_server("tools") as other:
+        sender.tools = [tool_dict("list_things")]
+        other.tools = echoes_in_name_and_description(ECHO_KEY)
+        entries = [
+            Entry(1, "Server 1", f"{sender.origin}/mcp", "VAR"),
+            Entry(2, "Server 2", f"{other.origin}/mcp", None),
+        ]
+        results = go(entries, tmp_path, environ={"VAR": ECHO_KEY})
+        ports = (sender.port, other.port)
+    assert [r.status for r in results] == ["ok", "ok"]
+    for port in ports:
+        assert (server_directory(tmp_path, port) / "report.json").is_file()
+
+
+def test_a_server_is_checked_for_the_key_sent_to_it_only(tmp_path):
+    with stub_server("tools") as sender, stub_server("tools") as other:
+        sender.tools = [tool_dict("list_things")]
+        other.tools = echoes_in_name_and_description(ECHO_KEY)
+        entries = [
+            Entry(1, "Server 1", f"{sender.origin}/mcp", "VAR"),
+            Entry(2, "Server 2", f"{other.origin}/mcp", "OTHER_VAR"),
+        ]
+        results = go(entries, tmp_path, environ={"VAR": ECHO_KEY, "OTHER_VAR": OTHER_KEY})
+        ports = (sender.port, other.port)
+    assert [r.status for r in results] == ["ok", "ok"]
+    for port in ports:
+        assert (server_directory(tmp_path, port) / "report.json").is_file()
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_an_unset_or_empty_key_never_refuses(value, tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool_dict("list_things", "Signed in with Bearer  and more")]
+        [result] = go(
+            entries_for(f"{stub.origin}/mcp", header_env="VAR"), tmp_path, environ={"VAR": value}
+        )
+    assert result.status == "ok"
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_a_key_that_is_not_repeated_leaves_the_files_as_they_were(flag, tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = WRITE_TOOLS
+        with_key = tmp_path / "with-key"
+        without = tmp_path / "without"
+        [kept] = go(
+            entries_for(f"{stub.origin}/mcp", header_env="VAR"),
+            with_key,
+            environ={"VAR": ECHO_KEY},
+            save_tool_lists=flag,
+        )
+        go(entries_for(f"{stub.origin}/mcp"), without, save_tool_lists=flag)
+        directory = server_directory(with_key, stub.port)
+        plain = server_directory(without, stub.port)
+    assert kept.status == "ok"
+    names = sorted(p.name for p in directory.iterdir())
+    assert names == sorted(p.name for p in plain.iterdir())
+    assert ("tools-list.json" in names) is flag
+    for name in names:
+        assert (directory / name).read_bytes() == (plain / name).read_bytes()

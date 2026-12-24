@@ -3,9 +3,12 @@
 import re
 from pathlib import Path
 
+import anyio
 import pytest
+from url_servers import GENEROUS_TIMEOUT_S, stub_server
 
 from vetlayer.render import Report, to_markdown
+from vetlayer.surface import read_url
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "docs" / "examples"
@@ -17,9 +20,12 @@ URLS = [
 ]
 ENV_NAMES = ["GITHUB_MCP_TOKEN", "LINEAR_API_KEY", "STRIPE_MCP_KEY"]
 JUDGMENT_WORDS = ["bad", "poor", "sloppy", "bloated", "fails"]
-KEY_SENTENCE = (
-    "Each run used a key with the narrowest scope the vendor's dashboard offered; "
-    "lint only calls `initialize` and `tools/list`, so no tool was invoked and nothing was written."
+KEY_SENTENCE = "Each run used a key with the narrowest scope the vendor's dashboard offered."
+LINT_SENTENCE = (
+    "A lint run connects, asks for the tool list and disconnects. It never calls a tool."
+)
+POINTER_SENTENCE = (
+    "The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys)."
 )
 READ_ONLY_KEY_CLAIMS = [r"read-only key", r"key was read-only", r"keys were read-only"]
 
@@ -289,9 +295,75 @@ README_TEXT = {"top": ROOT / "README.md", "examples": EXAMPLES / "README.md"}
 @pytest.mark.parametrize("which", README_TEXT)
 def test_key_wording_is_the_scope_statement_and_makes_no_read_only_claim(which):
     text = _read(README_TEXT[which])
-    assert KEY_SENTENCE in text
+    assert KEY_SENTENCE + " " + LINT_SENTENCE in text
     for claim in READ_ONLY_KEY_CLAIMS:
         assert not re.search(claim, text, re.I), claim
+
+
+def test_the_top_readme_points_at_the_request_sequence_and_the_anchor_exists():
+    assert POINTER_SENTENCE in _read(ROOT / "README.md")
+    headings = re.findall(r"^#+ (.*)$", _read(EXAMPLES / "README.md"), re.M)
+    anchors = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
+    assert "the-keys" in anchors
+
+
+def test_the_examples_page_lists_the_request_sequence_after_the_two_sentences():
+    text = _read(EXAMPLES / "README.md")
+    assert LINT_SENTENCE + " In detail, the handshake starts with a `server/discover` probe" in text
+    assert (
+        "A server that answers the probe with a current protocol version gets nothing more" in text
+    )
+
+
+def _keys_section() -> str:
+    match = re.search(r"^## The keys\n(.*?)(?=^## |\Z)", _read(EXAMPLES / "README.md"), re.M | re.S)
+    assert match, "the examples page has no '## The keys' section"
+    return match.group(1)
+
+
+ADOPTED_PROBE = {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}
+
+
+@pytest.mark.parametrize(
+    "probe",
+    ["error", "http-404", "adopted"],
+    ids=["probe-error", "probe-http-404", "probe-adopted"],
+)
+@pytest.mark.parametrize("sessions", [False, True], ids=["no-session", "session"])
+def test_the_keys_section_names_every_request_a_read_sends(probe, sessions):
+    with stub_server("pages") as stub:
+        stub.discover_status = 404 if probe == "http-404" else None
+        stub.discover_result = ADOPTED_PROBE if probe == "adopted" else None
+        stub.sessions = sessions
+        stub.page_count = 2
+        sent = [("Authorization", "Bearer placeholder")]
+        anyio.run(
+            lambda: read_url(f"{stub.origin}/mcp", headers=sent, timeout_s=GENEROUS_TIMEOUT_S)
+        )
+        methods = set(stub.methods)
+        verbs = {verb for verb, _, _ in stub.requests} - {"POST"}
+        carried = [dict(headers).get("Authorization") for _, _, headers in stub.requests]
+    assert {"server/discover", "tools/list"} <= methods
+    if probe == "adopted":
+        assert not {"initialize", "notifications/initialized"} & methods
+    else:
+        assert {"initialize", "notifications/initialized"} <= methods
+    assert carried and all(value == "Bearer placeholder" for value in carried)
+    section = _keys_section()
+    for method in methods:
+        assert f"`{method}`" in section, method
+    for verb in verbs:
+        assert f"`{verb}`" in section, verb
+    # A server that adopts the probe never issues a session id, so there is nothing to delete.
+    assert ("DELETE" in verbs) is (sessions and probe != "adopted")
+
+
+def test_no_published_text_says_lint_only_calls_some_methods():
+    paths = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", ROOT / "servers.yaml"]
+    paths += [p for top in ("docs", "vetlayer") for p in (ROOT / top).rglob("*") if p.is_file()]
+    for path in paths:
+        if path.suffix in (".py", ".md", ".yaml", ".json", ".txt", ""):
+            assert "only calls" not in path.read_text(encoding="utf-8"), path
 
 
 def _tool_names(report: Report) -> set[str]:
