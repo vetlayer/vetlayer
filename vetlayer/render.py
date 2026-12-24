@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from vetlayer.rules import RULES, SEVERITY_ORDER, Finding, Rule, doc_url
+from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, Rule, doc_url
 from vetlayer.surface import Surface, Tool, one_line
 
 MESSAGE_LIMIT = 400
@@ -141,9 +141,56 @@ def _opt(value: str | None) -> str | None:
     return None if value is None else _text(value)
 
 
-def _clean(found: Finding) -> Finding:
-    update = {"tool": _opt(found.tool), "message": _text(found.message)}
-    if update == {"tool": found.tool, "message": found.message}:
+def _held_value(
+    item: Evidence, tool_name: str | None, held: dict[str, ToolReport], raw: dict[str, Tool]
+) -> tuple[str, str] | None:
+    """The report's value and the surface's raw value that an evidence span indexes, or None."""
+    target = item.tool if item.tool is not None else tool_name
+    if target is None or target not in held or target not in raw:
+        return None
+    report_tool, raw_tool = held[target], raw[target]
+    if item.field == "name":
+        return report_tool.name, raw_tool.name
+    if item.field == "description":
+        return report_tool.description, raw_tool.description
+    if item.field == "parameter" and item.parameter is not None:
+        kept = next((p for p in report_tool.parameters if p.name == item.parameter), None)
+        properties = raw_tool.input_schema.get("properties")
+        if kept is None or not isinstance(properties, dict):
+            return None
+        for key, schema in properties.items():
+            if isinstance(key, str) and _text(key) == item.parameter:
+                text = schema.get("description") if isinstance(schema, dict) else None
+                return kept.description, text if isinstance(text, str) else ""
+    return None
+
+
+def _resolve(
+    item: Evidence, tool_name: str | None, held: dict[str, ToolReport], raw: dict[str, Tool]
+) -> Evidence:
+    """`item` with its text cleaned and its span kept only if it still indexes the held text.
+
+    A span is offsets into the raw string a rule saw. It survives when the report's value
+    starts with the same `end` characters; otherwise both offsets become null.
+    """
+    update: dict[str, Any] = {"note": _text(item.note), "tool": _opt(item.tool)}
+    update["parameter"] = _opt(item.parameter)
+    if item.end is not None:
+        found = _held_value(item.model_copy(update=update), _opt(tool_name), held, raw)
+        end = item.end
+        if found is None or end > len(found[0]) or found[0][:end] != found[1][:end]:
+            update.update(start=None, end=None)
+    return item.model_copy(update=update)
+
+
+def _clean(found: Finding, held: dict[str, ToolReport], raw: dict[str, Tool]) -> Finding:
+    tool_name = _opt(found.tool)
+    update = {
+        "tool": tool_name,
+        "message": _text(found.message),
+        "evidence": [_resolve(e, found.tool, held, raw) for e in found.evidence],
+    }
+    if update == {"tool": found.tool, "message": found.message, "evidence": found.evidence}:
         return found
     return found.model_copy(update=update)
 
@@ -334,19 +381,18 @@ def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
 
 def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
     """Group `findings` (already sorted) by tool and count them; inputs are not changed."""
-    cleaned = [_clean(f) for f in findings]
+    raw: dict[str, Tool] = {}
+    for t in surface.tools:
+        raw.setdefault(_text(t.name), t)
+    defined = {name: _define(t) for name, t in raw.items()}
+    held = {t.name: t for t in _budgeted(list(defined.values()))}
+    cleaned = [_clean(f, held, raw) for f in findings]
     by_tool: dict[str, list[Finding]] = {}
     for f in cleaned:
         if f.tool is not None:
             by_tool.setdefault(f.tool, []).append(f)
-    defined: dict[str, ToolReport] = {}
-    for t in surface.tools:
-        name = _text(t.name)
-        if name not in defined:
-            defined[name] = _define(t)
     tools = {
-        t.name: t.model_copy(update={"findings": by_tool.get(t.name, [])})
-        for t in _budgeted(list(defined.values()))
+        name: t.model_copy(update={"findings": by_tool.get(name, [])}) for name, t in held.items()
     }
     counts = {sev: sum(1 for f in cleaned if f.severity == sev) for sev in SEVERITY_ORDER}
     return Report(
