@@ -11,6 +11,7 @@ from vetlayer.report_json import report_json
 from vetlayer.rules import run
 
 SITE_LIMIT = 262_144
+ALERT_SIZE = 250_000  # 5% of growth in the report is noticed before the limit is crossed
 
 
 def compressed_size(surf, findings) -> int:
@@ -20,8 +21,14 @@ def compressed_size(surf, findings) -> int:
 def test_a_report_of_2000_tools_fits_the_site_limit_only_with_the_tool_charge(monkeypatch):
     surf = surface(11, 2000, 600, 1.0, 12)
     findings = run(surf)
-    assert render.TOOL_CHARGE == 70
-    assert compressed_size(surf, findings) <= SITE_LIMIT
+    assert render.TOOL_CHARGE == 80
+    report = build_report(surf, findings)
+    size = len(zlib.compress(report_json(report).encode(), 6))
+    assert size <= SITE_LIMIT
+    assert size <= ALERT_SIZE
+    for held in report.tools:
+        assert held.description == ""
+        assert all(p.description == "" for p in held.parameters)
     monkeypatch.setattr(render, "TOOL_CHARGE", 0)
     assert compressed_size(surf, findings) > SITE_LIMIT
 

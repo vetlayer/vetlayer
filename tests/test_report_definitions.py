@@ -417,9 +417,9 @@ def test_one_character_over_a_small_budget_cuts_the_larger_tool(monkeypatch):
     assert [t.capped for t in report.tools] == [["description"], []]
 
 
-def test_the_default_charge_is_seventy_characters_a_tool(monkeypatch):
+def test_the_default_charge_is_eighty_characters_a_tool(monkeypatch):
     monkeypatch.undo()
-    assert render.TOOL_CHARGE == 70
+    assert render.TOOL_CHARGE == 80
 
 
 def test_a_surface_of_exactly_the_budget_with_the_charge_is_not_cut(monkeypatch):
@@ -473,7 +473,7 @@ def test_the_charge_counts_distinct_tools_once(monkeypatch):
 
 def test_a_surface_of_139_tools_with_780_characters_each_is_held_whole(monkeypatch):
     monkeypatch.undo()
-    assert render.TOOL_CHARGE == 70
+    assert render.TOOL_CHARGE == 80
     tools = [tool(name=f"t{i}", description="d" * 780) for i in range(139)]
     report = report_of(*tools)
     assert held_text(report) == 139 * 780

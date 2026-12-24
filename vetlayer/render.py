@@ -32,14 +32,16 @@ PARAMETER_DESCRIPTION_LIMIT = 500  # a parameter description
 TYPE_LIMIT = 80  # a parameter type
 ENUM_LIMIT = 20  # enum values held per parameter
 ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
-# The text budget. Each distinct tool counts TOOL_CHARGE characters against TEXT_BUDGET before
+# The text budget. Each distinct tool is charged TOOL_CHARGE characters against TEXT_BUDGET before
 # any of its text, because every tool costs a report about as much in findings and entries as
-# 70 characters of text. The budget applies when the text plus the charges pass TEXT_BUDGET, and
-# then each tool may hold TEXT_BUDGET // tools - TOOL_CHARGE characters (none when that is not
-# positive). A report of about 2000 tools still fits 256 KiB compressed; a surface of 139 tools
-# holding 110,000 characters is not cut.
+# that much text. The budget applies when the text plus the charges pass TEXT_BUDGET, and then
+# each tool may hold TEXT_BUDGET // tools - TOOL_CHARGE characters (none when that is not
+# positive). From 2000 tools on the report holds no definition text. This keeps a report of 2000
+# tools with about 2.5 findings a tool within the 262,144 compressed bytes the site keeps
+# (measured by tests/test_report_size.py); a surface of 139 tools holding 110,000 characters
+# is not cut.
 TEXT_BUDGET = 160_000  # all definition text of one report, with the charges
-TOOL_CHARGE = 70  # characters charged for each distinct tool
+TOOL_CHARGE = 80  # characters charged for each distinct tool
 _INT_LIMIT = 2**63
 _WHOLE_SERVER = "Whole server"
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
