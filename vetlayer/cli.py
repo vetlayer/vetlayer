@@ -13,7 +13,16 @@ from vetlayer import __version__
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
-from vetlayer.rules import RULE_TOTAL, RULES, SEVERITY_ORDER, Finding, exit_code, rule_number, run
+from vetlayer.rules import (
+    NOT_RUN,
+    RULE_TOTAL,
+    RULES,
+    SEVERITY_ORDER,
+    Finding,
+    exit_code,
+    rule_number,
+    run,
+)
 from vetlayer.scan import Result, ScanFileError, ScanOutputError, load_servers, scan_servers
 from vetlayer.surface import (
     Surface,
@@ -115,7 +124,7 @@ EXIT_REASONS = {
 }
 
 
-def _summary_line(findings: list[Finding], fail_on: str) -> str:
+def _summary_line(findings: list[Finding], fail_on: str, verbose: bool) -> str:
     counts = Counter(found.severity for found in findings)
     if findings:
         noun = "finding" if len(findings) == 1 else "findings"
@@ -124,13 +133,23 @@ def _summary_line(findings: list[Finding], fail_on: str) -> str:
     else:
         head = "No findings."
     code = exit_code(findings, fail_on)
-    ran = f"{len(RULES)} of the {RULE_TOTAL} rules ran (--verbose lists the rest)."
+    ran = f"{len(RULES)} of the {RULE_TOTAL} rules ran"
+    ran += "." if verbose else " (--verbose lists the rest)."
     return f"{head} {ran} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
 
 
-def text_report(surface: Surface, findings: list[Finding], fail_on: str = "critical") -> str:
-    """The text format: the tool count, one group per rule with findings (worst first) and a
-    closing summary line. Ends in a newline."""
+def _not_run_block() -> list[str]:
+    """The lines that name the rules this run does not apply, then a blank line."""
+    lines = [f"Not run: {len(NOT_RUN)} of the {RULE_TOTAL} rules need more than a tool list."]
+    lines.extend(f"  {rule.id}  {rule.title}: needs {rule.needs}" for rule in NOT_RUN)
+    return [*lines, ""]
+
+
+def text_report(
+    surface: Surface, findings: list[Finding], fail_on: str = "critical", verbose: bool = False
+) -> str:
+    """The text format: the tool count, one group per rule with findings (worst first), with
+    `verbose` the rules not run, and a closing summary line. Ends in a newline."""
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
@@ -147,7 +166,9 @@ def text_report(surface: Surface, findings: list[Finding], fail_on: str = "criti
         lines.append(_group_header(rule_id, groups[rule_id]))
         lines.extend(_finding_line(found) for found in groups[rule_id])
         lines.append("")
-    lines.append(_summary_line(findings, fail_on))
+    if verbose:
+        lines.extend(_not_run_block())
+    lines.append(_summary_line(findings, fail_on, verbose))
     return "\n".join(lines) + "\n"
 
 
@@ -225,6 +246,11 @@ def lint(
             help="Lowest severity that makes the exit code 1.",
         ),
     ] = FailOn.critical,
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        help="Text format only: also list the rules that were not run and what each needs.",
+    ),
 ) -> None:
     """Grade a server's tool definitions against the design rules.
 
@@ -233,7 +259,8 @@ def lint(
     --header for any credentials it needs).
 
     Prints the tool count, the findings grouped by rule with the worst first, and a closing
-    line with the totals and the exit code. Exits 1 when a finding is
+    line with the totals and the exit code. With --verbose (text format only), it also names the
+    rules that were not run and what each needs. Exits 1 when a finding is
     critical (with --fail-on warning, also a warning), 2 when the server or file
     cannot be read, otherwise 0. With --url, if the server's reply repeats a --header value,
     nothing is printed or written and the exit code is 2. A header named Authorization,
@@ -254,6 +281,9 @@ def lint(
         raise typer.BadParameter("--header is valid only with --url.")
     if as_json and output_format not in (None, Format.json):
         raise typer.BadParameter("--json means --format json; give only one of them.")
+    shown_format = output_format or (Format.json if as_json else Format.text)
+    if verbose and shown_format is not Format.text:
+        raise typer.BadParameter("--verbose applies to the text format only.")
     headers: list[tuple[str, str]] = []
     try:
         if stdio:
@@ -269,9 +299,7 @@ def lint(
         typer.echo(shown, err=True)
         raise typer.Exit(2) from None
     findings = run(surface)
-    report = _report(
-        output_format or (Format.json if as_json else Format.text), surface, findings, fail_on.value
-    )
+    report = _report(shown_format, surface, findings, fail_on.value, verbose)
     if _repeats_header(headers, surface_json(surface), report):
         typer.echo(ECHOED_HEADER_MESSAGE, err=True)
         raise typer.Exit(2)
@@ -293,7 +321,11 @@ def lint(
 
 
 def _report(
-    fmt: Format, surface: Surface, findings: list[Finding], fail_on: str = "critical"
+    fmt: Format,
+    surface: Surface,
+    findings: list[Finding],
+    fail_on: str = "critical",
+    verbose: bool = False,
 ) -> str:
     """The whole report in one format, ending in a newline."""
     if fmt is not Format.text:
@@ -303,7 +335,7 @@ def _report(
         if fmt is Format.html:
             return to_html(report)
         return report_json(report)
-    return text_report(surface, findings, fail_on)
+    return text_report(surface, findings, fail_on, verbose)
 
 
 STATUSES = ("ok", "auth_required", "unreachable", "compressed", "error")
