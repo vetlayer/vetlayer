@@ -476,8 +476,7 @@ def test_the_take_back_offset_is_exact_when_rows_finish_during_the_check(tmp_pat
 @pytest.mark.parametrize(
     "name", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "Https_Proxy", "All_proxy"]
 )
-def test_behind_a_proxy_the_guard_does_not_check_and_goes_on(name, tmp_path, monkeypatch):
-    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+def test_behind_a_proxy_the_guard_does_not_check_and_goes_on(name, tmp_path):
     check = Check(up=False)
     reader = Reader({}, default="unreachable")
     results = go(

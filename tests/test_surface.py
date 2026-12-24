@@ -248,7 +248,7 @@ def test_server_that_never_answers_times_out():
         shlex.join([sys.executable, "-c", "import time; time.sleep(60)"]), timeout_s=2
     )
     assert time.monotonic() - started < 15
-    assert "2" in message
+    assert "within 2s" in message
 
 
 def test_environment_is_inherited(tmp_path, monkeypatch):
