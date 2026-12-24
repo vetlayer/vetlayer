@@ -7,11 +7,15 @@ server gets one summary row. Nothing from a request is stored, and nothing is se
 to the listed servers.
 """
 
+import contextlib
 import csv
+import heapq
 import io
+import math
 import re
+import time
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,11 +37,14 @@ from vetlayer.rules.words import write_indicator_span
 from vetlayer.surface import Surface, SurfaceError, _check_url, read_url, surface_json
 
 # Servers in flight at once, tries per server beyond the first (made only after a failure to
-# connect, never after a timeout), the wait for one try, and the pause before a retry.
+# connect, never after a timeout), the wait for one try, and the pause before a retry. A domain
+# has one connection at a time, and `DOMAIN_PAUSE_S` seconds pass between the end of one and the
+# start of the next.
 CONCURRENCY = 4
 MAX_RETRIES = 1
 TIMEOUT_S = 15.0
 RETRY_PAUSE_S = 2.0
+DOMAIN_PAUSE_S = 1.0
 
 CSV_COLUMNS = (
     "server",
@@ -297,6 +304,26 @@ def _key_of(entry: Entry, environ: Mapping[str, str]) -> str:
     return (environ.get(entry.header_env, "") if entry.header_env else "").strip()
 
 
+def domain_of(url: str) -> str:
+    """The domain a URL is paced under: the last two labels of its host, lowercased.
+
+    `api.shop.example.com` is `example.com`. A host of one label, or an IP address literal in
+    any form `urlsplit` accepts (a last label that is all digits or starts with `0x` is taken
+    for one), is its own domain as written, lowercased; the port is not part of it. This groups
+    more than a registrable-domain list would, since every `co.uk` host is one domain, which
+    only makes the scan slower for such hosts and never less polite.
+    """
+    try:
+        host = (urlsplit(url).hostname or "").removesuffix(".")
+    except ValueError:
+        return ""
+    labels = host.split(".")
+    last = labels[-1]
+    if ":" in host or len(labels) == 1 or last.isdigit() or last.startswith("0x"):
+        return host
+    return ".".join(labels[-2:])
+
+
 def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
     """The User-Agent, and a bearer token when `header_env` names a variable that is set.
 
@@ -313,7 +340,12 @@ def _headers(entry: Entry, environ: Mapping[str, str]) -> list[tuple[str, str]]:
 
 
 async def _read(
-    entry: Entry, environ: Mapping[str, str], timeout_s: float, max_retries: int, pause_s: float
+    entry: Entry,
+    environ: Mapping[str, str],
+    timeout_s: float,
+    max_retries: int,
+    pause_s: float,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> Surface:
     """Read the surface, trying again after a failure to connect, at most `max_retries` times.
 
@@ -326,7 +358,7 @@ async def _read(
         except SurfaceError as exc:
             if exc.kind != "unreachable" or attempt == max_retries:
                 raise
-        await anyio.sleep(pause_s)
+        await (sleep or anyio.sleep)(pause_s)
     raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -434,6 +466,7 @@ async def _lint_entry(
     max_retries: int,
     pause_s: float,
     save_tool_lists: bool,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> Outcome:
     """Lint one server. A failure of any kind becomes an outcome with a fixed message.
 
@@ -443,7 +476,7 @@ async def _lint_entry(
     key = _key_of(entry, environ)
     served = ""
     try:
-        surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
+        surface = await _read(entry, environ, timeout_s, max_retries, pause_s, sleep)
         served = surface_json(surface) if save_tool_lists or key else ""
         outcome = _ok(surface, served, save_tool_lists)
     except SurfaceError as exc:
@@ -472,9 +505,12 @@ def cell(text: str) -> str:
     whitespace collapse to one space and both ends are stripped; only then does a leading
     `=`, `+`, `-` or `@` get a `'` in front.
     """
-    spaced = "".join(
-        " " if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") else char for char in text
-    )
+    if text.isascii() and text.isprintable():
+        spaced = text
+    else:
+        spaced = "".join(
+            " " if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") else char for char in text
+        )
     clean = " ".join(spaced.split())
     return "'" + clean if clean[:1] in ("=", "+", "-", "@") else clean
 
@@ -622,13 +658,39 @@ def _row(entry: Entry, outcome: Outcome, linted_at: str, directory: str) -> dict
     return row
 
 
-def _append(out_dir: Path, row: Mapping[str, str]) -> None:
-    try:
-        with open(out_dir / "summary.csv", "a", encoding="utf-8", newline="") as handle:
-            csv.writer(handle, lineterminator="\n").writerow([row[c] for c in CSV_COLUMNS])
-            handle.flush()
-    except OSError:
-        raise _write_failure() from None
+class _Summary:
+    """The summary file open for appending during a run; every row is flushed as it is written.
+
+    `size` is the number of bytes the file holds, so the offset where each row starts is known.
+    """
+
+    def __init__(self, out_dir: Path) -> None:
+        self.path = out_dir / "summary.csv"
+        self._handle = self._open()
+        self.size = self.path.stat().st_size
+
+    def _open(self):
+        try:
+            return open(self.path, "ab")
+        except OSError:
+            raise _write_failure() from None
+
+    def append(self, row: Mapping[str, str]) -> int:
+        """Write one row and return the offset where it starts."""
+        line = io.StringIO(newline="")
+        csv.writer(line, lineterminator="\n").writerow([row[c] for c in CSV_COLUMNS])
+        data = line.getvalue().encode("utf-8")
+        start = self.size
+        try:
+            self._handle.write(data)
+            self._handle.flush()
+        except OSError:
+            raise _write_failure() from None
+        self.size += len(data)
+        return start
+
+    def close(self) -> None:
+        self._handle.close()
 
 
 def _utc_now() -> datetime:
@@ -648,6 +710,9 @@ async def scan_servers(
     on_result: Callable[[Result], None] | None = None,
     resume: bool = False,
     lint_entry: Callable[[Entry], Awaitable[Outcome]] | None = None,
+    monotonic: Callable[[], float] | None = None,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
+    domain_pause_s: float | None = None,
 ) -> list[Result]:
     """Lint every entry, at most CONCURRENCY at a time, and write the results under `out_dir`.
 
@@ -660,9 +725,18 @@ async def scan_servers(
 
     With `resume`, an entry whose URL already has a row in `summary.csv` is skipped and the
     results are those of this run only. Without it, a summary that holds a row is refused.
-    `lint_entry` replaces the step that contacts one server.
+
+    A domain (see `domain_of`) has one connection at a time, and `domain_pause_s` (default
+    `DOMAIN_PAUSE_S`) passes between the end of one and the start of the next. An entry that
+    waits for its domain holds no slot: the entry earliest in the list whose domain is free
+    starts when a slot is free. `lint_entry` replaces the step that contacts one server,
+    `monotonic` and `sleep` the clock and the wait, which default to `time.monotonic` and
+    `anyio.sleep`.
     """
     pause = RETRY_PAUSE_S if pause_s is None else pause_s
+    domain_pause = DOMAIN_PAUSE_S if domain_pause_s is None else domain_pause_s
+    now = monotonic or time.monotonic
+    nap = sleep or anyio.sleep
     existing = prepare_output(out_dir, resume)
     directories = _free_directories(
         directory_names([entry.url for entry in entries]), entries, existing
@@ -679,29 +753,81 @@ async def scan_servers(
         max_retries=max_retries,
         pause_s=pause,
         save_tool_lists=save_tool_lists,
+        sleep=nap,
     )
-
-    limiter = anyio.CapacityLimiter(CONCURRENCY)
-    writer = anyio.Lock()
     results: list[Result] = []
+    summary = _Summary(out_dir)
 
-    async def work(entry: Entry, directory: str) -> None:
-        async with limiter:
-            outcome = await read_one(entry)
+    # Each domain's entries in list order; `ready` holds the free domains by the list position
+    # of their first entry, `waiting` the domains in their pause by the time it ends.
+    queues: dict[str, deque[tuple[int, Entry, str]]] = {}
+    for position, (entry, directory) in enumerate(pending):
+        queues.setdefault(domain_of(entry.url), deque()).append((position, entry, directory))
+    ready = [(queue[0][0], domain) for domain, queue in queues.items()]
+    heapq.heapify(ready)
+    waiting: list[tuple[float, int, str]] = []
+    finished_in, finished_out = anyio.create_memory_object_stream[
+        tuple[str, Entry, str, Outcome, float] | None
+    ](math.inf)
+
+    async def work(domain: str, entry: Entry, directory: str) -> None:
+        outcome = await read_one(entry)
+        finished_in.send_nowait((domain, entry, directory, outcome, now()))
+
+    async def alarm(seconds: float, scope: anyio.CancelScope) -> None:
+        with scope:
+            await nap(seconds)
+            finished_in.send_nowait(None)
+
+    def record(entry: Entry, directory: str, outcome: Outcome) -> None:
         linted_at = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        async with writer:
-            _store(outcome, out_dir / directory)
-            row = _row(entry, outcome, linted_at, directory)
-            _append(out_dir, row)
-            result = Result(entry, outcome.status, row)
-            results.append(result)
-            if on_result is not None:
-                on_result(result)
+        _store(outcome, out_dir / directory)
+        row = _row(entry, outcome, linted_at, directory)
+        summary.append(row)
+        result = Result(entry, outcome.status, row)
+        results.append(result)
+        if on_result is not None:
+            on_result(result)
 
     try:
-        async with anyio.create_task_group() as group:
-            for entry, directory in pending:
-                group.start_soon(work, entry, directory)
+        with finished_in, finished_out, contextlib.closing(summary):
+            async with anyio.create_task_group() as group:
+                running = 0
+                alarm_scope: anyio.CancelScope | None = None
+                alarm_at = 0.0
+                while ready or waiting or running:
+                    moment = now()
+                    while waiting and waiting[0][0] <= moment:
+                        _, position, domain = heapq.heappop(waiting)
+                        heapq.heappush(ready, (position, domain))
+                    while running < CONCURRENCY and ready:
+                        _, domain = heapq.heappop(ready)
+                        _, entry, directory = queues[domain].popleft()
+                        running += 1
+                        group.start_soon(work, domain, entry, directory)
+                    if not running:
+                        await nap(waiting[0][0] - moment)
+                        continue
+                    if running < CONCURRENCY and waiting and waiting[0][0] != alarm_at:
+                        if alarm_scope is not None:
+                            alarm_scope.cancel()
+                        alarm_scope, alarm_at = anyio.CancelScope(), waiting[0][0]
+                        group.start_soon(alarm, alarm_at - moment, alarm_scope)
+                    message = await finished_out.receive()
+                    if message is None:
+                        alarm_scope, alarm_at = None, 0.0
+                        continue
+                    domain, entry, directory, outcome, ended = message
+                    running -= 1
+                    if queues[domain]:
+                        heapq.heappush(
+                            waiting, (ended + domain_pause, queues[domain][0][0], domain)
+                        )
+                    else:
+                        del queues[domain]
+                    record(entry, directory, outcome)
+                if alarm_scope is not None:
+                    alarm_scope.cancel()
     except BaseExceptionGroup as failure:
         for leaf in failure.exceptions:
             if isinstance(leaf, ScanOutputError):

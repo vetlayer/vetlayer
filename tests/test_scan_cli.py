@@ -12,6 +12,8 @@ from url_servers import REFLECTED, closed_port, stub_server
 
 import vetlayer.scan as scan_module
 
+pytestmark = pytest.mark.usefixtures("no_domain_pause")
+
 TOKEN_MARK = "valuemark-6631"
 
 
