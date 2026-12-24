@@ -398,28 +398,37 @@ def _ok(surface: Surface, served: str, save_tool_lists: bool) -> Outcome:
     )
 
 
-def _repeats_key(outcome: Outcome, served: str, key: str) -> bool:
-    """Whether `key` occurs in what the server served or in any text that would be written.
+def _holds_key(key: str, *texts: str) -> bool:
+    """Whether `key` occurs in any of `texts`, as sent or as JSON writes it inside a string.
 
-    `served` is the surface as `surface_json` writes it, so it holds every name, title,
-    description, schema and annotation the server sent; the texts to be written are searched too,
-    because a finding quotes the surface in its own words. The key is looked for as sent and as
-    JSON writes it inside a string, which differs when it holds `"` or `\\`. The match is exact
-    and case-sensitive, and covers the whole value: a copy that is encoded, split or altered is
-    not caught. An empty key matches nothing. A very short key matches almost any server, which
-    is then refused rather than written.
+    The two forms differ when the key holds `"` or `\\`. The match is exact and
+    case-sensitive. An empty key matches nothing.
     """
     if not key:
         return False
     forms = {key, json.dumps(key)[1:-1]}
-    texts = (
+    return any(form in text for form in forms for text in texts)
+
+
+def _repeats_key(outcome: Outcome, served: str, key: str) -> bool:
+    """Whether `key` occurs in what the server served or in any text that would be written.
+
+    `served` is the surface as `surface_json` writes it, so it holds every name, title,
+    description, schema and annotation the server sent; the texts to be written, the row's
+    message among them, are searched too, because a finding quotes the surface in its own
+    words. The match covers the whole value: a copy that is encoded, split or altered is not
+    caught. A very short key matches almost any server, which is then refused rather than
+    written.
+    """
+    return _holds_key(
+        key,
         served,
+        outcome.message,
         outcome.report_text,
         outcome.indicators_text,
         outcome.tools_list_text,
         *(outcome.columns or {}).values(),
     )
-    return any(form in text for form in forms for text in texts)
 
 
 async def _lint_entry(
@@ -430,25 +439,31 @@ async def _lint_entry(
     pause_s: float,
     save_tool_lists: bool,
 ) -> Outcome:
-    """Lint one server. A failure of any kind becomes an outcome with a fixed message."""
+    """Lint one server. A failure of any kind becomes an outcome with a fixed message.
+
+    No outcome carries the key the entry sent, in its message or anywhere else: one that does
+    is replaced by `ECHOED_KEY_MESSAGE`.
+    """
+    key = _key_of(entry, environ)
+    served = ""
     try:
         surface = await _read(entry, environ, timeout_s, max_retries, pause_s)
-        key = _key_of(entry, environ)
         served = surface_json(surface) if save_tool_lists or key else ""
         outcome = _ok(surface, served, save_tool_lists)
-        if _repeats_key(outcome, served, key):
-            return Outcome("error", message=ECHOED_KEY_MESSAGE)
-        return outcome
     except SurfaceError as exc:
         if exc.kind == "auth":
             sent = any(name == "Authorization" for name, _ in _headers(entry, environ))
-            return Outcome(
+            outcome = Outcome(
                 "auth_required", message=AUTH_MESSAGE_KEY_REFUSED if sent else AUTH_MESSAGE_NO_KEY
             )
-        return Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc))
+        else:
+            outcome = Outcome(_STATUS_OF_KIND[exc.kind], message=str(exc))
     except Exception:
         # The exception text is dropped: it can quote the server or the request.
-        return Outcome("error", message=UNEXPECTED_MESSAGE)
+        outcome = Outcome("error", message=UNEXPECTED_MESSAGE)
+    if _repeats_key(outcome, served, key):
+        return Outcome("error", message=ECHOED_KEY_MESSAGE)
+    return outcome
 
 
 # --- the output ---------------------------------------------------------------------------------

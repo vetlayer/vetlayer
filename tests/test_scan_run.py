@@ -1229,6 +1229,30 @@ def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
     assert result.exit_code == 0
 
 
+@pytest.mark.parametrize("key", [ECHO_KEY, AWKWARD_KEY], ids=["plain", "awkward"])
+@pytest.mark.parametrize("encoded", [False, True], ids=["as-sent", "json-escaped"])
+@pytest.mark.parametrize("flags", [(), ("--save-tool-lists",)], ids=["unsaved", "saved"])
+def test_an_error_message_that_holds_the_key_is_replaced(
+    key, encoded, flags, tmp_path, monkeypatch
+):
+    if encoded and key == ECHO_KEY:
+        pytest.skip("the escaped form of a plain key is the key")
+    shown = json.dumps(key)[1:-1] if encoded else key
+
+    async def echoing(url, calls):
+        raise SurfaceError(f"The server said: {shown} is not valid.")
+
+    fake_read_url(monkeypatch, echoing)
+    result = run_scan_cli(tmp_path, monkeypatch, ["http://127.0.0.1:9/mcp"], key, *flags)
+    out = tmp_path / "out"
+    [row] = rows(out)
+    assert row["status"] == "error"
+    assert row["message"] == scan_module.ECHOED_KEY_MESSAGE
+    for form in (key, json.dumps(key)[1:-1], key[:20]):
+        assert form.encode() not in tree_bytes(out)
+        assert form not in result.stdout + result.stderr
+
+
 def test_the_other_servers_files_are_unchanged_by_a_refusal(tmp_path, monkeypatch):
     with stub_server("tools") as bad, stub_server("tools") as good:
         bad.tools = [echoing_tool("name", ECHO_KEY)]
