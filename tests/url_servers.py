@@ -151,6 +151,7 @@ class Stub:
         self.get_status = 405
         self.delete_status = 405
         self.hang_list = False
+        self.reset_list = False
         self.sessions = False
         self.sent_sizes: list[int] = []
         self.page_pad = 0
@@ -313,6 +314,12 @@ class Stub:
             def _tools_list(self, msg_id, message) -> None:
                 if stub.hang_list:
                     stub._release.wait()
+                    return
+                if stub.reset_list:
+                    linger = struct.pack("ii", 1, 0)
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                    self.close_connection = True
+                    self.connection.close()
                     return
                 if stub.mode in ("list-401", "list-403"):
                     status = int(stub.mode[-3:])

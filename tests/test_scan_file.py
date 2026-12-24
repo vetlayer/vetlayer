@@ -12,6 +12,8 @@ MARKER = "pastedmark-8821"
 # A good entry, left open for one more key.
 GOOD = "- name: a\n    url: https://a.example/mcp\n    "
 
+pytestmark = pytest.mark.usefixtures("no_outside_lookup")
+
 
 def write(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "servers.yaml"
