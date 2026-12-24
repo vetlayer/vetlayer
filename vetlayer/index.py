@@ -53,6 +53,11 @@ only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that i
 prints as text. A `note` event whose `what` is one of the recorder's `NOTES` is known and
 ignored by the tables; any other `note` is a skipped line.
 
+The index's modification time is the time its build began, taken before the session
+directory is listed: a session file modified at or after that time is not guaranteed to be in
+the index, and one modified before it is. A reader that compares the two times therefore never
+misses a line that was appended while the build ran.
+
 `PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.
 """
 
@@ -63,6 +68,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -636,6 +642,7 @@ def reindex(directory: Path) -> ReindexResult:
     directory = Path(directory)
     if not directory.is_dir():
         raise ReindexError(CANNOT_READ)
+    begun = time.time_ns()
     sessions, result = _scan(directory)
     tools = _merge(sessions)
     result.sessions = len(sessions)
@@ -645,6 +652,7 @@ def reindex(directory: Path) -> ReindexResult:
     try:
         os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE))
         _build(temporary, sessions, tools)
+        os.utime(temporary, ns=(begun, begun))
         os.replace(temporary, directory / "index.db")
     except (OSError, sqlite3.Error):
         raise ReindexError(CANNOT_WRITE) from None
