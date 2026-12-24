@@ -173,6 +173,12 @@ def test_annotations_can_trigger_the_ratio():
     assert found.message == message(3, 1)
 
 
+def test_idempotent_hint_leaves_a_write_found_by_its_name_counted():
+    tools = reads(3) + [tool("delete_order", annotations={"idempotentHint": True})]
+    (found,) = RULE.check(surface(*tools))
+    assert found.message.startswith("3 read tools for 1 write tool")
+
+
 def test_protocol_tools_count_only_through_their_annotations():
     read_hinted = tool("propose_x", annotations={"readOnlyHint": True})
     write_hinted = tool("confirm_x", annotations={"destructiveHint": True})

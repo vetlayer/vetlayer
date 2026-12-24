@@ -189,6 +189,13 @@ def test_message_is_one_short_line_of_fixed_text():
     assert '"delete" in its name' in finding.message
 
 
+def test_idempotent_hint_does_not_clear_a_write_found_by_its_name():
+    t = tool("delete_order", annotations={"idempotentHint": True})
+    [finding] = RULE.check(surface(t))
+    assert finding.tool == "delete_order"
+    assert '"delete" in its name' in finding.message
+
+
 def test_message_for_a_description_match():
     [finding] = RULE.check(surface(tool("ticket_tool", "Creates a ticket.")))
     assert '"create" in its description' in finding.message

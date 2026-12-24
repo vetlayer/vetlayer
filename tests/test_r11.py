@@ -284,8 +284,8 @@ def test_idempotent_hint_is_read_only_as_the_boolean_true(name, annotations, exp
     assert found(tool(name, annotations=annotations)) == expected
 
 
-def test_a_write_with_the_hint_and_a_key_parameter_is_quiet():
-    t = tool("delete_order", "", {"request_id": text()}, annotations={"idempotentHint": True})
+def test_a_false_hint_does_not_override_a_key_parameter():
+    t = tool("delete_order", "", {"request_id": text()}, annotations={"idempotentHint": False})
     assert found(t) == []
 
 

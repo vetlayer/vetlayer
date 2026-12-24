@@ -209,6 +209,17 @@ def test_write_indicator(name, description, expected):
     assert write_indicator(name, description) == expected
 
 
+def test_idempotent_hint_leaves_a_write_found_by_its_name_a_write():
+    assert write_indicator("delete_order", "", {"idempotentHint": True}) == ("delete", "name")
+
+
+def test_idempotent_hint_leaves_a_write_found_by_its_description_a_write():
+    assert write_indicator("order_tool", "Deletes an order.", {"idempotentHint": True}) == (
+        "delete",
+        "description",
+    )
+
+
 def test_write_indicator_word_is_always_from_the_list():
     for name, description in [
         ("x", "Creates"),
