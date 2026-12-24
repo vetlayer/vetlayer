@@ -72,6 +72,12 @@ DIAGNOSTICS: Final = {
     "not_found": "vetlayer proxy: the upstream command was not found.",
     "not_runnable": "vetlayer proxy: the upstream command could not be run.",
     "internal": "vetlayer proxy: the relay stopped because of an internal error.",
+    "usage": (
+        "vetlayer proxy: give --stdio once, with the whole command as one word, and "
+        "optionally --dir once; nothing else is accepted."
+    ),
+    "streams_closed": "vetlayer proxy: standard input and standard output must be open.",
+    "not_posix": "vetlayer proxy: this command needs a POSIX system.",
 }
 
 Sender = Literal["client", "server"]

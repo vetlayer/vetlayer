@@ -11,7 +11,7 @@ import typer
 
 from vetlayer import __version__
 from vetlayer.echo import header_pieces, repeats
-from vetlayer.proxy.stdio import relay_stdio
+from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
@@ -406,26 +406,53 @@ def scan(
     typer.echo(f"{len(results)} servers: {tally}")
 
 
-@app.command(hidden=True)
+def _refuse(key: str) -> typer.Exit:
+    typer.echo(proxy_stdio.DIAGNOSTICS[key], err=True)
+    return typer.Exit(2)
+
+
+def _open(descriptor: int) -> bool:
+    try:
+        os.fstat(descriptor)
+    except OSError:
+        return False
+    return True
+
+
+@app.command(
+    hidden=True, context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
 def proxy(
+    ctx: typer.Context,
     stdio: Annotated[
-        str,
+        list[str] | None,
         typer.Option(
             "--stdio",
             metavar="COMMAND",
             help="The command that starts the MCP server; split shell-style, no shell runs.",
         ),
-    ],
+    ] = None,
     directory: Annotated[
-        Path,
+        list[str] | None,
         typer.Option("--dir", metavar="PATH", help="Where sessions are recorded."),
-    ] = Path(".vetlayer"),
+    ] = None,
 ) -> None:
     """Relay an MCP stdio session between the client and COMMAND, recording it."""
+    # No refusal below repeats a word of the command line: any word may carry a credential,
+    # and a client logs what the proxy prints on stderr.
     try:
-        argv = parse_command(stdio)
-    except SurfaceError as exc:
-        # Only the fixed message is printed: it never repeats the command.
-        typer.echo(f"vetlayer proxy: {exc}", err=True)
-        raise typer.Exit(2) from None
-    raise typer.Exit(relay_stdio(argv, 0, 1, directory).code)
+        if os.name != "posix":
+            raise _refuse("not_posix")
+        if len(stdio or []) != 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
+            raise _refuse("usage")
+        try:
+            argv = parse_command((stdio or [""])[0])
+        except SurfaceError as exc:
+            typer.echo(f"vetlayer proxy: {exc}", err=True)
+            raise typer.Exit(2) from None
+        if not (_open(0) and _open(1)):
+            raise _refuse("streams_closed")
+        where = Path(directory[0]) if directory else Path(".vetlayer")
+        raise typer.Exit(proxy_stdio.relay_stdio(argv, 0, 1, where).code)
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
