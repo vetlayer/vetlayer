@@ -27,7 +27,7 @@
 
 17 of github-mcp-server’s 47 tools look like writes with no confirmation step.
 
-1. **Add a confirmation step to the 17 tools that look like writes** (R9, 17 tools)
+1. **Add a confirmation step to 17 tools that look like writes** (R9, 17 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Cut the always-on surface** (R3, whole surface)
    47 tools, over the budget of 25.

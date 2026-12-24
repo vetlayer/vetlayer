@@ -201,7 +201,7 @@ def test_an_endless_slow_stream_is_still_ended_by_the_timeout(stack):
     stub = raw_stub(stack, lambda msg_id: b"", framing="drip", content_type="text/event-stream")
     with pytest.raises(SurfaceError) as caught:
         load_url(f"{stub.origin}/mcp", timeout_s=0.3)
-    assert caught.value.kind == "timeout"
+    assert caught.value.kind == "stalled"
 
 
 @pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "GZIP", " gzip ", "gzip, identity"])
