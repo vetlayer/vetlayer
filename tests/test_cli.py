@@ -707,10 +707,13 @@ def test_info_in_markdown(tmp_path):
 
 def test_info_in_html(tmp_path):
     page = lint_file(info_only_file(tmp_path), "--format", "html").stdout
-    assert f"<p>{INFO_SUMMARY}</p>" in page
-    assert '<td class="sev-info">info</td><td>search_tickets</td>' in page
-    item = f'<li>R5 (<span class="sev-info">info</span>): {html.escape(R5_INFO, quote=True)}</li>'
-    assert item in page.splitlines()
+    assert "Nothing to fix first. What was found is for information only." in page
+    assert '<a class="tile s-info"' in page
+    assert '<span class="tl s-info">' in page and "1 info</span>" in page
+    seen = (
+        'Description has no "when to use" language (use, when, for, instead, before, after, only).'
+    )
+    assert f"<p>{html.escape(seen, quote=True)}</p>" in page
 
 
 def ordering_tools() -> dict[str, dict]:

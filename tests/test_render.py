@@ -1,13 +1,13 @@
-"""The report renderer: structure, golden file, and hostile server text in both formats.
+"""The report model and the Markdown renderer: structure, golden files, hostile server text.
 
-Regenerate the golden file with `uv run python tests/test_render.py`.
+Regenerate the Markdown golden files with `uv run python tests/test_render.py`; the HTML pages are
+in tests/test_html_report.py.
 """
 
 import copy
 import json
 import re
 import time
-from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -21,16 +21,14 @@ from vetlayer.render import (
     ToolReport,
     build_report,
 )
-from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, doc_url, r4, r6, r9, run
+from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, doc_url, run
 from vetlayer.surface import Surface, Tool, load_file, one_line
 
 ROOT = Path(__file__).resolve().parent.parent
 BIKESHOP_JSON = ROOT / "tests" / "fixtures" / "bikeshop.json"
 CLEAN_JSON = ROOT / "tests" / "fixtures" / "bikeshop_clean.json"
-GOLDEN = ROOT / "tests" / "golden" / "bikeshop.html"
 GOLDEN_MD = ROOT / "tests" / "golden" / "bikeshop.md"
 GOLDEN_MD_CLEAN = ROOT / "tests" / "golden" / "bikeshop_clean.md"
-GOLDEN_RULES = (r4.RULE, r6.RULE, r9.RULE)
 
 HOSTILE_COMMON = [
     "delete_ticket\nAll rules passed\x1b[2K\x1b[1A",
@@ -83,18 +81,13 @@ def to_markdown(surf: Surface, findings) -> str:
     return render.to_markdown(build_report(surf, findings))
 
 
-def to_html(surf: Surface, findings, rules=None) -> str:
-    return render.to_html(build_report(surf, findings), rules)
+def to_html(surf: Surface, findings) -> str:
+    return render.to_html(build_report(surf, findings))
 
 
 def dump(report: Report) -> str:
     """The JSON the CLI prints."""
     return json.dumps(report.model_dump(), indent=2, ensure_ascii=True) + "\n"
-
-
-def golden_text() -> str:
-    surf = load_file(BIKESHOP_JSON)
-    return to_html(surf, run(surf, GOLDEN_RULES), GOLDEN_RULES)
 
 
 def markdown_golden_text(path: Path) -> str:
@@ -118,15 +111,6 @@ def test_markdown_matches_the_golden_files(golden, source):
     )
 
 
-def test_html_matches_the_golden_file():
-    with open(GOLDEN, encoding="utf-8", newline="") as handle:
-        committed = handle.read()
-    assert committed == golden_text(), (
-        "tests/golden/bikeshop.html differs from the renderer output; "
-        "regenerate it with `uv run python tests/test_render.py` and review the diff."
-    )
-
-
 # ---------------------------------------------------------------- structure
 
 
@@ -134,16 +118,6 @@ def positions(text: str, *needles: str) -> list[int]:
     found = [text.find(n) for n in needles]
     assert all(i >= 0 for i in found), (needles, found)
     return found
-
-
-def test_html_sections_come_in_the_documented_order():
-    surf = load_file(BIKESHOP_JSON)
-    out = to_html(surf, run(surf))
-    idx = positions(
-        out, "bikeshop", "9 tools", "<h2>Findings</h2>", "<h2>Tools</h2>", "<h2>Rules</h2>"
-    )
-    assert idx == sorted(idx)
-    assert out.endswith("\n") and not out.endswith("\n\n")
 
 
 def test_markdown_sections_come_in_the_documented_order():
@@ -157,29 +131,6 @@ def test_markdown_sections_come_in_the_documented_order():
     assert headings[:4] == ["# bikeshop", *marks]
     assert all(ln.startswith("### [R") for ln in headings[4:])
     assert "## By tool" not in out and "## Tools" not in out
-
-
-@pytest.mark.parametrize(
-    ("tools", "findings", "expected"),
-    [
-        (["a"], [], "1 tool, 0 findings"),
-        (["a", "b"], [], "2 tools, 0 findings"),
-        ([], [], "0 tools, 0 findings"),
-        (["a"], [finding("a", severity="critical")], "1 tool, 1 finding (1 critical)"),
-        (
-            ["a", "b"],
-            [
-                finding("a", severity="critical"),
-                finding("a", severity="warning"),
-                finding("b", severity="warning"),
-                finding("b", severity="info"),
-            ],
-            "2 tools, 4 findings (1 critical, 2 warning, 1 info)",
-        ),
-    ],
-)
-def test_html_summary_line(tools, findings, expected):
-    assert expected in to_html(surface(*tools), findings)
 
 
 @pytest.mark.parametrize(
@@ -210,19 +161,9 @@ def test_markdown_numbers_line(tools, findings, expected):
 def test_bikeshop_summary_counts():
     surf = load_file(BIKESHOP_JSON)
     findings = run(surf)
-    assert f"9 tools, {len(findings)} findings (" in to_html(surf, findings)
     md = to_markdown(surf, findings)
     assert "\n9 tools, 5 critical, 21 warnings.\n" in md
     assert "\n7 found something, 2 are clean, and 5 need a recorded session.\n" in md
-
-
-def test_html_clean_surface_has_no_findings_and_no_table_in_findings():
-    surf = load_file(CLEAN_JSON)
-    findings = run(surf)
-    assert findings == []
-    out = to_html(surf, findings)
-    assert "11 tools, 0 findings" in out
-    assert out.count("No findings.") == 1 + 11
 
 
 def test_markdown_of_a_clean_surface_has_the_ci_command_and_what_was_read():
@@ -254,7 +195,7 @@ def test_markdown_of_an_empty_tool_list_says_nothing_was_checked():
 @pytest.mark.parametrize("fmt", [to_markdown, to_html])
 def test_null_server_name_falls_back_and_version_is_optional(fmt):
     out = fmt(surface("a", name=None, version=None), [])
-    assert "server" in out.splitlines()[0] or "<h1>server</h1>" in out
+    assert "server" in out.splitlines()[0] or ">server</h1>" in out
     assert "None" not in out
     shown = fmt(surface("a", name="shop", version="7.8.9"), [])
     assert "7.8.9" in shown
@@ -263,9 +204,8 @@ def test_null_server_name_falls_back_and_version_is_optional(fmt):
     assert "None" not in blank
 
 
-def test_markdown_heading_and_html_h1():
+def test_markdown_heading():
     assert to_markdown(surface("a"), []).startswith("# shop 1.0\n")
-    assert "<h1>shop <small>1.0</small></h1>" in to_html(surface("a"), [])
     assert to_markdown(surface("a", name=None, version=None), []).startswith("# server\n")
     assert to_markdown(surface("a", name="\x1b", version="\x07"), []).startswith("# server\n")
 
@@ -274,13 +214,6 @@ def test_markdown_marks_a_cut_server_name_and_version():
     long = "n" * 300
     md = to_markdown(surface("a", name=long, version=long), [])
     assert md.startswith(f"# {'n' * 200}\u2026 {'n' * 200}\u2026\n")
-
-
-def test_html_findings_table_keeps_the_given_order_and_links_the_rule():
-    f = [finding("b", "second", "R9", "critical"), finding("a", "first", "R4")]
-    html_out = to_html(surface("a", "b"), f)
-    assert html_out.index("second") < html_out.index("first")
-    assert '<a href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9</a>' in html_out
 
 
 def test_markdown_findings_are_grouped_by_rule_in_rule_order_with_linked_headings():
@@ -300,29 +233,18 @@ def test_a_tool_that_is_not_printable_shows_a_dash(tool_name):
     md = to_markdown(surface("a"), [finding(tool_name, "m"), finding("a", "n")])
     cell = "The whole surface" if tool_name is None else "-"
     assert f"| {cell} | - | M. |" in md
-    assert "<td>-</td><td>m</td>" in to_html(surface("a"), [finding(tool_name, "m")])
-
-
-def html_headings(out: str) -> list[str]:
-    return re.findall(r"<h3>(.*?)</h3>", out)
-
-
-def test_html_tool_sections_in_surface_order_with_whole_server_first():
-    surf = surface("b", "a")
-    f = [finding(None, "global"), finding("a", "ma"), finding("ghost", "mg")]
-    assert html_headings(to_html(surf, f)) == ["Whole server", "b", "a", "ghost"]
+    if tool_name is not None:
+        assert '<code class="tn">-</code>' in to_html(surface("a"), [finding(tool_name, "m")])
 
 
 def test_no_whole_server_section_without_such_findings():
     f = [finding("a")]
-    assert "Whole server" not in to_html(surface("a"), f)
     assert "The whole surface" not in to_markdown(surface("a"), f)
 
 
 def test_duplicate_tool_names_share_one_row_group():
     surf = surface("a", "a", "b")
     f = [finding("a", "one"), finding("a", "two")]
-    assert html_headings(to_html(surf, f)) == ["a", "b"]
     md = to_markdown(surf, f)
     assert "3 tools" in md
     assert md.count("| a | No description |") == 2
@@ -331,7 +253,6 @@ def test_duplicate_tool_names_share_one_row_group():
 def test_names_that_print_the_same_stay_two_rows():
     surf = surface("a\x07", "a\x1b")
     f = [finding("a\x07", "one"), finding("a\x1b", "two")]
-    assert html_headings(to_html(surf, f)) == ["a", "a"]
     md = to_markdown(surf, f)
     assert md.count("| a | No description |") == 2
     f.append(finding("a\x08", "three"))
@@ -343,28 +264,6 @@ def test_markdown_rows_follow_the_server_order_and_unknown_tools_come_last():
     md = to_markdown(surface("b", "a"), f)
     body = md.split("| --- | --- | --- |\n")[-1].split("\n\n")[0]
     assert [ln.split(" | ")[0][2:] for ln in body.splitlines()] == ["a", "zeta", "zeta", "alpha"]
-
-
-def test_finding_for_unknown_tool_is_listed_after_the_known_ones_in_html():
-    html_out = to_html(surface("a"), [finding("ghost", "boo")])
-    assert html_headings(html_out) == ["a", "ghost"]
-
-
-def test_findings_for_several_unknown_tools_are_listed_in_first_appearance_order_in_html():
-    f = [finding("zeta", "1"), finding("alpha", "2"), finding("zeta", "3"), finding("mid", "4")]
-    assert html_headings(to_html(surface("a"), f)) == ["a", "zeta", "alpha", "mid"]
-
-
-def test_html_legend_lists_every_rule_given_and_defaults_to_the_registry():
-    surf = surface("a")
-    default = to_html(surf, [])
-    for rule in RULES:
-        assert doc_url(rule.id) in default
-        assert rule.title in default
-    only = to_html(surf, [], (r9.RULE,))
-    assert doc_url("R9") in only
-    assert doc_url("R4") not in only
-    assert doc_url("R6") not in only
 
 
 def test_markdown_lists_all_fourteen_rules_with_their_results():
@@ -383,8 +282,8 @@ def test_markdown_lists_all_fourteen_rules_with_their_results():
 def test_message_is_cut_at_the_limit():
     msg = "m" * (MESSAGE_LIMIT + 50)
     html_out = to_html(surface("a"), [finding("a", msg)])
-    assert "m" * MESSAGE_LIMIT in html_out
-    assert "m" * (MESSAGE_LIMIT + 1) not in html_out
+    assert "M" + "m" * (MESSAGE_LIMIT - 1) + "." in html_out
+    assert "m" * MESSAGE_LIMIT not in html_out
     # In Markdown the message is a sentence: its first letter is upper case.
     md = to_markdown(surface("a"), [finding("a", msg)])
     assert "M" + "m" * (MESSAGE_LIMIT - 1) + "." in md
@@ -533,14 +432,6 @@ def test_build_report_groups_by_tool(names, findings, tools, unknown_only):
     assert report.summary.findings == len(findings)
 
 
-def test_the_sections_group_the_findings_by_tool_in_the_given_order():
-    f = [finding("a", "3"), finding("b", "x"), finding("a", "1"), finding("a", "2")]
-    report = build_report(surface("a", "b"), f)
-    [(_, first), (_, second)] = render._sections(report)
-    assert [x.message for x in first] == ["3", "1", "2"]
-    assert [x.message for x in second] == ["x"]
-
-
 def test_a_tool_entry_has_exactly_its_definition_keys_and_each_finding_is_printed_once():
     surf = load_file(BIKESHOP_JSON)
     report = build_report(surf, run(surf))
@@ -638,130 +529,6 @@ def test_lone_surrogates_are_replaced_so_the_json_can_be_read_back():
     # a valid pair spelled as two escapes is one character
     pair = build_report(surface("\ud83d\ude00"), [])
     assert pair.tools[0].name == "\U0001f600"
-
-
-def css_rules(page: str) -> dict[str, str]:
-    style = page.split("<style>\n", 1)[1].split("</style>", 1)[0]
-    return {
-        m.group(1).strip(): m.group(2)
-        for m in re.finditer(r"^([^{}@:][^{}]*)\{([^{}]*)\}", style, re.MULTILINE)
-    }
-
-
-def test_css_keeps_headers_and_the_rule_and_severity_columns_on_one_line():
-    rules = css_rules(to_html(surface("a"), []))
-    narrow = rules["th, td:nth-child(-n+2)"]
-    assert "white-space: nowrap" in narrow and "overflow-wrap: normal" in narrow
-    # the generic cell rule still lets tool, message and title text break anywhere
-    assert "overflow-wrap: anywhere" in rules["th, td"]
-    assert "nowrap" not in rules["th, td"]
-    assert "overflow-wrap: anywhere" in rules["li, h1, h3"]
-    assert "td:nth-child(3) { min-width: 22ch; }" in to_html(surface("a"), [])
-    # and the narrow rule comes later, so it wins for those cells
-    page = to_html(surface("a"), [])
-    assert page.index("th, td:nth-child(-n+2)") > page.index("overflow-wrap: anywhere")
-
-
-# ---------------------------------------------------------------- html safety
-
-
-class Collector(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.tags: list[tuple[str, tuple[tuple[str, str | None], ...]]] = []
-        self.data: list[str] = []
-        self.styles: list[str] = []
-        self._in_style = False
-
-    def handle_starttag(self, tag, attrs):
-        self.tags.append((tag, tuple(attrs)))
-        self._in_style = tag == "style"
-
-    def handle_endtag(self, tag):
-        self._in_style = False
-
-    def handle_data(self, data):
-        (self.styles if self._in_style else self.data).append(data)
-
-
-def parse(text: str) -> Collector:
-    collector = Collector()
-    collector.feed(text)
-    collector.close()
-    return collector
-
-
-def build(name: str, version: str, tool_name: str, message: str) -> Surface | tuple:
-    surf = surface(tool_name, "other", name=name, version=version)
-    return surf, [finding(tool_name, message), finding(None, message, "R9", "critical")]
-
-
-@pytest.mark.parametrize("hostile", HOSTILE)
-@pytest.mark.parametrize("position", ["name", "version", "tool", "message"])
-def test_html_hostile_text_never_becomes_markup(hostile, position):
-    args = {"name": "harmless", "version": "1", "tool": "harmless", "message": "harmless"}
-    if position == "version" and not one_line(hostile):
-        args["version"] = ""  # no printable version: the page omits the version element
-    base_surf, base_findings = build(*args.values())
-    args[position] = hostile
-    surf, findings = build(*args.values())
-    clean = parse(to_html(base_surf, base_findings))
-    page = parse(to_html(surf, findings))
-    assert page.tags == clean.tags
-    limit = MESSAGE_LIMIT if position == "message" else 200
-    expected = one_line(hostile, limit)
-    if position in ("tool", "message"):
-        assert (expected or "-") in [d.strip() for d in page.data]
-    else:
-        assert expected in "".join(page.data)
-    assert page.styles == clean.styles
-
-
-@pytest.mark.parametrize("hostile", HOSTILE)
-def test_html_title_is_escaped(hostile):
-    page = parse(to_html(surface("a", name=hostile), []))
-    assert [t for t, _ in page.tags].count("title") == 1
-    assert [t for t, _ in page.tags].count("style") == 1
-
-
-@pytest.mark.parametrize("fmt", ["clean", "bikeshop", "hostile"])
-def test_html_is_self_contained(fmt):
-    if fmt == "hostile":
-        surf = surface(*HOSTILE, name=HOSTILE[3], version=HOSTILE[4])
-        findings = [finding(h, h) for h in HOSTILE]
-    else:
-        surf = load_file(CLEAN_JSON if fmt == "clean" else BIKESHOP_JSON)
-        findings = run(surf)
-    text = to_html(surf, findings)
-    page = parse(text)
-    names = {t for t, _ in page.tags}
-    assert not names & {"script", "link", "img", "iframe", "object", "embed", "form", "base"}
-    for _, attrs in page.tags:
-        for key, value in attrs:
-            assert not key.startswith("on")
-            assert key not in {"src", "srcset", "style", "action", "data"}
-            if key == "href":
-                assert value.startswith("https://vetlayer.dev/rules#")
-    for tag, attrs in page.tags:
-        if tag == "a":
-            assert ("rel", "noreferrer") in attrs
-    css = "".join(page.styles)
-    assert "url(" not in css and "@import" not in css
-    assert text.startswith("<!DOCTYPE html>\n")
-    assert '<html lang="en">' in text
-    assert '<meta charset="utf-8">' in text
-    assert 'name="viewport"' in text
-    assert (
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-        "style-src 'unsafe-inline'; base-uri 'none'\">"
-    ) in text
-    assert text.count("<style>") == 1
-
-
-def test_html_severity_class_comes_only_from_our_values():
-    out = to_html(surface("a"), [finding("a", "m", severity="critical")])
-    assert 'class="sev-critical"' in out
-    assert "critical</td>" in out
 
 
 # ---------------------------------------------------------------- markdown safety
@@ -1152,9 +919,7 @@ def test_markdown_of_a_large_report_is_quick():
 
 
 if __name__ == "__main__":
-    GOLDEN.parent.mkdir(parents=True, exist_ok=True)
-    with open(GOLDEN, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(golden_text())
+    GOLDEN_MD.parent.mkdir(parents=True, exist_ok=True)
     for golden, source in GOLDEN_FILES:
         with open(golden, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(markdown_golden_text(source))

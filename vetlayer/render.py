@@ -6,25 +6,25 @@ a fresh one. Names in the model are always the exact raw strings (the one except
 surrogates, which JSON readers reject, become U+FFFD); `one_line` and escaping live in the
 renderers, because the model may come back from the stored JSON of a hostile server.
 
-Pure functions: no I/O, no clock. Server-supplied text (server name and version, tool names,
-finding messages) goes through `one_line` and then through the format's escaping, always
-together: in `_md` and its helpers in `vetlayer.markdown_report` (which also holds
-`to_markdown`, re-exported here), and in `_html` for the HTML page. Nothing here may put server
-text anywhere else.
+Pure functions: no I/O, no clock. Both renderers lay out what `vetlayer.summary` works out:
+`to_markdown` is in `vetlayer.markdown_report` and `to_html` and `report_sections` in
+`vetlayer.html_report`, all re-exported here. Server-supplied text goes through `one_line` and
+then through the format's escaping, always together, in those modules. Nothing here may put
+server text anywhere else.
 """
 
-import html
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from vetlayer.html_report import report_sections, to_html  # noqa: F401  (re-exported)
 from vetlayer.markdown_report import to_markdown  # noqa: F401  (re-exported)
-from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, Rule, doc_url
-from vetlayer.surface import Surface, Tool, one_line
+from vetlayer.rules import SEVERITY_ORDER, Evidence, Finding
+from vetlayer.surface import Surface, Tool
 
 MESSAGE_LIMIT = 400
 # Caps on the served definition text a report holds; lengths count characters of the cleaned text.
@@ -43,30 +43,7 @@ ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
 # holding 110,000 characters is not cut.
 TEXT_BUDGET = 160_000  # all definition text of one report
 _INT_LIMIT = 2**63
-_WHOLE_SERVER = "Whole server"
 _SURROGATE = re.compile("[\ud800-\udfff]")
-
-_CSS = """\
-:root { color-scheme: light dark; --fg: #1b1f24; --bg: #ffffff; --line: #d0d7de; --muted: #57606a;
-  --critical: #b42318; --warning: #9a6700; --info: #0b6bcb; }
-@media (prefers-color-scheme: dark) {
-  :root { --fg: #e6edf3; --bg: #0d1117; --line: #30363d; --muted: #9198a1;
-    --critical: #ff7b72; --warning: #e3b341; --info: #79c0ff; }
-}
-body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg);
-  background: var(--bg); max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
-h1 small { color: var(--muted); font-weight: normal; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid var(--line); padding: 0.3rem 0.6rem; text-align: left;
-  vertical-align: top; overflow-wrap: anywhere; }
-th, td:nth-child(-n+2) { white-space: nowrap; overflow-wrap: normal; }
-@media (min-width: 40rem) { td:nth-child(3) { min-width: 22ch; } }
-li, h1, h3 { overflow-wrap: anywhere; }
-.sev-critical { color: var(--critical); font-weight: bold; }
-.sev-warning { color: var(--warning); font-weight: bold; }
-.sev-info { color: var(--info); font-weight: bold; }
-a { color: inherit; }
-"""
 
 
 class _Model(BaseModel):
@@ -481,127 +458,3 @@ def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
         findings=cleaned,
         summary=Summary(tools=len(surface.tools), findings=len(cleaned), **counts),
     )
-
-
-def _html(text: str | None, limit: int = 200) -> str:
-    """Server text for HTML: one line, then escaped so it stays plain text."""
-    return html.escape(one_line(text or "", limit), quote=True)
-
-
-def _plural(count: int, word: str) -> str:
-    return f"{count} {word}" if count == 1 else f"{count} {word}s"
-
-
-def _summary(report: Report) -> str:
-    summary = report.summary
-    line = f"{_plural(summary.tools, 'tool')}, {_plural(summary.findings, 'finding')}"
-    if summary.findings:
-        parts = [f"{n} {sev}" for sev in SEVERITY_ORDER if (n := getattr(summary, sev))]
-        line += f" ({', '.join(parts)})"
-    return line
-
-
-def _sections(report: Report) -> list[tuple[str | None, list[Finding]]]:
-    """Per-tool groups: whole-server first, then surface order, then unknown tools.
-
-    Grouping is by exact raw name, each group in the order of `report.findings`; the first
-    element is the raw name (None: whole server).
-    """
-    out: list[tuple[str | None, list[Finding]]] = []
-    whole: list[Finding] = []
-    named: dict[str, list[Finding]] = {}
-    for f in report.findings:
-        if f.tool is None:
-            whole.append(f)
-        else:
-            named.setdefault(f.tool, []).append(f)
-    if whole:
-        out.append((None, whole))
-    out.extend((t.name, named.pop(t.name, [])) for t in report.tools)
-    out.extend(named.items())
-    return out
-
-
-def _fmt_version(report: Report, fmt: Callable[[str | None], str]) -> tuple[str, str]:
-    name = fmt(report.server) or "server"
-    return name, fmt(report.server_version)
-
-
-def _cls(severity: str) -> str:
-    """A class attribute from our own severity value, never from server text."""
-    return f' class="sev-{severity}"' if severity in SEVERITY_ORDER else ""
-
-
-def _sev_cell(severity: str) -> str:
-    return f"<td{_cls(severity)}>{_html(severity)}</td>"
-
-
-def _link(rule_id: str, url: str) -> str:
-    return f'<a href="{html.escape(url, quote=True)}" rel="noreferrer">{_html(rule_id)}</a>'
-
-
-def to_html(report: Report, rules: Sequence[Rule] | None = None) -> str:
-    """The report as one self-contained HTML page, ending in one newline."""
-    rules = RULES if rules is None else rules
-    name, version = _fmt_version(report, _html)
-    heading = f"{name} <small>{version}</small>" if version else name
-    out = [
-        "<!DOCTYPE html>",
-        '<html lang="en">',
-        "<head>",
-        '<meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-        "style-src 'unsafe-inline'; base-uri 'none'\">",
-        f"<title>Vetlayer report: {name}</title>",
-        f"<style>\n{_CSS}</style>",
-        "</head>",
-        "<body>",
-        f"<h1>{heading}</h1>",
-        f"<p>{_summary(report)}</p>",
-        "<h2>Findings</h2>",
-    ]
-    if report.findings:
-        out += [
-            "<table>",
-            "<thead><tr><th>Rule</th><th>Severity</th><th>Tool</th><th>Message</th></tr></thead>",
-            "<tbody>",
-        ]
-        for f in report.findings:
-            out.append(
-                f"<tr><td>{_link(f.rule, f.doc)}</td>{_sev_cell(f.severity)}"
-                f"<td>{_html(f.tool) or '-'}</td><td>{_html(f.message, MESSAGE_LIMIT)}</td></tr>"
-            )
-        out += ["</tbody>", "</table>"]
-    else:
-        out.append("<p>No findings.</p>")
-    out.append("<h2>Tools</h2>")
-    sections = _sections(report)
-    if not sections:
-        out.append("<p>No tools.</p>")
-    for raw, group in sections:
-        out += ["<section>", f"<h3>{_WHOLE_SERVER if raw is None else _html(raw) or '-'}</h3>"]
-        if group:
-            out.append("<ul>")
-            for f in group:
-                out.append(
-                    f"<li>{_html(f.rule)} (<span{_cls(f.severity)}>{_html(f.severity)}</span>): "
-                    f"{_html(f.message, MESSAGE_LIMIT)}</li>"
-                )
-            out.append("</ul>")
-        else:
-            out.append("<p>No findings.</p>")
-        out.append("</section>")
-    out += [
-        "<h2>Rules</h2>",
-        "<table>",
-        "<thead><tr><th>Rule</th><th>Severity</th><th>Title</th></tr></thead>",
-        "<tbody>",
-    ]
-    for rule in rules:
-        out.append(
-            f"<tr><td>{_link(rule.id, doc_url(rule.id))}</td>{_sev_cell(rule.severity)}"
-            f"<td>{_html(rule.title)}</td></tr>"
-        )
-    out += ["</tbody>", "</table>", "</body>", "</html>"]
-    return "\n".join(out) + "\n"
