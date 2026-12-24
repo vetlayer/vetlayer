@@ -4,9 +4,7 @@ Every list lives here so a change to one is a single, visible edit.
 """
 
 import re
-from typing import Any, Literal
-
-from vetlayer.rules.finding import Evidence
+from typing import Literal
 
 # The write verbs R4 also reads as the action of a tool name (see `verb_and_object`).
 CORE_WRITE_WORDS = frozenset(
@@ -313,23 +311,6 @@ def write_indicator_span(
     if result and result[0] == "write":
         return result[1], result[2], result[3], result[4]
     return None
-
-
-def write_evidence(word: str, where: str, start: int | None, end: int | None) -> Evidence:
-    """The evidence item for a write indicator, as `write_indicator_span` returned it.
-
-    The note quotes `word`, a list member or an annotation key, and never served text.
-    """
-    if where == "annotations":
-        return Evidence(field="annotations", note="destructiveHint is true")
-    field: Literal["name", "description"] = "name" if where == "name" else "description"
-    return Evidence(field=field, start=start, end=end, note=f'write verb "{word}"')
-
-
-def parameter_count(input_schema: dict[str, Any]) -> int:
-    """The number of top-level properties of an input schema; 0 when they are not a mapping."""
-    properties = input_schema.get("properties")
-    return len(properties) if isinstance(properties, dict) else 0
 
 
 def base_write_word(text: str) -> str | None:

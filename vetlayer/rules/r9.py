@@ -3,15 +3,14 @@
 from collections import Counter
 from typing import Any
 
+from vetlayer.rules.evidence import parameter_count, write_evidence
 from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.rules.words import (
     GENERIC_CONFIRM_OBJECTS,
     PROTOCOL_WORDS,
     is_confirmation_parameter,
     is_protocol_tool,
-    parameter_count,
     tokens,
-    write_evidence,
     write_indicator_span,
 )
 from vetlayer.surface import Surface, Tool

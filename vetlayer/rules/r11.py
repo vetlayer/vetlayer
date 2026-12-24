@@ -2,11 +2,10 @@
 
 from typing import Any
 
+from vetlayer.rules.evidence import parameter_count, write_evidence
 from vetlayer.rules.finding import Evidence, Finding, Severity, doc_url
 from vetlayer.rules.words import (
     is_idempotency_parameter,
-    parameter_count,
-    write_evidence,
     write_indicator_span,
 )
 from vetlayer.surface import Surface, Tool
