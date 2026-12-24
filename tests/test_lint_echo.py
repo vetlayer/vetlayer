@@ -185,3 +185,34 @@ def test_a_file_is_untouched(tmp_path):
     result = invoke("lint", "--file", str(path))
     assert result.exit_code in (0, 1)
     assert VALUE in result.stdout
+
+
+SOFT_HYPHEN_TOOL = "tok8\u00adchrs"
+SPLIT_TOKEN = TOKEN40[:6] + "\u200b" + TOKEN40[6:12]
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html"])
+def test_a_value_the_report_prints_once_invisible_characters_are_removed_is_refused(fmt):
+    result = lint_url(
+        [tool(name=SOFT_HYPHEN_TOOL)], "stub", ["Authorization: Bearer tok8chrs"], "--format", fmt
+    )
+    assert_refused(result, "tok8chrs")
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html"])
+def test_twelve_characters_split_by_an_invisible_character_are_refused(fmt):
+    result = lint_url(
+        [tool()], f"srv-{SPLIT_TOKEN}", [f"Authorization: Bearer {TOKEN40}"], "--format", fmt
+    )
+    assert_refused(result, TOKEN40)
+
+
+def test_json_writes_the_invisible_character_as_an_escape_and_is_not_refused():
+    for tools, name, header in [
+        ([tool(name=SOFT_HYPHEN_TOOL)], "stub", "Authorization: Bearer tok8chrs"),
+        ([tool()], f"srv-{SPLIT_TOKEN}", f"Authorization: Bearer {TOKEN40}"),
+    ]:
+        result = lint_url(tools, name, [header], "--format", "json")
+        assert result.exit_code in (0, 1)
+        assert result.stdout != ""
+        assert "\\u00ad" in result.stdout or "\\u200b" in result.stdout
