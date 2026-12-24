@@ -1350,3 +1350,48 @@ def test_a_tool_whose_description_really_is_empty_in_a_current_report_says_so():
     assert row.served.kind == "description" and row.served.text is None
     tool_a = next(t for t in result.tool_sections if t.tool.plain == "a")
     assert tool_a.held and tool_a.description is None
+
+
+# ---------------------------------------------------------------- fixes 1, section C
+
+
+def pair_without_evidence(a):
+    return fnd("R4", "warning", a, evidence=[ev("same", "name")])
+
+
+def test_r4_without_a_named_other_tool_uses_the_fallback_wording_and_counts_pairs():
+    named = fnd("R4", "warning", "a", evidence=[ev("s", "name"), ev("s", "name", "b")])
+    found = [named, pair_without_evidence("c"), pair_without_evidence("d")]
+    result = summarize(rep(["a", "b", "c", "d"], found), server="shop")
+    step = step_of(result, "R4")
+    assert step.heading == "Do not ship the same action under two names"
+    assert step.lead == "Start with R4: Do not ship the same action under two names."
+    assert step.sentence == "Seen."
+    assert step.served
+    assert by_id(result, "R4").where == "3 pairs"
+    assert step.chip == "R4, 3 pairs"
+    assert section(result, "R4").sentence == "Seen."
+
+
+def test_r4_with_one_finding_and_no_other_tool_says_one_pair():
+    result = summarize(rep(["a", "b"], [pair_without_evidence("a")]))
+    assert by_id(result, "R4").where == "1 pair"
+    assert step_of(result, "R4").chip == "R4, 1 pair"
+    assert step_of(result, "R4").lead.startswith("Start with R4")
+    bare = summarize(rep(["a", "b"], [fnd("R4", "warning", "a")]))
+    assert by_id(bare, "R4").where == "1 pair"
+
+
+def test_r4_pairs_with_info_findings_count_both_apart():
+    found = [pair_without_evidence("a"), fnd("R4", "info", "b")]
+    result = summarize(rep(["a", "b"], found))
+    assert by_id(result, "R4").where == "1 pair, 1 info"
+
+
+def test_two_tools_of_the_same_name_are_accepted_as_two_tools():
+    # The report cannot tell two tools of one name apart, so a pair of them counts the name once
+    # and reads as two tools; the sentence says two tools look alike, which is true of the pair.
+    pair = fnd("R4", "warning", "a", evidence=[ev("s", "name"), ev("s", "name", "a")])
+    result = summarize(rep(["a", "a"], [pair]))
+    assert by_id(result, "R4").where == "1 pair"
+    assert step_of(result, "R4").sentence == "2 tools look like the same action as another tool."

@@ -710,7 +710,16 @@ class _Facts:
     heading: str = ""  # a heading the evidence chose, over the table's
 
 
+def _pairs_named(found: tuple[Finding, ...]) -> bool:
+    """True when every finding of R4 says which other tool it pairs its tool with (an evidence
+    item that has a `tool`). A stored report may lack them; then the pairs cannot be turned
+    into tools and are counted as pairs."""
+    return all(any(e.tool is not None for e in item.evidence) for item in found)
+
+
 def _touched(found: tuple[Finding, ...]) -> int:
+    # Two tools with one name are one name here: the report cannot tell them apart. A pair of
+    # them is still two tools, hence the floor of two.
     names: set[str] = set()
     for item in found:
         if item.tool is not None:
@@ -719,15 +728,18 @@ def _touched(found: tuple[Finding, ...]) -> int:
     return max(2, len(names))
 
 
-def _count(rule_id: str, found: tuple[Finding, ...]) -> int:
+def _count(rule_id: str, found: tuple[Finding, ...], named: bool = True) -> int:
     if rule_id == "R4":
-        return _touched(found)
+        # Two tools with the same name count once more than the report can show: accepted.
+        return _touched(found) if named else len(found)
     if rule_id in ("R5", "R9", "R11"):
         return len(found)
     return len({item.tool for item in found if item.tool is not None})
 
 
-def _unit(rule_id: str, found: tuple[Finding, ...], count: int) -> str:
+def _unit(rule_id: str, found: tuple[Finding, ...], count: int, named: bool = True) -> str:
+    if rule_id == "R4" and not named:
+        return _plural(count, "pair")
     if rule_id == "R4" and len(found) == 1:
         return ONE_PAIR
     return _plural(count, "tool")
@@ -743,18 +755,19 @@ def _facts(rule_id: str, found: tuple[Finding, ...], tools: int) -> _Facts:
     worst = "critical" if any(f.severity == "critical" for f in found) else main and "warning"
     worst = worst or "info"
     whole = all(f.tool is None for f in found)
-    k = _count(rule_id, main) if main else 0
-    ki = _count(rule_id, info) if info else 0
+    named = rule_id != "R4" or _pairs_named(found)
+    k = _count(rule_id, main, named) if main else 0
+    ki = _count(rule_id, info, named) if info else 0
     if whole:
         where, chip = WHOLE_SURFACE, f"{rule_id}, {WHOLE_SURFACE_CHIP}"
     else:
         if main and info:
-            where = f"{_unit(rule_id, main, k)}, {ki} info"
+            where = f"{_unit(rule_id, main, k, named)}, {ki} info"
         elif main:
-            where = _unit(rule_id, main, k)
+            where = _unit(rule_id, main, k, named)
         else:
-            where = _unit(rule_id, info, ki)
-        chip = f"{rule_id}, {_unit(rule_id, main, k)}" if main else ""
+            where = _unit(rule_id, info, ki, named)
+        chip = f"{rule_id}, {_unit(rule_id, main, k, named)}" if main else ""
     facts = _Facts(
         rule_id, found, main, info, worst, whole, k, ki, where, chip, ok=True, n=tools,
         empty=sum(f.severity == "critical" for f in found),
@@ -790,6 +803,8 @@ def _specific(facts: _Facts, found: tuple[Finding, ...]) -> _Facts:
             any(any(s in e.note for s in _SILENT_NOTES) for e in f.evidence) for f in facts.main
         )
         values = {"silent": silent}
+    elif rule_id == "R4":
+        values = {"ok": _pairs_named(found)}
     elif rule_id == "R6":
         values = {"heading": _r6_heading(facts.main)}
     elif rule_id not in WORDING:
