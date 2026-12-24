@@ -11,16 +11,24 @@ is not JSON).
 The doors:
 
 1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
-2. `id`: an integer in the JSON-safe range is kept; any other id is `"#k"`, k counting the
+2. `id`: an integer within +-(2**53 - 1) is kept; any other id is `"#k"`, k counting the
    distinct such ids of the session in order of first appearance.
-3. `tool`: kept (cleaned by `one_line`, cut at 200 characters) only when a `tools/list` result
-   of this session listed it, else `"<unlisted>"`.
-4. Argument keys: a top-level key of a tool call's arguments is kept only when it is a property
-   name that the tool declared in this session; the others are counted under `<redacted:key>`.
-5. Argument values, structured result values and the error message: markers, unless their path
-   is on the `Allowlist`; an allowlisted path keeps a scalar found exactly there.
+3. `tool`: kept only when the exact characters of the name are those of a tool that a
+   `tools/list` result of this session listed; it is written as the report cleans it
+   (`one_line`, cut at 200 characters). Otherwise `"<unlisted>"`. The `tools` event itself
+   writes the cleaned names a passing `tools/list` result listed, each tool's read/write class,
+   and its declared top-level property names; descriptions are never written.
+4. Argument keys: a top-level key of a tool call's arguments is kept only when its exact
+   characters are those of a property the tool declared; it is written cleaned. The other keys
+   are counted under `<redacted:key>`.
+5. Argument values, structured result values and the error message: markers, unless their
+   path is on the `Allowlist`. An allowlisted path keeps a scalar found exactly there: a string
+   of at most 256 characters, an integer within +-(2**53 - 1), a finite float, a boolean or
+   null. Objects are entered only along allowlisted paths (their other keys are counted, not
+   written), arrays are transparent, and an event is looked into at most 8 levels deep and
+   200 nodes wide. `error.data` and the rest of a message have no door.
 6. Client and server name and version, protocol version and capability names: kept only when
-   they match a fixed pattern or set.
+   they match a fixed pattern or set, else a marker (or `"other"`).
 7. Content block types: kept only from a fixed set; the length of the block is a number.
 8. `args_hash`: a keyed hash (HMAC-SHA256 with a secret salt) of the full arguments, which is
    never written into any session file.
@@ -440,9 +448,9 @@ class Recorder:
     """Writes one session as JSONL under `<directory>/sessions/<session_id>.jsonl`.
 
     `message` takes each JSON-RPC message as it is relayed, in either direction, and never
-    raises. Only the doors in the module docstring let outside text through. Lone surrogates in
-    a kept string are written as JSON `\\\\ud800`-style escapes, so the file is always ASCII and
-    the string round-trips.
+    raises. Only the doors in the module docstring let outside text through. A kept string is
+    written with `ensure_ascii`, so the file is ASCII and a lone surrogate is written as a
+    `\\ud800`-style escape: it neither crashes the writer nor is replaced, and it round-trips.
     """
 
     def __init__(
