@@ -1292,6 +1292,27 @@
    "https://vetlayer.dev/rules#r11"
   ],
   [
+   "R5",
+   "warning",
+   "execute_stock_report",
+   "description is thin (only 12 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R9",
+   "warning",
+   "execute_stock_report",
+   "looks like a write (\"execute\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R11",
+   "warning",
+   "execute_stock_report",
+   "looks like a write (\"execute\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
    "R4",
    "warning",
    "find_parts",
@@ -1345,6 +1366,34 @@
    "warning",
    "remove_customer",
    "looks like a write (\"remove\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R4",
+   "warning",
+   "run_stock_report",
+   "same action as \"execute_stock_report\" (same verb and object in the name): keep one tool and remove or rename the other",
+   "https://vetlayer.dev/rules#r4"
+  ],
+  [
+   "R5",
+   "warning",
+   "run_stock_report",
+   "description is thin (only 13 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R9",
+   "warning",
+   "run_stock_report",
+   "looks like a write (\"run\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R11",
+   "warning",
+   "run_stock_report",
+   "looks like a write (\"run\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
    "https://vetlayer.dev/rules#r11"
   ],
   [

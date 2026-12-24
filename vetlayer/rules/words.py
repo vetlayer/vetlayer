@@ -6,7 +6,7 @@ Every list lives here so a change to one is a single, visible edit.
 import re
 from typing import Literal
 
-# The write verbs R4 also reads as the action of a tool name (see `verb_and_object`).
+# The write verbs that mark a tool as a write whatever else a corpus shows of them.
 CORE_WRITE_WORDS = frozenset(
     {
         "create",
@@ -24,8 +24,9 @@ CORE_WRITE_WORDS = frozenset(
         "cancel",
     }
 )
-# Calibrated on the three example servers under docs/examples/: the write verbs their tools
-# use, and common write verbs they do not use.
+# Calibrated on the example servers under docs/examples/ and on a sample of the public MCP
+# registry: the write verbs their tools use, and common write verbs they do not use. A verb that
+# often names something that is not a write (`export`) is left out.
 CALIBRATED_WRITE_WORDS = frozenset(
     {
         "merge",
@@ -75,6 +76,10 @@ READ_WORDS = frozenset(
         "check",
     }
 )
+# Verbs that name an action without marking the tool a read or a write.
+NEUTRAL_VERBS = frozenset({"export"})
+# Every verb `verb_and_object` reads as the action of a tool name.
+ACTION_VERBS = READ_WORDS | WRITE_WORDS | NEUTRAL_VERBS
 # A tool with one of these in its name is one half of a propose/confirm protocol.
 PROTOCOL_WORDS = frozenset({"confirm", "propose"})
 CONFIRM_PARAM_WORDS = frozenset({"confirm", "confirmation", "confirmed"})
@@ -108,7 +113,7 @@ IDEMPOTENCY_JOINED = frozenset({"requestid", "clienttoken", "clientrequesttoken"
 # A description holding one of these says when the tool applies.
 WHEN_WORDS = frozenset({"use", "when", "for", "instead", "before", "after", "only"})
 
-# Verbs that name the same action. A verb in no group is its own group.
+# Verbs of ACTION_VERBS that name the same action. A verb in no group is its own group.
 VERB_GROUPS: tuple[frozenset[str], ...] = (
     frozenset(
         {
@@ -128,6 +133,8 @@ VERB_GROUPS: tuple[frozenset[str], ...] = (
     frozenset({"create", "add", "post"}),
     frozenset({"update", "put", "patch", "set"}),
     frozenset({"delete", "remove"}),
+    frozenset({"run", "execute", "trigger"}),
+    frozenset({"close", "resolve"}),
 )
 # Verbs an HTTP API names its endpoints with.
 HTTP_VERBS = frozenset({"get", "post", "put", "patch", "delete", "list"})
@@ -379,15 +386,15 @@ def verb_group(verb: str) -> frozenset[str]:
 def verb_and_object(name: str) -> tuple[str, tuple[str, ...]] | None:
     """Split a tool name into its verb and its sorted object tokens.
 
-    The first token in READ_WORDS or CORE_WRITE_WORDS is the verb and every other token is
-    the object. A calibrated write verb such as `close` or `run` is not read as a verb here:
-    R4 compares only the verbs that VERB_GROUPS can group. Tokens are not stemmed: `ticket`
-    and `tickets` differ on purpose, since a one-record and a many-record tool are a legitimate
-    pair. None without a verb.
+    The first token in ACTION_VERBS (every read word, every write word and the neutral verbs)
+    is the verb and every other token is the object, so `close_ticket` has the verb `close`,
+    `export_tickets` the verb `export` and `sync_search_console` the verb `sync`. Tokens are
+    not stemmed: `ticket` and `tickets` differ on purpose, since a one-record and a many-record
+    tool are a legitimate pair. None without a verb.
     """
     parts = tokens(name)
     for index, token in enumerate(parts):
-        if token in READ_WORDS or token in CORE_WRITE_WORDS:
+        if token in ACTION_VERBS:
             return token, tuple(sorted(parts[:index] + parts[index + 1 :]))
     return None
 

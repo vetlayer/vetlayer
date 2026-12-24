@@ -3,6 +3,7 @@
 import pytest
 
 from vetlayer.rules.words import (
+    ACTION_VERBS,
     CALIBRATED_WRITE_WORDS,
     CONFIRM_PARAM_WORDS,
     CORE_WRITE_WORDS,
@@ -12,6 +13,7 @@ from vetlayer.rules.words import (
     HTTP_VERBS,
     IDEMPOTENCY_JOINED,
     IDEMPOTENCY_PREFIX,
+    NEUTRAL_VERBS,
     PROTOCOL_WORDS,
     READ_WORDS,
     TOKEN_QUALIFIER_WORDS,
@@ -529,12 +531,12 @@ def test_verb_groups_are_disjoint_and_within_the_verb_lists():
     for group in VERB_GROUPS:
         assert isinstance(group, frozenset)
         assert len(group) >= 2
-        assert group <= READ_WORDS | CORE_WRITE_WORDS
+        assert group <= ACTION_VERBS
         assert not group & seen
         seen |= group
 
 
-def test_verb_groups_are_the_documented_four():
+def test_verb_groups_are_the_documented_six():
     assert set(VERB_GROUPS) == {
         frozenset(
             {"get", "list", "fetch", "retrieve", "read", "show", "view", "search", "find"}
@@ -543,7 +545,25 @@ def test_verb_groups_are_the_documented_four():
         frozenset({"create", "add", "post"}),
         frozenset({"update", "put", "patch", "set"}),
         frozenset({"delete", "remove"}),
+        frozenset({"run", "execute", "trigger"}),
+        frozenset({"close", "resolve"}),
     }
+
+
+def test_action_verbs_are_the_reads_the_writes_and_the_neutral_verbs():
+    assert NEUTRAL_VERBS == {"export"}
+    assert ACTION_VERBS == READ_WORDS | WRITE_WORDS | NEUTRAL_VERBS
+    assert not NEUTRAL_VERBS & (READ_WORDS | WRITE_WORDS)
+
+
+def test_every_other_calibrated_verb_is_its_own_group():
+    grouped = set().union(*VERB_GROUPS)
+    for verb in sorted(ACTION_VERBS - grouped):
+        assert verb_group(verb) == frozenset({verb})
+    assert verb_group("trigger") == verb_group("run") == frozenset({"run", "execute", "trigger"})
+    assert verb_group("resolve") == frozenset({"close", "resolve"})
+    assert "reopen" not in verb_group("close")
+    assert "export" not in verb_group("import")
 
 
 def test_verb_group_returns_the_group_or_a_singleton():
@@ -565,6 +585,14 @@ def test_verb_group_returns_the_group_or_a_singleton():
         ("get_list", ("get", ("list",))),
         ("delete", ("delete", ())),
         ("get_export", ("get", ("export",))),
+        ("close_ticket", ("close", ("ticket",))),
+        ("export_tickets", ("export", ("tickets",))),
+        ("sync_search_console", ("sync", ("console", "search"))),
+        ("ticket_run", ("run", ("ticket",))),
+        ("reopen_ticket", ("reopen", ("ticket",))),
+        ("archive_ticket", ("archive", ("ticket",))),
+        ("export_get", ("export", ("get",))),
+        ("ticket_overwrite", None),
         ("ticket_overview", None),
         ("", None),
         ("___", None),

@@ -162,6 +162,38 @@
           "query"
         ]
       }
+    },
+    {
+      "name": "run_stock_report",
+      "description": "Totals the spare parts on one shelf and returns one line per part.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shelf": {
+            "type": "string",
+            "description": "Shelf label."
+          }
+        },
+        "required": [
+          "shelf"
+        ]
+      }
+    },
+    {
+      "name": "execute_stock_report",
+      "description": "Counts every part kept on a given shelf, listed by part number.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shelf": {
+            "type": "string",
+            "description": "Shelf label."
+          }
+        },
+        "required": [
+          "shelf"
+        ]
+      }
     }
   ]
 }
