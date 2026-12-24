@@ -20,13 +20,22 @@ URLS = {
 }
 
 
-def _tracked() -> list[str] | None:
+def _git_files(*args: str) -> list[str] | None:
     result = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=False
+        ["git", "ls-files", "-z", *args], cwd=ROOT, capture_output=True, text=True, check=False
     )
     if result.returncode != 0:
         return None
     return [name for name in result.stdout.split("\0") if name]
+
+
+def _tracked() -> list[str] | None:
+    return _git_files()
+
+
+def _not_ignored() -> list[str] | None:
+    """Tracked files plus untracked files that no ignore rule covers."""
+    return _git_files("--cached", "--others", "--exclude-standard")
 
 
 def _wheel_names(wheel: Path) -> list[str]:
@@ -76,6 +85,13 @@ def test_the_wheel_metadata_is_what_pypi_shows(built_dist):
     assert meta["License-Expression"] == "Apache-2.0"
     urls = dict(v.split(", ", 1) for v in meta.get_all("Project-URL"))
     assert urls == URLS
+    python_classifiers = [
+        c for c in meta.get_all("Classifier") if c.startswith("Programming Language :: Python")
+    ]
+    assert sorted(python_classifiers) == [
+        "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3.12",
+    ]
     for line in raw.split("\n\n", 1)[0].splitlines():
         field = line.split(":", 1)[0].lower()
         assert field not in ("author-email", "maintainer-email"), line
@@ -88,11 +104,12 @@ def test_the_wheel_installs_the_console_script(built_dist):
     assert "vetlayer = vetlayer.cli:app" in entry.splitlines()
 
 
-def test_every_sdist_member_is_tracked_or_the_package_info(built_dist):
-    tracked = _tracked()
-    if tracked is None:
+def test_every_sdist_member_is_a_file_git_does_not_ignore_or_the_package_info(built_dist):
+    """In a clean checkout the files git does not ignore are exactly the tracked files."""
+    kept = _not_ignored()
+    if kept is None:
         pytest.skip("not a git checkout")
-    extra = [n for n in _sdist_names(built_dist.sdist) if n != "PKG-INFO" and n not in tracked]
+    extra = [n for n in _sdist_names(built_dist.sdist) if n != "PKG-INFO" and n not in kept]
     assert extra == []
 
 
@@ -109,27 +126,46 @@ def test_the_sdist_holds_the_licence_readme_and_project_file(built_dist):
     assert {"LICENSE", "NOTICE", "README.md", "pyproject.toml"} <= names
 
 
-def test_the_sdist_rule_leaves_out_untracked_output(tmp_path):
+IGNORED_IN_INCLUDED_FOLDERS = [
+    "scan-out/summary.csv",
+    "registry-1.json",
+    "tests/scan-out/summary.csv",
+    "docs/registry-1.json",
+]
+
+
+def _sdist_of_copy(tmp_path: Path, *, keep_gitignore: bool) -> list[str]:
+    """Build the sdist of a copy of the tracked files plus ignored files in included folders."""
     tracked = _tracked()
     if tracked is None:
         pytest.skip("not a git checkout")
-    copy = tmp_path / "copy"
-    for name in tracked:
-        source = ROOT / name
-        if not source.is_file():
-            continue
-        target = copy / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
-    (copy / "scan-out").mkdir()
-    (copy / "scan-out" / "summary.csv").write_text("a,b\n")
-    (copy / "registry-1.json").write_text("{}")
     if shutil.which("uv") is None:
         pytest.skip("uv is not on PATH")
+    copy = tmp_path / "copy"
+    for name in tracked:
+        if name == ".gitignore" and not keep_gitignore:
+            continue
+        source = ROOT / name
+        if source.is_file():
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, copy / name)
+    for name in IGNORED_IN_INCLUDED_FOLDERS:
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        (copy / name).write_text("{}")
     out = tmp_path / "out"
     build_into(copy, out)
     (sdist,) = out.glob("*.tar.gz")
-    names = _sdist_names(sdist)
-    assert "scan-out/summary.csv" not in names
-    assert "registry-1.json" not in names
+    return _sdist_names(sdist)
+
+
+def test_the_sdist_leaves_out_ignored_files_even_inside_included_folders(tmp_path):
+    names = _sdist_of_copy(tmp_path, keep_gitignore=True)
+    assert [n for n in IGNORED_IN_INCLUDED_FOLDERS if n in names] == []
     assert "pyproject.toml" in names
+
+
+def test_the_same_files_appear_when_the_ignore_rules_are_missing(tmp_path):
+    """The control: without `.gitignore` the files are packed, so the test above can tell."""
+    names = _sdist_of_copy(tmp_path, keep_gitignore=False)
+    in_folders = [n for n in IGNORED_IN_INCLUDED_FOLDERS if n.startswith(("tests/", "docs/"))]
+    assert [n for n in in_folders if n not in names] == []
