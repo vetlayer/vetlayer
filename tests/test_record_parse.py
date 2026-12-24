@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from vetlayer.record import AMBIGUOUS, parse_message
+from vetlayer.record import AMBIGUOUS, BLANK, parse_message
 
 PLAIN = [
     ('{"jsonrpc":"2.0","id":1,"method":"ping"}', {"jsonrpc": "2.0", "id": 1, "method": "ping"}),
@@ -17,7 +17,6 @@ PLAIN = [
     ('{"a":1,"A":2}', {"a": 1, "A": 2}),
     ('{"a":{"a":1},"b":{"a":2}}', {"a": {"a": 1}, "b": {"a": 2}}),
     ('{"a":[{"a":1},{"a":2}]}', {"a": [{"a": 1}, {"a": 2}]}),
-    ("1e999", float("inf")),
 ]
 
 
@@ -66,28 +65,41 @@ def test_moderate_nesting_parses():
 
 
 @pytest.mark.parametrize(
-    "text", ["", " ", "{", "[1,", '{"a":}', "nope", "{'a':1}", '{"a":1} x', "\ufeff{}", "01", "+1"]
+    "text", ["{", "[1,", '{"a":}', "nope", "{'a':1}", '{"a":1} x', "\ufeff{}", "01", "+1", "1e999"]
 )
-def test_text_that_is_not_json_is_a_value_error(text):
-    with pytest.raises(ValueError):
-        parse_message(text)
+def test_text_that_is_not_strict_json_is_ambiguous(text):
+    assert parse_message(text) is AMBIGUOUS
+    assert parse_message(text.encode()) is AMBIGUOUS
 
 
-def test_invalid_utf8_is_a_value_error():
-    with pytest.raises(ValueError):
-        parse_message(b'{"a":"\xff\xfe"}')
-    with pytest.raises(ValueError):
-        parse_message(b"\xff")
+def test_invalid_utf8_is_ambiguous():
+    assert parse_message(b'{"a":"\xff\xfe"}') is AMBIGUOUS
+    assert parse_message(b"\xff") is AMBIGUOUS
 
 
 def test_utf16_bytes_are_not_guessed_at():
-    with pytest.raises(ValueError):
-        parse_message('{"a":1}'.encode("utf-16"))
+    assert parse_message('{"a":1}'.encode("utf-16")) is AMBIGUOUS
 
 
-@pytest.mark.parametrize("value", [None, 5, [], {}, object()])
-def test_anything_but_text_is_a_value_error(value):
-    with pytest.raises(ValueError):
+def test_a_str_that_cannot_be_utf8_is_ambiguous():
+    assert parse_message('{"a":"\\ud800"}') == {"a": "\ud800"}
+    assert parse_message('{"a":"\ud800"}') is AMBIGUOUS
+
+
+@pytest.mark.parametrize("text", ["", " ", "\r", "\t\n", " \r\n\t "])
+def test_blank_text_is_blank(text):
+    assert parse_message(text) is BLANK
+    assert parse_message(text.encode()) is BLANK
+
+
+@pytest.mark.parametrize("text", ["\x0b", "\x0c", "\u00a0", "\u2028"])
+def test_whitespace_that_json_does_not_allow_is_not_blank(text):
+    assert parse_message(text) is AMBIGUOUS
+
+
+@pytest.mark.parametrize("value", [None, 5, [], {}, object(), bytearray(b"{}")])
+def test_anything_but_text_is_a_type_error(value):
+    with pytest.raises(TypeError):
         parse_message(value)  # type: ignore[arg-type]
 
 
@@ -96,12 +108,11 @@ def test_a_five_mebibyte_string_parses():
     assert parse_message(json.dumps({"a": big})) == {"a": big}
 
 
-def test_a_huge_integer_is_a_value_error_not_something_else():
-    with pytest.raises(ValueError):
-        parse_message("1" * 10_000)
+def test_a_huge_integer_is_never_an_exception():
+    assert parse_message("1" * 10_000) is AMBIGUOUS
 
 
-def test_nothing_but_value_error_escapes():
+def test_nothing_escapes_for_any_text():
     inputs = [
         "[" * 100_000,
         "{" * 100_000,
@@ -111,10 +122,7 @@ def test_nothing_but_value_error_escapes():
         '{"a":1,"a":NaN}',
     ]
     for text in inputs:
-        try:
-            parse_message(text)
-        except ValueError:
-            pass
+        parse_message(text)
 
 
 def test_the_sentinel_is_not_json_and_not_equal_to_anything_else():

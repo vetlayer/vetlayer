@@ -11,32 +11,73 @@ is not JSON).
 The doors:
 
 1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
-2. `id`: an integer with 0 <= id < 2**31 (never a bool) is written as it is; any other id is
-   written `"#k"`, k counting the distinct such ids of the session in order of first
-   appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
-   written; pairing reads the raw id. A response is read through a request's doors only while
-   the requesting side's request stream has no gap, and exactly one request with that id is
-   outstanding from that side. A canonical id is a non-bool `int` with 0 <= id < 2**31, or a
-   `str` of 1 to 128 characters all in U+0020..U+007E; nothing else is canonical, not even
-   `1.0`. A side's first tracked request fixes its id kind (int or str), and a request of the
-   other kind is not canonical for it. A side's stream has a gap from the first item it sends
-   that is a JSON object (top level or batch item) and is not exactly one of: a request
-   (`jsonrpc` is `"2.0"`, `method` a `str`, `id` canonical for the side, and tracked within
-   MAX_BATCH items and MAX_PENDING outstanding ids); a notification (`jsonrpc` `"2.0"`,
-   `method` a `str`, no `id` key); a response (`jsonrpc` `"2.0"`, no `method` key, an `id`
-   key, and a `result` or `error` key). A key that is not exactly one of `jsonrpc`, `id`,
-   `method`, `params`, `result`, `error` but equals one when case-folded is a gap, as is a
-   batch item that is not an object, every item past MAX_BATCH, and an ambiguous message
-   (see `parse_message`). A line that is not JSON, or a top-level value that is neither an
-   object nor an array, is not a gap. After a gap on a side, no response to that side's
-   requests is paired for the rest of the session; its requests are still written normally,
-   and the other side is unaffected. Two requests outstanding on one id make it ambiguous
-   until both are answered. The pending key is the pair of the side and the raw canonical id.
-   A response that is not paired is written with no method, tool, identity or allowlisted
-   value, no `tools` event and no registration; it keeps `ok`, `bytes` and a bounded
-   `error.code`, and an `unpaired` field of `"gap"` (the requester's stream has a gap),
-   `"ambiguous"` (two requests were outstanding on the id) or `"unknown"` (no request, or a
+2. `id`: an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any
+   other id is written `"#k"`, k counting the distinct such ids of the session in order of
+   first appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
+   written; pairing reads the raw id.
+
+   Pairing. A message is plain or it is not. Only plain messages are tracked and paired. A
+   message that is not plain is written as an `other` event that carries nothing from it
+   (only `from`), is never paired with anything, and stops pairing for its sender: that side's
+   requests get no paired response for the rest of the session. A response is read through a
+   request's doors only while the requesting side's request stream has no such gap and exactly
+   one request with that id is outstanding from that side. The doors decide what a value is by
+   its exact type (`type(x) is str`, never a subclass).
+
+   Plain, at the parse level (`parse_message`, which is given the raw line): strict UTF-8
+   without a byte order mark; strict JSON with nothing after the value; no repeated key at any
+   depth (after escapes are decoded); no `NaN`, `Infinity` or number that overflows; nesting
+   within the parser's bound. Any other line is `AMBIGUOUS`, because a lenient reader somewhere
+   may take a message out of it. A line that is empty or only JSON whitespace is `BLANK` and is
+   ignored entirely.
+
+   Plain, at the top level: an exact `dict`, or a non-empty `list` of at most MAX_BATCH items
+   that are each such a dict. Any other value is not plain, a scalar that parsed as JSON
+   included. In a batch each item is judged on its own: an item that is not a dict has cause
+   `batch`; items past MAX_BATCH are not recorded, counted in `dropped`, and have cause
+   `batch`.
+
+   Plain, by keys: every top-level key is exactly one of `jsonrpc`, `id`, `method`, `params`,
+   `result`, `error`. There is no list of variants: any other key (a case variant, a control
+   character, a look-alike letter, a trailing space) makes the message not plain.
+
+   Plain, by shape: `jsonrpc` is exactly the `str` `"2.0"`, and the message is exactly one of
+   a request (`method` a `str`, `id` canonical for the side, no `result`, no `error`), a
+   notification (`method` a `str`, no `id` key at all, no `result`, no `error`) and a response
+   (no `method`, an `id` key, exactly one of `result` and `error`). A canonical id is an exact
+   `int` with 0 <= id < 2**31, or an exact `str` of 1 to 128 characters all in U+0020..U+007E;
+   nothing else, not even `1.0`. A side's first tracked request fixes its id kind (int or
+   str); a request of the other kind is not canonical for it. A response whose id is not
+   canonical is plain and pairs with nothing. A request beyond MAX_PENDING outstanding ids is
+   plain, is written, and is not tracked: it stops pairing with cause `limit`.
+
+   Plain, by nested keys: a client's `tools/call` request has an exact `dict` for `params`
+   (when it has `params`), and no key in `params` that is not `name`, `arguments` or `_meta`
+   but looks like one of them; likewise a client's `initialize` request against
+   `protocolVersion`, `clientInfo` and `capabilities`, and its `clientInfo` against `name` and
+   `version`. Other unknown keys are ignored, so newer protocol fields cost nothing. "Looks
+   like" has one definition, `_fold`: NFKC, then case folding, then removal of every character
+   that is not a letter, a digit or an underscore; two keys look alike when their folds are
+   equal. A paired response whose `result` has a key that looks like one that chooses how it
+   is read (`tools` in a `tools/list` result; `serverInfo` with its `name` and `version`,
+   `protocolVersion` and `capabilities` in an `initialize` result; `structuredContent`,
+   `content` and `isError` in a `tools/call` result) is written as an unpaired response with
+   `"unpaired": "ambiguous"` and nothing is registered from it; it does not stop pairing.
+
+   Two requests outstanding on one id make it ambiguous until both are answered. The pending
+   key is the pair of the side and the raw canonical id. After a gap a side's requests are
+   still written through their own doors, and the other side is unaffected. A response that is
+   not paired is written with no method, tool, identity or allowlisted value, no `tools` event
+   and no registration; it keeps `ok`, `bytes` and a bounded `error.code`, and an `unpaired`
+   field: `"gap"` (the requester's stream has a gap), `"ambiguous"` (two requests were
+   outstanding on the id, or the result has a look-alike key) or `"unknown"` (no request, or a
    non-canonical id).
+
+   The caller that reads lines owes the recorder every one: `parse_message` then `message`
+   for a line it has, `lost` for anything it could not hand over whole (a line over its cap,
+   chunks dropped from a queue). A caller that skips a line without calling `lost` breaks the
+   pairing rule. The causes written in `pairing_stopped` are `parse` (`AMBIGUOUS`), `keys`,
+   `shape`, `id`, `kind`, `limit`, `batch`, `lookalike` and `lost`.
 3. `tool`: kept only when the name is exactly one that a `tools/list` result of this session
    listed. A name passes the tool-list door only when it is clean: printable ASCII
    (U+0021..U+007E, with single spaces between such characters), at most 200 characters, no
@@ -79,12 +120,13 @@ The doors:
    written to a session file.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
-`responses` (counts of requests and responses seen), `dropped` (events not written because the
-file was full or a write failed, items past MAX_BATCH, and messages that could not be
-recorded) and `pairing_stopped`. For each of `client` and `server`, `pairing_stopped` is
-`null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is the `seq` of the
-last line written before the gap, and C is one of `shape`, `case`, `id`, `kind`, `limit`,
-`batch`, `ambiguous`. Only integers and these fixed strings are written there.
+`responses` (counts of plain requests and responses seen), `dropped` (events not written
+because the file was full or a write failed, items past MAX_BATCH, notes and `lost` calls that
+were refused, and messages that could not be recorded), `lost` (per side, how many times
+`lost` was called) and `pairing_stopped`. For each of `client` and `server`, `pairing_stopped`
+is `null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is the `seq` of
+the last line written before the gap, and C is one of the causes above. Only integers and
+these fixed strings are written there.
 
 A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
 `what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
@@ -103,6 +145,7 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -118,6 +161,7 @@ from vetlayer.surface import Tool, one_line
 
 __all__ = [
     "AMBIGUOUS",
+    "BLANK",
     "NOTES",
     "KNOWN_CAPABILITIES",
     "KNOWN_METHODS",
@@ -232,7 +276,7 @@ def _parse_entry(entry: object, position: int) -> tuple[str, tuple[str, ...]]:
         f"allowlist entry {position} is not of the form <tool>:args.<key>, "
         "<tool>:result.<key> or <tool>:error.message"
     )
-    if not isinstance(entry, str):
+    if type(entry) is not str:
         raise refusal
     tool, colon, dotted = entry.rpartition(":")
     if not colon or not tool:
@@ -279,17 +323,17 @@ def _make_private_directory(directory: Path) -> None:
 
 def _marker(value: object) -> str:
     """The text that stands for `value`: its type, and its size when it has one."""
-    if isinstance(value, str):
+    if type(value) is str:
         return f"<redacted:{len(value)}>"
-    if isinstance(value, bool):
+    if type(value) is bool:
         return "<redacted:bool>"
-    if isinstance(value, int | float):
+    if type(value) in (int, float):
         return "<redacted:number>"
     if value is None:
         return "<redacted:null>"
-    if isinstance(value, dict):
+    if type(value) is dict:
         return f"<redacted:object:{len(value)}>"
-    if isinstance(value, list):
+    if type(value) is list:
         return f"<redacted:array:{len(value)}>"
     return "<redacted:other>"
 
@@ -330,12 +374,12 @@ class _Walk:
         the tool listed (see `_is_clean`).
         """
         self._nodes += 1
-        if not isinstance(value, dict):
+        if type(value) is not dict:
             return _marker(value)
         written: dict[str, object] = {}
         counted = 0
         for key, item in value.items():
-            if isinstance(key, str) and len(key) <= MAX_NAME and key in declared:
+            if type(key) is str and len(key) <= MAX_NAME and key in declared:
                 written[key] = self.value(item, (_ARGS, key), 1)
             else:
                 counted += 1
@@ -349,9 +393,9 @@ class _Walk:
         if self._nodes >= MAX_NODES or depth > MAX_DEPTH:
             return _marker(value)
         self._nodes += 1
-        if isinstance(value, dict):
+        if type(value) is dict:
             return self._object(value, path, depth)
-        if isinstance(value, list):
+        if type(value) is list:
             return self._array(value, path, depth)
         return self._scalar(value, path, in_array)
 
@@ -361,7 +405,7 @@ class _Walk:
         written: dict[str, object] = {}
         counted = 0
         for key, item in value.items():
-            below = path + (key,) if isinstance(key, str) else None
+            below = path + (key,) if type(key) is str else None
             if below is not None and key != KEY_MARKER and below in self._view.reach:
                 written[key] = self.value(item, below, depth + 1)
             else:
@@ -384,13 +428,13 @@ class _Walk:
     def _scalar(self, value: object, path: tuple[str, ...], in_array: bool) -> object:
         if in_array or path not in self._view.exact:
             return _marker(value)
-        if isinstance(value, str):
+        if type(value) is str:
             return value if _keepable_string(value) else _marker(value)
-        if isinstance(value, bool) or value is None:
+        if type(value) is bool or value is None:
             return value
-        if isinstance(value, int):
+        if type(value) is int:
             return value if abs(value) <= SAFE_INTEGER else _marker(value)
-        if isinstance(value, float):
+        if type(value) is float:
             return value if math.isfinite(value) else _marker(value)
         return _marker(value)
 
@@ -412,7 +456,7 @@ def _is_clean(name: object) -> bool:
     marker), and `one_line` leaves it unchanged. The length is checked before anything else.
     """
     return (
-        isinstance(name, str)
+        type(name) is str
         and 0 < len(name) <= MAX_NAME
         and _CLEAN_NAME.fullmatch(name) is not None
         and "<" not in name
@@ -428,28 +472,24 @@ def _keepable_string(value: str) -> bool:
 
 def _identity(value: object) -> object:
     """A client or server name or version: kept only when short and plain."""
-    if (
-        isinstance(value, str)
-        and len(value) <= MAX_IDENTITY
-        and _IDENTITY.fullmatch(value) is not None
-    ):
+    if type(value) is str and len(value) <= MAX_IDENTITY and _IDENTITY.fullmatch(value) is not None:
         return value
     return _marker(value)
 
 
 def _protocol(value: object) -> str:
-    if isinstance(value, str) and len(value) <= MAX_IDENTITY and _PROTOCOL.fullmatch(value):
+    if type(value) is str and len(value) <= MAX_IDENTITY and _PROTOCOL.fullmatch(value):
         return value
     return "other"
 
 
 def _method(value: object) -> str:
-    return value if isinstance(value, str) and value in KNOWN_METHODS else "other"
+    return value if type(value) is str and value in KNOWN_METHODS else "other"
 
 
 def _error_code(value: object) -> object:
     """A JSON-RPC error code: an integer in +-MAX_ERROR_CODE, else the marker of its type."""
-    plain = isinstance(value, int) and not isinstance(value, bool)
+    plain = type(value) is int
     return value if plain and abs(value) <= MAX_ERROR_CODE else _marker(value)
 
 
@@ -465,10 +505,10 @@ def _encoded_size(member: object) -> int | None:
 def _declared_properties(schema: object) -> tuple[list[str], int]:
     """The clean top-level property names of an input schema (at most MAX_PARAMS), and how many
     names were left out for not being clean."""
-    properties = schema.get("properties") if isinstance(schema, dict) else None
+    properties = schema.get("properties") if type(schema) is dict else None
     declared: list[str] = []
     unclean = 0
-    if isinstance(properties, dict):
+    if type(properties) is dict:
         for raw in properties:
             if not _is_clean(raw):
                 unclean += 1
@@ -479,16 +519,16 @@ def _declared_properties(schema: object) -> tuple[list[str], int]:
 
 def _content_summary(result: dict[Any, Any]) -> tuple[list[dict[str, object]], int]:
     content = result.get("content")
-    blocks = content if isinstance(content, list) else []
+    blocks = content if type(content) is list else []
     summary: list[dict[str, object]] = []
     for block in blocks[:MAX_CONTENT_BLOCKS]:
-        kind = block.get("type") if isinstance(block, dict) else None
-        text = block.get("text") if isinstance(block, dict) else None
-        data = block.get("data") if isinstance(block, dict) else None
-        length = len(text) if isinstance(text, str) else len(data) if isinstance(data, str) else 0
+        kind = block.get("type") if type(block) is dict else None
+        text = block.get("text") if type(block) is dict else None
+        data = block.get("data") if type(block) is dict else None
+        length = len(text) if type(text) is str else len(data) if type(data) is str else 0
         summary.append(
             {
-                "type": kind if isinstance(kind, str) and kind in CONTENT_TYPES else "other",
+                "type": kind if type(kind) is str and kind in CONTENT_TYPES else "other",
                 "len": length,
             }
         )
@@ -540,31 +580,48 @@ def _stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
-class _Ambiguous:
-    """The type of `AMBIGUOUS`."""
+class _Sentinel:
+    """The type of `AMBIGUOUS` and `BLANK`."""
 
-    __slots__ = ()
+    __slots__ = ("_name",)
+
+    def __init__(self, name: str) -> None:
+        self._name = name
 
     def __repr__(self) -> str:
-        return "AMBIGUOUS"
+        return self._name
 
 
-AMBIGUOUS = _Ambiguous()
+AMBIGUOUS = _Sentinel("AMBIGUOUS")
+BLANK = _Sentinel("BLANK")
+_JSON_SPACE = " \t\n\r"
 
 
 def parse_message(text: str | bytes) -> object:
-    """Parse one JSON-RPC message, or return `AMBIGUOUS` when peers could read it differently.
+    """Parse one line the way a strict reader would, or say what a lenient one could do with it.
 
-    Text that is not JSON (including bytes that are not UTF-8) raises `ValueError`; nothing else
-    is raised. The result is `AMBIGUOUS` when any object, at any depth, has two equal keys
-    (after escapes are decoded), when the text holds `NaN`, `Infinity` or `-Infinity`, or when it
-    is nested more deeply than the parser can read (about the interpreter's recursion limit).
-    `Recorder.message` takes `AMBIGUOUS` as a message and stops pairing for that side.
+    The result is the parsed JSON value when the line is strict UTF-8 without a byte order
+    mark, is strict JSON with nothing after the value, has no repeated key at any depth (after
+    escapes are decoded), no `NaN`, `Infinity` or `-Infinity`, no number that overflows to
+    infinity, and is nested no deeper than the parser can read. Every other line is `AMBIGUOUS`:
+    a lenient reader somewhere may take a message out of it, so `Recorder.message` stops pairing
+    for its sender. A line that is empty or only JSON whitespace is `BLANK`, which
+    `Recorder.message` ignores. An argument that is neither `str` nor `bytes` raises
+    `TypeError`; no line raises anything.
     """
-    if isinstance(text, bytes):
-        text = text.decode("utf-8")
-    if not isinstance(text, str):
-        raise ValueError("a message is text or UTF-8 bytes")
+    if type(text) is bytes:
+        try:
+            text = text.decode("utf-8")
+        except UnicodeDecodeError:
+            return AMBIGUOUS
+    if type(text) is not str:
+        raise TypeError("a message is str or bytes")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return AMBIGUOUS
+    if not text.strip(_JSON_SPACE):
+        return BLANK
     ambiguous = False
 
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -578,11 +635,85 @@ def parse_message(text: str | bytes) -> object:
         nonlocal ambiguous
         ambiguous = True
 
+    def number(literal: str) -> float:
+        nonlocal ambiguous
+        value = float(literal)
+        if not math.isfinite(value):
+            ambiguous = True
+        return value
+
     try:
-        value = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
-    except RecursionError:
+        value = json.loads(
+            text, object_pairs_hook=pairs, parse_constant=constant, parse_float=number
+        )
+    except (ValueError, RecursionError):
         return AMBIGUOUS
     return AMBIGUOUS if ambiguous else value
+
+
+def _fold(text: str) -> str:
+    """The one definition of "look-alike": two keys look alike when their folds are equal.
+
+    The fold is NFKC, then case folding, then removal of every character that is not a letter,
+    a digit or an underscore.
+    """
+    return "".join(
+        char
+        for char in unicodedata.normalize("NFKC", text).casefold()
+        if char.isalnum() or char == "_"
+    )
+
+
+def _lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
+    """True when a key of `mapping` is not one of `names` but folds to one of them."""
+    folded = {_fold(name) for name in names}
+    for key in mapping:
+        if type(key) is not str:
+            return True
+        if key not in names and _fold(key) in folded:
+            return True
+    return False
+
+
+_REQUEST_KEYS = {
+    "tools/call": ("name", "arguments", "_meta"),
+    "initialize": ("protocolVersion", "clientInfo", "capabilities"),
+}
+_CLIENT_INFO_KEYS = ("name", "version")
+_RESULT_KEYS = {
+    "tools/list": ("tools",),
+    "initialize": ("serverInfo", "protocolVersion", "capabilities"),
+    "tools/call": ("structuredContent", "content", "isError"),
+}
+
+
+def _request_params_plain(message: dict[Any, Any]) -> bool:
+    """False when a client request's `params` is read by the recorder and is of the wrong type
+    or has a look-alike of a key it reads."""
+    method = message["method"]
+    names = _REQUEST_KEYS.get(method)
+    if names is None or "params" not in message:
+        return True
+    params = message["params"]
+    if type(params) is not dict:
+        return False
+    if _lookalike(params, names):
+        return False
+    info = params.get("clientInfo")
+    return not (
+        method == "initialize" and type(info) is dict and _lookalike(info, _CLIENT_INFO_KEYS)
+    )
+
+
+def _result_lookalike(method: str, result: dict[Any, Any]) -> bool:
+    """True when a result has a key that looks like one that chooses how it is read."""
+    names = _RESULT_KEYS.get(method)
+    if names is None:
+        return False
+    if _lookalike(result, names):
+        return True
+    info = result.get("serverInfo")
+    return method == "initialize" and type(info) is dict and _lookalike(info, _CLIENT_INFO_KEYS)
 
 
 _NO_ALLOWLIST = Allowlist.empty()
@@ -599,11 +730,11 @@ def _id_kind(raw: object) -> str | None:
     characters in U+0020..U+007E. Nothing else is canonical: peers disagree on floats, on
     out-of-range integers, and on every other string.
     """
-    if isinstance(raw, bool):
+    if type(raw) is bool:
         return None
-    if isinstance(raw, int):
+    if type(raw) is int:
         return "int" if 0 <= raw < MAX_ID else None
-    if isinstance(raw, str) and len(raw) <= MAX_ID_TEXT and _CANONICAL_ID_TEXT.fullmatch(raw):
+    if type(raw) is str and len(raw) <= MAX_ID_TEXT and _CANONICAL_ID_TEXT.fullmatch(raw):
         return "str"
     return None
 
@@ -658,6 +789,7 @@ class Recorder:
         self._pending: dict[tuple[str, int | str], _Pending] = {}
         self._gap: dict[str, dict[str, object] | None] = {side: None for side in _SIDES}
         self._id_kind: dict[str, str | None] = {side: None for side in _SIDES}
+        self._lost: dict[str, int] = {side: 0 for side in _SIDES}
         self._id_numbers: dict[bytes, int] = {}
         self._seq = 0
         self._written = 0
@@ -797,11 +929,13 @@ class Recorder:
                 self._dropped += 1
                 return
             side = sender if sender in _SIDES else "other"
+            if message is BLANK:
+                return
             if message is AMBIGUOUS:
-                self._stop_pairing(side, "ambiguous")
+                self._stop_pairing(side, "parse")
                 self._write("other", {"from": side})
                 return
-            batch = isinstance(message, list) and bool(message)
+            batch = type(message) is list and bool(message)
             items = message if batch else [message]
             for item in items[:MAX_BATCH]:
                 try:
@@ -815,6 +949,29 @@ class Recorder:
         except Exception:
             self._dropped += 1
 
+    def lost(self, side: str) -> None:
+        """Say that something `side` sent could not be handed over whole. Never raises.
+
+        The caller reports a line it dropped, cut or could not read, since a peer may have
+        served it. It writes an `other` event with `reason` `"lost"` the first time for a side and
+        only counts later ones (`session_end` has the counts), and stops pairing for that side.
+        A caller that skips a line without calling `lost` breaks the pairing rule. A `side` that
+        is not exactly `"client"` or `"server"` is counted in `dropped`. Does nothing after
+        `close`.
+        """
+        try:
+            if self._closed:
+                return
+            if type(side) is not str or side not in _SIDES:
+                self._dropped += 1
+                return
+            self._lost[side] += 1
+            self._stop_pairing(side, "lost")
+            if self._lost[side] == 1:
+                self._write("other", {"from": side, "reason": "lost"})
+        except Exception:
+            self._dropped += 1
+
     def note(self, what: str) -> None:
         """Write one `note` event naming something the proxy itself did. Never raises.
 
@@ -825,7 +982,7 @@ class Recorder:
         try:
             if self._closed:
                 return
-            if isinstance(what, str) and what in NOTES:
+            if type(what) is str and what in NOTES:
                 self._write("note", {"what": what})
             else:
                 self._dropped += 1
@@ -846,6 +1003,7 @@ class Recorder:
                     "responses": self._responses,
                     "dropped": self._dropped,
                     "pairing_stopped": {side: self._gap[side] for side in _SIDES},
+                    "lost": dict(self._lost),
                 },
                 final=True,
             )
@@ -860,44 +1018,64 @@ class Recorder:
     # Classifying a message
 
     def _handle(self, side: str, message: object, batch: bool) -> None:
-        if isinstance(message, dict):
-            self._check_shape(side, message)
-        elif batch:
-            self._stop_pairing(side, "batch")
-        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        shape, cause = self._classify(side, message, batch)
+        if shape is None:
+            self._stop_pairing(side, cause)
             self._write("other", {"from": side})
-        elif "method" in message:
-            if not isinstance(message["method"], str):
-                self._write("other", {"from": side})
-            elif "id" in message:
-                self._request(side, message)
-            else:
-                self._write("notification", {"from": side, "method": _method(message["method"])})
-        elif "id" in message and ("result" in message or "error" in message):
-            self._response(side, message)
+        elif shape == "request":
+            self._request(side, message)  # type: ignore[arg-type]
+        elif shape == "notification":
+            self._write(
+                "notification",
+                {"from": side, "method": _method(message["method"])},  # type: ignore[index]
+            )
         else:
-            self._write("other", {"from": side})
+            self._response(side, message)  # type: ignore[arg-type]
 
     def _stop_pairing(self, side: str, cause: str) -> None:
         """Stop pairing the responses to `side`'s requests for the rest of the session."""
         if side in _SIDES and self._gap[side] is None:
             self._gap[side] = {"seq": self._seq, "cause": cause}
 
-    def _check_shape(self, side: str, message: dict[Any, Any]) -> None:
-        """A JSON object from `side` that is not exactly a request, a notification or a response
-        is a gap in that side's request stream: a peer might read it as a request."""
+    def _classify(self, side: str, message: object, batch: bool) -> tuple[str | None, str]:
+        """The shape of a plain message, else `(None, cause)`.
+
+        A plain message gives `"request"`, `"notification"` or `"response"` and an empty cause.
+
+        Plain is defined narrowly: an exact `dict` whose every key is one of `jsonrpc`, `id`,
+        `method`, `params`, `result`, `error`; `jsonrpc` exactly `"2.0"`; and exactly one of a
+        request (a `str` method, an id canonical for the side, no result or error), a
+        notification (a `str` method, no `id` key, no result or error) and a response (no
+        method, an `id` key, exactly one of result and error). A client's `tools/call` and
+        `initialize` request must also have no key in `params` (or in `clientInfo`) that is not
+        one the recorder reads but looks like one.
+        """
+        if type(message) is not dict:
+            return None, "batch" if batch else "shape"
         for key in message:
-            if not isinstance(key, str):
-                return self._stop_pairing(side, "shape")
-            if key not in _MESSAGE_KEYS and key.casefold() in _MESSAGE_KEYS:
-                return self._stop_pairing(side, "case")
-        well_formed = message.get("jsonrpc") == "2.0" and (
-            (isinstance(message.get("method"), str) and "method" in message)
-            if "method" in message
-            else "id" in message and ("result" in message or "error" in message)
-        )
-        if not well_formed:
-            self._stop_pairing(side, "shape")
+            if type(key) is not str or key not in _MESSAGE_KEYS:
+                return None, "keys"
+        version = message.get("jsonrpc")
+        if type(version) is not str or version != "2.0":
+            return None, "shape"
+        has_result = "result" in message
+        has_error = "error" in message
+        if "method" in message:
+            if type(message["method"]) is not str or has_result or has_error:
+                return None, "shape"
+            if "id" not in message:
+                return "notification", ""
+            kind = _id_kind(message["id"])
+            if kind is None:
+                return None, "id"
+            if self._id_kind.get(side) not in (None, kind):
+                return None, "kind"
+            if side == "client" and not _request_params_plain(message):
+                return None, "lookalike" if type(message.get("params")) is dict else "shape"
+            return "request", ""
+        if "id" in message and has_result != has_error:
+            return "response", ""
+        return None, "shape"
 
     def _view(self, tool: str | None) -> _View:
         view = self._views.get(tool)
@@ -907,7 +1085,7 @@ class Recorder:
 
     def _listed(self, name: object) -> _Listed | None:
         """The tool of this session whose name is exactly `name`, if one was listed."""
-        if isinstance(name, str) and len(name) <= MAX_NAME:
+        if type(name) is str and len(name) <= MAX_NAME:
             return self._tools.get(name)
         return None
 
@@ -924,7 +1102,7 @@ class Recorder:
         return max(0, round((now - pending.started) * 1000))
 
     def _door_id(self, value: object) -> object:
-        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < MAX_ID:
+        if type(value) is int and 0 <= value < MAX_ID:
             return value
         try:
             canonical = json.dumps(value, sort_keys=True, ensure_ascii=True)
@@ -954,7 +1132,7 @@ class Recorder:
         method = _method(message["method"])
         request_id = self._door_id(message["id"])
         params = message.get("params")
-        params = params if isinstance(params, dict) else {}
+        params = params if type(params) is dict else {}
         event: dict[str, object] = {"from": side, "method": method, "id": request_id}
         pending = _Pending(method, self._tick())
         if side == "client" and method == "tools/call":
@@ -973,15 +1151,15 @@ class Recorder:
             pending.tool = tool
         elif side == "client" and method == "initialize":
             info = params.get("clientInfo")
-            info = info if isinstance(info, dict) else {}
+            info = info if type(info) is dict else {}
             event["client"] = {
                 "name": _identity(info.get("name")),
                 "version": _identity(info.get("version")),
             }
             event["protocol"] = _protocol(params.get("protocolVersion"))
             capabilities = params.get("capabilities")
-            names = list(capabilities) if isinstance(capabilities, dict) else []
-            known = sorted(n for n in names if isinstance(n, str) and n in KNOWN_CAPABILITIES)
+            names = list(capabilities) if type(capabilities) is dict else []
+            known = sorted(n for n in names if type(n) is str and n in KNOWN_CAPABILITIES)
             event["capabilities"] = known
             if len(names) > len(known):
                 event["capabilities_other"] = len(names) - len(known)
@@ -991,16 +1169,12 @@ class Recorder:
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
         """Remember an outstanding request so its response can be paired.
 
-        An id that is not canonical for `side`, or a request beyond MAX_PENDING, is a gap. Once
-        a side has a gap nothing more is tracked for it.
+        The id is canonical for `side` (`_classify` saw to that). A request beyond MAX_PENDING is
+        a gap. Once a side has a gap nothing more is tracked for it.
         """
         if side not in _SIDES or self._gap[side] is not None:
             return
         kind = _id_kind(raw_id)
-        if kind is None:
-            return self._stop_pairing(side, "id")
-        if self._id_kind[side] not in (None, kind):
-            return self._stop_pairing(side, "kind")
         entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
         if entry is not None:
             entry.outstanding += 1
@@ -1041,9 +1215,15 @@ class Recorder:
         pending, why = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")
+        if (
+            pending is not None
+            and type(result) is dict
+            and _result_lookalike(pending.method, result)
+        ):
+            pending, why = None, "ambiguous"
         call = pending is not None and pending.call
         tool = pending.tool if pending is not None else None
-        failed_result = call and isinstance(result, dict) and result.get("isError") is True
+        failed_result = call and type(result) is dict and result.get("isError") is True
         ok = error is None and not failed_result
         event: dict[str, object] = {"from": side, "id": response_id}
         if pending is None:
@@ -1060,22 +1240,22 @@ class Recorder:
         walk = _Walk(self._view(tool) if pending is not None else _NO_VIEW)
         if not ok:
             event["error"] = self._error_event(walk, error)
-        if call and isinstance(result, dict):
+        if call and type(result) is dict:
             event["content"], more = _content_summary(result)
             if more:
                 event["content_more"] = more
             structured = result.get("structuredContent")
-            if isinstance(structured, dict):
+            if type(structured) is dict:
                 event["result"] = walk.value(structured, (_RESULT,), 0)
         if pending is not None and pending.method == "initialize" and side == "server":
-            info = result.get("serverInfo") if isinstance(result, dict) else None
-            info = info if isinstance(info, dict) else {}
+            info = result.get("serverInfo") if type(result) is dict else None
+            info = info if type(info) is dict else {}
             event["server"] = {
                 "name": _identity(info.get("name")),
                 "version": _identity(info.get("version")),
             }
             event["protocol"] = _protocol(
-                result.get("protocolVersion") if isinstance(result, dict) else None
+                result.get("protocolVersion") if type(result) is dict else None
             )
         self._write("response", event)
         if pending is not None and pending.method == "tools/list" and side == "server" and ok:
@@ -1083,7 +1263,7 @@ class Recorder:
 
     @staticmethod
     def _error_event(walk: _Walk, error: object) -> dict[str, object]:
-        if isinstance(error, dict):
+        if type(error) is dict:
             message = walk.value(error.get("message"), (_ERROR, "message"), 0)
             return {"code": _error_code(error.get("code")), "message": message}
         return {"code": None, "message": _marker(error)}
@@ -1091,15 +1271,15 @@ class Recorder:
     # Tool lists
 
     def _tools_event(self, result: object) -> None:
-        listed = result.get("tools") if isinstance(result, dict) else None
-        if not isinstance(listed, list):
+        listed = result.get("tools") if type(result) is dict else None
+        if type(listed) is not list:
             return
         tools: list[dict[str, object]] = []
         params: dict[str, list[str]] = {}
         params_unclean: dict[str, int] = {}
         unclean = max(0, len(listed) - MAX_TOOLS)
         for raw in listed[:MAX_TOOLS]:
-            name = raw.get("name") if isinstance(raw, dict) else None
+            name = raw.get("name") if type(raw) is dict else None
             if not _is_clean(name):
                 unclean += 1
                 continue

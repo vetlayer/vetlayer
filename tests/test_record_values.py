@@ -101,13 +101,11 @@ ID_CASES = [
 
 @pytest.mark.parametrize(("sent", "written"), ID_CASES)
 def test_ids_are_small_non_negative_integers_or_numbered(session_, sent, written):
-    session_.client({"jsonrpc": "2.0", "id": sent, "method": "ping"})
-    session_.server({"jsonrpc": "2.0", "id": sent, "method": "ping"})
     session_.server({"jsonrpc": "2.0", "id": sent, "result": {}})
     session_.client({"jsonrpc": "2.0", "id": sent, "result": {}})
     session_.server({"jsonrpc": "2.0", "id": sent, "error": {"code": 1}})
     ids = [e["id"] for e in session_.events() if "id" in e]
-    assert ids == [written] * 5
+    assert ids == [written] * 3
     assert all(type(i) is type(written) for i in ids)
 
 
