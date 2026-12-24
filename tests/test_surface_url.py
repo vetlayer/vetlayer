@@ -639,3 +639,61 @@ def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
         stub.hang_list = True
         load_url(f"{stub.origin}/mcp", timeout_s=0.5)
     assert caught.value.kind == "timeout"
+
+
+# --- a location in an error message never holds text the server chose ----------------------
+
+LOCATION_MARKER = "MARKER-" + "xyz-4417"
+
+
+def serving_a_tool_with_a_bad_property(stack: ExitStack):
+    """A stub whose tool lists a property whose definition is the number 5.
+
+    The handshake succeeds, then the SDK validates the tools/list result and names the
+    property by its key.
+    """
+    stub = stack.enter_context(stub_server("tools"))
+    stub.tools = [
+        {
+            "name": "get_thing",
+            "description": "d",
+            "inputSchema": {"type": "object", "properties": {LOCATION_MARKER: 5}},
+        }
+    ]
+    return stub
+
+
+def test_a_location_names_fields_and_never_a_key_the_server_chose():
+    with ExitStack() as stack:
+        stub = serving_a_tool_with_a_bad_property(stack)
+        with pytest.raises(SurfaceError) as excinfo:
+            load_url(stub.origin + "/mcp", timeout_s=GENEROUS_TIMEOUT_S)
+    message = str(excinfo.value)
+    assert LOCATION_MARKER not in message
+    assert "tools[0].inputSchema.properties.*" in message
+
+
+def test_lint_url_does_not_print_a_key_the_server_chose():
+    from test_cli import invoke
+
+    with ExitStack() as stack:
+        stub = serving_a_tool_with_a_bad_property(stack)
+        result = invoke("lint", "--url", stub.origin + "/mcp")
+    assert result.exit_code == 2
+    assert LOCATION_MARKER not in result.stdout + result.stderr
+    assert "tools[0].inputSchema.properties.*" in result.stderr
+
+
+def test_format_loc_echoes_only_known_field_names():
+    from vetlayer.surface import _format_loc
+
+    loc = ("tools", 0, "inputSchema", "properties", LOCATION_MARKER, "dict[str,any]")
+    assert _format_loc(loc) == "tools[0].inputSchema.properties.*.*"
+    assert _format_loc(("tools", 12, "input_schema")) == "tools[12].input_schema"
+    assert _format_loc((LOCATION_MARKER,)) == "*"
+
+
+def test_format_loc_is_cut_at_one_hundred_characters():
+    from vetlayer.surface import _format_loc
+
+    assert len(_format_loc(("tools", *(0,) * 60))) == 100

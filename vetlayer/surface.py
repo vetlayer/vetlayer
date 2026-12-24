@@ -357,7 +357,11 @@ def _invalid_result(exc: ValidationError, prefix: tuple[str | int, ...]) -> Surf
 
 
 def _locations(exc: ValidationError, prefix: tuple[str | int, ...]) -> str:
-    """Up to three `location: error type` pairs from a validation failure, without values."""
+    """Up to three `location: error type` pairs from a validation failure, without values.
+
+    A location holds only list indexes and field names from `_LOCATION_WORDS`; every other
+    part, including a dictionary key the server chose, is written as `*`.
+    """
     locations: list[str] = []
     for error in exc.errors(include_input=False, include_url=False):
         location = f"{_format_loc(prefix + tuple(error['loc']))}: {error['type']}"
@@ -366,13 +370,34 @@ def _locations(exc: ValidationError, prefix: tuple[str | int, ...]) -> str:
     return "; ".join(locations[:3])
 
 
+def _field_names(model: type[BaseModel]) -> set[str]:
+    return {
+        name for field, info in model.model_fields.items() for name in (field, info.alias) if name
+    }
+
+
+# The only text a location may echo: the wire and Python names of the fields of `Tool` and
+# `Surface`, and the fixed field names of the SDK's tools/list result that a location can name.
+_LOCATION_WORDS = frozenset(
+    _field_names(Tool)
+    | _field_names(Surface)
+    | {"tools", "properties", "required", "result", "nextCursor", "type", "items", "enum"}
+)
+
+
 def _format_loc(loc: tuple[str | int, ...]) -> str:
+    """A location such as `tools[0].inputSchema`, cut to 100 characters.
+
+    An integer is a list index. A string is echoed only when it is in `_LOCATION_WORDS`, so no
+    text from the server can appear, however deeply nested; any other string is written as `*`.
+    """
     text = ""
     for part in loc:
         if isinstance(part, int):
             text += f"[{part}]"
         else:
-            text += f".{part}" if text else str(part)
+            word = part if part in _LOCATION_WORDS else "*"
+            text += f".{word}" if text else word
     return text[:100]
 
 

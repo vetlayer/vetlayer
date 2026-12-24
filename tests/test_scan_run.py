@@ -1141,6 +1141,12 @@ def echoing_tool(where, key):
             "description": "d",
             "inputSchema": {"type": "object", "properties": {"x": shapes[where]}},
         }
+    if where == "invalid-parameter":
+        return {
+            "name": "get_thing",
+            "description": "d",
+            "inputSchema": {"type": "object", "properties": {key: 5}},
+        }
     return {
         "name": "get_thing",
         "description": "d",
@@ -1165,6 +1171,10 @@ def echoing_tool(where, key):
         ("default", ECHO_KEY, ()),
         ("server", ECHO_KEY, ()),
         ("description", AWKWARD_KEY, ("--save-tool-lists",)),
+        ("description", AWKWARD_KEY, ()),
+        ("invalid-parameter", ECHO_KEY, ()),
+        ("invalid-parameter", ECHO_KEY, ("--save-tool-lists",)),
+        ("invalid-parameter", LONG_KEY, ()),
     ],
     ids=[
         "description-saved",
@@ -1181,6 +1191,10 @@ def echoing_tool(where, key):
         "default",
         "server-name",
         "awkward-key",
+        "awkward-key-unsaved",
+        "invalid-parameter",
+        "invalid-parameter-saved",
+        "invalid-long-parameter",
     ],
 )
 def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
@@ -1199,7 +1213,11 @@ def test_a_key_the_server_repeats_is_refused_and_written_nowhere(
     by_url = {row["url"]: row for row in rows(out)}
     refused = by_url[f"http://127.0.0.1:{bad_port}/mcp"]
     assert refused["status"] == "error"
-    assert refused["message"] == scan_module.ECHOED_KEY_MESSAGE
+    if where == "invalid-parameter":
+        # The server's reply is refused as invalid; the message names a location, not the key.
+        assert "not valid" in refused["message"]
+    else:
+        assert refused["message"] == scan_module.ECHOED_KEY_MESSAGE
     assert refused["directory"] == "" and refused["tools"] == ""
     assert not server_directory(out, bad_port).exists()
     kept = by_url[f"http://127.0.0.1:{good_port}/mcp"]
