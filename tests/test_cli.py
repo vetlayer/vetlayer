@@ -878,6 +878,16 @@ def test_lint_help_says_a_repeated_header_value_prints_nothing():
     ) in flat
 
 
+def test_lint_help_says_which_headers_are_checked():
+    _, text = help_rows("--url")
+    flat = " ".join(text.replace("│", " ").split())
+    assert (
+        "A header named Authorization, Proxy-Authorization or Cookie, or with key, token, "
+        "secret, auth or password in its name, is always checked; any other header is "
+        "checked when its value has 12 characters or more."
+    ) in flat
+
+
 def test_lint_fail_on_invalid_value_exits_2(tmp_path):
     result = lint_file(warnings_only_file(tmp_path), "--fail-on", "info")
     assert result.exit_code == 2

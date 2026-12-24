@@ -10,7 +10,7 @@ import anyio
 import typer
 
 from vetlayer import __version__
-from vetlayer.echo import header_secrets, repeats
+from vetlayer.echo import header_pieces, repeats
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
 from vetlayer.rules import Finding, exit_code, run
@@ -66,13 +66,15 @@ class FailOn(StrEnum):
 
 ECHOED_HEADER_MESSAGE = (
     "vetlayer: the server's reply repeats a value given with --header; nothing was printed "
-    "or written. A very short header value matches almost any reply."
+    "or written. A very short value in a header that is always checked matches almost any reply."
 )
 
 
 def _repeats_header(headers: list[tuple[str, str]], *texts: str) -> bool:
-    """Whether any of `texts` repeats a header value, by the rule in `vetlayer.echo`."""
-    return any(repeats(secret, *texts) for _, value in headers for secret in header_secrets(value))
+    """Whether any of `texts` repeats a header value, by the rule for its name (`vetlayer.echo`)."""
+    return any(
+        repeats(piece, *texts) for name, value in headers for piece in header_pieces(name, value)
+    )
 
 
 def _positive(value: float) -> float:
@@ -181,7 +183,9 @@ def lint(
     Prints the tool count and one line per finding. Exits 1 when a finding is
     critical (with --fail-on warning, also a warning), 2 when the server or file
     cannot be read, otherwise 0. With --url, if the server's reply repeats a --header value,
-    nothing is printed or written and the exit code is 2.
+    nothing is printed or written and the exit code is 2. A header named Authorization,
+    Proxy-Authorization or Cookie, or with key, token, secret, auth or password in its name,
+    is always checked; any other header is checked when its value has 12 characters or more.
     """
     if ctx.args:
         raise typer.BadParameter(

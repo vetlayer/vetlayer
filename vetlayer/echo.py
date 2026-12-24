@@ -1,7 +1,8 @@
 """The rule that decides whether a server's reply repeats a secret that was sent to it.
 
 Used by `vetlayer scan` for the key of a `header_env` entry and by `vetlayer lint --url` for
-every `--header` value. Pure functions; nothing here reads or writes anything.
+the `--header` values, chosen by header name (`header_pieces`). Pure functions; nothing here
+reads or writes anything.
 """
 
 import json
@@ -10,6 +11,11 @@ import re
 RUN = 12
 
 _SCHEME_NAME = re.compile(r"[A-Za-z][A-Za-z-]*")
+
+# Header names that always count as credentials, compared without regard to case.
+CREDENTIAL_HEADER_NAMES = ("authorization", "proxy-authorization", "cookie")
+# A header whose name contains any of these, without regard to case, also counts.
+CREDENTIAL_NAME_PARTS = ("key", "token", "secret", "auth", "password")
 
 
 def _runs(secret: str) -> set[str]:
@@ -53,3 +59,31 @@ def header_secrets(value: str) -> list[str]:
         start = 1 if _SCHEME_NAME.fullmatch(words[0]) else 0
         secrets += words[start:]
     return list(dict.fromkeys(secrets))
+
+
+def is_credential_header(name: str) -> bool:
+    """Whether a header is always checked, by its name alone.
+
+    The name, compared without regard to case, is `Authorization`, `Proxy-Authorization` or
+    `Cookie`, or contains `key`, `token`, `secret`, `auth` or `password`.
+    """
+    lowered = name.lower()
+    return lowered in CREDENTIAL_HEADER_NAMES or any(
+        part in lowered for part in CREDENTIAL_NAME_PARTS
+    )
+
+
+def header_pieces(name: str, value: str) -> list[str]:
+    """The pieces of a header value to look for in a reply, by the rule for its name.
+
+    A header for which `is_credential_header` is true gives every piece of
+    `header_secrets(value)`, short ones too. Any other header gives nothing when its value has
+    fewer than `RUN` (12) characters, and otherwise only the pieces of `header_secrets(value)`
+    that have `RUN` or more characters themselves.
+    """
+    secrets = header_secrets(value)
+    if is_credential_header(name):
+        return secrets
+    if len(value) < RUN:
+        return []
+    return [secret for secret in secrets if len(secret) >= RUN]

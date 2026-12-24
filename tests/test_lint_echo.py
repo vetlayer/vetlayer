@@ -9,7 +9,7 @@ from vetlayer.surface import SurfaceError
 
 REFUSAL = (
     "vetlayer: the server's reply repeats a value given with --header; nothing was printed "
-    "or written. A very short header value matches almost any reply."
+    "or written. A very short value in a header that is always checked matches almost any reply."
 )
 
 # Built at run time from harmless pieces.
@@ -216,3 +216,48 @@ def test_json_writes_the_invisible_character_as_an_escape_and_is_not_refused():
         assert result.exit_code in (0, 1)
         assert result.stdout != ""
         assert "\\u00ad" in result.stdout or "\\u200b" in result.stdout
+
+
+# ------------------------------------------------------------------ the header name decides
+
+
+def test_a_plain_version_header_does_not_refuse_a_reply_that_holds_its_value():
+    result = lint_url([tool(name="list_2"), tool(name="get_2")], "stub", ["X-Api-Version: 2"])
+    assert result.exit_code in (0, 1)
+    assert result.stderr == ""
+    assert "list_2" in result.stdout
+
+
+def test_a_plain_header_of_twelve_characters_is_refused_when_repeated_and_eleven_is_not():
+    tools, name = serving("tool-description", "abcdefghijkl")
+    assert_refused(lint_url(tools, name, ["X-Trace: abcdefghijkl"]), "abcdefghijkl")
+    tools, name = serving("tool-description", "abcdefghijk")
+    result = lint_url(tools, name, ["X-Trace: abcdefghijk"])
+    assert result.exit_code in (0, 1)
+    assert result.stderr == ""
+    assert result.stdout != ""
+
+
+def test_a_plain_header_is_checked_by_its_long_word_and_not_its_short_one():
+    value = "short abcdefghijklmnop"
+    tools, name = serving("tool-description", "short")
+    result = lint_url(tools, name, [f"X-Trace: {value}"])
+    assert result.exit_code in (0, 1)
+    assert result.stderr == ""
+    tools, name = serving("tool-description", "abcdefghijkl")
+    assert_refused(lint_url(tools, name, [f"X-Trace: {value}"]), "abcdefghijklmnop")
+
+
+def test_a_short_token_after_a_scheme_in_authorization_is_refused():
+    tools, name = serving("tool-name", "abc")
+    assert_refused(lint_url(tools, name, ["Authorization: Bearer abc"]), "abc")
+
+
+def test_a_short_value_in_a_key_header_is_refused():
+    tools, name = serving("tool-name", "k1")
+    assert_refused(lint_url(tools, name, ["X-API-Key: k1"]), "k1")
+
+
+def test_a_short_cookie_is_refused():
+    tools, name = serving("tool-name", "a=1")
+    assert_refused(lint_url(tools, name, ["Cookie: a=1"]), "a=1")

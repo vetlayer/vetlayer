@@ -346,8 +346,12 @@ def test_the_keys_section_says_a_repeated_header_value_means_no_report():
     text = " ".join(_keys_section().split())
     assert (
         "The key is sent only to the server named in `--url`; it is not printed, logged or "
-        "written to the report. If the server's reply repeats a `--header` value, or any 12 "
-        "characters in a row of it, lint prints an error and no report."
+        "written to the report. Lint checks a header by its name: `Authorization`, "
+        "`Proxy-Authorization`, `Cookie` and any header whose name contains `key`, `token`, "
+        "`secret`, `auth` or `password`, in any letter case, are always checked, and any other "
+        "header is checked when its value has 12 characters or more. If the server's reply "
+        "repeats a checked `--header` value, or any 12 characters in a row of it, lint prints an "
+        "error and no report."
     ) in text
 
 

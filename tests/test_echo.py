@@ -2,7 +2,9 @@
 
 import json
 
-from vetlayer.echo import RUN, header_secrets, repeats
+import pytest
+
+from vetlayer.echo import RUN, header_pieces, header_secrets, is_credential_header, repeats
 
 # Built at run time from harmless pieces; no two 12-character runs of it are equal.
 LONG = "q8Zr3vKx" + "m2Wc7NdJ" + "t5Bh9YpL" + "g4Fs6TeA" + "u1Vo0XiQ"
@@ -78,3 +80,50 @@ def test_header_secrets_edge_cases():
     assert header_secrets("abc def") == ["abc def", "def"]
     assert header_secrets("x1 x1") == ["x1 x1", "x1"]
     assert header_secrets("Bearer Bearer") == ["Bearer Bearer", "Bearer"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Authorization",
+        "authorization",
+        "AUTHORIZATION",
+        "Proxy-Authorization",
+        "pRoXy-AuThOrIzAtIoN",
+        "Cookie",
+        "COOKIE",
+        "X-API-Key",
+        "x-auth-mode",
+        "Csrf-Token",
+        "Client-Secret",
+        "X-Password-Hint",
+        "Authentication",
+    ],
+)
+def test_these_header_names_are_always_checked(name):
+    assert is_credential_header(name) is True
+
+
+@pytest.mark.parametrize(
+    "name", ["X-Api-Version", "Accept-Language", "User-Agent", "X-Request-Id", "X-Trace"]
+)
+def test_these_header_names_are_checked_by_value_length(name):
+    assert is_credential_header(name) is False
+
+
+def test_a_credential_header_checks_every_piece_short_ones_whole():
+    assert header_pieces("Authorization", "Bearer abc") == ["Bearer abc", "abc"]
+    assert header_pieces("X-API-Key", "k1") == ["k1"]
+    assert header_pieces("Cookie", "a=1") == ["a=1"]
+    assert header_pieces("Cookie", "") == []
+
+
+def test_another_header_is_checked_only_from_twelve_characters_and_only_long_pieces():
+    assert header_pieces("X-Api-Version", "2") == []
+    assert header_pieces("X-Trace", "a" * (RUN - 1)) == []
+    assert header_pieces("X-Trace", "a" * RUN) == ["a" * RUN]
+    assert header_pieces("X-Trace", "short abcdefghijklmnop") == [
+        "short abcdefghijklmnop",
+        "abcdefghijklmnop",
+    ]
+    assert header_pieces("X-Trace", "abcdefghijkl mn") == ["abcdefghijkl mn"]
