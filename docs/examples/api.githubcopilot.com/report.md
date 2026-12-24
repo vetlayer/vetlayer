@@ -25,14 +25,14 @@
 
 ## Where to start
 
-17 of github-mcp-server’s 47 tools write without asking a person.
+17 of github-mcp-server’s 47 tools look like writes with no confirmation step.
 
-1. **Put a confirmation step in front of the 17 writes** (R9, 17 tools)
+1. **Add a confirmation step to the 17 tools that look like writes** (R9, 17 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Cut the always-on surface** (R3, whole surface)
-   47 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
+   47 tools, over the budget of 25.
 3. **Say when to use each tool** (R5, 27 tools)
-   27 descriptions are too thin to choose from.
+   27 descriptions are under 20 words.
 
 ## Findings
 
@@ -40,7 +40,7 @@
 
 Critical, the whole surface
 
-47 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
+47 tools, over the budget of 25.
 
 Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand.
 
@@ -52,9 +52,9 @@ Warning, 6 tools
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
-| list\_commits | “Get list of commits of a branch in a GitHub repository. Returns at least 30 results per page by default, but can return more if specified using the perPage para…” | Same action as "search\_commits" (same verb and object in the name). |
-| list\_issues | “List issues in a GitHub repository. For pagination, use the 'endCursor' from the previous response's 'pageInfo' in the 'after' parameter.” | Same action as "search\_issues" (same verb and object in the name). |
-| list\_pull\_requests | “List pull requests in a GitHub repository. If the user specifies an author, then DO NOT use this tool and use the search\_pull\_requests tool instead.” | Same action as "search\_pull\_requests" (same verb and object in the name). |
+| list\_commits | “Get list of commits of a branch in a GitHub repository. Returns at least 30 results per page by default, but can return more if specified using the perPage para…” | Looks like the same action as "search\_commits" (same verb and object in the name). |
+| list\_issues | “List issues in a GitHub repository. For pagination, use the 'endCursor' from the previous response's 'pageInfo' in the 'after' parameter.” | Looks like the same action as "search\_issues" (same verb and object in the name). |
+| list\_pull\_requests | “List pull requests in a GitHub repository. If the user specifies an author, then DO NOT use this tool and use the search\_pull\_requests tool instead.” | Looks like the same action as "search\_pull\_requests" (same verb and object in the name). |
 
 Fix: Keep one tool and remove or rename the other.
 

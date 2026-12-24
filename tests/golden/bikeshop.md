@@ -25,14 +25,14 @@
 
 ## Where to start
 
-Four of bikeshop’s nine tools write without asking a person.
+Four of bikeshop’s nine tools look like writes with no confirmation step.
 
-1. **Put a confirmation step in front of the 4 writes** (R9, 4 tools)
+1. **Add a confirmation step to the 4 tools that look like writes** (R9, 4 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Name tools for tasks, not endpoints** (R1, whole surface)
    8 of the 9 names are a verb and a noun in the shape of a REST endpoint.
 3. **Say when to use each tool** (R5, 9 tools)
-   9 descriptions are too thin to choose from. None of them says when to reach for the tool.
+   9 descriptions are under 20 words. None of them says when to reach for the tool.
 
 ## Findings
 

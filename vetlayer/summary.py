@@ -15,7 +15,7 @@ server's name inside a lead is given by the caller already formatted for its for
 """
 
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from vetlayer.rules import NOT_RUN, RULES, SEVERITY_ORDER, Finding
@@ -81,8 +81,11 @@ class Wording:
 
 R5_NONE_SAYS_WHEN = "None of them says when to reach for the tool."
 R5_IT_DOES_NOT = "It does not say when to reach for the tool."
-_R5_STEP = "{k} descriptions are too thin to choose from."
-_R5_STEP_ONE = "1 description is too thin to choose from."
+_R5_STEP = "{k} descriptions are under {words} words."
+_R5_STEP_ONE = "1 description is under {words} words."
+R5_LEAD_EMPTY = "{K} of {s}’s {N} tools have an empty description."
+R5_LEAD_EMPTY_ONE = "{K} of {s}’s {N} tools has an empty description."
+R5_LEAD_EMPTY_ONLY = "{S}’s only tool has an empty description."
 _R6_STEP = "{k} tools ask for more than six required parameters or take a free-form object."
 _R6_STEP_ONE = "1 tool asks for more than six required parameters or takes a free-form object."
 _R7_STEP = "{k} tools list the allowed values in a description, with no enum in the schema."
@@ -107,38 +110,28 @@ WORDING: dict[str, Wording] = {
         lead_only="{S}’s only tool is named like a REST endpoint.",
     ),
     "R2": Wording(
-        heading="Fold the reads into fewer, broader tools",
-        heading_one="Fold the reads into fewer, broader tools",
-        sentence="{r} tools read and {w} write. Reads can be few and broad.",
-        sentence_one="{r} tools read and {w} writes. Reads can be few and broad.",
-        section="{r} tools read and {w} write.",
-        section_one="{r} tools read and {w} writes.",
-        lead="{S} has {R} tools that read and {W} that write.",
-        lead_one="{S} has {R} tools that read and {W} that writes.",
-        lead_only="{S} has {R} tools that read and {W} that write.",
+        heading="Fold the tools that look like reads into fewer, broader ones",
+        heading_one="Fold the tools that look like reads into fewer, broader ones",
+        sentence="{r} tools look like reads and {w} look like writes. Reads can be few and broad.",
+        sentence_one=(
+            "{r} tools look like reads and {w} looks like a write. Reads can be few and broad."
+        ),
+        section="{r} tools look like reads and {w} look like writes.",
+        section_one="{r} tools look like reads and {w} looks like a write.",
+        lead="{S} has {R} tools that look like reads and {W} that look like writes.",
+        lead_one="{S} has {R} tools that look like reads and {W} that looks like a write.",
+        lead_only="{S} has {R} tools that look like reads and {W} that look like writes.",
     ),
     "R3": Wording(
         heading="Cut the always-on surface",
         heading_one="Cut the always-on surface",
-        sentence=(
-            "{n} tools, over the budget of {limit}. "
-            "Agents choose worse and context fills as tools grow."
-        ),
-        sentence_one=(
-            "{n} tools, over the budget of {limit}. "
-            "Agents choose worse and context fills as tools grow."
-        ),
-        section=(
-            "{n} tools, over the budget of {limit}. "
-            "Agents choose worse and context fills as tools grow."
-        ),
-        section_one=(
-            "{n} tools, over the budget of {limit}. "
-            "Agents choose worse and context fills as tools grow."
-        ),
-        lead="{S} puts {N} tools in front of the agent on every turn.",
-        lead_one="{S} puts {N} tools in front of the agent on every turn.",
-        lead_only="{S} puts {N} tools in front of the agent on every turn.",
+        sentence="{n} tools, over the budget of {limit}.",
+        sentence_one="{n} tools, over the budget of {limit}.",
+        section="{n} tools, over the budget of {limit}.",
+        section_one="{n} tools, over the budget of {limit}.",
+        lead="{S} lists {N} tools, over the budget of {limit}.",
+        lead_one="{S} lists {N} tools, over the budget of {limit}.",
+        lead_only="{S} lists {N} tools, over the budget of {limit}.",
     ),
     "R4": Wording(
         heading="Keep one tool per action",
@@ -158,9 +151,9 @@ WORDING: dict[str, Wording] = {
         sentence_one=_R5_STEP_ONE,
         section=_R5_STEP,
         section_one=_R5_STEP_ONE,
-        lead="{K} of {s}’s {N} tools have a description too thin to choose from.",
-        lead_one="{K} of {s}’s {N} tools has a description too thin to choose from.",
-        lead_only="{S}’s only tool has a description too thin to choose from.",
+        lead="{K} of {s}’s {N} tools have a description under {words} words.",
+        lead_one="{K} of {s}’s {N} tools has a description under {words} words.",
+        lead_only="{S}’s only tool has a description under {words} words.",
     ),
     "R6": Wording(
         heading=R6_HEADING_BOTH,
@@ -169,9 +162,18 @@ WORDING: dict[str, Wording] = {
         sentence_one=_R6_STEP_ONE,
         section=_R6_STEP,
         section_one=_R6_STEP_ONE,
-        lead="{K} of {s}’s {N} tools leave an agent guessing at parameters.",
-        lead_one="{K} of {s}’s {N} tools leaves an agent guessing at parameters.",
-        lead_only="{S}’s only tool leaves an agent guessing at parameters.",
+        lead=(
+            "{K} of {s}’s {N} tools ask for more than six required parameters "
+            "or take a free-form object."
+        ),
+        lead_one=(
+            "{K} of {s}’s {N} tools asks for more than six required parameters "
+            "or takes a free-form object."
+        ),
+        lead_only=(
+            "{S}’s only tool asks for more than six required parameters "
+            "or takes a free-form object."
+        ),
     ),
     "R7": Wording(
         heading="List allowed values as enums",
@@ -180,13 +182,13 @@ WORDING: dict[str, Wording] = {
         sentence_one=_R7_STEP_ONE,
         section=_R7_STEP,
         section_one=_R7_STEP_ONE,
-        lead="{K} of {s}’s {N} tools accept values the server will reject.",
-        lead_one="{K} of {s}’s {N} tools accepts values the server will reject.",
-        lead_only="{S}’s only tool accepts values the server will reject.",
+        lead="{K} of {s}’s {N} tools take free text where the allowed values are known.",
+        lead_one="{K} of {s}’s {N} tools takes free text where the allowed values are known.",
+        lead_only="{S}’s only tool takes free text where the allowed values are known.",
     ),
     "R9": Wording(
-        heading="Put a confirmation step in front of the {k} writes",
-        heading_one="Put a confirmation step in front of the write",
+        heading="Add a confirmation step to the {k} tools that look like writes",
+        heading_one="Add a confirmation step to the tool that looks like a write",
         sentence=(
             "None has a confirmation parameter, and no propose or confirm tool sits beside it."
         ),
@@ -201,13 +203,13 @@ WORDING: dict[str, Wording] = {
             "It looks like a write, and has no confirmation parameter and "
             "no propose or confirm tool beside it."
         ),
-        lead="{K} of {s}’s {N} tools write without asking a person.",
-        lead_one="{K} of {s}’s {N} tools writes without asking a person.",
-        lead_only="{S}’s only tool writes without asking a person.",
+        lead="{K} of {s}’s {N} tools look like writes with no confirmation step.",
+        lead_one="{K} of {s}’s {N} tools looks like a write with no confirmation step.",
+        lead_only="{S}’s only tool looks like a write with no confirmation step.",
     ),
     "R11": Wording(
-        heading="Make the {k} writes safe to retry",
-        heading_one="Make the write safe to retry",
+        heading="Make the {k} tools that look like writes safe to retry",
+        heading_one="Make the tool that looks like a write safe to retry",
         sentence="None takes an idempotency key, so a retried call may repeat the write.",
         sentence_one="It takes no idempotency key, so a retried call may repeat the write.",
         section=(
@@ -283,6 +285,9 @@ def _collect_wording() -> tuple[str, ...]:
             R5_SOME_EMPTY,
             R5_ALL_EMPTY,
             R5_ALL_EMPTY_ONE,
+            R5_LEAD_EMPTY,
+            R5_LEAD_EMPTY_ONE,
+            R5_LEAD_EMPTY_ONLY,
             R5_MORE,
             R5_MORE_ONE,
             R5_ONLY_INFO,
@@ -926,6 +931,7 @@ def _format_args(facts: _Facts, server_mid: str, server_start: str) -> dict[str,
         "w": str(facts.w),
         "W": _num(facts.w),
         "limit": str(facts.limit),
+        "words": str(MIN_WORDS),
         "s": server_mid,
         "S": server_start,
     }
@@ -936,12 +942,20 @@ def _first_seen(facts: _Facts) -> str:
     return seen or fix
 
 
+def _all_empty(facts: _Facts) -> bool:
+    """True for R5 when every description it counts is empty."""
+    return facts.rule_id == "R5" and facts.k > 0 and facts.empty == facts.k
+
+
 def _step_sentence(facts: _Facts, args: dict[str, str]) -> tuple[str, bool]:
     """The step sentence of a rule and whether it holds cleaned server text."""
     if not facts.ok:
         return _first_seen(facts), True
     row = WORDING[facts.rule_id]
-    text = (row.sentence_one if _single(facts) else row.sentence).format(**args)
+    if _all_empty(facts):
+        text = (R5_ALL_EMPTY_ONE if facts.k == 1 else R5_ALL_EMPTY).format(**args) + "."
+    else:
+        text = (row.sentence_one if _single(facts) else row.sentence).format(**args)
     if facts.rule_id == "R5" and facts.silent:
         text += " " + (R5_IT_DOES_NOT if facts.k == 1 else R5_NONE_SAYS_WHEN)
     return text, False
@@ -960,6 +974,10 @@ def _make_step(facts: _Facts, tools: int, server: str | None) -> Step:
         row = WORDING[facts.rule_id]
         heading = facts.heading or (row.heading_one if _single(facts) else row.heading)
         heading = heading.format(**args)
+        if _all_empty(facts):
+            row = replace(
+                row, lead=R5_LEAD_EMPTY, lead_one=R5_LEAD_EMPTY_ONE, lead_only=R5_LEAD_EMPTY_ONLY
+            )
         if tools == 1:
             template = row.lead_only
         else:

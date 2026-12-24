@@ -25,14 +25,14 @@
 
 ## Where to start
 
-One of stripe-mcp’s 11 tools writes without asking a person.
+One of stripe-mcp’s 11 tools looks like a write with no confirmation step.
 
-1. **Put a confirmation step in front of the write** (R9, 1 tool)
+1. **Add a confirmation step to the tool that looks like a write** (R9, 1 tool)
    It has no confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Keep one tool per action** (R4, 1 pair)
    2 tools look like the same action as another tool.
 3. **Say when to use each tool** (R5, 2 tools)
-   2 descriptions are too thin to choose from.
+   2 descriptions are under 20 words.
 
 ## Findings
 
@@ -40,7 +40,7 @@ One of stripe-mcp’s 11 tools writes without asking a person.
 
 Warning, the whole surface
 
-8 tools read and 2 write.
+8 tools look like reads and 2 look like writes.
 
 Fix: Fold the reads into a few broad search tools with filters, and keep one tool per write.
 
@@ -52,7 +52,7 @@ Two tools look like the same action.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
-| stripe\_api\_search | “Deprecated: \`stripe\_api\_search\` has been replaced by \`stripe\_search\`. Do not call this tool. Call \`stripe\_search\` instead to search Stripe API operations.” | Same action as "stripe\_api\_read" (same verb and object in the name). |
+| stripe\_api\_search | “Deprecated: \`stripe\_api\_search\` has been replaced by \`stripe\_search\`. Do not call this tool. Call \`stripe\_search\` instead to search Stripe API operations.” | Looks like the same action as "stripe\_api\_read" (same verb and object in the name). |
 
 Fix: Keep one tool and remove or rename the other.
 

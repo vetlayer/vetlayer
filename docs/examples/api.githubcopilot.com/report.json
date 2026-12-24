@@ -2879,7 +2879,7 @@
       "rule": "R3",
       "severity": "critical",
       "tool": null,
-      "message": "47 tools, over the budget of 25: agents choose worse and context fills as tools grow; keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
+      "message": "47 tools, over the budget of 25: keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
       "fix": "keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand",
       "doc": "https://vetlayer.dev/rules#r3",
       "evidence": [
@@ -3861,7 +3861,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "list_commits",
-      "message": "same action as \"search_commits\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"search_commits\" (same verb and object in the name): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -3887,7 +3887,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "list_issues",
-      "message": "same action as \"search_issues\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"search_issues\" (same verb and object in the name): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [
@@ -3913,7 +3913,7 @@
       "rule": "R4",
       "severity": "warning",
       "tool": "list_pull_requests",
-      "message": "same action as \"search_pull_requests\" (same verb and object in the name): keep one tool and remove or rename the other",
+      "message": "looks like the same action as \"search_pull_requests\" (same verb and object in the name): keep one tool and remove or rename the other",
       "fix": "keep one tool and remove or rename the other",
       "doc": "https://vetlayer.dev/rules#r4",
       "evidence": [

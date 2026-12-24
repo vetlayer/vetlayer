@@ -368,11 +368,11 @@ def test_where_to_start_has_the_lead_and_up_to_three_steps_with_a_chip_each():
     block = sections(bikeshop_report()).find("section", "block")[0]
     assert block.find("h2")[0].text() == "Where to start"
     assert block.find("p", "lead")[0].text() == (
-        "Four of bikeshop\u2019s nine tools write without asking a person."
+        "Four of bikeshop\u2019s nine tools look like writes with no confirmation step."
     )
     steps = block.find("ol", "steps")[0].find("li")
     assert [li.find("h3")[0].text() for li in steps] == [
-        "Put a confirmation step in front of the 4 writes",
+        "Add a confirmation step to the 4 tools that look like writes",
         "Name tools for tasks, not endpoints",
         "Say when to use each tool",
     ]

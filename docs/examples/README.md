@@ -16,6 +16,8 @@ vetlayer lint --url https://mcp.stripe.com --header "Authorization: Bearer $STRI
 
 All three servers accepted `Authorization: Bearer <key>`; no other header scheme was needed.
 
+After the runs, the wording of some findings (the messages of R2, R3 and R4) was changed in the saved `report.json` files with a script, with no new run and no change in what was found.
+
 To render the Markdown from the saved JSON without calling the server again:
 
 ```python
@@ -42,7 +44,7 @@ A server can list different tools for different keys (scopes on a GitHub token, 
 ## What a lint report cannot see
 
 - Lint reads only the tool list: names, descriptions, input schemas and annotations. It does not call tools, so it knows nothing of results, errors, or how a client asks the person before a call.
-- The write rules (R9, R11 and the ratio in R2) decide what is a write from the annotations a server sets, then from a fixed list of verbs in the tool's name, or as the first word of its description (the list is in `vetlayer/rules/words.py`). A tool with neither hint set to true and no listed verb is not counted either way. In these reports that leaves out, for example, `fork_repository` and `request_copilot_review` (GitHub). The Stripe report's "8 read tools for 2 write tools" is counted the same way.
+- The write rules (R9, R11 and the ratio in R2) decide what is a write from the annotations a server sets, then from a fixed list of verbs in the tool's name, or as the first word of its description (the list is in `vetlayer/rules/words.py`). A tool with neither hint set to true and no listed verb is not counted either way. In these reports that leaves out, for example, `fork_repository` and `request_copilot_review` (GitHub). The Stripe report's "8 tools look like reads and 2 look like writes" is counted the same way.
 - Lint reads what the annotations say; it cannot check that a tool marked `readOnlyHint` changes nothing, and it cannot tell whether a server confirms a write in some way the tool list does not show.
 - R4 compares names and descriptions, not behaviour. Two tools it pairs (a `list_` and a `search_` tool for the same object, or tools with templated descriptions) may be different on purpose.
 - Five more rules (R8, R10, R12, R13 and R14) need recorded sessions or server configuration, and are not in these reports.

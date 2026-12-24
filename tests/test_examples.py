@@ -438,7 +438,9 @@ def test_uncounted_tools_named_on_the_page_are_listed_and_have_no_write_finding(
 
 def test_quoted_read_write_counts_appear_in_an_r2_message():
     text = _read(EXAMPLES / "README.md")
-    quoted = re.findall(r"\b\d+ read tools? for \d+ write tools?\b", text)
+    quoted = re.findall(
+        r"\b\d+ tools look like reads and \d+ (?:looks? like a write|look like writes)\b", text
+    )
     assert quoted
     messages = [f.message for h in HOSTS for f in _report(h).findings if f.rule == "R2"]
     for q in quoted:
@@ -507,3 +509,14 @@ def test_report_json_is_byte_for_byte_what_the_tool_writes(host):
 @pytest.mark.parametrize("host", HOSTS)
 def test_every_finding_has_a_fix_and_evidence_that_indexes_the_held_text(host):
     check_findings_carry_fix_and_evidence(_report(host))
+
+
+def test_the_readmes_say_the_wording_was_changed_after_the_runs_and_use_the_new_words():
+    examples = _read(EXAMPLES / "README.md")
+    assert "the wording of some findings (the messages of R2, R3 and R4) was changed" in examples
+    assert "no new run and no change in what was found" in examples
+    top = _read(ROOT / "README.md")
+    assert "17 tools that look like writes have no confirmation parameter" in top
+    assert "17 write tools" not in top and "The general write tool" not in top
+    assert "nothing was edited" not in top
+    assert "wording of some findings was changed" in top

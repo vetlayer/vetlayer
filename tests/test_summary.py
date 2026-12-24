@@ -354,30 +354,33 @@ def test_r2_reads_its_counts_from_the_note():
     result = summarize(
         rep(names(11), [r2_finding("8 read tools and 2 write tools")]), server="shop"
     )
-    assert step_of(result, "R2").heading == "Fold the reads into fewer, broader tools"
-    assert step_of(result, "R2").sentence == (
-        "8 tools read and 2 write. Reads can be few and broad."
+    assert (
+        step_of(result, "R2").heading
+        == "Fold the tools that look like reads into fewer, broader ones"
     )
-    assert section(result, "R2").sentence == "8 tools read and 2 write."
-    assert result.lead == "shop has eight tools that read and two that write."
+    assert step_of(result, "R2").sentence == (
+        "8 tools look like reads and 2 look like writes. Reads can be few and broad."
+    )
+    assert section(result, "R2").sentence == "8 tools look like reads and 2 look like writes."
+    assert result.lead == "shop has eight tools that look like reads and two that look like writes."
     one = summarize(rep(names(11), [r2_finding("12 read tools and 1 write tool")]), server="shop")
-    assert step_of(one, "R2").sentence == "12 tools read and 1 writes. Reads can be few and broad."
-    assert section(one, "R2").sentence == "12 tools read and 1 writes."
-    assert one.lead == "shop has 12 tools that read and one that writes."
+    assert step_of(one, "R2").sentence == (
+        "12 tools look like reads and 1 looks like a write. Reads can be few and broad."
+    )
+    assert section(one, "R2").sentence == "12 tools look like reads and 1 looks like a write."
+    assert one.lead == "shop has 12 tools that look like reads and one that looks like a write."
 
 
 def test_r3_reads_n_and_the_limit_from_the_note():
     result = summarize(rep(names(3), [r3_finding("139 tools; the budget is 25")]), server="shop")
     assert step_of(result, "R3").heading == "Cut the always-on surface"
-    expected = (
-        "139 tools, over the budget of 25. Agents choose worse and context fills as tools grow."
-    )
+    expected = "139 tools, over the budget of 25."
     assert step_of(result, "R3").sentence == expected
     assert section(result, "R3").sentence == expected
-    assert result.lead == "shop puts 139 tools in front of the agent on every turn."
+    assert result.lead == "shop lists 139 tools, over the budget of 25."
     assert summarize(
         rep(names(3), [r3_finding("9 tools; the budget is 5")]), server="shop"
-    ).lead == ("shop puts nine tools in front of the agent on every turn.")
+    ).lead == ("shop lists nine tools, over the budget of 5.")
 
 
 # ---------------------------------------------------------------- fallbacks
@@ -416,13 +419,13 @@ def test_facts_that_are_missing_or_do_not_parse_use_the_fallback_wording(finding
 
 def test_a_nine_digit_number_still_parses():
     result = summarize(rep(["a"], [r3_finding("123456789 tools; the budget is 25")]))
-    assert step_of(result, "R3").sentence.startswith("123456789 tools, over the budget of 25.")
+    assert step_of(result, "R3").sentence == "123456789 tools, over the budget of 25."
 
 
 def test_r5_without_evidence_keeps_its_wording_but_does_not_claim_silence():
     found = [fnd("R5", "warning", "a"), fnd("R5", "warning", "b")]
     step = step_of(summarize(rep(["a", "b"], found)), "R5")
-    assert step.sentence == "2 descriptions are too thin to choose from."
+    assert step.sentence == "2 descriptions are under 20 words."
 
 
 def test_the_fallback_step_sentence_is_the_first_findings_seen_as_a_sentence():
@@ -454,17 +457,19 @@ def test_the_steps_of_the_bike_shop():
     result = summarize(bikeshop(), server="bikeshop")
     assert chips(result) == ["R9, 4 tools", "R1, whole surface", "R5, 9 tools"]
     assert [s.heading for s in result.steps] == [
-        "Put a confirmation step in front of the 4 writes",
+        "Add a confirmation step to the 4 tools that look like writes",
         "Name tools for tasks, not endpoints",
         "Say when to use each tool",
     ]
     assert [s.sentence for s in result.steps] == [
         "None has a confirmation parameter, and no propose or confirm tool sits beside it.",
         "8 of the 9 names are a verb and a noun in the shape of a REST endpoint.",
-        "9 descriptions are too thin to choose from. None of them says when to reach for the tool.",
+        "9 descriptions are under 20 words. None of them says when to reach for the tool.",
     ]
     assert [s.severity for s in result.steps] == ["critical", "critical", "warning"]
-    assert result.lead == "Four of bikeshop’s nine tools write without asking a person."
+    assert (
+        result.lead == "Four of bikeshop’s nine tools look like writes with no confirmation step."
+    )
     assert [s.rule_id for s in result.ranked][:3] == ["R9", "R1", "R5"]
     assert [s.rule_id for s in result.ranked] == ["R9", "R1", "R5", "R6", "R11", "R7", "R4"]
 
@@ -475,9 +480,11 @@ def test_the_steps_of_the_linear_example():
     assert chips(result) == ["R9, 93 tools", "R3, whole surface", "R11, 93 tools"]
     assert by_id(result, "R5").where == "62 tools, 26 info"
     r5_step = step_of(result, "R5")
-    assert r5_step.sentence == "62 descriptions are too thin to choose from."
+    assert r5_step.sentence == "62 descriptions are under 20 words."
     assert "None of them says when" not in r5_step.sentence
-    assert result.lead == "93 of linear-agent’s 139 tools write without asking a person."
+    assert (
+        result.lead == "93 of linear-agent’s 139 tools look like writes with no confirmation step."
+    )
 
 
 def test_r5_says_none_says_when_only_if_every_finding_is_silent():
@@ -486,14 +493,44 @@ def test_r5_says_none_says_when_only_if_every_finding_is_silent():
     heard = [fnd("R5", "warning", "c", evidence=[ev("2 words")])]
     both = summarize(rep(["a", "b", "c"], silent + empty))
     assert step_of(both, "R5").sentence == (
-        "2 descriptions are too thin to choose from. None of them says when to reach for the tool."
+        "2 descriptions are under 20 words. None of them says when to reach for the tool."
     )
     mixed = summarize(rep(["a", "b", "c"], silent + empty + heard))
-    assert step_of(mixed, "R5").sentence == "3 descriptions are too thin to choose from."
+    assert step_of(mixed, "R5").sentence == "3 descriptions are under 20 words."
     info_too = summarize(
         rep(["a", "b", "c"], silent + [fnd("R5", "info", "c", evidence=[ev("x")])])
     )
     assert step_of(info_too, "R5").sentence.endswith("It does not say when to reach for the tool.")
+
+
+def r5_all(severity, count, only=False):
+    found = [fnd("R5", severity, f"t{i}", evidence=[ev("no words")]) for i in range(count)]
+    return summarize(rep([f.tool for f in found] + ([] if only else ["x", "y"]), found), server="s")
+
+
+def test_r5_says_empty_when_every_one_of_them_is_empty():
+    many = r5_all("critical", 3)
+    assert step_of(many, "R5").sentence == (
+        "3 descriptions are empty. None of them says when to reach for the tool."
+    )
+    assert many.lead == "Three of s’s five tools have an empty description."
+    one = r5_all("critical", 1)
+    assert step_of(one, "R5").sentence == (
+        "1 description is empty. It does not say when to reach for the tool."
+    )
+    assert one.lead == "One of s’s three tools has an empty description."
+    assert r5_all("critical", 1, only=True).lead == "s’s only tool has an empty description."
+    some = summarize(
+        rep(
+            ["a", "b"],
+            [fnd("R5", "critical", "a", evidence=[ev("no words")]), fnd("R5", "warning", "b")],
+        ),
+        server="s",
+    )
+    assert step_of(some, "R5").sentence == "2 descriptions are under 20 words."
+    assert some.lead == "Both of s’s two tools have a description under 20 words." or (
+        some.lead == "Two of s’s two tools have a description under 20 words."
+    )
 
 
 def test_critical_rules_come_first_then_more_tools_then_the_lower_rule_number():
@@ -780,26 +817,27 @@ WORDING_ROWS = {
     ),
     "R5": (
         "Say when to use each tool",
-        "4 descriptions are too thin to choose from. None of them says when to reach for the tool.",
-        "Four of shop’s nine tools have a description too thin to choose from.",
+        "4 descriptions are under 20 words. None of them says when to reach for the tool.",
+        "Four of shop’s nine tools have a description under 20 words.",
     ),
     "R6": (
         "Cut the required parameters and give objects a shape",
         "4 tools ask for more than six required parameters or take a free-form object.",
-        "Four of shop’s nine tools leave an agent guessing at parameters.",
+        "Four of shop’s nine tools ask for more than six required parameters "
+        "or take a free-form object.",
     ),
     "R7": (
         "List allowed values as enums",
         "4 tools list the allowed values in a description, with no enum in the schema.",
-        "Four of shop’s nine tools accept values the server will reject.",
+        "Four of shop’s nine tools take free text where the allowed values are known.",
     ),
     "R9": (
-        "Put a confirmation step in front of the 4 writes",
+        "Add a confirmation step to the 4 tools that look like writes",
         "None has a confirmation parameter, and no propose or confirm tool sits beside it.",
-        "Four of shop’s nine tools write without asking a person.",
+        "Four of shop’s nine tools look like writes with no confirmation step.",
     ),
     "R11": (
-        "Make the 4 writes safe to retry",
+        "Make the 4 tools that look like writes safe to retry",
         "None takes an idempotency key, so a retried call may repeat the write.",
         "Four of shop’s nine tools may repeat a write when a call is retried.",
     ),
@@ -807,30 +845,31 @@ WORDING_ROWS = {
 WORDING_ONE = {
     "R5": (
         "Say when to use the tool",
-        "1 description is too thin to choose from. It does not say when to reach for the tool.",
-        "One of shop’s nine tools has a description too thin to choose from.",
-        "shop’s only tool has a description too thin to choose from.",
+        "1 description is under 20 words. It does not say when to reach for the tool.",
+        "One of shop’s nine tools has a description under 20 words.",
+        "shop’s only tool has a description under 20 words.",
     ),
     "R6": (
         "Cut the required parameters and give objects a shape",
         "1 tool asks for more than six required parameters or takes a free-form object.",
-        "One of shop’s nine tools leaves an agent guessing at parameters.",
-        "shop’s only tool leaves an agent guessing at parameters.",
+        "One of shop’s nine tools asks for more than six required parameters "
+        "or takes a free-form object.",
+        "shop’s only tool asks for more than six required parameters or takes a free-form object.",
     ),
     "R7": (
         "List allowed values as enums",
         "1 tool lists the allowed values in a description, with no enum in the schema.",
-        "One of shop’s nine tools accepts values the server will reject.",
-        "shop’s only tool accepts values the server will reject.",
+        "One of shop’s nine tools takes free text where the allowed values are known.",
+        "shop’s only tool takes free text where the allowed values are known.",
     ),
     "R9": (
-        "Put a confirmation step in front of the write",
+        "Add a confirmation step to the tool that looks like a write",
         "It has no confirmation parameter, and no propose or confirm tool sits beside it.",
-        "One of shop’s nine tools writes without asking a person.",
-        "shop’s only tool writes without asking a person.",
+        "One of shop’s nine tools looks like a write with no confirmation step.",
+        "shop’s only tool looks like a write with no confirmation step.",
     ),
     "R11": (
-        "Make the write safe to retry",
+        "Make the tool that looks like a write safe to retry",
         "It takes no idempotency key, so a retried call may repeat the write.",
         "One of shop’s nine tools may repeat a write when a call is retried.",
         "shop’s only tool may repeat a write when a call is retried.",
@@ -864,13 +903,13 @@ def test_wording_rows_in_the_singular_and_for_a_server_with_one_tool(rule):
 def test_the_lead_for_a_server_with_one_tool_uses_the_name_as_given():
     found = [fnd("R9", "critical", "t0")]
     assert summarize(rep(["t0"], found), server="Acme Desk").lead == (
-        "Acme Desk’s only tool writes without asking a person."
+        "Acme Desk’s only tool looks like a write with no confirmation step."
     )
     assert summarize(rep(["t0"], found), server=None).lead == (
-        "This server’s only tool writes without asking a person."
+        "This server’s only tool looks like a write with no confirmation step."
     )
     assert summarize(rep(["t0", "t1"], found), server=None).lead == (
-        "One of this server’s two tools writes without asking a person."
+        "One of this server’s two tools looks like a write with no confirmation step."
     )
 
 
@@ -887,18 +926,20 @@ def test_the_lead_for_a_server_with_one_tool_uses_the_name_as_given():
 def test_numbers_one_to_nine_are_words_in_the_lead_and_numerals_elsewhere(k, n, start):
     result = summarize(rep(names(n), many("R9", "critical", k)), server="s")
     assert result.lead.startswith(start + " s’s 12 tools")
-    assert step_of(result, "R9").heading.endswith(f"in front of the {k} writes") or k == 1
+    assert (
+        step_of(result, "R9").heading.endswith(f"to the {k} tools that look like writes") or k == 1
+    )
 
 
 def test_the_lead_words_for_n():
     result = summarize(rep(names(9), many("R9", "critical", 2)), server="s")
-    assert result.lead == "Two of s’s nine tools write without asking a person."
+    assert result.lead == "Two of s’s nine tools look like writes with no confirmation step."
 
 
 def test_the_server_is_this_server_when_nothing_is_printable():
     found = [r2_finding("8 read tools and 2 write tools")]
     assert summarize(rep(["a"], found), server=None).lead == (
-        "This server has eight tools that read and two that write."
+        "This server has eight tools that look like reads and two that look like writes."
     )
     r4 = [fnd("R4", "warning", "a", evidence=[ev("s", "name"), ev("s", "name", "b")])]
     assert summarize(rep(["a", "b"], r4), server=None).lead == (
@@ -1721,3 +1762,43 @@ def test_two_free_form_objects_of_one_tool_each_show_their_own_description():
 def test_the_first_of_two_parameters_with_one_name_is_the_one_shown():
     tool = two_parameters("p", "p", "from the first", "from the second")
     assert served_texts(tool, "p", "p") == ["from the first", "from the first"]
+
+
+# ---------------------------------------------------------------- only what the list shows
+
+BANNED = re.compile(
+    r"without asking|will reject|agents guess|guessing|agents choose|context fills|"
+    r"on every turn|too thin|same thing|(?<!like the )same action as",
+    re.IGNORECASE,
+)
+
+
+def _banned_in(text: str) -> list[str]:
+    return [m.group(0) for m in BANNED.finditer(text)]
+
+
+def test_our_own_wording_says_only_what_the_tool_list_shows():
+    assert [(t, _banned_in(t)) for t in ALL_WORDING if _banned_in(t)] == []
+
+
+def test_rule_messages_and_fixes_say_only_what_the_tool_list_shows():
+    fixtures = ROOT / "tests" / "fixtures"
+    paths = [fixtures / "bikeshop.json", *sorted(fixtures.glob("*/bad.json"))]
+    assert len(paths) > 5
+    found = []
+    for path in paths:
+        for finding in run(load_file(path)):
+            for text in (finding.message, finding.fix):
+                if _banned_in(text):
+                    found.append((path.name, finding.rule, text))
+    assert found == []
+
+
+def test_goldens_and_example_reports_hold_none_of_the_phrases():
+    paths = [
+        *sorted((ROOT / "tests" / "golden").glob("*")),
+        *sorted((ROOT / "docs" / "examples").glob("*/report.md")),
+    ]
+    assert len(paths) >= 8
+    hits = {p.name: _banned_in(p.read_text(encoding="utf-8")) for p in paths}
+    assert {name: found for name, found in hits.items() if found} == {}

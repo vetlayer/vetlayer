@@ -25,13 +25,13 @@
 
 ## Where to start
 
-93 of linear-agent’s 139 tools write without asking a person.
+93 of linear-agent’s 139 tools look like writes with no confirmation step.
 
-1. **Put a confirmation step in front of the 93 writes** (R9, 93 tools)
+1. **Add a confirmation step to the 93 tools that look like writes** (R9, 93 tools)
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Cut the always-on surface** (R3, whole surface)
-   139 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
-3. **Make the 93 writes safe to retry** (R11, 93 tools)
+   139 tools, over the budget of 25.
+3. **Make the 93 tools that look like writes safe to retry** (R11, 93 tools)
    None takes an idempotency key, so a retried call may repeat the write.
 
 ## Findings
@@ -40,7 +40,7 @@
 
 Critical, the whole surface
 
-139 tools, over the budget of 25. Agents choose worse and context fills as tools grow.
+139 tools, over the budget of 25.
 
 Fix: Keep the always-on set small, move the rest into playbooks or a sub-surface the agent enables on demand.
 
@@ -52,17 +52,17 @@ Warning, 13 tools
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
-| RetireIssueLabel | “Retire a label so it cannot be newly assigned, keeping existing assignments. Retiring a group also retires its children. Requires explicit confirmation.” | Same action as "RetireInitiativeLabel" (near-identical descriptions). |
-| RetireIssueLabel | “Retire a label so it cannot be newly assigned, keeping existing assignments. Retiring a group also retires its children. Requires explicit confirmation.” | Same action as "RetireProjectLabel" (near-identical descriptions). |
-| RestoreIssueLabel | “Restore a retired label for new assignments. Restoring a group restores every child, including children retired separately.” | Same action as "RestoreInitiativeLabel" (near-identical descriptions). |
-| RestoreIssueLabel | “Restore a retired label for new assignments. Restoring a group restores every child, including children retired separately.” | Same action as "RestoreProjectLabel" (near-identical descriptions). |
-| RetireProjectLabel | “Retire a label so it cannot be newly assigned, keeping existing assignments. Retiring a group also retires its children. Requires explicit confirmation.” | Same action as "RetireInitiativeLabel" (near-identical descriptions). |
-| RestoreProjectLabel | “Restore a retired label for new assignments. Restoring a group restores every child, including children retired separately.” | Same action as "RestoreInitiativeLabel" (near-identical descriptions). |
-| ListIssueTemplates | “List issue templates. By default, returns workspace templates and templates from the current user's teams. Set includeAllTeamTemplates to true to include templa…” | Same action as "ListDocumentTemplates" (near-identical descriptions). |
-| ListIssueTemplates | “List issue templates. By default, returns workspace templates and templates from the current user's teams. Set includeAllTeamTemplates to true to include templa…” | Same action as "ListProjectTemplates" (near-identical descriptions). |
-| SearchEntities | “Search for various types of entities using a plain text query. The following entity types are supported: - Combined (semantic (searches issues, projects, initia…” | Same action as "RetrieveEntities" (same verb and object in the name). |
-| ListDocumentTemplates | “List document templates. By default, returns workspace templates and templates from the current user's teams. Set includeAllTeamTemplates to true to include tem…” | Same action as "ListProjectTemplates" (near-identical descriptions). |
-| ListProjectViews | “List saved custom project views with optional filtering by parent and shared status. parent.type filters by where the view lives: - "User": personal views owned…” | Same action as "ListIssueViews" (near-identical descriptions). |
+| RetireIssueLabel | “Retire a label so it cannot be newly assigned, keeping existing assignments. Retiring a group also retires its children. Requires explicit confirmation.” | Looks like the same action as "RetireInitiativeLabel" (near-identical descriptions). |
+| RetireIssueLabel | “Retire a label so it cannot be newly assigned, keeping existing assignments. Retiring a group also retires its children. Requires explicit confirmation.” | Looks like the same action as "RetireProjectLabel" (near-identical descriptions). |
+| RestoreIssueLabel | “Restore a retired label for new assignments. Restoring a group restores every child, including children retired separately.” | Looks like the same action as "RestoreInitiativeLabel" (near-identical descriptions). |
+| RestoreIssueLabel | “Restore a retired label for new assignments. Restoring a group restores every child, including children retired separately.” | Looks like the same action as "RestoreProjectLabel" (near-identical descriptions). |
+| RetireProjectLabel | “Retire a label so it cannot be newly assigned, keeping existing assignments. Retiring a group also retires its children. Requires explicit confirmation.” | Looks like the same action as "RetireInitiativeLabel" (near-identical descriptions). |
+| RestoreProjectLabel | “Restore a retired label for new assignments. Restoring a group restores every child, including children retired separately.” | Looks like the same action as "RestoreInitiativeLabel" (near-identical descriptions). |
+| ListIssueTemplates | “List issue templates. By default, returns workspace templates and templates from the current user's teams. Set includeAllTeamTemplates to true to include templa…” | Looks like the same action as "ListDocumentTemplates" (near-identical descriptions). |
+| ListIssueTemplates | “List issue templates. By default, returns workspace templates and templates from the current user's teams. Set includeAllTeamTemplates to true to include templa…” | Looks like the same action as "ListProjectTemplates" (near-identical descriptions). |
+| SearchEntities | “Search for various types of entities using a plain text query. The following entity types are supported: - Combined (semantic (searches issues, projects, initia…” | Looks like the same action as "RetrieveEntities" (same verb and object in the name). |
+| ListDocumentTemplates | “List document templates. By default, returns workspace templates and templates from the current user's teams. Set includeAllTeamTemplates to true to include tem…” | Looks like the same action as "ListProjectTemplates" (near-identical descriptions). |
+| ListProjectViews | “List saved custom project views with optional filtering by parent and shared status. parent.type filters by where the view lives: - "User": personal views owned…” | Looks like the same action as "ListIssueViews" (near-identical descriptions). |
 
 Fix: Keep one tool and remove or rename the other.
 

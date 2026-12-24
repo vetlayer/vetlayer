@@ -769,7 +769,7 @@ def test_markdown_escapes(raw, escaped):
 )
 def test_markdown_escapes_a_marker_at_the_start_of_a_line(raw, escaped):
     r9 = to_markdown(surface("a", name=raw), [finding("a", "m", "R9", "critical")])
-    assert f"\n{escaped}\u2019s only tool writes without asking a person.\n" in r9
+    assert f"\n{escaped}\u2019s only tool looks like a write with no confirmation step.\n" in r9
 
 
 def test_markdown_server_text_is_cut_to_one_line():
@@ -1029,7 +1029,7 @@ def test_a_cut_name_shows_the_cut_mark_in_what_was_read_and_in_the_lead_in_both_
     assert "<code>cut\u2026</code><code>ok</code>" in render.to_html(report)
     nine = build_report(surface("a", name="Acme"), [finding("a", "m", "R9", "critical")])
     nine = nine.model_copy(update={"capped": ["server"]})
-    lead = "Acme\u2026\u2019s only tool writes without asking a person."
+    lead = "Acme\u2026\u2019s only tool looks like a write with no confirmation step."
     assert lead in render.to_markdown(nine)
     assert lead in render.to_html(nine)
 
@@ -1072,7 +1072,7 @@ def test_a_name_longer_than_the_limit_in_an_older_report_gets_the_cut_mark_in_bo
 
 def test_the_lead_names_a_long_server_with_the_cut_mark_too():
     base = build_report(surface("a", name="n" * 300), [finding("a", "m", "R9", "critical")])
-    lead = f"{'n' * 200}\u2026\u2019s only tool writes without asking a person."
+    lead = f"{'n' * 200}\u2026\u2019s only tool looks like a write with no confirmation step."
     assert lead in render.to_markdown(base) and lead in render.to_html(base)
 
 
