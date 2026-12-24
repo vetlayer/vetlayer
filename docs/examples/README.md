@@ -6,7 +6,7 @@ One directory per server host. Each holds `report.json`, the same report `vetlay
 
 ## How they were made
 
-On 2026-12-23, with Vetlayer 0.0.1 at commit `e7f60d1`. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers and on a sample of the public MCP registry, so these reports are among the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
+On 2026-12-23, with Vetlayer 0.0.1 at commit `e7f60d1`. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers, so these reports are the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
 
 ```
 vetlayer lint --url https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer $GITHUB_MCP_TOKEN" --format json --output docs/examples/api.githubcopilot.com/report.json
@@ -16,7 +16,7 @@ vetlayer lint --url https://mcp.stripe.com --header "Authorization: Bearer $STRI
 
 All three servers accepted `Authorization: Bearer <key>`; no other header scheme was needed.
 
-The findings follow the rules at commit `d6f40b3`. The Linear report was recomputed on 2026-12-24 from the tool list saved on the 2026-12-23 run, with `vetlayer lint --file`; the server was not contacted again. The findings on GitHub and Stripe did not change.
+The findings follow the rules at commit `d6f40b3`, where the list of verbs was also calibrated on a sample of the public MCP registry. The Linear report was recomputed on 2026-12-24 from the tool list saved on the 2026-12-23 run, with `vetlayer lint --file`; the server was not contacted again. Three R11 warnings went, on tools whose annotations set `idempotentHint` to true. The findings on GitHub and Stripe did not change.
 
 After the runs, the wording of some findings (the messages of R2, R3 and R4, and the evidence note of R2) was changed in the saved `report.json` files with a script, with no new run and no change in what was found.
 

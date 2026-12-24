@@ -847,9 +847,8 @@ def _facts(rule_id: str, found: tuple[Finding, ...], tools: int) -> _Facts:
     else:
         # the result shown beside it is the worst one, so a mix says how many have it
         critical = tuple(f for f in main if f.severity == "critical")
-        split = ""
-        if critical and len(critical) < len(main):
-            split = SOME_CRITICAL.format(c=_count(rule_id, critical, named))
+        c = _count(rule_id, critical, named) if critical else 0
+        split = SOME_CRITICAL.format(c=c) if 0 < c < k else ""
         if main and info:
             where = f"{_unit(rule_id, main, k, named)}{split}, {ki} info"
         elif main:

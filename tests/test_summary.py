@@ -1845,6 +1845,25 @@ def test_r5_with_empty_thin_and_silent_descriptions_says_how_many_of_each():
     assert step_of(result, "R5").chip == "R5, 3 tools, 1 of them critical"
 
 
+def test_a_split_is_shown_only_when_it_says_something():
+    def where(*found: Finding) -> str:
+        return section(summarize(rep(["a", "b"], list(found))), found[0].rule).where
+
+    whole = fnd("R20", "critical", None)
+    assert where(whole, fnd("R20", "warning", "a")) == "1 tool"
+    assert where(fnd("R20", "critical", "a"), fnd("R20", "warning", "a")) == "1 tool"
+    assert where(fnd("R20", "critical", "a"), fnd("R20", "warning", "b")) == (
+        "2 tools, 1 of them critical"
+    )
+    empty = fnd("R5", "critical", "a", evidence=[ev("no words")])
+    silent = fnd("R5", "info", "b", evidence=[ev("30 words, no when-to-use word")])
+    assert where(empty, silent) == "1 tool, 1 info"
+
+
+def test_the_split_is_in_the_list_of_our_own_wording():
+    assert summary.SOME_CRITICAL in ALL_WORDING
+
+
 def test_both_formats_show_a_mixed_r9_the_same_way():
     report = r9_report("delete_ticket", "run_stock_report", "resolve_part")
     md, page = to_markdown(report), to_html(report)

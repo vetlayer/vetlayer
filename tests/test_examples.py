@@ -529,6 +529,14 @@ def test_every_finding_has_a_fix_and_evidence_that_indexes_the_held_text(host):
     check_findings_carry_fix_and_evidence(_report(host))
 
 
+def test_the_readmes_say_that_linears_report_was_recomputed_and_not_that_nothing_changed():
+    examples, top = _read(EXAMPLES / "README.md"), _read(ROOT / "README.md")
+    assert "the findings are the same" not in top
+    assert "Linear's report was recomputed from its saved tool list" in top
+    first, _, rest = examples.partition("The findings follow the rules at commit `d6f40b3`")
+    assert "public MCP registry" not in first and "public MCP registry" in rest
+
+
 def test_the_readmes_say_the_wording_was_changed_after_the_runs_and_use_the_new_words():
     examples = _read(EXAMPLES / "README.md")
     words = "(the messages of R2, R3 and R4, and the evidence note of R2)"
