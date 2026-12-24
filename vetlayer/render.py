@@ -34,14 +34,11 @@ PARAMETER_DESCRIPTION_LIMIT = 500  # a parameter description
 TYPE_LIMIT = 80  # a parameter type
 ENUM_LIMIT = 20  # enum values held per parameter
 ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
-# The text budget. Each distinct tool is charged TOOL_CHARGE characters against TEXT_BUDGET before
-# any of its text. The budget applies when the text plus the charges pass TEXT_BUDGET, and then
-# each tool may hold TEXT_BUDGET // tools - TOOL_CHARGE characters (none when that is not
-# positive). From 2000 tools on the report holds no definition text. A surface of 139 tools
-# holding 110,000 characters is not cut. A report of 2000 tools with about 2.5 findings a tool
-# fits the 262,144 compressed bytes the site keeps (measured by tests/test_report_size.py).
-TEXT_BUDGET = 160_000  # all definition text of one report, with the charges
-TOOL_CHARGE = 80  # characters charged for each distinct tool
+# The text budget bounds the definition text of a report (descriptions and parameters), not the
+# report: findings are not bounded by it. It applies when that text passes TEXT_BUDGET, and then
+# each distinct tool may hold TEXT_BUDGET // tools characters of it. A surface of 139 tools
+# holding 110,000 characters is not cut.
+TEXT_BUDGET = 160_000  # all definition text of one report
 _INT_LIMIT = 2**63
 _WHOLE_SERVER = "Whole server"
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
@@ -452,11 +449,11 @@ def _within(tool: ToolReport, allowance: int) -> ToolReport:
 
 
 def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
-    """`tools` as they are when their text and charges fit `TEXT_BUDGET`, else each cut to an
-    equal share of it after the charge."""
-    if sum(_definition_length(t) for t in tools) + TOOL_CHARGE * len(tools) <= TEXT_BUDGET:
+    """`tools` as they are when their text fits `TEXT_BUDGET`, else each cut to an equal share
+    of it."""
+    if sum(_definition_length(t) for t in tools) <= TEXT_BUDGET:
         return tools
-    allowance = max(0, TEXT_BUDGET // len(tools) - TOOL_CHARGE)
+    allowance = TEXT_BUDGET // len(tools)
     return [_within(t, allowance) for t in tools]
 
 
