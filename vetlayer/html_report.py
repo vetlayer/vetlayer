@@ -47,7 +47,6 @@ from vetlayer.surface import one_line
 if TYPE_CHECKING:
     from vetlayer.render import Report
 
-NAME_LIMIT = 200
 ROWS_SHOWN = 8  # rows of a table before "Show the other N"
 NAMES_SHOWN = 40  # names of a list before "Show the other N names"
 
@@ -368,8 +367,10 @@ def _names(items: list[tuple[str, bool]]) -> str:
 
 
 def _name_list(label: str, names: Sequence[str], off: bool) -> str:
-    """One list of names for R1, with a label only a screen reader gets (`aria-label`). The list and its items
-    take no box of their own (`display: contents`), so both lists flow as one run of chips."""
+    """One list of names for R1, with a label only a screen reader gets (`aria-label`).
+
+    The list and its items take no box of their own (`display: contents`), so both lists flow as
+    one run of chips."""
     if not names:
         return ""
     cls = ' class="off"' if off else ""

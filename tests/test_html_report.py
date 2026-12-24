@@ -1341,14 +1341,6 @@ def test_the_page_of_the_linear_report_is_recorded(record_property):
     assert size < 1_000_000, f"linear.html is {size} bytes"
 
 
-if __name__ == "__main__":
-    GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
-    for golden, make in GOLDENS.items():
-        with open(GOLDEN_DIR / golden, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(to_html(make()))
-        print(golden)
-
-
 @pytest.mark.parametrize("hostile", HOSTILE)
 def test_the_fix_printed_on_each_row_adds_no_tag_and_no_attribute(hostile):
     base = parse(to_html(two_r6("cut one", "cut two")))
@@ -1484,7 +1476,7 @@ def test_a_link_with_one_of_these_characters_anywhere_later_is_refused(char, whe
     [
         "https://[::1]/x",
         "https://example.com:8443/x?a=1&b=2",
-        "https://a@b".replace("a@", ""),
+        "https://b",
         "/x/y_z-1.json",
     ],
 )
@@ -1768,3 +1760,11 @@ def test_the_chevrons_are_hidden_from_a_screen_reader():
         chevrons = [n for n in page_of(report).walk() if "chev" in n.classes]
         assert len(chevrons) > 5
         assert all(n.attrs.get("aria-hidden") == "true" for n in chevrons)
+
+
+if __name__ == "__main__":
+    GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
+    for golden, make in GOLDENS.items():
+        with open(GOLDEN_DIR / golden, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(to_html(make()))
+        print(golden)

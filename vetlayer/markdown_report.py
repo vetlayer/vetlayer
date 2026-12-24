@@ -26,12 +26,10 @@ from vetlayer.summary import (
     shown_name,
     summarize,
 )
-from vetlayer.surface import one_line
 
 if TYPE_CHECKING:
     from vetlayer.render import Report
 
-NAME_LIMIT = 200
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
 _WWW = re.compile(r"www\.", re.IGNORECASE)
 NO_NAME = r"\-"  # a bare "-" would start a nested list on GitHub
@@ -46,11 +44,6 @@ def _escape(text: str) -> str:
     # GFM finds email autolinks after escapes are resolved, so `\@` does nothing: split the
     # address with an empty comment instead.
     return escaped.replace("@", "@<!-- -->")
-
-
-def _md(text: str | None, limit: int = NAME_LIMIT) -> str:
-    """Server text for Markdown: one line, then escaped."""
-    return _escape(one_line(text or "", limit))
 
 
 def _head(text: str) -> str:
