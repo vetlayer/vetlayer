@@ -86,6 +86,10 @@ recorded) and `pairing_stopped`. For each of `client` and `server`, `pairing_sto
 last line written before the gap, and C is one of `shape`, `case`, `id`, `kind`, `limit`,
 `batch`, `ambiguous`. Only integers and these fixed strings are written there.
 
+A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
+`what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
+no door.
+
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
 Descriptions of tools are never written.
@@ -114,6 +118,7 @@ from vetlayer.surface import Tool, one_line
 
 __all__ = [
     "AMBIGUOUS",
+    "NOTES",
     "KNOWN_CAPABILITIES",
     "KNOWN_METHODS",
     "Allowlist",
@@ -131,6 +136,7 @@ MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
+NOTES = frozenset({"upstream_stdin_closed"})
 MAX_ID_TEXT = 128
 _MESSAGE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
 MAX_ID_NUMBERS = 100_000
@@ -806,6 +812,23 @@ class Recorder:
             if len(items) > MAX_BATCH:
                 self._stop_pairing(side, "batch")
                 self._dropped += len(items) - MAX_BATCH
+        except Exception:
+            self._dropped += 1
+
+    def note(self, what: str) -> None:
+        """Write one `note` event naming something the proxy itself did. Never raises.
+
+        `what` must be one of NOTES. Anything else is not written and is counted in `dropped`.
+        Nothing from either peer is involved, so the event needs no door. Does nothing after
+        `close`.
+        """
+        try:
+            if self._closed:
+                return
+            if isinstance(what, str) and what in NOTES:
+                self._write("note", {"what": what})
+            else:
+                self._dropped += 1
         except Exception:
             self._dropped += 1
 

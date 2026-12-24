@@ -972,8 +972,11 @@ def check_seed(seed: int, directory: Path) -> list[str]:
 def _check_seed(seed: int, directory: Path, pending_cap: int, batch_cap: int) -> list[str]:
     plan = Builder(seed, pending_cap, batch_cap).build()
     session = Session(directory, Allowlist.parse(plan.entries))
+    noises = random.Random(seed)
     for sender, message in plan.messages:
         session.recorder.message(sender, message)  # type: ignore[arg-type]
+        if noises.random() < 0.15:
+            session.recorder.note(noises.choice(["upstream_stdin_closed", "other", 5]))  # type: ignore[arg-type]
     session.close()
     raw = session.raw()
     problems: list[str] = []
