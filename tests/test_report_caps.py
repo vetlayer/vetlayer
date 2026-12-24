@@ -48,6 +48,32 @@ def test_a_tool_name_of_200_is_whole_and_of_201_is_cut_and_marked():
     assert report.summary.tools == 2
 
 
+def test_an_entry_is_marked_name_when_any_tool_it_stands_for_had_its_name_cut():
+    whole, over = "x" * LIMIT, "x" * LIMIT + "b"
+    cut_second = build_report(
+        surface(tool(name=whole, description="first"), tool(name=over, description="second")), []
+    )
+    [entry] = cut_second.tools
+    assert (entry.name, entry.description, entry.capped) == (whole, "first", ["name"])
+    cut_first = build_report(
+        surface(tool(name=over, description="first"), tool(name=whole, description="second")), []
+    )
+    [entry] = cut_first.tools
+    assert (entry.description, entry.capped) == ("first", ["name"])
+    equal = build_report(
+        surface(tool(name=whole, description="first"), tool(name=whole, description="second")), []
+    )
+    [entry] = equal.tools
+    assert (entry.description, entry.capped) == ("first", [])
+
+
+def test_parameter_keys_sharing_their_first_200_characters_are_held_apart():
+    exact, over = "k" * LIMIT, "k" * LIMIT + "z"
+    held = build_report(surface(tool(properties={exact: {}, over: {}})), []).tools[0]
+    assert [p.name for p in held.parameters] == [exact, exact]
+    assert [p.capped for p in held.parameters] == [[], ["name"]]
+
+
 def test_the_name_mark_comes_first_among_a_tools_marks():
     t = tool(name="n" * 300, description="d" * 2500, properties={f"p{i}": {} for i in range(51)})
     assert build_report(surface(t), []).tools[0].capped == ["name", "description", "parameters"]

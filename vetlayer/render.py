@@ -378,6 +378,14 @@ def _define(tool: Tool) -> ToolReport:
     )
 
 
+def _define_group(tools: list[Tool]) -> ToolReport:
+    """The definition of the first of `tools`, marked `name` if any of them had its name cut."""
+    first = _define(tools[0])
+    if "name" in first.capped or not any(len(_text(t.name)) > TOOL_NAME_LIMIT for t in tools):
+        return first
+    return first.model_copy(update={"capped": ["name", *first.capped]})
+
+
 def _enum_length(value: EnumValue) -> int:
     return len(value) if isinstance(value, str) else len(json.dumps(value))
 
@@ -461,7 +469,7 @@ def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
     raw: dict[str, list[Tool]] = {}
     for t in surface.tools:
         raw.setdefault(_held_name(t.name, TOOL_NAME_LIMIT), []).append(t)
-    defined = {name: _define(tools[0]) for name, tools in raw.items()}
+    defined = {name: _define_group(tools) for name, tools in raw.items()}
     held = {t.name: t for t in _budgeted(list(defined.values()))}
     cleaned = [_clean(f, held, raw) for f in findings]
     counts = {sev: sum(1 for f in cleaned if f.severity == sev) for sev in SEVERITY_ORDER}
