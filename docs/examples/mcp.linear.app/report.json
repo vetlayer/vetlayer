@@ -1,6 +1,7 @@
 {
   "server": "linear-agent",
   "server_version": "0.1.0",
+  "capped": [],
   "tools": [
     {
       "name": "ListIssueLabels",

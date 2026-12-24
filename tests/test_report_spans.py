@@ -160,7 +160,7 @@ def raw_values(surf: Surface, owner: str, item) -> set[str]:
     """What every tool of that cleaned name served for the field `item` indexes."""
     values: set[str] = set()
     for t in surf.tools:
-        if render._text(t.name) != owner:
+        if render._held_name(t.name, render.TOOL_NAME_LIMIT) != owner:
             continue
         if item.field == "name":
             values.add(t.name)
@@ -172,7 +172,7 @@ def raw_values(surf: Surface, owner: str, item) -> set[str]:
                 values.update(
                     render._raw_text(s)
                     for k, s in props.items()
-                    if isinstance(k, str) and render._text(k) == item.parameter
+                    if isinstance(k, str) and render._held_parameter(k) == item.parameter
                 )
     return values
 

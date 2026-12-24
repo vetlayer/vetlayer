@@ -299,7 +299,7 @@ def test_model_field_order_is_the_json_order():
     ]
     assert list(Summary.model_fields) == ["tools", "findings", "critical", "warning", "info"]
     assert list(Report.model_fields) == [
-        "server", "server_version", "tools", "findings", "summary",
+        "server", "server_version", "capped", "tools", "findings", "summary",
     ]  # fmt: skip
 
 
@@ -307,7 +307,14 @@ def test_a_tiny_report_in_json():
     surf = surface("a", "b")
     report = build_report(surf, [finding(None, "g", "R9", "critical"), finding("b", "mb")])
     document = json.loads(dump(report))
-    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    assert list(document) == [
+        "server",
+        "server_version",
+        "capped",
+        "tools",
+        "findings",
+        "summary",
+    ]
     assert document["server"] == "shop" and document["server_version"] == "1.0"
     tool_keys = ["name", "description", "parameters", "annotations", "capped"]
     assert [list(t) for t in document["tools"]] == [tool_keys] * 2
@@ -368,8 +375,8 @@ def test_empty_server_strings_stay_empty_not_null():
     assert Report.model_validate_json(dump(report)) == report
 
 
-def test_names_and_messages_are_exact_and_uncut():
-    long = "n" * 500 + "\x1b\n x"
+def test_names_up_to_the_limits_and_messages_are_exact_and_uncut():
+    long = "n" * 190 + "\x1b\n x"
     message = "m" * 450 + "\x1b[2K\nsecond line"
     surf = surface(long, long + "2", name=long, version=long)
     report = build_report(surf, [finding(long, message), finding(None, message)])

@@ -324,13 +324,13 @@ def test_parameter_count_cap():
     assert [p.name for p in over.parameters] == list(props) and over.capped == ["parameters"]
 
 
-def test_parameter_name_cap_drops_the_parameter_and_keeps_names_exact():
+def test_parameter_name_cap_cuts_the_name_and_marks_it():
     long = "n" * (PARAMETER_NAME_LIMIT + 1)
-    exact = "n" * PARAMETER_NAME_LIMIT
+    exact = "m" * PARAMETER_NAME_LIMIT
     held = only_tool(properties={long: {}, exact: {}, "short": {}})
-    assert [p.name for p in held.parameters] == [exact, "short"]
-    assert held.capped == ["parameters"]
-    assert only_tool(properties={exact: {}}).capped == []
+    assert [p.name for p in held.parameters] == [long[:PARAMETER_NAME_LIMIT], exact, "short"]
+    assert [p.capped for p in held.parameters] == [["name"], [], []]
+    assert held.capped == []
 
 
 def test_non_string_property_keys_are_not_parameters():
@@ -369,9 +369,10 @@ def test_capped_markers_come_in_the_fixed_order_without_duplicates():
     assert t.capped == ["description", "parameters"]
 
 
-def test_tool_names_are_never_cut():
+def test_tool_names_are_cut_at_the_limit():
     name = "n" * 5000
-    assert report_of(tool(name=name)).tools[0].name == name
+    held = report_of(tool(name=name)).tools[0]
+    assert held.name == name[:200] and held.capped == ["name"]
 
 
 # ------------------------------------------------------------------ pure helpers

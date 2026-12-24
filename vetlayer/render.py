@@ -27,7 +27,9 @@ MESSAGE_LIMIT = 400
 # Caps on the served definition text a report holds; lengths count characters of the cleaned text.
 DESCRIPTION_LIMIT = 2000  # a tool description
 PARAMETER_LIMIT = 50  # parameters held per tool
-PARAMETER_NAME_LIMIT = 200  # a parameter with a longer name is not held
+PARAMETER_NAME_LIMIT = 200  # a longer parameter name is cut
+TOOL_NAME_LIMIT = 200  # a longer tool name is cut
+SERVER_LIMIT = 200  # a longer server name or version is cut
 PARAMETER_DESCRIPTION_LIMIT = 500  # a parameter description
 TYPE_LIMIT = 80  # a parameter type
 ENUM_LIMIT = 20  # enum values held per parameter
@@ -95,7 +97,7 @@ class ParameterReport(_Model):
     type: str | None
     description: str
     enum: list[EnumValue] | None
-    capped: list[Literal["type", "description", "enum"]]
+    capped: list[Literal["name", "type", "description", "enum"]]
 
 
 class ToolReport(_Model):
@@ -110,7 +112,7 @@ class ToolReport(_Model):
     description: str = ""
     parameters: list[ParameterReport] = []
     annotations: Annotations | None = None
-    capped: list[Literal["description", "parameters"]] = []
+    capped: list[Literal["name", "description", "parameters"]] = []
 
     @model_validator(mode="before")
     @classmethod
@@ -133,13 +135,15 @@ class Summary(_Model):
 class Report(_Model):
     """The full report. Field order is the order of the JSON output.
 
-    `tools` has one entry per distinct tool name, in surface order. `findings` holds every
-    finding once, sorted, each naming its tool (or none for the whole server); it includes
-    findings that name a tool the server did not list.
+    `server` and `server_version` are cut to `SERVER_LIMIT` characters; `capped` names which
+    were cut. `tools` has one entry per distinct held tool name, in surface order. `findings`
+    holds every finding once, sorted, each naming its tool (or none for the whole server); it
+    includes findings that name a tool the server did not list.
     """
 
     server: str | None
     server_version: str | None
+    capped: list[Literal["server", "server_version"]] = []
     tools: list[ToolReport]
     findings: list[Finding]
     summary: Summary
@@ -156,6 +160,19 @@ def _opt(value: str | None) -> str | None:
     return None if value is None else _text(value)
 
 
+def _held_name(value: str, limit: int) -> str:
+    """The cleaned `value` cut to at most `limit` characters."""
+    return _text(value)[:limit]
+
+
+def _held_tool(value: str | None) -> str | None:
+    return None if value is None else _held_name(value, TOOL_NAME_LIMIT)
+
+
+def _held_parameter(value: str | None) -> str | None:
+    return None if value is None else _held_name(value, PARAMETER_NAME_LIMIT)
+
+
 def _raw_text(schema: Any) -> str:
     """The raw `description` of a property schema; "" when absent or not a string."""
     text = schema.get("description") if isinstance(schema, dict) else None
@@ -170,9 +187,9 @@ def _held_value(
 ) -> tuple[str, str] | None:
     """The report's value and the surface's raw value that an evidence span indexes, or None.
 
-    `raw` lists every tool the surface served under each cleaned name. The span is meaningful
-    only when it is unambiguous: every tool with that cleaned name, and for a parameter every
-    property that cleans to the parameter's name, must serve the same raw text.
+    `raw` lists every tool the surface served under each held name. The span is meaningful
+    only when it is unambiguous: every tool with that held name, and for a parameter every
+    property whose held name is the parameter's, must serve the same raw text.
     """
     target = item.tool if item.tool is not None else tool_name
     if target is None or target not in held or target not in raw:
@@ -195,7 +212,7 @@ def _held_value(
                 values.update(
                     _raw_text(schema)
                     for key, schema in properties.items()
-                    if isinstance(key, str) and _text(key) == item.parameter
+                    if isinstance(key, str) and _held_parameter(key) == item.parameter
                 )
         held_value = kept.description
     else:
@@ -217,10 +234,10 @@ def _resolve(
     one the report's value could stand for (see `_held_value`) and the report's value starts
     with the same `end` characters; otherwise both offsets become null.
     """
-    update: dict[str, Any] = {"note": _text(item.note), "tool": _opt(item.tool)}
-    update["parameter"] = _opt(item.parameter)
+    update: dict[str, Any] = {"note": _text(item.note), "tool": _held_tool(item.tool)}
+    update["parameter"] = _held_parameter(item.parameter)
     if item.end is not None:
-        found = _held_value(item.model_copy(update=update), _opt(tool_name), held, raw)
+        found = _held_value(item.model_copy(update=update), _held_tool(tool_name), held, raw)
         end = item.end
         if found is None or end > len(found[0]) or found[0][:end] != found[1][:end]:
             update.update(start=None, end=None)
@@ -228,9 +245,8 @@ def _resolve(
 
 
 def _clean(found: Finding, held: dict[str, ToolReport], raw: dict[str, list[Tool]]) -> Finding:
-    tool_name = _opt(found.tool)
     update = {
-        "tool": tool_name,
+        "tool": _held_tool(found.tool),
         "message": _text(found.message),
         "fix": _text(found.fix),
         "evidence": [_resolve(e, found.tool, held, raw) for e in found.evidence],
@@ -296,7 +312,8 @@ def _enum_values(raw: Any) -> tuple[list[EnumValue] | None, bool]:
     return held, len(held) < len(raw)
 
 
-def _parameter(name: str, schema: Any, required: bool) -> ParameterReport:
+def _parameter(key: str, schema: Any, required: bool) -> ParameterReport:
+    name, name_capped = _cut(_text(key), PARAMETER_NAME_LIMIT)
     kind = _type_of(schema)
     description = schema.get("description") if isinstance(schema, dict) else None
     enum, enum_capped = _enum_values(schema.get("enum") if isinstance(schema, dict) else None)
@@ -311,7 +328,10 @@ def _parameter(name: str, schema: Any, required: bool) -> ParameterReport:
         description=text,
         enum=enum,
         capped=_marks(
-            ("type", type_capped), ("description", description_capped), ("enum", enum_capped)
+            ("name", name_capped),
+            ("type", type_capped),
+            ("description", description_capped),
+            ("enum", enum_capped),
         ),
     )
 
@@ -343,17 +363,18 @@ def _define(tool: Tool) -> ToolReport:
         names = [key for key in properties if isinstance(key, str)]
         parameters_capped = len(names) > PARAMETER_LIMIT
         for key in names[:PARAMETER_LIMIT]:
-            name = _text(key)
-            if len(name) > PARAMETER_NAME_LIMIT:
-                parameters_capped = True
-                continue
-            parameters.append(_parameter(name, properties[key], key in required))
+            parameters.append(_parameter(key, properties[key], key in required))
+    name, name_capped = _cut(_text(tool.name), TOOL_NAME_LIMIT)
     return ToolReport(
-        name=_text(tool.name),
+        name=name,
         description=description,
         parameters=parameters,
         annotations=_annotations(tool.annotations),
-        capped=_marks(("description", description_capped), ("parameters", parameters_capped)),
+        capped=_marks(
+            ("name", name_capped),
+            ("description", description_capped),
+            ("parameters", parameters_capped),
+        ),
     )
 
 
@@ -404,6 +425,7 @@ def _within(tool: ToolReport, allowance: int) -> ToolReport:
                 kept.append(value)
             enum = kept
         capped = _marks(
+            ("name", "name" in p.capped),
             ("type", "type" in p.capped),
             ("description", "description" in p.capped or text_capped),
             ("enum", "enum" in p.capped or enum_capped),
@@ -412,6 +434,7 @@ def _within(tool: ToolReport, allowance: int) -> ToolReport:
             p.model_copy(update={"description": text, "enum": enum, "capped": capped})
         )
     capped = _marks(
+        ("name", "name" in tool.capped),
         ("description", "description" in tool.capped or description_capped),
         ("parameters", "parameters" in tool.capped or parameters_capped),
     )
@@ -429,18 +452,25 @@ def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
     return [_within(t, allowance) for t in tools]
 
 
+def _server_text(value: str | None) -> tuple[str | None, bool]:
+    return (None, False) if value is None else _cut(_text(value), SERVER_LIMIT)
+
+
 def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
     """The report of `surface` and `findings` (already sorted); inputs are not changed."""
     raw: dict[str, list[Tool]] = {}
     for t in surface.tools:
-        raw.setdefault(_text(t.name), []).append(t)
+        raw.setdefault(_held_name(t.name, TOOL_NAME_LIMIT), []).append(t)
     defined = {name: _define(tools[0]) for name, tools in raw.items()}
     held = {t.name: t for t in _budgeted(list(defined.values()))}
     cleaned = [_clean(f, held, raw) for f in findings]
     counts = {sev: sum(1 for f in cleaned if f.severity == sev) for sev in SEVERITY_ORDER}
+    server, server_capped = _server_text(surface.server_name)
+    version, version_capped = _server_text(surface.server_version)
     return Report(
-        server=_opt(surface.server_name),
-        server_version=_opt(surface.server_version),
+        server=server,
+        server_version=version,
+        capped=_marks(("server", server_capped), ("server_version", version_capped)),
         tools=list(held.values()),
         findings=cleaned,
         summary=Summary(tools=len(surface.tools), findings=len(cleaned), **counts),

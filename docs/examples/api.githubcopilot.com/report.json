@@ -1,6 +1,7 @@
 {
   "server": "github-mcp-server",
   "server_version": "github-mcp-server/remote-3895c8836caac851e7bfc784da19a268f136a71a",
+  "capped": [],
   "tools": [
     {
       "name": "add_comment_to_pending_review",

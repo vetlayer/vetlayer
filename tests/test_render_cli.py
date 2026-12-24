@@ -279,7 +279,7 @@ def test_json_is_the_report_and_renders_the_same_pages(which, tmp_path):
     assert text.endswith("}\n") and not text.endswith("\n\n")
     document = json.loads(text)
     assert text == json.dumps(expected.model_dump(), indent=2, ensure_ascii=True) + "\n"
-    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    assert list(document) == ["server", "server_version", "capped", "tools", "findings", "summary"]
     back = Report.model_validate_json(text)
     assert back == expected
     assert to_html(back) == stdout_of("html", path)

@@ -1,6 +1,7 @@
 {
   "server": "stripe-mcp",
   "server_version": "1.0.0",
+  "capped": [],
   "tools": [
     {
       "name": "stripe_implementation_planner",

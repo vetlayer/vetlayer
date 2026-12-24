@@ -541,7 +541,7 @@ EXPECTED_FINDINGS = [
 
 
 def check_bikeshop_document(document: dict) -> None:
-    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    assert list(document) == ["server", "server_version", "capped", "tools", "findings", "summary"]
     assert document["server"] == "bikeshop"
     assert document["summary"]["tools"] == 9
     findings = document["findings"]
