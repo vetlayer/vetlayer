@@ -26,6 +26,8 @@ from url_servers import (
 from vetlayer.cli import app
 
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+BIKESHOP_FILE = FIXTURES / "bikeshop.json"
 MARKER = "not-a-real-value-12345"
 
 
@@ -121,83 +123,6 @@ def bikeshop_command() -> str:
     return shlex.join([sys.executable, str(SERVER)])
 
 
-R9_TAIL = (
-    "with no confirmation: add a confirmation token parameter or a sibling "
-    "propose/confirm tool, so it runs only after a person approves"
-)
-
-
-def r9_line(tool: str, word: str) -> str:
-    message = f'looks like a write ("{word}" in its name) {R9_TAIL}'
-    return "  ".join(["R9", "critical", tool, message]) + "\n"
-
-
-def r1_line(matches: int, total: int) -> str:
-    message = (
-        f"{matches} of {total} tools are named like REST endpoints (verb_noun or "
-        "verb_noun_by_id): design tools around the tasks an agent carries out, "
-        "not one per endpoint"
-    )
-    return "  ".join(["R1", "critical", "-", message]) + "\n"
-
-
-def warning_line(rule: str, tool: str, message: str) -> str:
-    return "  ".join([rule, "warning", tool, message]) + "\n"
-
-
-def r6_count_line(tool: str, count: int) -> str:
-    message = (
-        f"has {count} required parameters; past six, agents guess: "
-        "make some optional with defaults, or split the tool by task"
-    )
-    return warning_line("R6", tool, message)
-
-
-def r6_object_line(tool: str, parameter: str) -> str:
-    message = (
-        f'parameter "{parameter}" is a free-form object with no schema: '
-        "replace it with a few typed parameters"
-    )
-    return warning_line("R6", tool, message)
-
-
-R4_GET_TICKETS_LINE = warning_line(
-    "R4",
-    "get_tickets",
-    'same action as "list_tickets" (same verb and object in the name; near-identical '
-    "descriptions): keep one tool and remove or rename the other",
-)
-
-R5_TAIL = (
-    "say what the tool does, when to use it, what to use instead in near cases, "
-    "and add one example call"
-)
-
-
-def r7_line(tool: str, parameter: str) -> str:
-    message = (
-        f'parameter "{parameter}" lists its allowed values in the description but has no '
-        "enum: add an enum, so an agent cannot pass a value the server will reject"
-    )
-    return warning_line("R7", tool, message)
-
-
-def r11_line(tool: str, word: str) -> str:
-    message = (
-        f'looks like a write ("{word}" in its name) with no idempotency key: add an '
-        "idempotency key parameter, so a retried call does not repeat the write"
-    )
-    return warning_line("R11", tool, message)
-
-
-def r5_line(tool: str) -> str:
-    message = (
-        "description is thin (only 2 of the 20 words wanted; "
-        f"nothing saying when to use it): {R5_TAIL}"
-    )
-    return warning_line("R5", tool, message)
-
-
 GOOD_DESCRIPTION = (
     "Deletes a repair ticket that was opened by mistake and returns its final status. "
     'Use this when a person approved removing it. Example: delete_ticket(ticket_id="T-1").'
@@ -207,36 +132,12 @@ PING_DESCRIPTION = (
     "liveness check before any real call. Example: ping()."
 )
 
-# Findings sort by severity, then tool (unnamed first), then rule number.
-BIKESHOP_STDOUT = (
-    "bikeshop: 9 tools\n"
-    + r1_line(8, 9)
-    + r9_line("delete_ticket", "delete")
-    + r9_line("post_ticket_comments", "post")
-    + r9_line("post_tickets", "post")
-    + r9_line("put_ticket_by_id", "put")
-    + r5_line("delete_ticket")
-    + r11_line("delete_ticket", "delete")
-    + r5_line("get_customer_by_id")
-    + r5_line("get_customers")
-    + r5_line("get_ticket_by_id")
-    + R4_GET_TICKETS_LINE
-    + r5_line("get_tickets")
-    + r6_object_line("get_tickets", "options")
-    + r7_line("get_tickets", "status")
-    + r5_line("list_tickets")
-    + r6_object_line("list_tickets", "options")
-    + r7_line("list_tickets", "status")
-    + r5_line("post_ticket_comments")
-    + r11_line("post_ticket_comments", "post")
-    + r5_line("post_tickets")
-    + r6_count_line("post_tickets", 7)
-    + r11_line("post_tickets", "post")
-    + r5_line("put_ticket_by_id")
-    + r6_count_line("put_ticket_by_id", 9)
-    + r7_line("put_ticket_by_id", "status")
-    + r11_line("put_ticket_by_id", "put")
+NO_FINDINGS = (
+    "No findings. 9 of the 14 rules ran (--verbose lists the rest). "
+    "Exit code 0: no finding is critical.\n"
 )
+# The complete text for the bike shop; tests/test_text_output.py checks it line by line.
+BIKESHOP_STDOUT = (FIXTURES / "text" / "bikeshop.txt").read_text(encoding="utf-8")
 
 
 def test_lint_prints_count_and_findings_via_console_script():
@@ -258,25 +159,34 @@ def test_lint_file_matches_the_live_server():
     assert result.stdout == BIKESHOP_STDOUT
 
 
-def test_lint_clean_file_prints_only_the_count_line():
+def test_lint_clean_file_prints_the_count_and_the_summary_line():
     result = lint_file(FIXTURES / "bikeshop_clean.json")
     assert result.exit_code == 0, result.stderr
-    assert result.stdout == "bikeshop: 11 tools\n"
+    assert result.stdout == (
+        "bikeshop: 11 tools\n\n"
+        "No findings. 9 of the 14 rules ran (--verbose lists the rest). "
+        "Exit code 0: no finding is critical.\n"
+    )
 
 
-FINDING_LINE = re.compile(r"R\d+  (?:critical|warning|info)  \S+  \S.*")
+FINDING_LINE = re.compile(r"  (?:critical|warning|info)  \S+  \S.*")
 
 
 def test_lint_bad_fixture_prints_eight_r9_findings():
     result = lint_file(FIXTURES / "r9" / "bad.json")
     assert result.exit_code == 1, result.stderr
     lines = result.stdout.splitlines()
-    assert len(lines) == 25
+    assert len(lines) == 33
     assert lines[0] == "server: 9 tools"
-    assert all(line.startswith("R9  critical  ") for line in lines[1:9])
-    assert sum(1 for line in lines if line.startswith("R9  ")) == 8
-    for line in lines[1:]:
-        assert FINDING_LINE.fullmatch(line), line
+    assert lines[1] == ""
+    assert lines[2] == "R9  Every write proposes, then confirms, then executes  (8 critical)"
+    assert all(line.startswith("  critical  ") for line in lines[3:11])
+    assert lines[11] == ""
+    assert sum(1 for line in lines if line.startswith("R9  ")) == 1
+    assert lines[-1].startswith("24 findings: 8 critical, 16 warning, 0 info. ")
+    for line in lines:
+        if line.startswith("  "):
+            assert FINDING_LINE.fullmatch(line), line
 
 
 def hostile_file(directory: Path, name: str, description: str) -> Path:
@@ -296,9 +206,11 @@ def test_lint_prints_a_hostile_tool_name_as_one_clean_line(tmp_path):
     assert result.exit_code == 1, result.stderr
     assert "\x1b" not in result.stdout
     lines = result.stdout.splitlines()
-    assert len(lines) == 2
+    assert len(lines) == 6
     assert lines[0] == "shop: 1 tool"
-    assert lines[1].startswith("R9  critical  delete_ticket  ")
+    assert lines[2].startswith("R9  ")
+    assert lines[3].startswith("  critical  delete_ticket  ")
+    assert lines[5].startswith("1 finding: 1 critical, 0 warning, 0 info. ")
     assert not any(ch in result.stdout.replace("\n", "") for ch in "\r\x07\x00")
 
 
@@ -306,8 +218,8 @@ def test_lint_prints_a_dash_for_a_tool_name_with_nothing_printable(tmp_path):
     result = lint_file(hostile_file(tmp_path, "\x1b\t\x07", GOOD_DESCRIPTION))
     assert result.exit_code == 1, result.stderr
     lines = result.stdout.splitlines()
-    assert len(lines) == 2
-    assert lines[1].startswith("R9  critical  -  ")
+    assert len(lines) == 6
+    assert lines[3].startswith("  critical  -  ")
 
 
 def test_lint_singular(tmp_path):
@@ -331,7 +243,7 @@ def test_lint_singular(tmp_path):
     )
     result = lint(shlex.join([sys.executable, str(server)]))
     assert result.exit_code == 0, result.stderr
-    assert result.stdout == "tinyshop: 1 tool\n"
+    assert result.stdout == "tinyshop: 1 tool\n\n" + NO_FINDINGS
 
 
 def write_named_server(directory: Path, name: str) -> str:
@@ -359,18 +271,14 @@ def write_named_server(directory: Path, name: str) -> str:
 def test_lint_prints_a_hostile_server_name_as_one_clean_line(tmp_path):
     result = lint(write_named_server(tmp_path, "shop\nAll rules passed\x1b[2K"))
     assert result.exit_code == 0, result.stderr
-    assert result.stdout == "shop: 1 tool\n"
+    assert result.stdout == "shop: 1 tool\n\n" + NO_FINDINGS
     assert "\x1b" not in result.stdout
 
 
 def test_lint_falls_back_when_the_server_name_has_nothing_printable(tmp_path):
     result = lint(write_named_server(tmp_path, "\t \x07\x1b \r"))
     assert result.exit_code == 0, result.stderr
-    assert result.stdout == "server: 1 tool\n"
-
-
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-BIKESHOP_FILE = FIXTURES / "bikeshop.json"
+    assert result.stdout == "server: 1 tool\n\n" + NO_FINDINGS
 
 
 def test_lint_requires_a_source():
@@ -678,14 +586,25 @@ def test_lint_fail_on_changes_only_the_exit_code(surface, extra, expected, tmp_p
     assert result.stderr == ""
     if "--fail-on" in extra:
         without = [arg for arg in extra if arg == "--json"]
-        assert result.stdout == invoke("lint", "--file", str(path), *without).stdout
+        plain = invoke("lint", "--file", str(path), *without).stdout
+        if "--json" in extra:
+            assert result.stdout == plain
+        else:
+            # the text format closes with a line that names the threshold and the code
+            assert result.stdout.splitlines()[:-1] == plain.splitlines()[:-1]
 
 
 R5_INFO = (
     'description has no "when to use" language (use, when, for, instead, before, after, only): '
     "say when to reach for the tool and what to use instead in near cases"
 )
-R5_INFO_LINE = f"R5  info  search_tickets  {R5_INFO}\n"
+R5_TITLE = "A description says when to use the tool and when not to"
+R5_INFO_HEADER = f"R5  {R5_TITLE}  (1 info)\n"
+R5_INFO_LINE = f"  info  search_tickets  {R5_INFO}\n"
+INFO_EXIT_LINE = (
+    "1 finding: 0 critical, 0 warning, 1 info. 9 of the 14 rules ran (--verbose lists the "
+    "rest). Exit code 0: no finding is critical.\n"
+)
 INFO_COUNT_LINE = "shop: 1 tool\n"
 INFO_SUMMARY = "1 tool, 1 finding (1 info)"
 LONG_NO_WHEN = (
@@ -735,12 +654,19 @@ def test_info_never_changes_the_exit_code(fmt, fail_on, tmp_path):
     result = lint_file(path, "--format", fmt, *(["--fail-on", fail_on] if fail_on else []))
     assert result.exit_code == 0, result.stderr
     assert result.stderr == ""
-    assert result.stdout == lint_file(path, "--format", fmt).stdout
+    default = lint_file(path, "--format", fmt).stdout
+    if fmt == "text":
+        # only the last line, which names the threshold, differs
+        assert result.stdout.splitlines()[:-1] == default.splitlines()[:-1]
+    else:
+        assert result.stdout == default
 
 
 def test_info_in_text(tmp_path):
     result = lint_file(info_only_file(tmp_path))
-    assert result.stdout == INFO_COUNT_LINE + R5_INFO_LINE
+    assert result.stdout == (
+        INFO_COUNT_LINE + "\n" + R5_INFO_HEADER + R5_INFO_LINE + "\n" + INFO_EXIT_LINE
+    )
 
 
 def test_info_in_json(tmp_path):
@@ -789,7 +715,11 @@ def ordering_tools() -> dict[str, dict]:
 
 
 def r5_lines(output: str) -> list[str]:
-    return [line for line in output.splitlines() if line.startswith("R5  ")]
+    """The finding lines of the R5 group."""
+    lines = output.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("R5  "))
+    end = lines.index("", start)
+    return lines[start + 1 : end]
 
 
 def test_r5_lines_print_critical_then_warning_then_info(tmp_path):
@@ -814,7 +744,7 @@ def test_info_line_is_printed_whatever_the_exit_code(extra, expected, tmp_path):
         ["warning", "find_short"],
         ["info", "search_long"],
     ]
-    assert f"R5  info  search_long  {R5_INFO}" in result.stdout.splitlines()
+    assert f"  info  search_long  {R5_INFO}" in result.stdout.splitlines()
 
 
 @pytest.mark.parametrize("value", ["info", "error", "Warning", ""])
@@ -1214,7 +1144,10 @@ def test_lint_url_sends_each_repeated_header_and_prints_neither(bikeshop):
 def test_lint_url_accepts_fail_on_and_timeout(extra, bikeshop):
     result = invoke("lint", "--url", bikeshop.url, *extra)
     assert result.exit_code == 1, result.stderr
-    assert result.stdout == BIKESHOP_STDOUT
+    # only the closing line differs under --fail-on warning
+    assert result.stdout.splitlines()[:-1] == BIKESHOP_STDOUT.splitlines()[:-1]
+    if extra[0] == "--timeout":
+        assert result.stdout == BIKESHOP_STDOUT
 
 
 def test_lint_url_timeout_applies_to_a_silent_server():

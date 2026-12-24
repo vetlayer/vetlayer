@@ -13,7 +13,7 @@ from vetlayer import __version__
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
-from vetlayer.rules import Finding, exit_code, run
+from vetlayer.rules import RULE_TOTAL, RULES, SEVERITY_ORDER, Finding, exit_code, rule_number, run
 from vetlayer.scan import Result, ScanFileError, ScanOutputError, load_servers, scan_servers
 from vetlayer.surface import (
     Surface,
@@ -93,10 +93,62 @@ class Format(StrEnum):
 
 
 def _finding_line(found: Finding) -> str:
-    """One output line per finding; server-supplied text is cut to its first printable line."""
+    """One indented line of a group; server-supplied text is cut to its first printable line."""
     tool = one_line(found.tool) if found.tool else ""
     message = one_line(found.message, MESSAGE_LIMIT)
-    return "  ".join([found.rule, found.severity, tool or "-", message])
+    return "  " + "  ".join([found.severity, tool or "-", message])
+
+
+def _group_header(rule_id: str, group: list[Finding]) -> str:
+    """The rule id, its title (none for an id the registry lacks) and the counts by severity."""
+    titles = {rule.id: rule.title for rule in RULES}
+    counts = Counter(found.severity for found in group)
+    tally = ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER if counts[sev])
+    return "  ".join(part for part in (rule_id, titles.get(rule_id), f"({tally})") if part)
+
+
+EXIT_REASONS = {
+    ("critical", 1): "at least one finding is critical",
+    ("critical", 0): "no finding is critical",
+    ("warning", 1): "at least one finding is critical or a warning (--fail-on warning)",
+    ("warning", 0): "no finding is critical or a warning (--fail-on warning)",
+}
+
+
+def _summary_line(findings: list[Finding], fail_on: str) -> str:
+    counts = Counter(found.severity for found in findings)
+    if findings:
+        noun = "finding" if len(findings) == 1 else "findings"
+        tally = ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER)
+        head = f"{len(findings)} {noun}: {tally}."
+    else:
+        head = "No findings."
+    code = exit_code(findings, fail_on)
+    ran = f"{len(RULES)} of the {RULE_TOTAL} rules ran (--verbose lists the rest)."
+    return f"{head} {ran} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
+
+
+def text_report(surface: Surface, findings: list[Finding], fail_on: str = "critical") -> str:
+    """The text format: the tool count, one group per rule with findings (worst first) and a
+    closing summary line. Ends in a newline."""
+    count = len(surface.tools)
+    noun = "tool" if count == 1 else "tools"
+    name = one_line(surface.server_name or "") or "server"
+    groups: dict[str, list[Finding]] = {}
+    for found in findings:
+        groups.setdefault(found.rule, []).append(found)
+
+    def order(rule_id: str) -> tuple[int, int]:
+        worst = min(SEVERITY_ORDER.index(found.severity) for found in groups[rule_id])
+        return worst, rule_number(rule_id)
+
+    lines = [f"{name}: {count} {noun}", ""]
+    for rule_id in sorted(groups, key=order):
+        lines.append(_group_header(rule_id, groups[rule_id]))
+        lines.extend(_finding_line(found) for found in groups[rule_id])
+        lines.append("")
+    lines.append(_summary_line(findings, fail_on))
+    return "\n".join(lines) + "\n"
 
 
 # Click's own messages for extra arguments and unknown options quote them, and they can be the tail
@@ -180,7 +232,8 @@ def lint(
     command that starts a server) or --url (a streamable HTTP endpoint, with
     --header for any credentials it needs).
 
-    Prints the tool count and one line per finding. Exits 1 when a finding is
+    Prints the tool count, the findings grouped by rule with the worst first, and a closing
+    line with the totals and the exit code. Exits 1 when a finding is
     critical (with --fail-on warning, also a warning), 2 when the server or file
     cannot be read, otherwise 0. With --url, if the server's reply repeats a --header value,
     nothing is printed or written and the exit code is 2. A header named Authorization,
@@ -216,7 +269,9 @@ def lint(
         typer.echo(shown, err=True)
         raise typer.Exit(2) from None
     findings = run(surface)
-    report = _report(output_format or (Format.json if as_json else Format.text), surface, findings)
+    report = _report(
+        output_format or (Format.json if as_json else Format.text), surface, findings, fail_on.value
+    )
     if _repeats_header(headers, surface_json(surface), report):
         typer.echo(ECHOED_HEADER_MESSAGE, err=True)
         raise typer.Exit(2)
@@ -237,7 +292,9 @@ def lint(
     raise typer.Exit(exit_code(findings, fail_on.value))
 
 
-def _report(fmt: Format, surface: Surface, findings: list[Finding]) -> str:
+def _report(
+    fmt: Format, surface: Surface, findings: list[Finding], fail_on: str = "critical"
+) -> str:
     """The whole report in one format, ending in a newline."""
     if fmt is not Format.text:
         report = build_report(surface, findings)
@@ -246,11 +303,7 @@ def _report(fmt: Format, surface: Surface, findings: list[Finding]) -> str:
         if fmt is Format.html:
             return to_html(report)
         return report_json(report)
-    count = len(surface.tools)
-    noun = "tool" if count == 1 else "tools"
-    name = one_line(surface.server_name or "") or "server"
-    lines = [f"{name}: {count} {noun}", *(_finding_line(found) for found in findings)]
-    return "\n".join(lines) + "\n"
+    return text_report(surface, findings, fail_on)
 
 
 STATUSES = ("ok", "auth_required", "unreachable", "compressed", "error")
