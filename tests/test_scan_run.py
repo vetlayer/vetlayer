@@ -1224,11 +1224,41 @@ def test_the_other_servers_files_are_unchanged_by_a_refusal(tmp_path, monkeypatc
         assert (kept / name).read_bytes() == (server_directory(alone, port) / name).read_bytes()
 
 
+OTHER_KEY = "other" + "key-" + "55102"
+
+
+def echoes_in_name_and_description(key):
+    return [tool_dict(f"list_{key}", f"Mentions {key} and Bearer x")]
+
+
 def test_a_server_without_a_key_is_never_refused_for_its_text(tmp_path):
-    with stub_server("tools") as stub:
-        stub.tools = [tool_dict("list_things", f"Mentions {ECHO_KEY} and Bearer x")]
-        [result] = go(entries_for(f"{stub.origin}/mcp"), tmp_path, environ={"VAR": ECHO_KEY})
-    assert result.status == "ok"
+    with stub_server("tools") as sender, stub_server("tools") as other:
+        sender.tools = [tool_dict("list_things")]
+        other.tools = echoes_in_name_and_description(ECHO_KEY)
+        entries = [
+            Entry(1, "Server 1", f"{sender.origin}/mcp", "VAR"),
+            Entry(2, "Server 2", f"{other.origin}/mcp", None),
+        ]
+        results = go(entries, tmp_path, environ={"VAR": ECHO_KEY})
+        ports = (sender.port, other.port)
+    assert [r.status for r in results] == ["ok", "ok"]
+    for port in ports:
+        assert (server_directory(tmp_path, port) / "report.json").is_file()
+
+
+def test_a_server_is_checked_for_the_key_sent_to_it_only(tmp_path):
+    with stub_server("tools") as sender, stub_server("tools") as other:
+        sender.tools = [tool_dict("list_things")]
+        other.tools = echoes_in_name_and_description(ECHO_KEY)
+        entries = [
+            Entry(1, "Server 1", f"{sender.origin}/mcp", "VAR"),
+            Entry(2, "Server 2", f"{other.origin}/mcp", "OTHER_VAR"),
+        ]
+        results = go(entries, tmp_path, environ={"VAR": ECHO_KEY, "OTHER_VAR": OTHER_KEY})
+        ports = (sender.port, other.port)
+    assert [r.status for r in results] == ["ok", "ok"]
+    for port in ports:
+        assert (server_directory(tmp_path, port) / "report.json").is_file()
 
 
 @pytest.mark.parametrize("value", ["", "   "])
