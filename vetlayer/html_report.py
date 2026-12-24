@@ -49,7 +49,15 @@ NAME_LIMIT = 200
 ROWS_SHOWN = 8  # rows of a table before "Show the other N"
 NAMES_SHOWN = 40  # names of a list before "Show the other N names"
 
-_SAFE_LINK = re.compile(r"(?:/(?![/\\])|https://[^/?#\s\\])[\x21-\x5b\x5d-\x7e]*")
+# A link is printable ASCII only, without " < > ` and \ (a quote would end the attribute, the
+# others are never wanted in a link). A site path starts with one "/". An https link starts its
+# host with a letter, a digit or "[" (an IPv6 literal), and has no "@" before the first "/", "?"
+# or "#" (that would put a user in front of the host the reader sees).
+_LINK_CHARS = r"\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x5f\x61-\x7e"
+_AUTHORITY_CHARS = r"\x21\x24-\x2e\x30-\x3b\x3d\x41-\x5b\x5d-\x5f\x61-\x7e"
+_SAFE_LINK = re.compile(
+    rf"(?:/(?!/)|https://(?=[A-Za-z0-9\[])[{_AUTHORITY_CHARS}]*(?=[/?#]|$))[{_LINK_CHARS}]*"
+)
 _RULE_ID = re.compile(r"R[0-9]+")
 
 # Sprite shapes: the status signs of design/tokens.md.
@@ -120,6 +128,13 @@ def _show_other(count: int, word: str) -> str:
 # ---------------------------------------------------------------- checked links
 
 
+def _check_text(value: object, what: str) -> str:
+    """A caller's own text (meta line, label, command): it must be text, and is made one line."""
+    if not isinstance(value, str):
+        raise ValueError(f"{what} must be text")
+    return one_line(value, 400)
+
+
 def _check_link(value: object, what: str) -> str:
     if not isinstance(value, str) or _SAFE_LINK.fullmatch(value) is None:
         raise ValueError(f"{what} must be a site path starting with one / or an https:// URL")
@@ -136,7 +151,9 @@ def _check_actions(actions: object) -> list[tuple[str, str]]:
             and isinstance(item[1], str)
         ):
             raise ValueError("each action is a pair of a label and an href, both text")
-        checked.append((item[0], _check_link(item[1], "the href of an action")))
+        checked.append(
+            (_check_text(item[0], "a label"), _check_link(item[1], "the href of an action"))
+        )
     return checked
 
 
@@ -506,6 +523,10 @@ def report_sections(
     argument raises ValueError. Labels, `meta` and `ci_command` are escaped.
     """
     links = _check_actions(actions)
+    if meta is not None:
+        meta = _check_text(meta, "meta")
+    if ci_command is not None:
+        ci_command = _check_text(ci_command, "ci_command")
     base = _check_rules_url(rules_url)
     name = _name_of(report.server, "server" in report.capped)
     summary = summarize(report, server=name or None)

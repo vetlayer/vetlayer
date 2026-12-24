@@ -991,6 +991,8 @@ def test_the_page_is_self_contained(fmt):
                 assert value in allowed or re.fullmatch(r"#vl-[a-z]+", value), value
             if key == "xlink:href":
                 raise AssertionError("use href, not xlink:href")
+    anchors = root.find("a")
+    assert anchors and all(a.attrs.get("rel") == "noreferrer" for a in anchors)
     css = root.find("style")[0].text()
     assert "url(" not in css and "@import" not in css
     assert "url(" not in text.replace(css, "") and "@import" not in text.replace(css, "")
@@ -1406,3 +1408,98 @@ def test_the_wide_digest_cell_keeps_room_between_the_breakpoint_and_the_full_wid
     # sentence, which then broke into single letters
     for selector in (".digest", ".digest.five"):
         assert rule_css(selector)["grid-template-columns"].endswith("minmax(220px, 1fr)")
+
+
+# ---------------------------------------------------------------- fixes 2: links and options
+
+REFUSED_FIRST = [
+    "https://\x00evil",
+    "https://\x1b/x",
+    "https://\u202eevil/",
+    "https://\ud800x",
+    "https://@/",
+    "https://:/",
+    "https://user:pw@h/",
+    "https://-evil.example/",
+    "https://.evil.example/",
+    "https://\u00e9vil.example/",
+]
+REFUSED_CHARS = [
+    '"',
+    "<",
+    ">",
+    "`",
+    "\\",
+    "\x00",
+    "\x1f",
+    "\x7f",
+    "\u00e9",
+    "\u202e",
+    "\ud800",
+    " ",
+]
+
+
+@pytest.mark.parametrize("href", REFUSED_FIRST)
+def test_an_https_link_with_an_odd_start_or_an_at_sign_in_its_authority_is_refused(href):
+    with pytest.raises(ValueError, match="href"):
+        report_sections(mini("a"), actions=[("Go", href)])
+    with pytest.raises(ValueError, match="rules_url"):
+        report_sections(mini("a"), rules_url=href)
+
+
+@pytest.mark.parametrize("char", REFUSED_CHARS)
+@pytest.mark.parametrize(
+    "where", ["https://example.com/x{}y", "/a/{}b", "/a?q={}", "https://e{}.com/"]
+)
+def test_a_link_with_one_of_these_characters_anywhere_later_is_refused(char, where):
+    href = where.format(char)
+    with pytest.raises(ValueError, match="href"):
+        report_sections(mini("a"), actions=[("Go", href)])
+    with pytest.raises(ValueError, match="rules_url"):
+        report_sections(mini("a"), rules_url=href)
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "https://[::1]/x",
+        "https://example.com:8443/x?a=1&b=2",
+        "https://a@b".replace("a@", ""),
+        "/x/y_z-1.json",
+    ],
+)
+def test_links_that_are_plain_are_still_accepted(href):
+    assert report_sections(mini("a"), actions=[("Go", href)])
+
+
+def test_an_ampersand_in_a_link_is_escaped_wherever_the_link_is_written():
+    base = "https://example.com/rules?a=1&b=2"
+    text = report_sections(bikeshop_report(), actions=[("Go", "/lint?x=1&y=2")], rules_url=base)
+    assert "&y=2" not in text and "x=1&amp;y=2" in text
+    assert "?a=1&b=2" not in text and "?a=1&amp;b=2#r9" in text
+    root = parse(f"<main>{text}</main>").root
+    tiles = root.find("a", "tile")
+    assert tiles and all(t.attrs["href"].startswith(base + "#r") for t in tiles)
+    rule_links = [a for a in root.find("a") if a.attrs.get("href", "").startswith(base)]
+    assert len(rule_links) > len(tiles)
+    assert [a for a in root.find("a", "btn")][0].attrs["href"] == "/lint?x=1&y=2"
+
+
+def test_the_meta_line_labels_and_command_are_cleaned_as_well_as_escaped():
+    text = report_sections(
+        mini("a"),
+        meta="a\u202eb\x00c\nsecond line \ud800",
+        actions=[("x\u202ey\nz", "/ok")],
+    )
+    assert 'class="meta">ab' in text and "second line" not in text
+    assert ">xy</a>" in text and "\u202e" not in text and "\x00" not in text
+    clean = report_sections(clean_report(), ci_command="uvx vetlayer\x1b[2K\nrm -rf /")
+    assert "uvx vetlayer[2K</code>" in clean and "rm -rf" not in clean
+
+
+@pytest.mark.parametrize("option", ["meta", "ci_command"])
+@pytest.mark.parametrize("value", [5, b"x", ["x"], object()])
+def test_a_meta_or_command_that_is_not_text_is_refused(option, value):
+    with pytest.raises(ValueError, match=option):
+        report_sections(clean_report(), **{option: value})
