@@ -101,10 +101,10 @@ def test_non_integer_ids_are_numbered_in_order_and_pair(session):
     session.client({"jsonrpc": "2.0", "id": "first", "method": "ping"})
     session.client({"jsonrpc": "2.0", "id": "second", "method": "ping"})
     session.client({"jsonrpc": "2.0", "id": "first", "method": "ping"})
-    session.client({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
     session.server({"jsonrpc": "2.0", "id": "second", "result": {}})
+    session.client({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
     ids = [event["id"] for event in session.events() if event["kind"] in ("request", "response")]
-    assert ids == ["#0", "#1", "#0", "#2", "#1"]
+    assert ids == ["#0", "#1", "#0", "#1", "#2"]
     assert session.of_kind("response")[0]["method"] == "ping"
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from index_sessions import FIRST_LIST, OK, initialize, table
-from recording import Session
+from recording import Session, tool
 
 import vetlayer.index as index_module
 from vetlayer.index import reindex
@@ -364,8 +364,8 @@ def test_a_tools_event_without_a_list_lists_nothing(tmp_path, tools):
 
     planted_copy(tmp_path, edit)
     reindex(tmp_path)
-    [row] = table(tmp_path / "index.db", "calls")
-    assert row["is_write"] is None
+    [row] = table(tmp_path / "index.db", "tools_seen")
+    assert (row["name"], row["listed"]) == ("search_tickets", 0)
 
 
 def test_a_tools_event_without_its_field_is_skipped(tmp_path):
@@ -497,3 +497,195 @@ def test_a_missing_sessions_directory_is_an_empty_index(tmp_path):
     result = reindex(tmp_path)
     assert (result.sessions, result.files_skipped, result.calls, result.tools) == (0, 0, 0, 0)
     assert table(tmp_path / "index.db", "sessions") == []
+
+
+# --- what the recorder's request event and note say -------------------------
+
+
+def last_request(events):
+    return of_kind(events, "request")[-1]
+
+
+def test_a_call_takes_is_write_from_its_own_request(tmp_path):
+    def edit(events):
+        assert last_request(events)["class"] == "read"
+        last_request(events)["class"] = "write"
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    [call] = table(tmp_path / "index.db", "calls")
+    assert call["is_write"] == 1
+    tools = {row["name"]: row for row in table(tmp_path / "index.db", "tools_seen")}
+    assert tools["search_tickets"]["is_write"] == 0
+
+
+@pytest.mark.parametrize("value", ["WRITE", "Read", 1, 0, True, "w" * 5000, None, ["write"], {}])
+def test_a_class_outside_the_set_is_unknown(tmp_path, value):
+    def edit(events):
+        last_request(events)["class"] = value
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    [call] = table(tmp_path / "index.db", "calls")
+    assert call["is_write"] is None
+
+
+def test_a_request_without_a_class_is_unknown(tmp_path):
+    def edit(events):
+        del last_request(events)["class"]
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    assert table(tmp_path / "index.db", "calls")[0]["is_write"] is None
+
+
+def test_the_class_flips_between_two_listings(tmp_path):
+    session = Session(tmp_path)
+    session.list_tools([tool("get_bike", ["bike_id"])])
+    session.call("get_bike", {})
+    session.list_tools([tool("get_bike", ["bike_id"], annotations={"destructiveHint": True})])
+    session.call("get_bike", {})
+    session.close()
+    reindex(tmp_path)
+    assert [row["is_write"] for row in table(tmp_path / "index.db", "calls")] == [0, 1]
+    [row] = table(tmp_path / "index.db", "tools_seen")
+    assert row["is_write"] == 1
+
+
+def test_an_unlisted_call_has_no_class(tmp_path):
+    session = Session(tmp_path)
+    session.call("mystery")
+    session.close()
+    reindex(tmp_path)
+    assert table(tmp_path / "index.db", "calls")[0]["is_write"] is None
+
+
+def sized_session(directory):
+    """A session whose `tools` event had to shrink to a size marker, so it names no tool."""
+    session = Session(directory)
+    listed = [tool("get_bike", ["bike_id"]), tool("delete_ticket", ["id"])]
+    listed += [tool(f"filler_{n:04d}_" + "x" * 180, []) for n in range(500)]
+    session.list_tools(listed)
+    session.call("get_bike", {})
+    session.call("delete_ticket", {})
+    session.call("get_bike", {})
+    session.close()
+    return session
+
+
+def test_a_class_comes_from_the_request_when_the_tools_event_is_a_size_marker(tmp_path):
+    session = sized_session(tmp_path)
+    [event] = session.of_kind("tools")
+    assert isinstance(event["tools"], str)
+    reindex(tmp_path)
+    assert [row["is_write"] for row in table(tmp_path / "index.db", "calls")] == [0, 1, 0]
+    rows = {row["name"]: row for row in table(tmp_path / "index.db", "tools_seen")}
+    assert rows["get_bike"]["is_write"] == 0 and rows["delete_ticket"]["is_write"] == 1
+    assert rows["get_bike"]["listed"] == 0 and rows["get_bike"]["calls"] == 2
+
+
+def test_the_most_recent_call_gives_the_class_of_a_tool_never_listed_by_name(tmp_path):
+    session = sized_session(tmp_path)
+    path = session.recorder.path
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    requests = [e for e in events if e["kind"] == "request" and e.get("tool") == "get_bike"]
+    requests[0]["class"] = "write"
+    path.write_text("".join(json.dumps(e) + "\n" for e in events))
+    reindex(tmp_path)
+    rows = {row["name"]: row for row in table(tmp_path / "index.db", "tools_seen")}
+    assert rows["get_bike"]["is_write"] == 0
+
+
+def test_a_listing_wins_over_the_class_of_a_call(tmp_path):
+    def edit(events):
+        last_request(events)["class"] = "write"
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    rows = {row["name"]: row for row in table(tmp_path / "index.db", "tools_seen")}
+    assert rows["search_tickets"]["is_write"] == 0
+
+
+def test_a_note_is_known_and_counts_for_the_last_event(tmp_path):
+    def edit(events):
+        events.append(
+            {
+                "t": "2030-01-01T00:00:00.000Z",
+                "session": events[0]["session"],
+                "seq": 99,
+                "kind": "note",
+                "what": "upstream_stdin_closed",
+            }
+        )
+
+    planted_copy(tmp_path, edit)
+    result = reindex(tmp_path)
+    assert result.lines_skipped == 0
+    [row] = table(tmp_path / "index.db", "sessions")
+    assert row["last_event"] == "2030-01-01T00:00:00.000Z"
+
+
+@pytest.mark.parametrize("what", ["something_else", 5, None, ["upstream_stdin_closed"], ""])
+def test_a_note_with_another_what_is_a_skipped_line(tmp_path, what):
+    def edit(events):
+        events.append({"session": events[0]["session"], "kind": "note", "what": what})
+
+    planted_copy(tmp_path, edit)
+    assert reindex(tmp_path).lines_skipped == 1
+
+
+def test_a_note_without_what_is_a_skipped_line(tmp_path):
+    def edit(events):
+        events.append({"session": events[0]["session"], "kind": "note"})
+
+    planted_copy(tmp_path, edit)
+    assert reindex(tmp_path).lines_skipped == 1
+
+
+def test_a_session_end_with_pairing_stopped_is_fine(tmp_path):
+    def edit(events):
+        events[-1]["pairing_stopped"] = {"client": None, "server": {"seq": 4, "cause": "id"}}
+
+    planted_copy(tmp_path, edit)
+    result = reindex(tmp_path)
+    assert result.lines_skipped == 0
+    assert table(tmp_path / "index.db", "sessions")[0]["end_reason"] == "close"
+
+
+@pytest.mark.parametrize("stamp", ["yesterday", "2030-01-01", "2030-01-01T00:00:00Z", 5, ["x"]])
+def test_a_timestamp_not_in_the_recorders_format_is_null(tmp_path, stamp):
+    def edit(events):
+        events[0]["t"] = stamp
+        events[-1]["t"] = stamp
+        last_request(events)["t"] = stamp
+        of_kind(events, "tools")[0]["t"] = stamp
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    [session] = table(tmp_path / "index.db", "sessions")
+    [call] = table(tmp_path / "index.db", "calls")
+    assert (session["started"], session["ended"], call["t"]) == (None, None, None)
+    for row in table(tmp_path / "index.db", "tools_seen"):
+        assert (row["first_seen"], row["last_seen"]) == (None, None)
+
+
+def test_an_unpaired_response_with_a_matching_id_is_not_attached(tmp_path):
+    def edit(events):
+        response = response_of(events)
+        for key in ("method", "tool"):
+            del response[key]
+        response["unpaired"] = "ambiguous"
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    [call] = table(tmp_path / "index.db", "calls")
+    assert (call["ok"], call["ms"], call["bytes"]) == (None, None, None)
+
+
+def test_a_response_that_says_unpaired_is_not_attached_even_with_a_method(tmp_path):
+    def edit(events):
+        response_of(events)["unpaired"] = "gap"
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    assert table(tmp_path / "index.db", "calls")[0]["ok"] is None

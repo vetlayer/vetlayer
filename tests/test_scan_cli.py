@@ -12,6 +12,8 @@ from url_servers import REFLECTED, closed_port, stub_server
 
 import vetlayer.scan as scan_module
 
+pytestmark = pytest.mark.usefixtures("no_domain_pause", "no_outside_lookup")
+
 TOKEN_MARK = "valuemark-6631"
 
 
@@ -30,6 +32,12 @@ def scan(tmp_path: Path, *entries, env: dict[str, str] | None = None, out: str =
     return invoke(
         "scan", "--servers", str(servers_file(tmp_path, *entries)), "--out", str(tmp_path / out)
     )
+
+
+def assert_only_progress(stderr: str) -> None:
+    """The one line a scan prints on stderr when it ran: how many of this run's servers are done."""
+    [line] = stderr.splitlines()
+    assert " done in this run: " in line and line.endswith(" elapsed")
 
 
 def tool(name):
@@ -158,8 +166,8 @@ def test_a_summary_with_another_header_is_exit_2(tmp_path):
 def test_an_empty_list_prints_only_the_total(tmp_path):
     result = invoke("scan", "--servers", str(servers_file(tmp_path)), "--out", str(tmp_path / "o"))
     assert result.exit_code == 0
-    assert (
-        result.stdout == "0 servers: 0 ok, 0 auth_required, 0 unreachable, 0 compressed, 0 error\n"
+    assert result.stdout == (
+        "0 servers: 0 ok, 0 auth_required, 0 unreachable, 0 compressed, 0 error (0 in this run)\n"
     )
     assert result.stderr == ""
     with open(tmp_path / "o" / "summary.csv", newline="") as handle:
@@ -182,7 +190,7 @@ def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path
                 ("Broken shop", f"{broken.origin}/mcp"),
             )
     assert result.exit_code == 0, result.stderr
-    assert result.stderr == ""
+    assert_only_progress(result.stderr)
     lines = result.stdout.splitlines()
     assert len(lines) == 5
     by_status = {line.split("  ")[0]: line for line in lines[:4]}
@@ -193,7 +201,10 @@ def test_one_line_per_server_and_a_total_with_exit_0_whatever_was_found(tmp_path
     assert by_status["auth_required"] == "auth_required  Locked shop"
     assert by_status["unreachable"] == "unreachable  Gone shop"
     assert by_status["error"] == "error  Broken shop"
-    assert lines[4] == "4 servers: 1 ok, 1 auth_required, 1 unreachable, 0 compressed, 1 error"
+    assert (
+        lines[4]
+        == "4 servers: 1 ok, 1 auth_required, 1 unreachable, 0 compressed, 1 error (4 in this run)"
+    )
 
 
 def test_a_compressed_reply_is_one_line_and_is_counted_in_the_tally(tmp_path):
@@ -205,7 +216,7 @@ def test_a_compressed_reply_is_one_line_and_is_counted_in_the_tally(tmp_path):
     assert result.exit_code == 0, result.stderr
     assert result.stdout.splitlines() == [
         "compressed  Squeezed shop",
-        "1 servers: 0 ok, 0 auth_required, 0 unreachable, 1 compressed, 0 error",
+        "1 servers: 0 ok, 0 auth_required, 0 unreachable, 1 compressed, 0 error (1 in this run)",
     ]
     assert lint.exit_code == 2
     assert "sent a compressed reply although vetlayer asks for none" in lint.stderr
@@ -265,27 +276,29 @@ def test_an_unexpected_failure_is_recorded_without_text_or_traceback(tmp_path, m
         good.tools = [tool("list_tickets")]
         result = scan(tmp_path, ("A", f"{good.origin}/mcp"), ("B", f"{good.origin}/other"))
     assert result.exit_code == 0
-    assert result.stderr == ""
+    assert_only_progress(result.stderr)
     assert "Traceback" not in result.stdout
     assert TOKEN_MARK not in result.stdout
     assert (
         result.stdout.splitlines()[-1]
-        == "2 servers: 0 ok, 0 auth_required, 0 unreachable, 0 compressed, 2 error"
+        == "2 servers: 0 ok, 0 auth_required, 0 unreachable, 0 compressed, 2 error (2 in this run)"
     )
     with open(tmp_path / "out" / "summary.csv", newline="") as handle:
         messages = {row["message"] for row in csv.DictReader(handle)}
     assert messages == {scan_module.UNEXPECTED_MESSAGE}
 
 
-def test_a_second_scan_into_the_same_directory_appends(tmp_path):
+def test_a_second_scan_into_the_same_directory_is_refused(tmp_path):
     with stub_server("401") as locked:
         entries = [("Locked", f"{locked.origin}/mcp")]
         scan(tmp_path, *entries)
+        requests = len(locked.requests)
         second = scan(tmp_path, *entries)
-    assert second.exit_code == 0
+        assert len(locked.requests) == requests
+    assert second.exit_code == 2
     text = (tmp_path / "out" / "summary.csv").read_text()
     assert text.count("server,url,status") == 1
-    assert len(text.splitlines()) == 3
+    assert len(text.splitlines()) == 2
 
 
 # --- a real process -------------------------------------------------
@@ -306,11 +319,11 @@ def test_the_console_script_scans_a_loopback_server(tmp_path):
         )
         agents = {dict(h).get("User-Agent") for _, _, h in good.requests}
     assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
+    assert_only_progress(result.stderr)
     assert result.stdout.splitlines()[0].startswith("ok  Good shop  2 tools, ")
     assert (
         result.stdout.splitlines()[-1]
-        == "1 servers: 1 ok, 0 auth_required, 0 unreachable, 0 compressed, 0 error"
+        == "1 servers: 1 ok, 0 auth_required, 0 unreachable, 0 compressed, 0 error (1 in this run)"
     )
     directory = tmp_path / "out" / f"127.0.0.1_{good.port}"
     assert json.loads((directory / "report.json").read_text())["summary"]["tools"] == 2
