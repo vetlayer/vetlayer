@@ -387,6 +387,7 @@ def test_the_two_copies_of_a_finding_are_equal():
 def test_the_text_cut_by_the_budget_nulls_a_span_past_it(monkeypatch):
     import vetlayer.render as render
 
+    monkeypatch.setattr(render, "TOOL_CHARGE", 0)
     monkeypatch.setattr(render, "TEXT_BUDGET", 100)
     surf = surface(tool(name="t", description="d" * 80), tool(name="u", description="e" * 40))
     _, held = resolved(surf, item(start=0, end=50), item(start=0, end=51))

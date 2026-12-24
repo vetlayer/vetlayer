@@ -32,7 +32,14 @@ PARAMETER_DESCRIPTION_LIMIT = 500  # a parameter description
 TYPE_LIMIT = 80  # a parameter type
 ENUM_LIMIT = 20  # enum values held per parameter
 ENUM_VALUE_LIMIT = 80  # a longer string enum value is left out
-TEXT_BUDGET = 160_000  # all definition text of one report
+# The text budget. Each distinct tool counts TOOL_CHARGE characters against TEXT_BUDGET before
+# any of its text, because every tool costs a report about as much in findings and entries as
+# 70 characters of text. The budget applies when the text plus the charges pass TEXT_BUDGET, and
+# then each tool may hold TEXT_BUDGET // tools - TOOL_CHARGE characters (none when that is not
+# positive). A report of about 2000 tools still fits 256 KiB compressed; a surface of 139 tools
+# holding 110,000 characters is not cut.
+TEXT_BUDGET = 160_000  # all definition text of one report, with the charges
+TOOL_CHARGE = 70  # characters charged for each distinct tool
 _INT_LIMIT = 2**63
 _WHOLE_SERVER = "Whole server"
 _MD_SPECIAL = re.compile(r"[\\`*_\[\]<>|#!&~$]")
@@ -407,10 +414,11 @@ def _within(tool: ToolReport, allowance: int) -> ToolReport:
 
 
 def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
-    """`tools` as they are when their text fits `TEXT_BUDGET`, else each cut to an equal share."""
-    if sum(_definition_length(t) for t in tools) <= TEXT_BUDGET:
+    """`tools` as they are when their text and charges fit `TEXT_BUDGET`, else each cut to an
+    equal share of it after the charge."""
+    if sum(_definition_length(t) for t in tools) + TOOL_CHARGE * len(tools) <= TEXT_BUDGET:
         return tools
-    allowance = TEXT_BUDGET // len(tools)
+    allowance = max(0, TEXT_BUDGET // len(tools) - TOOL_CHARGE)
     return [_within(t, allowance) for t in tools]
 
 
