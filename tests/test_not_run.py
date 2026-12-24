@@ -16,7 +16,7 @@ def test_the_rules_not_run_are_in_id_order_with_fixed_text():
         ),
         (
             "R10",
-            "The agent can never do more than the human behind it",
+            "The agent can never do more than the person behind it",
             "the server's auth configuration and recorded sessions",
         ),
         ("R12", "Cap tool calls per session", "recorded sessions, to count the calls in each"),

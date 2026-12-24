@@ -108,11 +108,16 @@ def _finding_line(found: Finding) -> str:
     return "  " + "  ".join([found.severity, tool or "-", message])
 
 
+def _tally(findings: list[Finding]) -> str:
+    """The counts by severity, critical first, leaving out a severity with none."""
+    counts = Counter(found.severity for found in findings)
+    return ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER if counts[sev])
+
+
 def _group_header(rule_id: str, group: list[Finding]) -> str:
     """The rule id, its title (none for an id the registry lacks) and the counts by severity."""
     titles = {rule.id: rule.title for rule in RULES}
-    counts = Counter(found.severity for found in group)
-    tally = ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER if counts[sev])
+    tally = _tally(group)
     return "  ".join(part for part in (rule_id, titles.get(rule_id), f"({tally})") if part)
 
 
@@ -125,11 +130,9 @@ EXIT_REASONS = {
 
 
 def _summary_line(findings: list[Finding], fail_on: str, verbose: bool) -> str:
-    counts = Counter(found.severity for found in findings)
     if findings:
         noun = "finding" if len(findings) == 1 else "findings"
-        tally = ", ".join(f"{counts[sev]} {sev}" for sev in SEVERITY_ORDER)
-        head = f"{len(findings)} {noun}: {tally}."
+        head = f"{len(findings)} {noun}: {_tally(findings)}."
     else:
         head = "No findings."
     code = exit_code(findings, fail_on)
@@ -148,7 +151,7 @@ def _not_run_block() -> list[str]:
 def text_report(
     surface: Surface, findings: list[Finding], fail_on: str = "critical", verbose: bool = False
 ) -> str:
-    """The text format: the tool count, one group per rule with findings (worst first), with
+    """The text format: the tool count, one group per rule with findings (in rule order), with
     `verbose` the rules not run, and a closing summary line. Ends in a newline."""
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
@@ -157,12 +160,8 @@ def text_report(
     for found in findings:
         groups.setdefault(found.rule, []).append(found)
 
-    def order(rule_id: str) -> tuple[int, int]:
-        worst = min(SEVERITY_ORDER.index(found.severity) for found in groups[rule_id])
-        return worst, rule_number(rule_id)
-
     lines = [f"{name}: {count} {noun}", ""]
-    for rule_id in sorted(groups, key=order):
+    for rule_id in sorted(groups, key=rule_number):
         lines.append(_group_header(rule_id, groups[rule_id]))
         lines.extend(_finding_line(found) for found in groups[rule_id])
         lines.append("")
@@ -258,7 +257,7 @@ def lint(
     command that starts a server) or --url (a streamable HTTP endpoint, with
     --header for any credentials it needs).
 
-    Prints the tool count, the findings grouped by rule with the worst first, and a closing
+    Prints the tool count, the findings grouped by rule in rule order, and a closing
     line with the totals and the exit code. With --verbose (text format only), it also names the
     rules that were not run and what each needs. Exits 1 when a finding is
     critical (with --fail-on warning, also a warning), 2 when the server or file

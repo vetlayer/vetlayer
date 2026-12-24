@@ -42,7 +42,7 @@ vetlayer lint --file tools-list.json
 
 The exit code is 1 when a finding is critical and otherwise 0; `--fail-on warning` makes a warning count too. The exit code is 2 when the server or file cannot be read, when the command line is wrong (an unknown option, two sources, or `--verbose` with another format), when the `--output` file cannot be written, and when a `--url` server's reply repeats a `--header` value (nothing is printed or written then). The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
 
-The text output has one group per rule that found something, the group with the most severe finding first, and a closing line with the totals and the exit code. This is a shortened sample from the bike shop in `examples/bikeshop/` (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
+The text output has one group per rule that found something, in rule order, and a closing line with the totals and the exit code. This is a shortened sample from the bike shop in `examples/bikeshop/` (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
 
 ```
 bikeshop: 9 tools
@@ -50,7 +50,7 @@ bikeshop: 9 tools
 R1  Tools are tasks, not endpoints  (1 critical)
   critical  -  8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint
 ...
-26 findings: 5 critical, 21 warning, 0 info. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.
+26 findings: 5 critical, 21 warning. 9 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.
 ```
 
 The fourteen rules are explained in the post at https://vetlayer.dev/posts/design-rules, and each rule has its own section at https://vetlayer.dev/rules.
