@@ -50,6 +50,12 @@ def test_the_json_report_matches_its_golden_byte_for_byte(shop):
     assert result.stdout.replace(folder, '"<directory>"') == (GOLDEN / "expected.json").read_text()
 
 
+def test_the_windowed_text_report_matches_its_golden(shop):
+    result = report(shop, "--since", "2026-03-05")
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout == (GOLDEN / "expected_since.txt").read_text()
+
+
 def test_the_json_has_the_pinned_keys_in_order(shop):
     data = json.loads(report(shop, "--json").stdout)
     assert list(data) == [
@@ -421,3 +427,15 @@ def test_the_index_is_opened_read_only(shop, monkeypatch):
     monkeypatch.setattr(report_module, "build_data", write_through)
     assert report(shop).exit_code == 0
     assert seen == ["attempt to write a readonly database"]
+
+
+def test_a_session_file_dated_in_the_future_gives_a_correct_report_each_time(shop):
+    future = time.time_ns() + 86_400 * 10**9
+    victim = next((shop / "sessions").glob("*.jsonl"))
+    os.utime(victim, ns=(future, future))
+    golden = (GOLDEN / "expected.txt").read_text()
+    seen = []
+    for _ in range(2):
+        assert report(shop).stdout == golden
+        seen.append((shop / "index.db").stat().st_mtime_ns)
+    assert seen[0] != seen[1]

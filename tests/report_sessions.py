@@ -103,13 +103,14 @@ def hand_index(
     sessions: list[tuple] = (),
     calls: list[tuple] = (),
     tools: list[tuple] = (),
+    listings: list[tuple] = (),
     version: int = SCHEMA_VERSION,
 ) -> Path:
     """An index written by hand.
 
     A session is `(id, started)` or `(id, started, last_event)` (the last event defaults to the
     start), a call `(session, seq, tool, ok, is_write, args_hash)` and a
-    tool `(name, last_seen, calls, listed)`.
+    tool `(name, last_seen, calls, listed)`; a listing is `(session, name)`.
     """
     connection = sqlite3.connect(path)
     try:
@@ -135,6 +136,8 @@ def hand_index(
                 "INSERT INTO tools_seen VALUES (?, NULL, ?, ?, 0, ?, NULL)",
                 (name, last_seen, count, listed),
             )
+        for sid, name in listings:
+            connection.execute("INSERT INTO session_tools VALUES (?, ?)", (sid, name))
         connection.execute(f"PRAGMA user_version = {version}")
         connection.commit()
     finally:

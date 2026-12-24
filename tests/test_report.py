@@ -214,40 +214,51 @@ def test_a_read_after_the_write_does_not_excuse_it_and_nothing_is_empty(tmp_path
 
 
 def test_tools_listed_and_never_called_are_named_in_name_order(tmp_path):
-    tools = [
-        ("zeta", None, 0, 1),
-        ("alpha", None, 0, 1),
-        ("used", None, 2, 1),
-        ("ghost", None, 1, 0),
-    ]
+    listings = [("a", "zeta"), ("a", "alpha"), ("a", "used"), ("b", "used")]
     calls = [c("a", 1, "used"), c("a", 2, "ghost")]
-    assert never_called(source(tmp_path, sessions=s("a"), calls=calls, tools=tools)) == {
-        "listed": 3,
-        "tools": ["alpha", "zeta"],
-    }
+    found = never_called(source(tmp_path, sessions=s("a", "b"), calls=calls, listings=listings))
+    assert found == {"listed": 3, "tools": ["alpha", "zeta"]}
 
 
-def test_in_a_window_a_tool_is_listed_when_last_seen_is_inside_it(tmp_path):
-    tools = [
-        ("old", "2026-03-01T10:00:00.000Z", 0, 1),
-        ("new", "2026-03-02T10:00:00.000Z", 0, 1),
-        ("none", None, 0, 1),
-        ("called", "2026-03-02T10:00:00.000Z", 1, 1),
-    ]
+def test_in_a_window_a_tool_is_listed_when_a_session_in_the_window_listed_it(tmp_path):
+    listings = [("a", "old"), ("b", "new"), ("b", "called"), ("a", "called")]
     calls = [c("a", 1, "called"), c("b", 1, "called")]
+    window = "2026-03-02T00:00:00.000Z"
     found = never_called(
-        source(tmp_path, "2026-03-02T00:00:00.000Z", sessions=s("a", "b"), calls=calls, tools=tools)
+        source(tmp_path, window, sessions=s("a", "b"), calls=calls, listings=listings)
     )
     assert found == {"listed": 2, "tools": ["new"]}
 
 
-def test_a_call_outside_the_window_does_not_count_as_a_call(tmp_path):
-    tools = [("t", "2026-03-02T10:00:00.000Z", 1, 1)]
-    calls = [c("a", 1, "t")]
+def test_a_tool_called_only_outside_the_window_is_never_called_in_it(tmp_path):
+    listings = [("b", "t"), ("b", "u")]
+    calls = [c("a", 1, "t"), c("b", 1, "u")]
+    window = "2026-03-02T00:00:00.000Z"
     found = never_called(
-        source(tmp_path, "2026-03-02T00:00:00.000Z", sessions=s("a", "b"), calls=calls, tools=tools)
+        source(tmp_path, window, sessions=s("a", "b"), calls=calls, listings=listings)
     )
-    assert found == {"listed": 1, "tools": ["t"]}
+    assert found == {"listed": 2, "tools": ["t"]}
+    whole = never_called(source(tmp_path, sessions=s("a", "b"), calls=calls, listings=listings))
+    assert whole == {"listed": 2, "tools": []}
+
+
+def test_a_session_open_for_days_lists_its_tools_in_a_short_window(tmp_path):
+    sessions = [("long", "2026-02-20T00:00:00.000Z", "2026-03-04T08:00:00.000Z")]
+    listings = [("long", f"t{n}") for n in range(9)]
+    calls = [c("long", 1, "t0"), c("long", 2, "t1")]
+    window = "2026-03-03T00:00:00.000Z"
+    found = never_called(
+        source(tmp_path, window, sessions=sessions, calls=calls, listings=listings)
+    )
+    assert found["listed"] == 9 and len(found["tools"]) == 7
+
+
+def test_listings_of_a_session_with_no_row_are_left_out_rows(tmp_path):
+    listings = [("a", "t"), ("ghost", "u")]
+    left = source(tmp_path, sessions=s("a"), listings=listings)
+    data = build_data(left, "/somewhere")
+    assert data["never_called"] == {"listed": 1, "tools": ["t"]}
+    assert left.skipped == 1
 
 
 def test_repeats_are_calls_after_the_first_of_a_group_with_the_longest_consecutive_run(tmp_path):

@@ -12,9 +12,9 @@ Each section is a function over a `Source` (a connection and an optional window)
 plain data. The window selects whole sessions with `sessions.last_event >= since`, so a
 session kept open for days is in a window its last event falls in, with every call it made.
 Timestamps compare as text in the recorder's format. A session whose `last_event` is NULL is
-outside every window and inside the report without one. The tools of section 6 use the
-index's granularity: a tool is listed in a window when `tools_seen.listed` is 1 and its
-`last_seen` is at or after the window's start, because the table keeps no per-session listing.
+outside every window and inside the report without one. Section 6 goes by sessions too: a tool
+is listed when a session in scope has a `session_tools` row for it, and is never called when no
+call in scope names it.
 """
 
 import heapq
@@ -31,10 +31,13 @@ from typing import Any, NamedTuple
 
 from vetlayer.index import (
     CANNOT_READ,
+    LOCKED,
     MAX_FILES,
-    SCHEMA_VERSION,
     UNUSABLE,
+    IndexLocked,
+    IndexUnavailable,
     ReindexError,
+    open_index,
     reindex,
 )
 
@@ -125,7 +128,14 @@ _ORPHANS = (
     "SELECT COUNT(*) FROM calls AS c "
     "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = c.session)"
 )
-_LISTED = "SELECT name FROM tools_seen WHERE listed = 1 AND (?1 IS NULL OR last_seen >= ?1)"
+_LISTED = (
+    "SELECT DISTINCT t.name FROM session_tools AS t CROSS JOIN sessions AS s ON s.id = t.session "
+    "WHERE (?1 IS NULL OR s.last_event >= ?1)"
+)
+_ORPHAN_LISTINGS = (
+    "SELECT COUNT(*) FROM session_tools AS t "
+    "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = t.session)"
+)
 
 MAX_SEQUENCES = 1_000_000
 _SHIFT = 32
@@ -426,9 +436,7 @@ def repeated_calls(source: Source) -> list[dict[str, Any]]:
 
 # The whole report
 
-LOCKED = "the index is locked by another process; try again in a moment"
 BUSY_WAIT_SECONDS = 1.0
-_BUSY_CODES = (5, 6)  # SQLITE_BUSY, SQLITE_LOCKED
 SCHEMA_NUMBER = 1
 
 
@@ -476,7 +484,8 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
         return empty_data(source.since, Path(folder))
     scan = source.result()
     (orphans,) = source.connection.execute(_ORPHANS).fetchone()
-    source._bad["orphans"] = orphans
+    (orphan_listings,) = source.connection.execute(_ORPHAN_LISTINGS).fetchone()
+    source._bad["orphans"] = orphans + orphan_listings
     return {
         "schema": SCHEMA_NUMBER,
         "since": source.since,
@@ -529,28 +538,12 @@ def _rebuild(directory: Path) -> None:
         raise ReportError(str(exc)) from None
 
 
-def _busy(exc: sqlite3.Error) -> bool:
-    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in _BUSY_CODES
-
-
 def _connect(path: Path) -> sqlite3.Connection:
-    """The index opened read-only; `ReportError` when it is locked or cannot be used."""
-    connection = None
+    """The index opened read-only by `open_index`; `ReportError` with its sentence otherwise."""
     try:
-        connection = sqlite3.connect(
-            f"{path.absolute().as_uri()}?mode=ro", uri=True, timeout=BUSY_WAIT_SECONDS
-        )
-        row = connection.execute("PRAGMA user_version").fetchone()
-        if row is not None and row[0] == SCHEMA_VERSION:
-            return connection
-        message = UNUSABLE
-    except sqlite3.Error as exc:
-        message = LOCKED if _busy(exc) else UNUSABLE
-    except (ValueError, OSError):
-        message = UNUSABLE
-    if connection is not None:
-        connection.close()
-    raise ReportError(message)
+        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS)
+    except IndexUnavailable as exc:
+        raise ReportError(str(exc)) from None
 
 
 def _open(directory: Path) -> sqlite3.Connection | None:
@@ -570,10 +563,12 @@ def _open(directory: Path) -> sqlite3.Connection | None:
     if built is None or built <= newest:
         _rebuild(directory)
     try:
-        return _connect(path)
-    except ReportError as exc:
-        if str(exc) == LOCKED or files == 0:
-            raise
+        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS)
+    except IndexLocked as exc:
+        raise ReportError(str(exc)) from None
+    except IndexUnavailable as exc:
+        if files == 0:
+            raise ReportError(str(exc)) from None
     _rebuild(directory)
     return _connect(path)
 
@@ -596,8 +591,8 @@ def make_report(directory: Path, since: str | None = None, now: datetime | None 
         source = Source(connection, start)
         data = build_data(source, folder)
         return Report(data, source.skipped)
-    except sqlite3.Error as exc:
-        raise ReportError(LOCKED if _busy(exc) else UNUSABLE) from None
+    except sqlite3.Error:
+        raise ReportError(UNUSABLE) from None
     finally:
         connection.close()
 
@@ -635,7 +630,9 @@ SENTENCES = {
         "it classes as a read."
     ),
     "never": "Tools a tool list named that no recorded call used.",
-    "never_window": "Tools listed in the window that no call in it used.",
+    "never_window": (
+        "Tools named in a tool list of a session in the window that no call in the window used."
+    ),
     "never_empty": "No tool was listed and never called.",
     "repeats": (
         "Identical means the same tool and the same arguments. Repeated is every call after "

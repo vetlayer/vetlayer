@@ -1,0 +1,67 @@
+Vetlayer report
+Window: sessions whose last recorded event is at or after 2026-03-05T00:00:00.000Z; each is counted whole.
+
+1. Totals
+  Sessions: 2
+  Tool calls: 6
+  Calls that returned an error: 0
+  Calls with no recorded response: 0
+  First session start: 2026-03-05T09:30:00.001Z
+  Last session start: 2026-03-06T09:30:00.001Z
+
+2. Tools
+  Calls per tool. Err rate is the errors over the calls that have a recorded response; No resp is
+  the calls with no recorded response.
+
+  Tool                Calls  Errors  No resp  Err rate
+  delete_ticket           2       0        0      0.0%
+  get_customer_by_id      2       0        0      0.0%
+  post_tickets            1       0        0      0.0%
+  put_ticket_by_id        1       0        0      0.0%
+
+3. Pairs and triples of calls
+  Two tool calls that follow one another in a session: most frequent first, at most ten; equal
+  counts in name order.
+
+  1  delete_ticket > delete_ticket
+  1  get_customer_by_id > get_customer_by_id
+  1  get_customer_by_id > post_tickets
+  1  post_tickets > delete_ticket
+
+  Three tool calls that follow one another in a session: most frequent first, at most ten; equal
+  counts in name order.
+
+  1  get_customer_by_id > get_customer_by_id > post_tickets
+  1  get_customer_by_id > post_tickets > delete_ticket
+  1  post_tickets > delete_ticket > delete_ticket
+
+4. Sessions whose last recorded tool call returned an error
+  0 of 2 sessions with a recorded tool call.
+
+  No session has a last recorded tool call that returned an error.
+
+5. Calls to write tools with no earlier read call
+  Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a tool it
+  classes as a read earlier in the same session.
+
+  Tool              Calls  Sessions
+  put_ticket_by_id      1         1
+
+6. Tools listed and never called
+  Tools named in a tool list of a session in the window that no call in the window used.
+
+  Tools listed: 9
+  Listed and never called: 5
+
+  get_customers
+  get_ticket_by_id
+  get_tickets
+  list_tickets
+  post_ticket_comments
+
+7. Repeated identical calls
+  Identical means the same tool and the same arguments. Repeated is every call after the first of
+  its group in a session; Longest run is the most identical calls directly one after another.
+
+  Tool           Repeated  Sessions  Longest run
+  delete_ticket         1         1            2

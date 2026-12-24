@@ -16,10 +16,11 @@ LOOSE = (
     "CREATE TABLE calls (session, seq, tool, ok, ms, bytes, error_code, is_write, guarded,"
     " confirmed, args_hash, t)",
     "CREATE TABLE tools_seen (name, first_seen, last_seen, calls, errors, listed, is_write)",
+    "CREATE TABLE session_tools (session, name)",
 )
 
 
-def write(path, sessions=(), calls=(), tools=(), version=1):
+def write(path, sessions=(), calls=(), tools=(), listings=(), version=1):
     """A database with no constraints, so that it can hold what a hand edit would put there."""
     connection = sqlite3.connect(path)
     for statement in LOOSE:
@@ -42,6 +43,8 @@ def write(path, sessions=(), calls=(), tools=(), version=1):
             " VALUES (?, ?, 0, 0, ?)",
             (name, "2026-03-01T00:00:00.000Z", listed),
         )
+    for sid, name in listings:
+        connection.execute("INSERT INTO session_tools VALUES (?, ?)", (sid, name))
     connection.execute(f"PRAGMA user_version = {version}")
     connection.commit()
     connection.close()
@@ -56,7 +59,7 @@ def hostile(tmp_path):
         tmp_path / "index.db",
         sessions=[("s1", "2026-03-01T00:00:00.000Z"), ("s2", LONG)],
         calls=calls,
-        tools=[(name, 1) for name in names],
+        listings=[("s1", name) for name in names],
     )
 
 
@@ -101,11 +104,12 @@ def test_rows_with_values_of_the_wrong_type_are_skipped_and_counted(tmp_path):
         sessions=[("s1", "2026-03-01T00:00:00.000Z")],
         calls=good + bad,
         tools=[(None, 1), ("put_ticket_by_id", 1)],
+        listings=[("s1", None), ("s1", "put_ticket_by_id"), ("s1", 7), ("ghost", "x")],
     )
     result = invoke("report", "--dir", str(tmp_path), "--json")
     assert result.exit_code == 0
     assert result.stderr == (
-        "vetlayer: Rows of the index left out because a value cannot be used: 10.\n"
+        "vetlayer: Rows of the index left out because a value cannot be used: 12.\n"
     )
     data = json.loads(result.stdout)
     assert data["totals"]["tool_calls"] == 2
