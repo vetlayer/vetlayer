@@ -57,9 +57,6 @@ def test_a_report_without_fix_keys_loads_with_empty_fixes():
     document = json.loads(report_json(build_report(surface, run(surface))))
     for f in document["findings"]:
         del f["fix"]
-    for tool in document["tools"]:
-        for f in tool["findings"]:
-            del f["fix"]
     from vetlayer.render import Report
 
     loaded = Report.model_validate_json(json.dumps(document))
@@ -80,9 +77,3 @@ def test_the_report_carries_the_fix_cleaned_like_the_message():
 
     expected = sorted(key(f) for f in run(surface))
     assert sorted(key(f) for f in report.findings) == expected
-    in_tools = [f for t in report.tools for f in t.findings]
-    assert in_tools
-    assert all(f.fix and f.message.endswith(f.fix) for f in in_tools)
-    assert sorted(key(f) for f in in_tools if f.tool is not None) == sorted(
-        key(f) for f in run(surface) if f.tool is not None
-    )

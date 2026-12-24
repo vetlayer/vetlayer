@@ -249,6 +249,13 @@ def test_finding_for_unknown_tool_is_listed_after_the_known_ones():
     assert md.index("- R4 (warning): boo") > md.index("### ghost")
 
 
+def test_findings_for_several_unknown_tools_are_listed_in_first_appearance_order():
+    f = [finding("zeta", "1"), finding("alpha", "2"), finding("zeta", "3"), finding("mid", "4")]
+    surf = surface("a")
+    assert md_headings(to_markdown(surf, f)) == ["### a", "### zeta", "### alpha", "### mid"]
+    assert html_headings(to_html(surf, f)) == ["a", "zeta", "alpha", "mid"]
+
+
 @pytest.mark.parametrize("fmt", [to_markdown, to_html])
 def test_legend_lists_every_rule_given_and_defaults_to_the_registry(fmt):
     surf = surface("a")
@@ -296,11 +303,10 @@ def test_model_field_order_is_the_json_order():
         "parameters",
         "annotations",
         "capped",
-        "findings",
     ]
     assert list(Summary.model_fields) == ["tools", "findings", "critical", "warning", "info"]
     assert list(Report.model_fields) == [
-        "server", "server_version", "tools", "findings", "summary",
+        "server", "server_version", "capped", "tools", "findings", "summary",
     ]  # fmt: skip
 
 
@@ -308,13 +314,19 @@ def test_a_tiny_report_in_json():
     surf = surface("a", "b")
     report = build_report(surf, [finding(None, "g", "R9", "critical"), finding("b", "mb")])
     document = json.loads(dump(report))
-    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    assert list(document) == [
+        "server",
+        "server_version",
+        "capped",
+        "tools",
+        "findings",
+        "summary",
+    ]
     assert document["server"] == "shop" and document["server_version"] == "1.0"
-    tool_keys = ["name", "description", "parameters", "annotations", "capped", "findings"]
+    tool_keys = ["name", "description", "parameters", "annotations", "capped"]
     assert [list(t) for t in document["tools"]] == [tool_keys] * 2
     assert [t["name"] for t in document["tools"]] == ["a", "b"]
-    assert document["tools"][0]["findings"] == []
-    assert document["tools"][1]["findings"] == [document["findings"][1]]
+    assert [f["tool"] for f in document["findings"]] == [None, "b"]
     assert list(document["findings"][0]) == [
         "rule",
         "severity",
@@ -370,15 +382,14 @@ def test_empty_server_strings_stay_empty_not_null():
     assert Report.model_validate_json(dump(report)) == report
 
 
-def test_names_and_messages_are_exact_and_uncut():
-    long = "n" * 500 + "\x1b\n x"
+def test_names_up_to_the_limits_and_messages_are_exact_and_uncut():
+    long = "n" * 190 + "\x1b\n x"
     message = "m" * 450 + "\x1b[2K\nsecond line"
     surf = surface(long, long + "2", name=long, version=long)
     report = build_report(surf, [finding(long, message), finding(None, message)])
     assert report.server == long and report.server_version == long
     assert [t.name for t in report.tools] == [long, long + "2"]
     assert report.findings[0].tool == long
-    assert report.tools[0].findings[0].tool == long
     assert [f.message for f in report.findings] == [message, message]
 
 
@@ -402,18 +413,46 @@ def tool_names(report: Report) -> list[str]:
 def test_build_report_groups_by_tool(names, findings, tools, unknown_only):
     surf = surface(*names)
     report = build_report(surf, findings)
-    assert [(t.name, len(t.findings)) for t in report.tools] == tools
+    assert [(t.name, sum(f.tool == t.name for f in report.findings)) for t in report.tools] == tools
     assert report.findings == findings
-    in_tools = [f for t in report.tools for f in t.findings]
-    assert [f.message for f in report.findings if f not in in_tools] == unknown_only
+    held = {t.name for t in report.tools}
+    assert [f.message for f in report.findings if f.tool not in held] == unknown_only
     assert report.summary.tools == len(names)  # duplicates counted
     assert report.summary.findings == len(findings)
 
 
-def test_tool_findings_keep_the_given_order():
+def test_the_sections_group_the_findings_by_tool_in_the_given_order():
     f = [finding("a", "3"), finding("b", "x"), finding("a", "1"), finding("a", "2")]
     report = build_report(surface("a", "b"), f)
-    assert [x.message for x in report.tools[0].findings] == ["3", "1", "2"]
+    [(_, first), (_, second)] = render._sections(report)
+    assert [x.message for x in first] == ["3", "1", "2"]
+    assert [x.message for x in second] == ["x"]
+
+
+def test_a_tool_entry_has_exactly_its_definition_keys_and_each_finding_is_printed_once():
+    surf = load_file(BIKESHOP_JSON)
+    report = build_report(surf, run(surf))
+    text = dump(report)
+    document = json.loads(text)
+    keys = ["name", "description", "parameters", "annotations", "capped"]
+    assert document["tools"]
+    assert all(list(t) == keys for t in document["tools"])
+    assert document["findings"]
+    assert text.count('"rule":') == text.count('"fix":') == len(document["findings"])
+
+
+def test_a_report_with_per_tool_findings_loads_and_drops_them():
+    surf = load_file(BIKESHOP_JSON)
+    report = build_report(surf, run(surf))
+    document = json.loads(dump(report))
+    for entry in document["tools"]:
+        entry["findings"] = [f for f in document["findings"] if f["tool"] == entry["name"]]
+    old_text = json.dumps(document)
+    assert Report.model_validate_json(old_text) == report
+    assert dump(Report.model_validate_json(old_text)) == dump(report)
+    document["tools"][0]["other"] = 1
+    with pytest.raises(ValueError):
+        Report.model_validate_json(json.dumps(document))
 
 
 @pytest.mark.parametrize(
@@ -483,7 +522,6 @@ def test_lone_surrogates_are_replaced_so_the_json_can_be_read_back():
     assert back == report
     assert report.server == "a\ufffdb\ufffd" == report.tools[0].name
     assert report.findings[0].tool == report.tools[0].name
-    assert report.tools[0].findings == report.findings
     assert render.to_html(back) == render.to_html(report)
     # a valid pair spelled as two escapes is one character
     pair = build_report(surface("\ud83d\ude00"), [])

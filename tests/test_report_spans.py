@@ -160,7 +160,7 @@ def raw_values(surf: Surface, owner: str, item) -> set[str]:
     """What every tool of that cleaned name served for the field `item` indexes."""
     values: set[str] = set()
     for t in surf.tools:
-        if render._text(t.name) != owner:
+        if render._held_name(t.name, render.TOOL_NAME_LIMIT) != owner:
             continue
         if item.field == "name":
             values.add(t.name)
@@ -172,7 +172,7 @@ def raw_values(surf: Surface, owner: str, item) -> set[str]:
                 values.update(
                     render._raw_text(s)
                     for k, s in props.items()
-                    if isinstance(k, str) and render._text(k) == item.parameter
+                    if isinstance(k, str) and render._held_parameter(k) == item.parameter
                 )
     return values
 
@@ -196,7 +196,7 @@ def test_every_span_of_a_report_indexes_the_text_the_report_holds(monkeypatch):
                     assert item.field != "parameter" or item.parameter is not None
                     assert 0 <= item.start < item.end
         report = build_report(surf, findings)
-        for found in [*report.findings, *(f for t in report.tools for f in t.findings)]:
+        for found in report.findings:
             for item in found.evidence:
                 if item.field in ("required", "annotations", "surface") or (
                     item.field == "parameter" and item.parameter is None

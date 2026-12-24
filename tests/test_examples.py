@@ -156,7 +156,7 @@ def test_what_is_here_says_what_the_reports_hold():
         "name and version as the server reported them",
         "for each tool its name, description, parameters and annotation hints as served",
         "cut to fixed limits",
-        "each with its fix and its evidence",
+        "each once, in `findings`, naming its tool, with its fix and its evidence",
         "no raw schemas",
     ]:
         assert phrase in text, phrase
@@ -346,8 +346,12 @@ def test_the_keys_section_says_a_repeated_header_value_means_no_report():
     text = " ".join(_keys_section().split())
     assert (
         "The key is sent only to the server named in `--url`; it is not printed, logged or "
-        "written to the report. If the server's reply repeats a `--header` value, or any 12 "
-        "characters in a row of it, lint prints an error and no report."
+        "written to the report. Lint checks a header by its name: `Authorization`, "
+        "`Proxy-Authorization`, `Cookie` and any header whose name contains `key`, `token`, "
+        "`secret`, `auth` or `password`, in any letter case, are always checked, and any other "
+        "header is checked when its value has 12 characters or more. If the server's reply "
+        "repeats a checked `--header` value, or any 12 characters in a row of it, lint prints an "
+        "error and no report."
     ) in text
 
 
@@ -459,8 +463,6 @@ def test_uncounted_tools_sentence_gives_examples_and_not_a_complete_list():
 
 def _all_findings(report: Report):
     yield from report.findings
-    for held in report.tools:
-        yield from held.findings
 
 
 def check_findings_carry_fix_and_evidence(report: Report) -> None:

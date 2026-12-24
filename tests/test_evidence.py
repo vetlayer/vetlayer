@@ -197,10 +197,11 @@ def test_a_parameter_that_is_not_held_nulls_the_span():
     assert span(held) == [(None, None), (0, 2)]
 
 
-def test_a_parameter_dropped_by_a_cap_nulls_the_span():
-    long = "n" * 201
-    surf = surface(tool(description="x", properties={long: {"description": "abcdef"}}))
-    _, held = resolved(surf, item(field="parameter", parameter=long, start=0, end=2))
+def test_a_parameter_dropped_by_the_count_cap_nulls_the_span():
+    last = "last"
+    props = {f"p{i}": {} for i in range(50)} | {last: {"description": "abcdef"}}
+    surf = surface(tool(description="x", properties=props))
+    _, held = resolved(surf, item(field="parameter", parameter=last, start=0, end=2))
     assert span(held) == [(None, None)]
 
 
@@ -339,13 +340,28 @@ def test_an_evidence_parameter_equals_the_held_parameter_name():
     assert span(held) == [(0, 2), (None, None)]
 
 
-def test_an_evidence_parameter_longer_than_the_limit_names_no_held_parameter():
+def test_an_evidence_parameter_longer_than_the_limit_is_the_held_cut_name():
     name = "n" * 300
-    surf = surface(tool(properties={name: {"description": "abcdef"}, "n" * 200: {}}))
+    surf = surface(tool(properties={name: {"description": "abcdef"}}))
     report, held = resolved(surf, item(field="parameter", parameter=name, start=0, end=2))
-    assert name not in [p.name for p in report.tools[0].parameters]
-    assert held[0].parameter == name
+    assert [p.name for p in report.tools[0].parameters] == [name[:200]]
+    assert held[0].parameter == name[:200]
+    assert span(held) == [(0, 2)]
+
+
+def test_parameters_whose_names_share_their_first_200_characters_need_equal_descriptions():
+    one, other = "n" * 200 + "1", "n" * 200 + "2"
+    differing = surface(
+        tool(properties={one: {"description": "abcdef"}, other: {"description": "abcxyz"}})
+    )
+    _, held = resolved(differing, item(field="parameter", parameter=one, start=0, end=2))
+    assert held[0].parameter == "n" * 200
     assert span(held) == [(None, None)]
+    same = surface(
+        tool(properties={one: {"description": "abcdef"}, other: {"description": "abcdef"}})
+    )
+    _, held = resolved(same, item(field="parameter", parameter=one, start=0, end=2))
+    assert span(held) == [(0, 2)]
 
 
 def test_items_without_a_span_are_kept_as_they_are():
@@ -377,11 +393,11 @@ def test_a_name_with_a_lone_surrogate_before_the_span_nulls_it():
     assert span(held) == [(0, 1)]
 
 
-def test_the_two_copies_of_a_finding_are_equal():
+def test_a_finding_is_held_once_with_its_resolved_evidence():
     surf = surface(tool(description="hello"))
     report, held = resolved(surf, item(start=0, end=3), item(start=0, end=99))
-    assert report.tools[0].findings == report.findings
-    assert report.tools[0].findings[0].evidence == held
+    assert not hasattr(report.tools[0], "findings")
+    assert report.findings[0].evidence == held
 
 
 def test_the_text_cut_by_the_budget_nulls_a_span_past_it(monkeypatch):

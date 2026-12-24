@@ -541,7 +541,7 @@ EXPECTED_FINDINGS = [
 
 
 def check_bikeshop_document(document: dict) -> None:
-    assert list(document) == ["server", "server_version", "tools", "findings", "summary"]
+    assert list(document) == ["server", "server_version", "capped", "tools", "findings", "summary"]
     assert document["server"] == "bikeshop"
     assert document["summary"]["tools"] == 9
     findings = document["findings"]
@@ -581,7 +581,7 @@ def test_the_clean_bike_shop_json_holds_no_evidence_key_and_every_tool_its_defin
     assert result.exit_code == 0, result.stderr
     document = json.loads(result.stdout)
     assert document["findings"] == []
-    assert all(t["findings"] == [] for t in document["tools"])
+    assert all("findings" not in t for t in document["tools"])
     assert '"evidence"' not in result.stdout
     for t in document["tools"]:
         assert {"description", "parameters", "annotations", "capped"} <= t.keys()
@@ -756,7 +756,7 @@ def test_info_in_json(tmp_path):
         "info": 1,
     }
     [entry] = document["tools"]
-    assert entry["findings"] == [finding]
+    assert "findings" not in entry
 
 
 def test_info_in_markdown(tmp_path):
@@ -875,6 +875,16 @@ def test_lint_help_says_a_repeated_header_value_prints_nothing():
     assert (
         "With --url, if the server's reply repeats a --header value, nothing is printed "
         "or written and the exit code is 2."
+    ) in flat
+
+
+def test_lint_help_says_which_headers_are_checked():
+    _, text = help_rows("--url")
+    flat = " ".join(text.replace("│", " ").split())
+    assert (
+        "A header named Authorization, Proxy-Authorization or Cookie, or with key, token, "
+        "secret, auth or password in its name, is always checked; any other header is "
+        "checked when its value has 12 characters or more."
     ) in flat
 
 
