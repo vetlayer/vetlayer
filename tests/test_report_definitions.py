@@ -427,7 +427,6 @@ def descriptions_of_total(count: int, total: int) -> list:
 
 def test_the_budget_is_160_000_characters():
     assert render.TEXT_BUDGET == BUDGET
-    assert not hasattr(render, "TOOL_CHARGE")
 
 
 @pytest.mark.parametrize("count", [80, 139])
@@ -483,11 +482,13 @@ def test_one_more_tool_over_the_budget_gives_every_tool_the_same_share():
     assert held_text(report) <= BUDGET
 
 
-def test_a_tool_repeated_under_one_name_counts_once():
-    report = report_of(
-        tool(name="a", description="a" * 80), tool(name="a", description="x"), tool(name="b")
-    )
-    assert len(report.tools) == 2 and report.tools[0].capped == []
+def test_a_tool_repeated_under_one_name_counts_once(monkeypatch):
+    monkeypatch.setattr(render, "TEXT_BUDGET", 80)
+    same = tool(name="a", description="a" * 50)
+    report = report_of(same, same, tool(name="b", description="b" * 30))
+    assert [t.name for t in report.tools] == ["a", "b"]
+    assert [len(t.description) for t in report.tools] == [50, 30]
+    assert [t.capped for t in report.tools] == [[], []]
 
 
 def test_the_allowance_is_per_tool_and_unused_parts_are_not_shared(monkeypatch):

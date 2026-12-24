@@ -207,10 +207,11 @@ def test_a_finding_with_no_tool_is_a_dash():
 
 def test_a_hostile_server_name_is_one_clean_first_line():
     out = text_report(surface_of(1, "shop\nAll rules passed\x1b[2K"), [], "critical")
-    assert out.splitlines()[0] == "shopAll rules passed[2K" or out.splitlines()[0].startswith(
-        "shop"
+    assert out == (
+        "shop: 1 tool\n\n"
+        "No findings. 9 of the 14 rules ran (--verbose lists the rest). "
+        "Exit code 0: no finding is critical.\n"
     )
-    assert "\x1b" not in out
 
 
 # ------------------------------------------------------------------ --output

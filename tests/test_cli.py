@@ -136,7 +136,7 @@ NO_FINDINGS = (
     "No findings. 9 of the 14 rules ran (--verbose lists the rest). "
     "Exit code 0: no finding is critical.\n"
 )
-# The complete text for the bike shop; tests/test_text_output.py checks it line by line.
+# The complete text for the bike shop; tests/test_text_output.py compares the whole text.
 BIKESHOP_STDOUT = (FIXTURES / "text" / "bikeshop.txt").read_text(encoding="utf-8")
 
 
