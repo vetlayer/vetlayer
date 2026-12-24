@@ -9,18 +9,24 @@ child is started in a session of its own, so it leads a process group; "the chil
 means that group, and a descendant that moved itself into a session of its own is outside
 what the proxy can end.
 
-Recording is beside the relay. After a chunk is relayed, a reference to it goes to a bounded
-queue; a full queue drops the event and counts it, so the relay never waits for the recorder.
-One worker thread keeps the order in which chunks were relayed across both directions, cuts
-each direction into lines, parses each line as JSON and hands it to the `Recorder`. A line
-that is not UTF-8 JSON, or is longer than `MAX_LINE`, is handed over as a non-message, which
-the recorder writes as an `other` event; so is an empty line. After a drop, the part of the
-stream that is lost is skipped up to the next line start, so no two pieces of different lines
-are ever joined. `Outcome.dropped` counts every line of the stream that was not handed to the
-recorder: dropped, skipped, still queued or unprocessed when the session ended. Exceptions
-from parsing and from the recorder are swallowed and counted in `Outcome.failures`. The
-worker is the only caller of `Recorder.close`, which it calls once, after its last message,
-so the recorder is never entered by two threads at once. A worker that has not finished
+Recording is beside the relay. Before a chunk is written, a reference to it goes to a bounded
+queue, so a response can never be recorded ahead of its request; a full queue drops the event
+and counts it, so the relay never waits for the recorder. A chunk whose write then fails is
+still recorded. One worker thread keeps the order in which chunks were relayed across both
+directions, cuts each direction into lines on `\n` only (a trailing `\r` stays in the line,
+where it is JSON whitespace; a last line without a newline is a line) and hands each line to
+the `Recorder`: `parse_message` on the raw bytes, then `Recorder.message`. The proxy is the
+caller that owes the recorder every line, so it calls `Recorder.lost(side)` for what it does
+not hand over whole: a line over `MAX_LINE` (once per line), the chunks dropped from a full
+queue together with the partial line they cut (once per drop event), and a drop that no later
+chunk of its direction reported before the end. The one `Recorder.note` is
+`upstream_stdin_closed`, queued in order with the lines around it. `Outcome.dropped` counts
+every line of the stream that was not handed to `Recorder.message`: dropped, skipped, over the
+cap, still queued or unprocessed when the session ended. After a drop, the part of the stream
+that is lost is skipped up to the next line start, so no two pieces of different lines are
+ever joined. Exceptions from the recorder are swallowed and counted in `Outcome.failures`.
+The worker is the only caller of the recorder, and calls `Recorder.close` once, after its last
+call, so the recorder is never entered by two threads at once. A worker that has not finished
 within `Timings.recorder` is abandoned: it starts no further call, and the recorder is left
 unclosed.
 
@@ -64,7 +70,6 @@ The relay uses `select.poll` and process groups, so it runs on POSIX systems onl
 this module does not need either.
 """
 
-import json
 import os
 import queue
 import select
@@ -79,7 +84,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
-from vetlayer.record import Allowlist, Recorder, load_salt
+from vetlayer.record import Allowlist, Recorder, load_salt, parse_message
 
 __all__ = [
     "DIAGNOSTICS",
@@ -240,14 +245,9 @@ def _write_all(descriptor: int, data: bytes, stop: threading.Event) -> Written:
     return "ok"
 
 
-def _parse_line(line: object) -> object:
-    """The JSON value of a line, or None for a line that is not UTF-8 JSON."""
-    if not isinstance(line, bytes):
-        return None
-    try:
-        return json.loads(line.decode("utf-8"))
-    except Exception:
-        return None
+def _parse_line(line: bytes) -> object:
+    """What the recorder makes of a raw line: a parsed value, `AMBIGUOUS` or `BLANK`."""
+    return parse_message(line)
 
 
 def _make_recorder(directory: Path) -> Recorder | None:
@@ -292,9 +292,7 @@ class _Relay:
         self.child: subprocess.Popen[bytes]
         self.group_ended = False
         self.recorder: Recorder | None = None
-        self.queue: queue.Queue[tuple[Sender, bytes, bool, bool]] = queue.Queue(
-            maxsize=QUEUE_CHUNKS
-        )
+        self.queue: queue.Queue[tuple] = queue.Queue(maxsize=QUEUE_CHUNKS)
         self.finish = threading.Event()
         self.worker_done = threading.Event()
         self.abandon = threading.Event()
@@ -400,6 +398,7 @@ class _Relay:
                 if not data:
                     self.client_eof.set()
                     break
+                self._record("client", data)
                 result = _write_all(sink, data, self.stop_in)
                 if result == "stopped":
                     break
@@ -411,7 +410,6 @@ class _Relay:
                     except OSError:
                         pass
                     break
-                self._record("client", data)
         except Exception:
             self.failures += 1
         finally:
@@ -422,7 +420,13 @@ class _Relay:
             self.wake.set()
 
     def _note_upstream_stdin_closed(self) -> None:
-        """The place where the recorder will be told the upstream closed its stdin."""
+        """Queue the note that the upstream closed its stdin, in order with the lines."""
+        if self.worker is None:
+            return
+        try:
+            self.queue.put_nowait(("note", "upstream_stdin_closed"))
+        except queue.Full:
+            self.failures += 1
 
     def _pump_out(self) -> None:
         stdout = self.child.stdout
@@ -438,13 +442,13 @@ class _Relay:
                     break
                 if not data:
                     break
+                self._record("server", data)
                 result = _write_all(self.client_out, data, self.stop_out)
                 if result == "gone":
                     self.client_gone.set()
                     break
                 if result == "stopped":
                     break
-                self._record("server", data)
         except Exception:
             self.failures += 1
         finally:
@@ -481,7 +485,7 @@ class _Relay:
         self.sent[sender] += data.count(b"\n")
         self.at_boundary[sender] = data.endswith(b"\n")
         try:
-            self.queue.put_nowait((sender, data, self.gap[sender], boundary))
+            self.queue.put_nowait(("chunk", sender, data, self.gap[sender], boundary))
         except queue.Full:
             self.gap[sender] = True
         else:
@@ -502,36 +506,58 @@ class _Relay:
                 if self.abandon.is_set():
                     return
                 try:
-                    sender, data, gap, boundary = self.queue.get(timeout=POLL)
+                    item = self.queue.get(timeout=POLL)
                 except queue.Empty:
                     if self.finish.is_set():
                         break
                     continue
+                if item[0] == "note":
+                    if not self._call("note", item[1]):
+                        return
+                    continue
+                _, sender, data, gap, boundary = item
+                if gap:
+                    splitters[sender].resync(boundary)
+                    if not self._call("lost", sender):
+                        return
                 try:
-                    if gap:
-                        splitters[sender].resync(boundary)
                     lines = splitters[sender].feed(data)
                 except Exception:
                     self.failures += 1
+                    if not self._call("lost", sender):
+                        return
                     continue
                 for line in lines:
                     if not self._hand(sender, line):
                         return
             for sender, splitter in splitters.items():
-                try:
-                    lines = splitter.flush()
-                except Exception:
-                    self.failures += 1
-                    continue
-                for line in lines:
+                for line in splitter.flush():
                     if not self._hand(sender, line):
                         return
+                if self.gap[sender] and not self._call("lost", sender):
+                    return
             self._close_recorder()
+        except Exception:
+            self.failures += 1
         finally:
             self.worker_done.set()
 
+    def _call(self, method: str, *arguments: str) -> bool:
+        """Call a recorder method from the worker; False when the worker has been abandoned."""
+        recorder = self.recorder
+        with self.gate:
+            if self.abandon.is_set() or recorder is None:
+                return False
+        try:
+            getattr(recorder, method)(*arguments)
+        except Exception:
+            self.failures += 1
+        return True
+
     def _hand(self, sender: str, line: object) -> bool:
         """Give one line to the recorder; False when the worker has been abandoned."""
+        if line is OVERSIZE:
+            return self._call("lost", sender)
         recorder = self.recorder
         with self.gate:
             if self.abandon.is_set() or recorder is None:

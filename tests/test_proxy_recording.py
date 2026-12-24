@@ -49,6 +49,12 @@ class FakeRecorder:
         finally:
             self.inside = False
 
+    def lost(self, side) -> None:
+        self.messages.append((side, "LOST"))
+
+    def note(self, what) -> None:
+        self.messages.append(("note", what))
+
     def close(self, reason="close") -> None:
         self._enter()
         self.closes.append(reason)
@@ -95,8 +101,8 @@ def test_a_chunk_queued_before_a_drop_is_not_resynced_and_the_next_is_joined_to_
     time.sleep(0.1)
     relay._record("client", four)
     relay._finish_recording()
-    methods = [m["method"] for _, m in recorder.messages]
-    assert methods == ["a", "b", "c", "f"]
+    methods = [m["method"] if isinstance(m, dict) else m for _, m in recorder.messages]
+    assert methods == ["a", "b", "c", "LOST", "f"]
     assert relay.lines_not_recorded() == 2  # d and e
 
 

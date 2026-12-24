@@ -226,14 +226,17 @@ def drive_full(
     nonblocking_in: bool = False,
     nonblocking_out: bool = False,
     close_reader_after: bytes | None = None,
+    gate_after: bytes | None = None,
     wide_descriptors: bool = False,
     watchdog: float = 120.0,
 ) -> Driven:
     """Send `data` (a `bytes`, or a list of pieces paused between) through `relay(...)`.
 
     The client's reader reads after `read_delay` and pauses `read_pause` after each read; with
-    `close_reader_after` it closes its end once that marker has arrived, which is the client
-    ceasing to read. With `eof` false the client stays connected until the relay has returned.
+    `gate_after` the writer sends the second and later pieces only once that marker has
+    arrived; with `close_reader_after` the reader closes its end once that marker has arrived,
+    which is the client ceasing to read. With `eof` false the client stays connected until
+    the relay has returned.
     A watchdog kills the upstream if the relay has not returned within `watchdog` seconds, and
     the call then fails.
     """
@@ -279,6 +282,10 @@ def drive_full(
         pieces = data if isinstance(data, list) else [data]
         try:
             for index, piece in enumerate(pieces):
+                if gate_after is not None and index > 0:
+                    wait_until(
+                        lambda: gate_after in b"".join(received), what="the marker from the server"
+                    )
                 view = memoryview(piece)
                 while view:
                     count = os.write(in_w, view)
