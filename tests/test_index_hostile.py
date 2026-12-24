@@ -608,6 +608,7 @@ def test_a_listing_wins_over_the_class_of_a_call(tmp_path):
 
 def test_a_note_is_known_and_counts_for_the_last_event(tmp_path):
     def edit(events):
+        events.pop()
         events.append(
             {
                 "t": "2030-01-01T00:00:00.000Z",
@@ -689,3 +690,105 @@ def test_a_response_that_says_unpaired_is_not_attached_even_with_a_method(tmp_pa
     planted_copy(tmp_path, edit)
     reindex(tmp_path)
     assert table(tmp_path / "index.db", "calls")[0]["ok"] is None
+
+
+# --- names and paths that cannot be used ------------------------------------------
+
+
+def test_a_file_name_that_is_not_utf8_is_skipped_and_counted(tmp_path, monkeypatch):
+    keep = good(tmp_path)
+    bad = "s_\udcff"
+    start = {
+        "t": "2026-03-04T05:06:07.009Z",
+        "session": bad,
+        "seq": 0,
+        "kind": "session_start",
+        "v": 1,
+    }
+    line = (json.dumps(start) + "\n").encode("ascii")
+    real_files = index_module._session_files
+    real_open = index_module._open_regular
+
+    def files(directory):
+        names, over = real_files(directory)
+        return sorted([*names, bad + ".jsonl"]), over
+
+    def opener(path):
+        return io.BytesIO(line) if path.name == bad + ".jsonl" else real_open(path)
+
+    monkeypatch.setattr(index_module, "_session_files", files)
+    monkeypatch.setattr(index_module, "_open_regular", opener)
+    result = reindex(tmp_path)
+    assert (result.sessions, result.files_skipped) == (1, 1)
+    assert table(tmp_path / "index.db", "sessions")[0]["id"] == keep
+
+
+def test_any_exception_in_the_build_is_a_fixed_error_and_keeps_the_old_index(tmp_path, monkeypatch):
+    good(tmp_path)
+    reindex(tmp_path)
+    before = (tmp_path / "index.db").read_bytes()
+
+    def broken(connection, session):
+        raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+
+    monkeypatch.setattr(index_module, "_insert_session", broken)
+    with pytest.raises(index_module.ReindexError) as caught:
+        reindex(tmp_path)
+    assert str(caught.value) == index_module.FAILED
+    assert (tmp_path / "index.db").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["index.db", "sessions"]
+
+
+def test_an_exception_while_reading_a_file_skips_that_file(tmp_path, monkeypatch):
+    keep = good(tmp_path)
+    plant(tmp_path, "s_zzz.jsonl", b"x")
+    real = index_module._read
+
+    def read(handle, name):
+        if name == "s_zzz":
+            raise RuntimeError("anything")
+        return real(handle, name)
+
+    monkeypatch.setattr(index_module, "_read", read)
+    result = reindex(tmp_path)
+    assert (result.sessions, result.files_skipped) == (1, 1)
+    assert table(tmp_path / "index.db", "sessions")[0]["id"] == keep
+
+
+def test_each_session_is_written_before_the_next_file_is_read(tmp_path, monkeypatch):
+    for _ in range(3):
+        good(tmp_path)
+    order = []
+    real_read, real_insert = index_module._read, index_module._insert_session
+
+    def read(handle, name):
+        order.append("read")
+        return real_read(handle, name)
+
+    def insert(connection, session):
+        order.append("insert")
+        return real_insert(connection, session)
+
+    monkeypatch.setattr(index_module, "_read", read)
+    monkeypatch.setattr(index_module, "_insert_session", insert)
+    reindex(tmp_path)
+    assert order == ["read", "insert"] * 3
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+def test_a_directory_under_an_unsearchable_parent_is_a_fixed_error(tmp_path):
+    locked = tmp_path / "locked"
+    (locked / "inner").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        with pytest.raises(index_module.ReindexError) as caught:
+            reindex(locked / "inner")
+    finally:
+        locked.chmod(0o700)
+    assert str(caught.value) == index_module.CANNOT_READ
+
+
+def test_a_directory_name_that_is_too_long_is_a_fixed_error(tmp_path):
+    with pytest.raises(index_module.ReindexError) as caught:
+        reindex(tmp_path / ("n" * 3000))
+    assert str(caught.value) == index_module.CANNOT_READ

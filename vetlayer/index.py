@@ -6,11 +6,16 @@ file at all. `reindex` never raises on file content. A line that is not JSON, no
 an unknown kind or without what its kind needs is skipped and counted. A file whose first event
 is not a `session_start` of the recorder's `FORMAT_VERSION`, whose `session` is not its own
 name, that is not a regular file (a symlink is not followed), or that cannot be read is skipped
-whole and counted. A blank line, which the recorder writes after a torn write, is not counted.
+whole and counted (so is one whose name cannot be encoded). The recorder writes nothing after
+`session_end`, so every line after the first one is a skipped line. A blank line, which the
+recorder writes after a torn write, is not counted.
 A value is stored only when it has the expected JSON type; anything else is stored as NULL. A
 string is stored only when it has at most 200 characters (the recorder's own name cap) and can
 be encoded; a tool name must also be printable, and a call without a usable tool name or `seq`
 is skipped. Nothing read from a file is ever printed.
+
+Each session is written as soon as its file has been read, so memory holds one session and
+the totals per tool, not the whole record.
 
 The database is `<dir>/index.db`. `reindex` writes a new file beside it, in one transaction,
 and replaces the old index atomically only when the build succeeded. The files are read in
@@ -132,6 +137,7 @@ UNUSABLE = (
     "the index is missing, damaged or from another version of vetlayer; "
     "run `vetlayer reindex` to build it again"
 )
+FAILED = "the index could not be built"
 LOCKED = "the index is locked by another process; try again in a moment"
 OVER_CAP = "too many session files; the rest were skipped"
 
@@ -227,7 +233,7 @@ def _event(line: bytes) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-@dataclass
+@dataclass(slots=True)
 class _Tool:
     first: str | None = None
     last: str | None = None
@@ -245,7 +251,7 @@ class _Tool:
             self.last = moment if self.last is None else max(self.last, moment)
 
 
-@dataclass
+@dataclass(slots=True)
 class _Call:
     seq: int
     tool: str
@@ -258,7 +264,7 @@ class _Call:
     error_code: int | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class _Open:
     method: str
     call: _Call | None = None
@@ -305,6 +311,8 @@ class _Session:
     def take(self, event: dict[str, Any]) -> bool:
         """Add one event of a known kind; False when it lacks what its kind needs."""
         kind = event["kind"]
+        if self._ended:
+            return False
         moment = _stamp(event.get("t"))
         if kind == "request":
             return self._request(event, moment)
@@ -316,8 +324,6 @@ class _Session:
             what = event.get("what")
             return isinstance(what, str) and what in NOTES
         if kind == "session_end":
-            if self._ended:
-                return False
             self._ended = True
             self.ended = moment
             reason = event.get("reason")
@@ -521,53 +527,38 @@ def _session_files(directory: Path) -> tuple[list[str], int]:
     return chosen, total - len(chosen)
 
 
-def _scan(directory: Path) -> tuple[list[_Session], ReindexResult]:
-    result = ReindexResult()
+def _load(directory: Path, file_name: str) -> _Session | None:
+    """The session of one file, or None when the file is skipped, whatever went wrong."""
+    stem = file_name[: -len(".jsonl")]
+    if _text(file_name) is None:
+        return None
     try:
-        names, over = _session_files(directory)
-    except OSError:
-        raise ReindexError(CANNOT_READ) from None
-    result.over_cap = over
-    result.files_skipped = over
-    sessions: list[_Session] = []
-    for file_name in names:
-        session = None
-        try:
-            handle = _open_regular(directory / "sessions" / file_name)
-            if handle is not None:
-                with handle:
-                    session = _read(handle, file_name[: -len(".jsonl")])
-        except OSError:
-            session = None
-        if session is None:
-            result.files_skipped += 1
-        else:
-            sessions.append(session)
-            result.lines_skipped += session.lines_skipped
-    return sessions, result
+        handle = _open_regular(directory / "sessions" / file_name)
+        if handle is None:
+            return None
+        with handle:
+            return _read(handle, stem)
+    except Exception:
+        return None
 
 
-def _merge(sessions: list[_Session]) -> dict[str, _Tool]:
-    merged: dict[str, _Tool] = {}
-    for session in sessions:
-        for name, tool in session.tools.items():
-            into = merged.get(name)
-            if into is None:
-                if len(merged) >= MAX_DISTINCT_TOOLS:
-                    continue
-                into = merged[name] = _Tool()
-            into.touch(tool.first)
-            into.touch(tool.last)
-            into.calls += tool.calls
-            into.errors += tool.errors
-            into.listed = max(into.listed, tool.listed)
-            if tool.listing is not None and (into.listing is None or tool.listing > into.listing):
-                into.listing, into.write = tool.listing, tool.write
-            if tool.call_key is not None and (
-                into.call_key is None or tool.call_key > into.call_key
-            ):
-                into.call_key, into.call_write = tool.call_key, tool.call_write
-    return merged
+def _merge(merged: dict[str, _Tool], session: _Session) -> None:
+    """Add the tool totals of one session to the totals over the sessions read so far."""
+    for name, tool in session.tools.items():
+        into = merged.get(name)
+        if into is None:
+            if len(merged) >= MAX_DISTINCT_TOOLS:
+                continue
+            into = merged[name] = _Tool()
+        into.touch(tool.first)
+        into.touch(tool.last)
+        into.calls += tool.calls
+        into.errors += tool.errors
+        into.listed = max(into.listed, tool.listed)
+        if tool.listing is not None and (into.listing is None or tool.listing > into.listing):
+            into.listing, into.write = tool.listing, tool.write
+        if tool.call_key is not None and (into.call_key is None or tool.call_key > into.call_key):
+            into.call_key, into.call_write = tool.call_key, tool.call_write
 
 
 def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
@@ -627,16 +618,31 @@ def _insert_tools(connection: sqlite3.Connection, tools: dict[str, _Tool]) -> No
     )
 
 
-def _build(path: Path, sessions: list[_Session], tools: dict[str, _Tool]) -> None:
+def _build(path: Path, directory: Path, names: list[str], result: ReindexResult) -> None:
+    """Write the index to `path` in one transaction, one session at a time.
+
+    A session's rows are inserted right after its file is read and the session is then
+    dropped, so only the totals per tool outlive a file.
+    """
     connection = sqlite3.connect(path, isolation_level=None)
     try:
         connection.execute("PRAGMA journal_mode = OFF")
         connection.execute("BEGIN")
         for statement in SCHEMA:
             connection.execute(statement)
-        for session in sessions:
+        merged: dict[str, _Tool] = {}
+        for file_name in names:
+            session = _load(directory, file_name)
+            if session is None:
+                result.files_skipped += 1
+                continue
             _insert_session(connection, session)
-        _insert_tools(connection, tools)
+            _merge(merged, session)
+            result.sessions += 1
+            result.calls += len(session.calls)
+            result.lines_skipped += session.lines_skipped
+        _insert_tools(connection, merged)
+        result.tools = len(merged)
         connection.execute(_SET_VERSION)
         connection.execute("COMMIT")
     finally:
@@ -646,28 +652,39 @@ def _build(path: Path, sessions: list[_Session], tools: dict[str, _Tool]) -> Non
 def reindex(directory: Path) -> ReindexResult:
     """Rebuild `<directory>/index.db` from `<directory>/sessions/*.jsonl`.
 
-    Raises `ReindexError` with a fixed sentence when the directory cannot be read or the index
-    cannot be written; the previous index is then untouched and no temporary file is left.
+    Raises `ReindexError` and nothing else, with a fixed sentence: the directory cannot be
+    read, the index cannot be written, or the build failed in a way not named. The previous
+    index is then untouched and no temporary file of this build is left.
     """
     directory = Path(directory)
-    if not directory.is_dir():
-        raise ReindexError(CANNOT_READ)
-    begun = time.time_ns()
-    sessions, result = _scan(directory)
-    tools = _merge(sessions)
-    result.sessions = len(sessions)
-    result.calls = sum(len(session.calls) for session in sessions)
-    result.tools = len(tools)
+    try:
+        if not directory.is_dir():
+            raise ReindexError(CANNOT_READ)
+        begun = time.time_ns()
+        try:
+            names, over = _session_files(directory)
+        except OSError:
+            raise ReindexError(CANNOT_READ) from None
+    except OSError:
+        raise ReindexError(CANNOT_READ) from None
+    result = ReindexResult(files_skipped=over, over_cap=over)
     temporary = directory / f".index-{os.getpid()}-{secrets.token_hex(6)}.tmp"
+    created = False
     try:
         os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE))
-        _build(temporary, sessions, tools)
+        created = True
+        _build(temporary, directory, names, result)
         os.utime(temporary, ns=(begun, begun))
         os.replace(temporary, directory / "index.db")
+    except ReindexError:
+        raise
     except (OSError, sqlite3.Error):
         raise ReindexError(CANNOT_WRITE) from None
+    except Exception:
+        raise ReindexError(FAILED) from None
     finally:
-        temporary.unlink(missing_ok=True)
+        if created:
+            temporary.unlink(missing_ok=True)
     return result
 
 

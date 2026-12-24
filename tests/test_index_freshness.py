@@ -11,14 +11,14 @@ from vetlayer.index import reindex
 
 def test_a_line_appended_during_the_build_is_newer_than_the_index(tmp_path, monkeypatch):
     session = main_session(tmp_path)
-    real_merge = index_module._merge
+    real_insert = index_module._insert_tools
 
-    def append_then_merge(sessions):
+    def append_then_insert(connection, tools):
         with session.recorder.path.open("a") as handle:
             handle.write('{"kind":"other","late":true}\n')
-        return real_merge(sessions)
+        return real_insert(connection, tools)
 
-    monkeypatch.setattr(index_module, "_merge", append_then_merge)
+    monkeypatch.setattr(index_module, "_insert_tools", append_then_insert)
     reindex(tmp_path)
     appended = session.recorder.path.stat().st_mtime_ns
     assert (tmp_path / "index.db").stat().st_mtime_ns <= appended
@@ -37,10 +37,12 @@ def test_the_index_time_is_when_the_build_began(tmp_path, monkeypatch):
 def test_the_time_is_taken_before_the_directory_is_listed(tmp_path, monkeypatch):
     main_session(tmp_path)
     order: list[str] = []
-    real_scan = index_module._scan
+    real_scan = index_module._session_files
     monkeypatch.setattr(time, "time_ns", lambda: order.append("clock") or 5_000_000_000)
     monkeypatch.setattr(
-        index_module, "_scan", lambda directory: order.append("scan") or real_scan(directory)
+        index_module,
+        "_session_files",
+        lambda directory: order.append("scan") or real_scan(directory),
     )
     reindex(tmp_path)
     assert order[:2] == ["clock", "scan"]
