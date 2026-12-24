@@ -1,6 +1,9 @@
 """The release workflow publishes only after every check, with no stored credential."""
 
+import os
 import re
+import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -11,6 +14,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_TEXT = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
 RELEASE = yaml.safe_load(RELEASE_TEXT)
 JOBS = RELEASE["jobs"]
+CI_JOBS = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 PUBLISH_ACTION = "pypa/gh-action-pypi-publish"
 
 
@@ -72,7 +77,7 @@ def test_the_tag_arrives_through_env_and_the_rehearsal_publishes_nothing():
     (step,) = [s for s in JOBS["tag"]["steps"] if "check_release_tag" in s.get("run", "")]
     assert step["env"]["TAG"] == "${{ github.event.release.tag_name }}"
     assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
-    assert '"$TAG"' in step["run"] and "--rehearsal" in step["run"]
+    assert '--tag "$TAG"' in step["run"] and "--rehearsal" in step["run"]
     assert "workflow_dispatch" in step["run"]
 
 
@@ -119,3 +124,99 @@ def test_the_workflow_opens_with_a_comment_saying_what_it_does():
     first = RELEASE_TEXT.splitlines()[0]
     assert first.startswith("#")
     assert "publishes nothing" in RELEASE_TEXT.split("\nname:")[0]
+
+
+def _steps(job: str) -> list[dict]:
+    return JOBS[job]["steps"]
+
+
+def _runs(job: str) -> list[str]:
+    return [s["run"] for s in _steps(job) if "run" in s]
+
+
+def _downloads_dist_before(job: str, index: int) -> bool:
+    for step in _steps(job)[:index]:
+        if step.get("uses", "").startswith("actions/download-artifact"):
+            return step["with"] == {"name": "dist", "path": "dist/"}
+    return False
+
+
+def test_no_job_or_step_may_fail_without_stopping_the_run():
+    assert "continue-on-error" not in RELEASE_TEXT
+    for name, job in JOBS.items():
+        assert "continue-on-error" not in job, name
+        assert all("continue-on-error" not in step for step in job["steps"]), name
+
+
+def test_only_the_publish_job_has_a_condition():
+    assert [name for name, job in JOBS.items() if "if" in job] == ["publish"]
+    assert all("if" not in step for job in JOBS.values() for step in job["steps"])
+
+
+def test_the_test_job_runs_what_ci_runs():
+    assert _runs("test") == [s["run"] for s in CI_JOBS["test"]["steps"] if "run" in s]
+    assert len(_runs("test")) == 1
+
+
+def test_the_build_job_runs_exactly_uv_build():
+    assert _runs("build") == ["uv build"]
+
+
+def test_the_smoke_job_downloads_dist_then_runs_exactly_the_smoke_script():
+    assert _runs("smoke") == ["python3 scripts/smoke_wheel.py dist/*.whl"]
+    index = [i for i, s in enumerate(_steps("smoke")) if "run" in s][0]
+    assert _downloads_dist_before("smoke", index)
+
+
+def test_the_publish_job_downloads_dist_and_runs_nothing_itself():
+    assert _runs("publish") == []
+    assert _downloads_dist_before("publish", len(_steps("publish")))
+    assert not any(s.get("uses", "").startswith("actions/checkout") for s in _steps("publish"))
+
+
+TAG_RUN = """
+if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+  python3 scripts/check_release_tag.py --rehearsal
+else
+  python3 scripts/check_release_tag.py --tag "$TAG"
+fi
+"""
+
+
+def test_the_tag_job_runs_exactly_the_expected_script():
+    assert [r.strip() for r in _runs("tag")] == [TAG_RUN.strip()]
+
+
+def test_no_run_line_can_swallow_a_failure():
+    for name in JOBS:
+        for run in _runs(name):
+            assert "||" not in run and "set +e" not in run, name
+            assert not re.search(r";\s*true\b", run), name
+
+
+def _run_tag_step(event: str, tag: str | None) -> subprocess.CompletedProcess:
+    (run,) = _runs("tag")
+    env = {"PATH": os.environ["PATH"], "EVENT_NAME": event}
+    if tag is not None:
+        env["TAG"] = tag
+    return subprocess.run(["bash", "-c", run], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def test_a_release_named_rehearsal_does_not_pass_the_tag_job():
+    assert _run_tag_step("release", "--rehearsal").returncode != 0
+
+
+@pytest.mark.parametrize("tag", ["--tag", "", "-v" + VERSION, "v0.0.0", None])
+def test_a_release_with_any_other_tag_does_not_pass_the_tag_job(tag):
+    assert _run_tag_step("release", tag).returncode != 0
+
+
+def test_a_release_with_the_matching_tag_passes_the_tag_job():
+    assert _run_tag_step("release", f"v{VERSION}").returncode == 0
+
+
+@pytest.mark.parametrize("tag", [None, "", "--rehearsal", "nonsense"])
+def test_a_manual_run_prints_the_rehearsal_line_whatever_the_tag(tag):
+    result = _run_tag_step("workflow_dispatch", tag)
+    assert result.returncode == 0
+    assert result.stdout.startswith("rehearsal:")

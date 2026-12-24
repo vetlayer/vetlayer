@@ -1,12 +1,13 @@
 """Check that a release tag is exactly `v` plus the version in pyproject.toml.
 
-Usage: python scripts/check_release_tag.py TAG
+Usage: python scripts/check_release_tag.py --tag TAG
        python scripts/check_release_tag.py --rehearsal
 
 Exits 0 when the tag matches (or for `--rehearsal`, which names the version and checks no
-tag), 1 when it does not, and 2 for a wrong number of arguments. A tag name comes from outside
-the repository, so it is cleaned to one printable line and cut at 80 characters before it is
-printed.
+tag), 1 when it does not, and 2 for any other arguments. The mode comes from the first
+argument only; the value after `--tag` is just text to compare, whatever it looks like. A tag
+name comes from outside the repository, so it is cleaned to one printable line and cut at 80
+characters before it is printed.
 """
 
 import sys
@@ -14,7 +15,7 @@ import tomllib
 from pathlib import Path
 
 TAG_LIMIT = 80
-USAGE = "usage: check_release_tag.py TAG | --rehearsal"
+USAGE = "usage: check_release_tag.py --tag TAG | --rehearsal"
 
 
 def project_version() -> str:
@@ -28,14 +29,14 @@ def one_line(text: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
+    if argv == ["--rehearsal"]:
+        print(f"rehearsal: pyproject.toml version is {project_version()}; no tag checked")
+        return 0
+    if len(argv) != 2 or argv[0] != "--tag":
         print(USAGE, file=sys.stderr)
         return 2
     version = project_version()
-    tag = argv[0]
-    if tag == "--rehearsal":
-        print(f"rehearsal: pyproject.toml version is {version}; no tag checked")
-        return 0
+    tag = argv[1]
     if tag == f"v{version}":
         print(f"tag v{version} matches pyproject.toml version {version}")
         return 0

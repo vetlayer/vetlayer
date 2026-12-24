@@ -23,7 +23,7 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             python3 scripts/check_release_tag.py --rehearsal
           else
-            python3 scripts/check_release_tag.py "$TAG"
+            python3 scripts/check_release_tag.py --tag "$TAG"
           fi
   test:
     needs: tag

@@ -19,7 +19,7 @@ def check(*args: str) -> subprocess.CompletedProcess:
 
 
 def test_the_matching_tag_passes_with_one_line():
-    result = check(f"v{VERSION}")
+    result = check("--tag", f"v{VERSION}")
     assert result.returncode == 0
     assert result.stdout.count("\n") == 1 and VERSION in result.stdout
     assert result.stderr == ""
@@ -34,10 +34,13 @@ def test_the_matching_tag_passes_with_one_line():
         f"V{VERSION}",
         f"v{VERSION}rc1",
         "",
+        "--rehearsal",
+        "--tag",
+        f"-v{VERSION}",
     ],
 )
 def test_any_other_tag_fails_naming_both(tag):
-    result = check(tag)
+    result = check("--tag", tag)
     assert result.returncode == 1
     assert result.stdout == ""
     assert result.stderr.count("\n") == 1
@@ -47,7 +50,7 @@ def test_any_other_tag_fails_naming_both(tag):
 
 def test_a_long_tag_with_control_characters_is_one_short_line():
     tag = ("v1\n\x1b[31m\r\x07\t" * 100)[:500]
-    result = check(tag)
+    result = check("--tag", tag)
     assert result.returncode == 1
     assert result.stderr.count("\n") == 1
     assert len(result.stderr) <= 200
@@ -61,7 +64,18 @@ def test_the_rehearsal_prints_the_version_and_passes():
     assert VERSION in result.stdout and result.stdout.count("\n") == 1
 
 
-@pytest.mark.parametrize("args", [(), ("v0.1.0", "extra")])
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("--tag",),
+        ("--tag", "v0.1.0", "extra"),
+        ("v0.1.0",),
+        ("--rehearsal", "--rehearsal"),
+        ("--rehearsal", "v0.1.0"),
+        ("--other",),
+    ],
+)
 def test_a_wrong_number_of_arguments_is_a_usage_error(args):
     result = check(*args)
     assert result.returncode == 2
