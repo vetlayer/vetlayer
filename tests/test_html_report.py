@@ -1513,8 +1513,33 @@ def test_the_meta_line_labels_and_command_are_cleaned_as_well_as_escaped():
     )
     assert 'class="meta">ab' in text and "second line" not in text
     assert ">xy</a>" in text and "\u202e" not in text and "\x00" not in text
-    clean = report_sections(clean_report(), ci_command="uvx vetlayer\x1b[2K\nrm -rf /")
-    assert "uvx vetlayer[2K</code>" in clean and "rm -rf" not in clean
+    clean = report_sections(clean_report(), ci_command="uvx vetlayer\x1b[2K \u202e--x")
+    assert "uvx vetlayer[2K --x</code>" in clean
+    assert "ab" in report_sections(mini("a"), actions=[("a\x00b", "/ok")])
+
+
+def test_a_command_is_never_cut_or_made_into_one_line_for_the_caller():
+    from vetlayer.html_report import COMMAND_LIMIT
+
+    for bad in (
+        "uvx vetlayer\nrm -rf /",
+        "a\r\nb",
+        "x" * (COMMAND_LIMIT + 1),
+        "",
+        "\x1b\u202e",
+        "  ",
+    ):
+        with pytest.raises(ValueError, match="ci_command"):
+            report_sections(clean_report(), ci_command=bad)
+    exact = "x" * COMMAND_LIMIT
+    assert exact in report_sections(clean_report(), ci_command=exact)
+    assert "uvx vetlayer" in report_sections(clean_report(), ci_command="uvx vetlayer\n")
+
+
+def test_an_action_label_with_nothing_printable_is_refused():
+    for label in ("", "\x1b\u202e", " \n "):
+        with pytest.raises(ValueError, match="label"):
+            report_sections(mini("a"), actions=[(label, "/ok")])
 
 
 @pytest.mark.parametrize("option", ["meta", "ci_command"])

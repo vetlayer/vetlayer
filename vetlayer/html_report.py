@@ -130,11 +130,47 @@ def _show_other(count: int, word: str) -> str:
 # ---------------------------------------------------------------- checked links
 
 
+META_LIMIT = 400
+LABEL_LIMIT = 200
+COMMAND_LIMIT = 400
+
+
 def _check_text(value: object, what: str) -> str:
-    """A caller's own text (meta line, label, command): it must be text, and is made one line."""
+    """The caller's `meta`: it must be text, and is made one line (first line, printable
+    characters, cut at `META_LIMIT`)."""
     if not isinstance(value, str):
         raise ValueError(f"{what} must be text")
-    return one_line(value, 400)
+    return one_line(value, META_LIMIT)
+
+
+def _check_label(value: object) -> str:
+    """An action label: text with something printable in it; one line, cut at `LABEL_LIMIT`."""
+    shown = _check_text_limit(value, "a label", LABEL_LIMIT)
+    if not shown:
+        raise ValueError("a label must have something printable in it")
+    return shown
+
+
+def _check_text_limit(value: object, what: str, limit: int) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{what} must be text")
+    return one_line(value, limit)
+
+
+def _check_command(value: object) -> str:
+    """The caller's `ci_command`. A command is never cut or joined: it must be text of one line
+    (a final line break is allowed), at most `COMMAND_LIMIT` characters once unprintable
+    characters are dropped, with something printable in it. Anything else is refused."""
+    if not isinstance(value, str):
+        raise ValueError("ci_command must be text")
+    if len(value.splitlines()) > 1:
+        raise ValueError("ci_command must be one line")
+    shown = one_line(value, COMMAND_LIMIT + 1)
+    if not shown:
+        raise ValueError("ci_command must have something printable in it")
+    if len(shown) > COMMAND_LIMIT:
+        raise ValueError(f"ci_command must be at most {COMMAND_LIMIT} characters")
+    return shown
 
 
 def _check_link(value: object, what: str) -> str:
@@ -153,9 +189,7 @@ def _check_actions(actions: object) -> list[tuple[str, str]]:
             and isinstance(item[1], str)
         ):
             raise ValueError("each action is a pair of a label and an href, both text")
-        checked.append(
-            (_check_text(item[0], "a label"), _check_link(item[1], "the href of an action"))
-        )
+        checked.append((_check_label(item[0]), _check_link(item[1], "the href of an action")))
     return checked
 
 
@@ -563,13 +597,16 @@ def report_sections(
     after the title; an href must be a site path starting with a single "/" or an https:// URL.
     `rules_url` is the base of every rule link (`{rules_url}#r9`), checked the same way and
     without a fragment. `ci_command` replaces the command shown on a clean report. A refused
-    argument raises ValueError. Labels, `meta` and `ci_command` are escaped.
+    argument raises ValueError. Labels, `meta` and `ci_command` are escaped, and cleaned first:
+    the first line only, printable characters only. `meta` is cut at 400 characters and a label
+    at 200; a label with nothing printable in it is refused. A `ci_command` is never cut: it is
+    refused when it has more than one line, more than 400 characters, or nothing printable.
     """
     links = _check_actions(actions)
     if meta is not None:
         meta = _check_text(meta, "meta")
     if ci_command is not None:
-        ci_command = _check_text(ci_command, "ci_command")
+        ci_command = _check_command(ci_command)
     base = _check_rules_url(rules_url)
     name = _name_of(report.server, "server" in report.capped)
     summary = summarize(report, server=name or None)
