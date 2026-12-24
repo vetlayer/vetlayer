@@ -139,6 +139,17 @@ def nonfinite(value: object) -> bool:
     return False
 
 
+def has_surrogate(value: object) -> bool:
+    """True when a string or key in `value` holds a surrogate code point."""
+    if isinstance(value, str):
+        return any("\ud800" <= char <= "\udfff" for char in value)
+    if isinstance(value, dict):
+        return any(has_surrogate(k) or has_surrogate(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(has_surrogate(item) for item in value)
+    return False
+
+
 def id_kind(raw: object) -> str | None:
     """The oracle's own statement of a canonical id."""
     if type(raw) is int:
@@ -413,7 +424,12 @@ class Builder:
 
     def send(self, sender: str, message: object) -> None:
         """Queue a message; in some sessions a share of them arrive as raw lines."""
-        if self.lines and message is not record.AMBIGUOUS and self.rng.random() < 0.4:
+        if (
+            self.lines
+            and message is not record.AMBIGUOUS
+            and not has_surrogate(message)
+            and self.rng.random() < 0.4
+        ):
             message = Line(
                 json.dumps(message).encode(), message, "ambiguous" if nonfinite(message) else "ok"
             )
@@ -1022,13 +1038,20 @@ class Builder:
         number = next(self.ids)
         raw: object = number if self.kind["client"] == "int" else f"id-{number}"
         request: dict[str, object] = {"jsonrpc": "2.0", "id": raw, "method": "tools/list"}
-        variant = self.rng.choice(["subclass", "result", "error"])
+        variant = self.rng.choice(["subclass", "result", "error", "cr", "surrogate"])
         if variant == "subclass":
             request["id"] = IntSub(number) if self.kind["client"] == "int" else StrSub(raw)  # type: ignore[arg-type]
         elif variant == "result":
             request["result"] = {}
-        else:
+        elif variant == "error":
             request["error"] = {"code": 1}
+        else:
+            # A line a lenient reader takes apart; the request after it is a clean one.
+            hidden = {
+                "cr": b'{"jsonrpc":"2.0","method":"notifications/progress","params":\r{}\r}',
+                "surrogate": b'{"jsonrpc":"2.0","method":"notifications/x","params":"\\ud800"}',
+            }[variant]
+            self.plan.messages.append(("client", Line(hidden, None, "ambiguous")))
         token = self.token()
         listing = {"tools": [self.tool_document(token, [])]}
         self.plan.messages.append(("client", request))
@@ -1058,6 +1081,14 @@ class Builder:
             b'{"x":NaN,"y":"' + token + b'"}',
             b"{'x':'" + token + b"'}",
             b'{"x":1e999,"y":"' + token + b'"}',
+            b'{"jsonrpc":"2.0","method":"notifications/progress","params":\r'
+            + call % (5, token)
+            + b"\r}",
+            b"\r" + call % (5, token),
+            (call % (5, token))[:30] + b"\r" + (call % (5, token))[30:],
+            b'{"x":"\\ud800","y":"' + token + b'"}',
+            b'{"\\udfff":1,"y":"' + token + b'"}',
+            b'{"x":["\\ude00\\ud83d"],"y":"' + token + b'"}',
         ]
         if rng.random() < 0.3:
             self.plan.messages.append(
