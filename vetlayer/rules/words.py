@@ -54,6 +54,9 @@ CALIBRATED_WRITE_WORDS = frozenset(
 )
 # The verbs that mark a tool as a write.
 WRITE_WORDS = CORE_WRITE_WORDS | CALIBRATED_WRITE_WORDS
+# Write verbs that as often name a computation or a lookup (`run_query`, `resolve_did`), so R9
+# reports a write found only by one of them as a warning.
+WEAK_WRITE_WORDS = frozenset({"run", "execute", "resolve"})
 READ_WORDS = frozenset(
     {
         "get",

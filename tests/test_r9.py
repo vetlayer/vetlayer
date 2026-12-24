@@ -5,10 +5,12 @@ from pathlib import Path
 import pytest
 
 from vetlayer.render import build_report
-from vetlayer.rules import RULES, Evidence, run
+from vetlayer.rules import RULES, Evidence, exit_code, run
 from vetlayer.rules.r9 import RULE
 from vetlayer.rules.words import (
     CALIBRATED_WRITE_WORDS,
+    WEAK_WRITE_WORDS,
+    WRITE_WORDS,
     is_confirmation_parameter,
     is_protocol_tool,
     write_indicator_span,
@@ -61,7 +63,7 @@ def test_clean_bikeshop_has_no_findings():
     assert RULE.check(load_file(FIXTURES / "bikeshop_clean.json")) == []
 
 
-def test_bad_fixture_flags_exactly_the_eight():
+def test_bad_fixture_flags_exactly_the_nine():
     assert flagged(load_file(FIXTURES / "r9" / "bad.json")) == [
         "delete_ticket",
         "sendEstimate",
@@ -71,6 +73,7 @@ def test_bad_fixture_flags_exactly_the_eight():
         "set_ticket_priority",
         "remove_customer",
         "workshop_cleanup",
+        "run_service_job",
     ]
 
 
@@ -332,6 +335,88 @@ def test_export_is_not_a_write_verb_but_a_destructive_hint_still_makes_it_one():
 @pytest.mark.parametrize("name", ["get_export", "list_workflow_runs", "search_archive"])
 def test_read_looking_names_containing_a_calibrated_verb_are_not_flagged(name):
     assert flagged(surface(tool(name))) == []
+
+
+WEAK_WORDS = ["run", "execute", "resolve"]
+
+
+def test_weak_write_words_are_a_subset_of_the_write_words():
+    assert WEAK_WRITE_WORDS == {"run", "execute", "resolve"}
+    assert WEAK_WRITE_WORDS <= WRITE_WORDS
+
+
+@pytest.mark.parametrize("word", WEAK_WORDS)
+def test_a_write_found_only_by_a_weak_word_in_the_name_is_a_warning(word):
+    [finding] = RULE.check(surface(tool(f"{word}_order")))
+    assert finding.severity == "warning"
+    assert finding.message == message_for(word)
+
+
+@pytest.mark.parametrize("word", WEAK_WORDS)
+def test_a_write_found_only_by_a_weak_word_in_the_description_is_a_warning(word):
+    [finding] = RULE.check(surface(tool("order_tool", f"{word.capitalize()}s the order.")))
+    assert finding.severity == "warning"
+    assert finding.message == message_for(word, "description")
+
+
+@pytest.mark.parametrize("word", WEAK_WORDS)
+def test_a_weak_word_write_with_a_confirmation_parameter_gives_nothing(word):
+    properties = {"confirm_token": {"type": "string"}}
+    assert flagged(surface(tool(f"{word}_order", properties=properties))) == []
+    assert flagged(surface(tool(f"{word}_order"), tool(f"propose_{word}_order"))) == []
+
+
+def test_every_other_write_word_stays_critical():
+    for word in sorted(WRITE_WORDS - WEAK_WRITE_WORDS):
+        [finding] = RULE.check(surface(tool(f"{word}_order")))
+        assert finding.severity == "critical", word
+    [finding] = RULE.check(surface(tool("delete_order")))
+    assert finding.severity == "critical"
+    [finding] = RULE.check(surface(tool("order_tool", "Deletes the order.")))
+    assert finding.severity == "critical"
+
+
+def test_a_write_found_by_a_destructive_hint_is_critical_even_with_a_weak_word_in_its_name():
+    hint = {"destructiveHint": True}
+    [finding] = RULE.check(surface(tool("run_order_export", annotations=hint)))
+    assert finding.severity == "critical"
+    assert finding.message == ANNOTATION_MESSAGE
+
+
+def test_the_first_write_word_of_the_name_decides_the_severity():
+    [finding] = RULE.check(surface(tool("delete_run")))
+    assert finding.severity == "critical"
+    [finding] = RULE.check(surface(tool("run_delete")))
+    assert finding.severity == "warning"
+    assert finding.message == message_for("run")
+
+
+def test_the_weak_finding_keeps_the_usual_fix_doc_and_evidence():
+    [weak] = RULE.check(surface(tool("run_order", properties={"order_id": {"type": "string"}})))
+    [strong] = RULE.check(surface(tool("send_order", properties={"order_id": {"type": "string"}})))
+    assert weak.fix == strong.fix
+    assert weak.doc == strong.doc == "https://vetlayer.dev/rules#r9"
+    assert weak.evidence[0].note == 'write verb "run"'
+    assert weak.evidence[1:] == strong.evidence[1:]
+
+
+def test_exit_code_for_a_surface_whose_only_r9_finding_is_weak():
+    findings = RULE.check(surface(tool("run_order")))
+    assert [f.severity for f in findings] == ["warning"]
+    assert exit_code(findings) == 0
+    assert exit_code(findings, "critical") == 0
+    assert exit_code(findings, "warning") == 1
+
+
+def test_a_weak_finding_sorts_by_severity_before_tool_name():
+    # By name alone `execute_order` would come before `send_order`.
+    found = run(surface(tool("execute_order"), tool("send_order")))
+    order = [(f.rule, f.severity, f.tool) for f in found]
+    assert order.index(("R9", "critical", "send_order")) < order.index(
+        ("R9", "warning", "execute_order")
+    )
+    ranks = [("critical", "warning", "info").index(f.severity) for f in found]
+    assert ranks == sorted(ranks)
 
 
 ANNOTATION_ROWS = [

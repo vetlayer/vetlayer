@@ -1645,6 +1645,27 @@
   [
    "R5",
    "warning",
+   "run_service_job",
+   "description is thin (only 8 of the 20 words wanted): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+   "https://vetlayer.dev/rules#r5"
+  ],
+  [
+   "R9",
+   "warning",
+   "run_service_job",
+   "looks like a write (\"run\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+   "https://vetlayer.dev/rules#r9"
+  ],
+  [
+   "R11",
+   "warning",
+   "run_service_job",
+   "looks like a write (\"run\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+   "https://vetlayer.dev/rules#r11"
+  ],
+  [
+   "R5",
+   "warning",
    "sendEstimate",
    "description is thin (only 7 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
    "https://vetlayer.dev/rules#r5"

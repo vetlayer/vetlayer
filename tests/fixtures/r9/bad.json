@@ -166,6 +166,22 @@
       "annotations": {
         "destructiveHint": true
       }
+    },
+    {
+      "name": "run_service_job",
+      "description": "Starts the queued service job for a bike.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Job number."
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      }
     }
   ]
 }
