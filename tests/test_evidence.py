@@ -228,9 +228,122 @@ def test_a_name_span_on_another_tool_uses_that_tools_name():
     assert span(held) == [(None, None)]
 
 
-def test_the_first_tool_with_a_name_decides_the_value():
-    surf = surface(tool(name="t", description="short"), tool(name="t", description="a longer one"))
-    _, held = resolved(surf, item(start=0, end=10))
+def test_a_span_on_tools_sharing_a_name_with_different_text_is_nulled():
+    # R9's span (0, 7) on the second tool would index "Lists o" in the first tool's text.
+    surf = surface(
+        tool(name="x", description="Lists orders and more"),
+        tool(name="x", description="Deletes every order"),
+    )
+    _, held = resolved(surf, item(start=0, end=7), tool_name="x")
+    assert span(held) == [(None, None)]
+    assert build_report(surf, []).tools[0].description == "Lists orders and more"
+
+
+def test_a_span_on_tools_sharing_a_name_with_the_same_text_is_kept():
+    surf = surface(
+        tool(name="x", description="Deletes every order"),
+        tool(name="x", description="Deletes every order", properties={"q": {}}),
+    )
+    _, held = resolved(surf, item(start=0, end=7), tool_name="x")
+    assert span(held) == [(0, 7)]
+
+
+def test_a_span_on_a_later_duplicate_is_nulled_when_the_text_differs_past_the_span():
+    surf = surface(
+        tool(name="x", description="Deletes every order"),
+        tool(name="x", description="Deletes nothing at all"),
+    )
+    _, held = resolved(surf, item(start=0, end=7), item(start=0, end=12), tool_name="x")
+    assert span(held) == [(None, None), (None, None)]
+
+
+def test_a_name_span_on_names_that_clean_to_the_same_text_is_nulled():
+    surf = surface(tool(name="a\ud800"), tool(name="a\udc00"))
+    _, held = resolved(surf, item(field="name", start=0, end=1), tool_name="a\udc00")
+    assert span(held) == [(None, None)]
+    surf = surface(tool(name="a\ud800"), tool(name="a\ud800"))
+    _, held = resolved(surf, item(field="name", start=0, end=1), tool_name="a\ud800")
+    assert span(held) == [(0, 1)]
+
+
+def test_a_description_span_on_names_that_clean_to_the_same_text_is_nulled_when_texts_differ():
+    surf = surface(
+        tool(name="a\ud800", description="alpha beta"),
+        tool(name="a\udc00", description="alpha gamma"),
+    )
+    _, held = resolved(surf, item(start=0, end=5), tool_name="a\udc00")
+    assert span(held) == [(None, None)]
+
+
+def props(*pairs):
+    """A properties mapping from key and schema pairs, written so keys may look alike."""
+    return dict(pairs)
+
+
+def test_a_parameter_span_on_properties_that_clean_to_the_same_name_is_nulled():
+    surf = surface(
+        tool(
+            properties=props(
+                ("p\ud800", {"description": "alpha beta"}),
+                ("p\udc00", {"description": "alpha gamma"}),
+            )
+        )
+    )
+    _, held = resolved(surf, item(field="parameter", parameter="p\udc00", start=0, end=5))
+    assert span(held) == [(None, None)]
+    same = surface(
+        tool(
+            properties=props(
+                ("p\ud800", {"description": "alpha beta"}),
+                ("p\udc00", {"description": "alpha beta"}),
+            )
+        )
+    )
+    _, held = resolved(same, item(field="parameter", parameter="p\udc00", start=0, end=5))
+    assert span(held) == [(0, 5)]
+
+
+def test_a_missing_parameter_description_counts_as_empty_in_a_collision():
+    surf = surface(tool(properties=props(("p\ud800", {}), ("p\udc00", {"description": "alpha"}))))
+    _, held = resolved(surf, item(field="parameter", parameter="p\udc00", start=0, end=2))
+    assert span(held) == [(None, None)]
+    surf = surface(tool(properties=props(("p\ud800", "nope"), ("p\udc00", {"description": 3}))))
+    _, held = resolved(surf, item(field="parameter", parameter="p\udc00", start=0, end=2))
+    assert span(held) == [(None, None)]
+
+
+def test_a_parameter_span_across_tools_sharing_a_name_needs_equal_descriptions():
+    one = tool(name="x", properties={"p": {"description": "alpha beta"}})
+    other = tool(name="x", properties={"p": {"description": "alpha gamma"}})
+    _, held = resolved(
+        surface(one, other), item(field="parameter", parameter="p", start=0, end=5), tool_name="x"
+    )
+    assert span(held) == [(None, None)]
+    _, held = resolved(
+        surface(one, one), item(field="parameter", parameter="p", start=0, end=5), tool_name="x"
+    )
+    assert span(held) == [(0, 5)]
+
+
+def test_an_evidence_parameter_equals_the_held_parameter_name():
+    name = "n" * 200
+    surf = surface(tool(properties={name: {"description": "abcdef"}, "q\ud800": {}}))
+    report, held = resolved(
+        surf,
+        item(field="parameter", parameter=name, start=0, end=2),
+        item(field="parameter", parameter="q\ud800"),
+    )
+    assert [p.name for p in report.tools[0].parameters] == [name, "q\ufffd"]
+    assert [e.parameter for e in held] == [name, "q\ufffd"]
+    assert span(held) == [(0, 2), (None, None)]
+
+
+def test_an_evidence_parameter_longer_than_the_limit_names_no_held_parameter():
+    name = "n" * 300
+    surf = surface(tool(properties={name: {"description": "abcdef"}, "n" * 200: {}}))
+    report, held = resolved(surf, item(field="parameter", parameter=name, start=0, end=2))
+    assert name not in [p.name for p in report.tools[0].parameters]
+    assert held[0].parameter == name
     assert span(held) == [(None, None)]
 
 

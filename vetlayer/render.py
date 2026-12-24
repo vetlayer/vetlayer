@@ -141,37 +141,66 @@ def _opt(value: str | None) -> str | None:
     return None if value is None else _text(value)
 
 
+def _raw_text(schema: Any) -> str:
+    """The raw `description` of a property schema; "" when absent or not a string."""
+    text = schema.get("description") if isinstance(schema, dict) else None
+    return text if isinstance(text, str) else ""
+
+
 def _held_value(
-    item: Evidence, tool_name: str | None, held: dict[str, ToolReport], raw: dict[str, Tool]
+    item: Evidence,
+    tool_name: str | None,
+    held: dict[str, ToolReport],
+    raw: dict[str, list[Tool]],
 ) -> tuple[str, str] | None:
-    """The report's value and the surface's raw value that an evidence span indexes, or None."""
+    """The report's value and the surface's raw value that an evidence span indexes, or None.
+
+    `raw` lists every tool the surface served under each cleaned name. The span is meaningful
+    only when it is unambiguous: every tool with that cleaned name, and for a parameter every
+    property that cleans to the parameter's name, must serve the same raw text.
+    """
     target = item.tool if item.tool is not None else tool_name
     if target is None or target not in held or target not in raw:
         return None
-    report_tool, raw_tool = held[target], raw[target]
+    report_tool, tools = held[target], raw[target]
     if item.field == "name":
-        return report_tool.name, raw_tool.name
-    if item.field == "description":
-        return report_tool.description, raw_tool.description
-    if item.field == "parameter" and item.parameter is not None:
+        values = {t.name for t in tools}
+        held_value = report_tool.name
+    elif item.field == "description":
+        values = {t.description for t in tools}
+        held_value = report_tool.description
+    elif item.field == "parameter" and item.parameter is not None:
         kept = next((p for p in report_tool.parameters if p.name == item.parameter), None)
-        properties = raw_tool.input_schema.get("properties")
-        if kept is None or not isinstance(properties, dict):
+        if kept is None:
             return None
-        for key, schema in properties.items():
-            if isinstance(key, str) and _text(key) == item.parameter:
-                text = schema.get("description") if isinstance(schema, dict) else None
-                return kept.description, text if isinstance(text, str) else ""
-    return None
+        values = set()
+        for t in tools:
+            properties = t.input_schema.get("properties")
+            if isinstance(properties, dict):
+                values.update(
+                    _raw_text(schema)
+                    for key, schema in properties.items()
+                    if isinstance(key, str) and _text(key) == item.parameter
+                )
+        held_value = kept.description
+    else:
+        return None
+    if len(values) != 1:
+        return None
+    return held_value, next(iter(values))
 
 
 def _resolve(
-    item: Evidence, tool_name: str | None, held: dict[str, ToolReport], raw: dict[str, Tool]
+    item: Evidence,
+    tool_name: str | None,
+    held: dict[str, ToolReport],
+    raw: dict[str, list[Tool]],
 ) -> Evidence:
     """`item` with its text cleaned and its span kept only if it still indexes the held text.
 
-    A span is offsets into the raw string a rule saw. It survives when the report's value
-    starts with the same `end` characters; otherwise both offsets become null.
+    A span is offsets into the raw string a rule saw. It survives when that string is the only
+    one the report's value could stand for (see `_held_value`) and the report's value starts
+    with the same `end` characters; otherwise both offsets become null.
     """
     update: dict[str, Any] = {"note": _text(item.note), "tool": _opt(item.tool)}
     update["parameter"] = _opt(item.parameter)
@@ -183,7 +212,7 @@ def _resolve(
     return item.model_copy(update=update)
 
 
-def _clean(found: Finding, held: dict[str, ToolReport], raw: dict[str, Tool]) -> Finding:
+def _clean(found: Finding, held: dict[str, ToolReport], raw: dict[str, list[Tool]]) -> Finding:
     tool_name = _opt(found.tool)
     update = {
         "tool": tool_name,
@@ -381,10 +410,10 @@ def _budgeted(tools: list[ToolReport]) -> list[ToolReport]:
 
 def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
     """Group `findings` (already sorted) by tool and count them; inputs are not changed."""
-    raw: dict[str, Tool] = {}
+    raw: dict[str, list[Tool]] = {}
     for t in surface.tools:
-        raw.setdefault(_text(t.name), t)
-    defined = {name: _define(t) for name, t in raw.items()}
+        raw.setdefault(_text(t.name), []).append(t)
+    defined = {name: _define(tools[0]) for name, tools in raw.items()}
     held = {t.name: t for t in _budgeted(list(defined.values()))}
     cleaned = [_clean(f, held, raw) for f in findings]
     by_tool: dict[str, list[Finding]] = {}
