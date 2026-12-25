@@ -11,7 +11,16 @@ import threading
 from typing import NamedTuple
 
 import pytest
-from guard_proxy_support import Session, call, config, line, ping, recorded, stub_line
+from guard_proxy_support import (
+    Session,
+    call,
+    config,
+    held_token,
+    line,
+    ping,
+    recorded,
+    stub_line,
+)
 from proxy_support import WAIT
 from test_guard import Clock
 
@@ -187,6 +196,34 @@ def test_the_order_is_kept_over_both_sides(relay):
         ("close", "close"),
     ]
     assert (relay.queue.weight, relay.queue.chunks, relay.queue.qsize()) == (0, 0, 0)
+
+
+def test_a_line_is_queued_before_anything_it_causes_is_written(relay, monkeypatch):
+    """So its answer, which can come at once, is never recorded ahead of it. A forwarded line,
+    the answer of the proxy to a held call and a confirmed call, in that order."""
+    monkeypatch.setattr(stdio, "CHUNK", 5_000)
+    writes = []
+
+    def write_all(descriptor, data, stop):
+        writes.append((descriptor, bytes(data), relay.queue.qsize()))
+        return "ok"
+
+    monkeypatch.setattr(stdio, "_write_all", write_all)
+    server, client = -1, relay.client_out
+
+    def send(message: dict) -> None:
+        assert relay._client_lines(server, [line(message)[:-1]], b"\n", 5_000) is True
+
+    send(ping(1))
+    send(call("delete_ticket", ARGS, 2))
+    token = held_token(writes[-1][1], 2)
+    send(call("delete_ticket", {**ARGS, "confirm_token": token}, 3))
+    assert [(where, waiting) for where, _, waiting in writes] == [
+        (server, 1),
+        (client, 2),
+        (server, 3),
+    ]
+    assert relay.counts() == GuardCounts(held=1, confirmed=1)
 
 
 def test_a_line_that_is_not_taken_is_told_before_anything_later_and_its_answer_is_lost_too(relay):
@@ -443,6 +480,31 @@ def test_a_fault_while_a_chunk_of_the_server_is_queued_is_a_loss_and_does_not_ch
     end = recorded(session)[-1]
     assert end["lost"]["server"] >= 1 and end["lost"]["client"] == 0
     assert end["pairing_stopped"]["server"]["cause"] == "lost"
+
+
+def test_the_pieces_around_a_chunk_of_the_server_that_a_fault_lost_are_never_joined(
+    relay, monkeypatch
+):
+    """The chunk that is lost ends inside a line, and so does the one before it: the start of
+    line 2 and the end of line 3 would read as a line the server never sent."""
+    real = stdio._LineQueue.put_nowait
+
+    def put_nowait(self, item):
+        if item[0] == "chunk" and b"boom" in item[2]:
+            raise RuntimeError("the queue is broken")
+        real(self, item)
+
+    monkeypatch.setattr(stdio._LineQueue, "put_nowait", put_nowait)
+    relay._record("server", b'{"id":1}\n{"id":')
+    relay._record("server", b'2,"p":"boom"}\n{"id":')
+    relay._record("server", b'3}\n{"id":4}\n')
+    assert drain(relay) == [
+        ("lost", "server"),
+        ("message", "server", 1, {}),
+        ("message", "server", 4, {}),
+        ("close", "close"),
+    ]
+    assert relay.failures == 1 and relay.lines_not_recorded() == 2
 
 
 def test_a_fault_while_the_note_is_queued_leaves_the_note_to_the_worker(relay, monkeypatch):
