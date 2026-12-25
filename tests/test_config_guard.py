@@ -4,6 +4,7 @@ import dataclasses
 import inspect
 import json
 import stat
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ from test_record_property import PIECES
 
 import vetlayer.config as config_module
 from vetlayer.config import CONFIG_ERRORS, GUARD_CONFIG_ERRORS, Config, ConfigError, load_config
-from vetlayer.guard import GuardConfig, is_template
+from vetlayer.guard import GuardConfig, is_template, proposal
 from vetlayer.record import Allowlist
 
 # A second marker, which is also a legal token parameter.
@@ -39,10 +40,12 @@ GUARD_SENTENCES = {
     "tools_many": FILE + "[guard] tools holds more than 1000 entries.",
     "tools_entry": FILE
     + "[guard] tools entry {0} is not a tool name of 1 to 200 characters without a control "
-    "character and without white space at either end.",
+    "or invisible character and without white space at either end.",
     "tools_repeat": FILE + "[guard] tools entry {0} repeats an earlier entry.",
+    "tools_star": FILE
+    + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
     "expires_s": FILE + "[guard] expires_s must be a whole number from 30 to 3600.",
-    "max_calls": FILE + "[guard] max_calls must be a whole number from 1.",
+    "max_calls": FILE + "[guard] max_calls must be a whole number from 1 to 1000000000.",
     "token_param": FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
     "proposal_not_table": FILE + "[guard] proposal must be a table.",
@@ -55,12 +58,15 @@ GUARD_SENTENCES = {
     + "[guard.idempotency] has a key that is not an entry of [guard] tools.",
     "idempotency_name": FILE
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to 200 "
-    "characters without a control character.",
+    "characters without a control or invisible character.",
     "idempotency_token_param": FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it.",
+    "line_separator": PREFIX
+    + "config.toml has a line separator that TOML does not read as the end of a line "
+    "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
 }
 ALL_SENTENCES = {**SENTENCES, **GUARD_SENTENCES}
 
@@ -163,6 +169,49 @@ TOOLS_TYPE = [
     f"[guard.tools]\n{SECRET} = 1\n",
 ]
 
+# A look-alike of the token parameter by a character that cannot be seen.
+UNSEEN_LOOKALIKE = "confirm\u200b_token"
+
+# Characters a reader of the file cannot see or cannot be shown: every Unicode category that
+# starts with `C`, and the line and paragraph separators. A surrogate cannot stand in a file.
+INVISIBLE = {
+    "zero width space": "\u200b",
+    "zero width non-joiner": "\u200c",
+    "zero width joiner": "\u200d",
+    "word joiner": "\u2060",
+    "byte order mark": "\ufeff",
+    "soft hyphen": "\u00ad",
+    "left-to-right mark": "\u200e",
+    "arabic letter mark": "\u061c",
+    "right-to-left override": "\u202e",
+    "left-to-right embedding": "\u202a",
+    "pop directional formatting": "\u202c",
+    "left-to-right isolate": "\u2066",
+    "pop directional isolate": "\u2069",
+    "mongolian vowel separator": "\u180e",
+    "tag letter": "\U000e0041",
+    "private use": "\ue000",
+    "private use in plane 15": "\U000f0000",
+    "not assigned": "\u0378",
+    "noncharacter": "\uffff",
+    "line separator": "\u2028",
+    "paragraph separator": "\u2029",
+    "next line": "\u0085",
+    "null": "\u0000",
+}
+
+# Characters that stay: they can be seen, or they are a space inside a name.
+SEEN_INSIDE = {
+    "space": " ",
+    "no-break space": "\u00a0",
+    "ideographic space": "\u3000",
+    "letter with a diaeresis": "\u00f6",
+    "combining acute accent": "\u0301",
+    "bicycle": "\U0001f6b2",
+    "full stop": ".",
+    "colon": ":",
+}
+
 BAD_TOOL_NAMES = [
     "",
     " ",
@@ -178,6 +227,10 @@ BAD_TOOL_NAMES = [
     "\u001b[31m" + SECRET,
     SECRET + "x" * (201 - len(SECRET)),
     "x" * 201,
+    *["delete" + char + "ticket" for char in INVISIBLE.values()],
+    SECRET + "\u200b",
+    "\ufeff" + SECRET,
+    "\u202e" + SECRET + "\u202c",
 ]
 
 NOT_WHOLE_NUMBERS = [
@@ -219,13 +272,16 @@ LOOKS_LIKE_THE_TOKEN_PARAM = [
     "CONFIRM_TOKEN",
     "confirm_token ",
     " confirm_token",
-    "confirm\u200b_token",
     "con-firm_token",
     "confirm_token!",
     "\uff43\uff4f\uff4e\uff46\uff49\uff52\uff4d_\uff54\uff4f\uff4b\uff45\uff4e",
 ]
 
 BAD_PARAMETER_NAMES = [
+    *[q("idempotency" + char + "key") for char in INVISIBLE.values()],
+    q(UNSEEN_LOOKALIKE),
+    q(SECRET + "\u200b"),
+    q("\ufeff" + SECRET),
     "5",
     "true",
     "1.5",
@@ -251,7 +307,35 @@ NOT_A_GUARDED_TOOL = [
     f'delete_ticket = "x"\npost_tickets = "{SECRET}"',
 ]
 
+# What `str.splitlines` and many editors break a line at, and TOML does not.
+LINE_SEPARATORS = ["\u0085", "\u2028", "\u2029"]
+
+# Files in which `[guard]` stands on a line of its own for a reader, and in a comment for TOML.
+GUARD_IN_A_COMMENT = [
+    '# guard the write tools{0}[guard]{0}tools = ["delete_ticket"]\n',
+    '[record]\nmax_file_mb = 8  # the cap{0}[guard]{0}tools = ["delete_ticket"]\n',
+]
+
+RAW_SEPARATOR = [
+    *GUARD_IN_A_COMMENT,
+    "{0}",
+    "# a comment{0}\n",
+    "[record]\nmax_file_mb = 8 # the cap{0}\n",
+    '[record]\nkeep = ["*:args.a{0}b"]\n',
+    "[guard]\ntools = ['delete{0}ticket']\n",
+    f'[guard]\ntools = ["{SECRET}"]\n[guard.proposal]\n"{SECRET}" = "Delete{{0}}{SECRET}"\n',
+    f"[guard]\ntools = [\"{SECRET}\"]\n[guard.idempotency]\n\"{SECRET}\" = '''key{{0}}'''\n",
+    f'[upstream]\ncommand = "{SECRET}{{0}}"\n',
+    f"[{SECRET}]{{0}}\n",
+    f"this is not toml {SECRET}{{0}}\n",
+]
+
 GUARD_REFUSED: list[tuple[str, str, int | None]] = [
+    *[
+        (shape.replace("{0}", separator), "line_separator", None)
+        for shape in RAW_SEPARATOR
+        for separator in LINE_SEPARATORS
+    ],
     *[(text, "guard_not_table", None) for text in NOT_A_TABLE],
     *[(text, "unknown_guard_key", None) for text in UNKNOWN_KEY],
     *[(text, "tools_type", None) for text in TOOLS_TYPE],
@@ -262,13 +346,21 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
     (guard(f"tools = [{q(SECRET + ' ')}]"), "tools_entry", 0),
     (guard(f'tools = ["{SECRET}", "delete_ticket", "{SECRET}"]'), "tools_repeat", 2),
     (guard('tools = ["delete_ticket", "delete_ticket"]'), "tools_repeat", 1),
+    (guard('tools = ["*"]'), "tools_star", 0),
+    (guard(f'tools = ["{SECRET}", "delete_ticket", "*"]'), "tools_star", 2),
+    (guard('tools = ["*", "*"]'), "tools_star", 0),
+    (under("proposal", '"*" = "Delete"', tools=f'["{SECRET}", "*"]'), "tools_star", 1),
+    (under("idempotency", '"*" = "key"', tools=f'["{SECRET}", "*"]'), "tools_star", 1),
     *[(guard(f"expires_s = {value}"), "expires_s", None) for value in NOT_WHOLE_NUMBERS],
     *[
         (guard(f"expires_s = {value}"), "expires_s", None)
         for value in ("29", "3601", "0", "-300", "100000000000000000000000000000000")
     ],
     *[(guard(f"max_calls = {value}"), "max_calls", None) for value in NOT_WHOLE_NUMBERS],
-    *[(guard(f"max_calls = {value}"), "max_calls", None) for value in ("0", "-1")],
+    *[
+        (guard(f"max_calls = {value}"), "max_calls", None)
+        for value in ("0", "-1", "1000000001", "100000000000000000000000000000000", "0x3b9aca01")
+    ],
     *[(guard(f"token_param = {value}"), "token_param", None) for value in BAD_TOKEN_PARAMS],
     *[(guard(f"proposal = {value}"), "proposal_not_table", None) for value in NOT_A_SUBTABLE],
     (
@@ -332,6 +424,7 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
         (f"[guard]\n[record]\nkeep = [{q(entry)}]\n", "keep_token_param", 0)
         for entry in [
             *["delete_ticket:args." + name.strip() for name in LOOKS_LIKE_THE_TOKEN_PARAM],
+            "delete_ticket:args." + UNSEEN_LOOKALIKE,
             "*:args.CONFIRM_TOKEN." + SECRET,
             "*:args.confirm_token.value",
             SECRET + ":with:colons:args.confirm_token",
@@ -380,6 +473,8 @@ def test_more_than_a_thousand_tools_are_refused_before_any_is_looked_at(tmp_path
         (guard('tools = ["a", "a", ""]'), "tools_repeat", 1),
         (guard('tools = ["a", "", "a"]'), "tools_entry", 1),
         (guard('tools = ["a", " a"]'), "tools_entry", 1),
+        (guard('tools = ["*", ""]'), "tools_star", 0),
+        (guard('tools = ["a", "a", "*"]'), "tools_repeat", 1),
         (guard("tools = 5", f"{SECRET} = 1"), "unknown_guard_key", None),
         (guard("tools = 5", "expires_s = 1"), "tools_type", None),
         (guard("expires_s = 1", "max_calls = 0"), "expires_s", None),
@@ -412,6 +507,146 @@ def test_the_sentence_for_an_unknown_table_names_both_tables(tmp_path):
         PREFIX + "config.toml has a table or key that is not known; "
         "the tables are [record] and [guard]."
     )
+
+
+# A name holds no character that cannot be seen
+
+
+def test_the_characters_called_invisible_are_the_ones_a_proposal_shows_replaced():
+    shown = GuardConfig(tools=frozenset())
+    for name, char in INVISIBLE.items():
+        category = unicodedata.category(char)
+        assert category[0] == "C" or category in ("Zl", "Zp"), name
+        assert "\ufffd" in proposal(shown, "delete" + char + "ticket", {}), name
+    for name, char in SEEN_INSIDE.items():
+        assert "\ufffd" not in proposal(shown, "delete" + char + "ticket", {}), name
+    assert {unicodedata.category(char) for char in INVISIBLE.values()} == {
+        "Cc",
+        "Cf",
+        "Co",
+        "Cn",
+        "Zl",
+        "Zp",
+    }
+
+
+@pytest.mark.parametrize("name", INVISIBLE)
+@pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}ticket", "delete_ticket{0}"])
+def test_a_tool_name_with_a_character_that_cannot_be_seen_is_refused(tmp_path, name, place):
+    tool = place.replace("{0}", INVISIBLE[name])
+    error = refusal(put(tmp_path, guard(f'tools = ["delete_ticket", {q(tool)}]')))
+    assert str(error) == sentence("tools_entry", 1)
+
+
+@pytest.mark.parametrize("name", INVISIBLE)
+@pytest.mark.parametrize("place", ["{0}idempotency_key", "idempotency{0}key", "idempotency_key{0}"])
+def test_an_idempotency_parameter_with_a_character_that_cannot_be_seen_is_refused(
+    tmp_path, name, place
+):
+    parameter = place.replace("{0}", INVISIBLE[name])
+    text = under("idempotency", f"delete_ticket = {q(parameter)}")
+    assert str(refusal(put(tmp_path, text))) == sentence("idempotency_name")
+
+
+@pytest.mark.parametrize("name", SEEN_INSIDE)
+def test_a_space_or_a_character_that_can_be_seen_inside_a_name_is_read(tmp_path, name):
+    tool = "delete" + SEEN_INSIDE[name] + "ticket"
+    parameter = "idempotency" + SEEN_INSIDE[name] + "key"
+    text = f"[guard]\ntools = [{q(tool)}]\n[guard.idempotency]\n{q(tool)} = {q(parameter)}\n"
+    found = load_config(put(tmp_path, text)).guard
+    assert found.tools == frozenset({tool})
+    assert dict(found.idempotency) == {tool: parameter}
+
+
+def one_of_each_category() -> dict[str, str]:
+    """The first three characters of every Unicode category, surrogates aside."""
+    found: dict[str, str] = {}
+    for code in range(0x110000):
+        category = unicodedata.category(chr(code))
+        if category != "Cs" and len(found.get(category, "")) < 3:
+            found[category] = found.get(category, "") + chr(code)
+    return found
+
+
+def test_the_loader_refuses_in_a_name_exactly_what_a_proposal_shows_replaced(tmp_path):
+    shown = GuardConfig(tools=frozenset())
+    categories = one_of_each_category()
+    assert len(categories) >= 29
+    for category, chars in categories.items():
+        for char in chars:
+            tool = "delete" + char + "ticket"
+            replaced = "\ufffd" in proposal(shown, tool, {})
+            key = loader_key(put(tmp_path, guard(f"tools = [{q(tool)}]")))
+            assert (key == "tools_entry") is replaced, (category, hex(ord(char)))
+            text = under("idempotency", f"delete_ticket = {q(tool)}")
+            key = loader_key(put(tmp_path, text))
+            assert (key == "idempotency_name") is replaced, (category, hex(ord(char)))
+
+
+# The guard list has no wildcard
+
+
+@pytest.mark.parametrize(
+    ("table", "key"), [("proposal", "proposal_tool"), ("idempotency", "idempotency_tool")]
+)
+def test_a_star_is_a_key_of_neither_table_of_tools(tmp_path, table, key):
+    """A key of either table is an entry of `tools`, and `*` is never an entry of `tools`."""
+    listed = refusal(put(tmp_path, under(table, '"*" = "x"', tools='["delete_ticket", "*"]')))
+    assert str(listed) == sentence("tools_star", 1)
+    alone = refusal(put(tmp_path, under(table, '"*" = "x"', tools='["delete_ticket"]')))
+    assert str(alone) == sentence(key)
+    assert refusal(put(tmp_path, f'[guard.{table}]\n"*" = "x"\n')).key == key
+
+
+def test_a_star_means_every_tool_in_keep_and_nothing_in_the_guard_list(tmp_path):
+    text = '[record]\nkeep = ["*:args.status"]\n[guard]\ntools = ["*"]\n'
+    assert str(refusal(put(tmp_path, text))) == sentence("tools_star", 0)
+    assert str(ConfigError("tools_star", 3)).startswith(FILE + "[guard] tools entry 3 is *; ")
+
+
+# A line separator that TOML does not read as the end of a line
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS)
+@pytest.mark.parametrize("shape", GUARD_IN_A_COMMENT)
+def test_a_guard_table_after_a_line_break_toml_does_not_know_is_refused(tmp_path, shape, separator):
+    text = shape.replace("{0}", separator)
+    assert "[guard]" in text.splitlines()  # a line of its own for whatever breaks lines there
+    error = refusal(put(tmp_path, text))
+    assert error.key == "line_separator"
+    assert str(error) == GUARD_SENTENCES["line_separator"]
+
+
+def breaks_a_line(char: str) -> bool:
+    return len(("a" + char + "b").splitlines()) == 2
+
+
+def test_no_character_that_breaks_a_line_for_a_reader_hides_a_guard_table_from_toml(tmp_path):
+    breakers = [chr(code) for code in range(0x110000) if breaks_a_line(chr(code))]
+    assert set(LINE_SEPARATORS) < set(breakers) and "\n" in breakers
+    for char in breakers:
+        for shape in GUARD_IN_A_COMMENT:
+            text = shape.replace("{0}", char)
+            directory = put(tmp_path, text)
+            if char == "\n":
+                assert load_config(directory).guard is not None
+            else:
+                expected = "line_separator" if char in LINE_SEPARATORS else "bad_toml"
+                assert refusal(directory).key == expected, hex(ord(char))
+
+
+def test_a_carriage_return_with_a_line_feed_ends_a_line_for_toml_too(tmp_path):
+    text = '# guard the write tools\r\n[guard]\r\ntools = ["delete_ticket"]\r\n'
+    assert load_config(put(tmp_path, text)).guard.tools == frozenset({"delete_ticket"})
+
+
+def test_the_line_separator_is_looked_for_before_the_file_is_parsed(tmp_path, monkeypatch):
+    def parsed(text):
+        raise AssertionError("the file was parsed")
+
+    monkeypatch.setattr("vetlayer.config.tomllib.loads", parsed)
+    for separator in LINE_SEPARATORS:
+        assert refusal(put(tmp_path, f"# x{separator}\n")).key == "line_separator"
 
 
 # A marked value in every position of the table, then one thing wrong at a time.
@@ -633,6 +868,12 @@ CONSTRUCTOR: list[tuple[str, dict, str, str]] = [
         for name in LOOKS_LIKE_THE_TOKEN_PARAM
     ],
     (
+        f"{TOOLS_LINE}\n[guard.idempotency]\npost_tickets = {q(UNSEEN_LOOKALIKE)}",
+        {"idempotency": {"post_tickets": UNSEEN_LOOKALIKE}},
+        IDEMPOTENCY_TOKEN_MESSAGE,
+        "idempotency_name",
+    ),
+    (
         f'{TOOLS_LINE}\ntoken_param = "vl_token"\n[guard.idempotency]\npost_tickets = "VL_token"',
         {"token_param": "vl_token", "idempotency": {"post_tickets": "VL_token"}},
         IDEMPOTENCY_TOKEN_MESSAGE,
@@ -689,6 +930,7 @@ CANDIDATES = [
     *NOT_TEMPLATES,
     *TEMPLATES,
     *LOOKS_LIKE_THE_TOKEN_PARAM,
+    UNSEEN_LOOKALIKE,
     "a",
     "A1_" * 21 + "b",
     "A1_" * 21 + "bc",
@@ -734,7 +976,7 @@ def test_the_loader_and_the_constructor_agree_on_an_idempotency_parameter(tmp_pa
         assert key in ("idempotency_token_param", "idempotency_name")
 
 
-# A file without the table is read as it was
+# Without the table the guard is off and a keep entry names any argument
 
 
 def test_without_a_guard_table_a_keep_entry_may_name_any_argument(tmp_path):
@@ -811,7 +1053,7 @@ def test_no_file_gives_no_guard(tmp_path):
         '[record]\nkeep = ["list_tickets:args.status", "*:args.confirm_token"]\nmax_file_mb = 8\n',
     ],
 )
-def test_a_file_without_the_table_gives_the_config_it_gave_and_no_guard(tmp_path, text):
+def test_a_file_without_the_table_gives_its_record_settings_and_no_guard(tmp_path, text):
     found = load_config(put(tmp_path, text))
     assert found.guard is None
     assert found == Config(found.allowlist, found.max_file_bytes)
@@ -858,12 +1100,18 @@ ACCEPTED: list[tuple[str, GuardConfig]] = [
         guard('tools = ["delete_ticket", "Delete_Ticket"]'),
         made(tools=frozenset({"delete_ticket", "Delete_Ticket"})),
     ),
+    (
+        guard('tools = ["delete_*", "**", "*_ticket", "*.*"]'),
+        made(tools=frozenset({"delete_*", "**", "*_ticket", "*.*"})),
+    ),
     (guard("expires_s = 30"), made(expires_s=30)),
     (guard("expires_s = 3600"), made(expires_s=3600)),
     (guard("expires_s = 0x12c"), made(expires_s=300)),
     (guard("max_calls = 1"), made(max_calls=1)),
     (guard("max_calls = 200"), made(max_calls=200)),
-    (guard("max_calls = 100000000000000000000000000000000"), made(max_calls=10**32)),
+    (guard("max_calls = 1000000000"), made(max_calls=10**9)),
+    (guard("max_calls = 1_000_000_000"), made(max_calls=10**9)),
+    (guard("max_calls = 0x3b9aca00"), made(max_calls=10**9)),
     (guard('token_param = "a"'), made(token_param="a")),
     (guard('token_param = "vl_token"'), made(token_param="vl_token")),
     (guard(f'token_param = "{"A1_" * 21}b"'), made(token_param="A1_" * 21 + "b")),
@@ -940,6 +1188,23 @@ ACCEPTED: list[tuple[str, GuardConfig]] = [
 def test_a_table_in_the_format_is_read(tmp_path, text, expected):
     found = loaded(tmp_path, text)
     assert settings(found) == settings(expected)
+    assert repr(found).startswith("GuardConfig(")
+
+
+@pytest.mark.parametrize("key", ["max_calls", "expires_s"])
+def test_a_number_of_twenty_thousand_digits_is_refused(tmp_path, key):
+    """Such a number can be read from base 16 and cannot be printed in base 10."""
+    error = refusal(put(tmp_path, guard(f"{key} = 0x1" + "0" * 20000)))
+    assert str(error) == sentence(key)
+    decimal = refusal(put(tmp_path, guard(f"{key} = 1" + "0" * 20000)))
+    assert decimal.key in (key, "bad_toml")
+
+
+def test_a_config_with_the_largest_numbers_can_be_printed(tmp_path):
+    text = "[record]\nmax_file_mb = 1024\n" + guard("expires_s = 3600", "max_calls = 1000000000")
+    found = load_config(put(tmp_path, text))
+    assert found.guard.max_calls == 1_000_000_000
+    assert "max_calls=1000000000" in repr(found)
 
 
 def test_a_thousand_tools_are_read(tmp_path):
@@ -1067,3 +1332,30 @@ def test_loading_a_file_with_the_table_never_writes_or_changes_it(tmp_path):
     assert stat.S_IMODE(after.st_mode) == 0o640
     assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
     assert sorted(found.name for found in directory.iterdir()) == ["config.toml"]
+
+
+# A line separator written as an escape inside a string is a character of the string
+
+ESCAPES = {"\\u0085": "\u0085", "\\u2028": "\u2028", "\\u2029": "\u2029"}
+
+
+@pytest.mark.parametrize("escape", ESCAPES)
+def test_a_line_separator_written_as_an_escape_inside_a_template_is_read(tmp_path, escape):
+    text = under("proposal", f'delete_ticket = "Delete{escape}ticket {{ticket_id}}"')
+    assert not any(separator in text for separator in LINE_SEPARATORS)
+    found = loaded(tmp_path, text)
+    assert found.proposals["delete_ticket"] == "Delete" + ESCAPES[escape] + "ticket {ticket_id}"
+
+
+@pytest.mark.parametrize("escape", ["\\u2028", "\\u2029"])
+@pytest.mark.parametrize("table", ["", "[guard]\n"])
+def test_a_line_separator_written_as_an_escape_inside_a_keep_entry_is_read(tmp_path, escape, table):
+    text = f'[record]\nkeep = ["*:args.a{escape}b"]\n{table}'
+    found = load_config(put(tmp_path, text))
+    assert found.allowlist == Allowlist.parse(["*:args.a" + ESCAPES[escape] + "b"])
+
+
+def test_the_escape_of_a_control_character_is_refused_where_the_character_is(tmp_path):
+    error = refusal(put(tmp_path, '[record]\nkeep = ["*:args.a\\u0085b"]\n'))
+    assert error.key == "keep_entry"
+    assert str(error) == sentence("keep_entry", 0)

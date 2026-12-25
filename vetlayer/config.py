@@ -34,17 +34,23 @@ reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key
 The guard. The guard is on when the file has a `[guard]` table, also when `tools` is empty or
 left out; it is off without the table, and nothing but the table turns it on. What the
 settings mean is in `vetlayer.guard`. `tools` holds at most 1,000 names, each 1 to 200
-characters, none twice; a name is compared exactly, so one with white space at either end or
-with a control character could never match and is refused. `expires_s` is an integer from 30
-to 3600 and `max_calls` an integer from 1 (a boolean or a float is refused for both).
-`token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of
-`[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
+characters, none twice. A name is compared exactly, so the file must show the name that is
+guarded: a name with white space at either end, or with a control or invisible character, is
+refused. Those characters are the ones a proposal shows replaced: every character whose
+Unicode category starts with `C` (controls, format characters such as zero-width characters
+and directional overrides, private use, unassigned) and the line and paragraph separators. A
+space inside a name is part of the name. The list has no wildcard: an entry that is `*`,
+which in `keep` stands for every tool, is refused. `expires_s` is an integer from 30 to 3600
+and `max_calls` an integer from 1 to 1,000,000,000 (a boolean or a float is refused for
+both). `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]`
+and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
 `{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
-a name of 1 to 200 characters without a control character, and is neither the token parameter
-nor a look-alike of it (`vetlayer.record.fold` says what looks alike). With a `[guard]` table,
-a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is refused when `<key>`
-is the token parameter or a look-alike of it; without the table `keep` is read as above.
+a name of 1 to 200 characters without a control or invisible character, and is neither the
+token parameter nor a look-alike of it (`vetlayer.record.fold` says what looks alike). With a
+`[guard]` table, a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is
+refused when `<key>` is the token parameter or a look-alike of it; without the table `keep` is
+read as above.
 
 `load_config` gives the guard's settings in `Config.guard`, and `vetlayer proxy` hands them to
 the relay, which enforces them: see "With the guard on" in `vetlayer.proxy.stdio`. A `[guard]`
@@ -55,12 +61,18 @@ Strictness. The file is refused, and the proxy stops with exit code 2 before it 
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
 unknown table or key, a table that is not a table, a value of the wrong type or outside its
 range, a `keep` entry that `Allowlist.parse` refuses, a `[guard]` table that is not as
-described above, invalid TOML, bytes that are not UTF-8, a file over 64 KiB, a path that is
-not a regular file (it is opened without blocking, so a FIFO is opened and refused from
-`fstat` without a byte being read), and a file that cannot be read. A `keep` entry with white
-space at either end or a control character is refused too, since it could never match. A
-symlink to a regular file is read. A missing file is not an error. The proxy never writes the
-file and never changes its mode.
+described above, invalid TOML, a line separator that TOML does not read as one (see below),
+bytes that are not UTF-8, a file over 64 KiB, a path that is not a regular file (it is opened
+without blocking, so a FIFO is opened and refused from `fstat` without a byte being read), and
+a file that cannot be read. A `keep` entry with white space at either end or a control
+character is refused too, since it could never match. A symlink to a regular file is read. A
+missing file is not an error. The proxy never writes the file and never changes its mode.
+
+A file that holds U+0085, U+2028 or U+2029 as the character itself, anywhere, with or without
+a `[guard]` table, is refused before it is parsed. `str.splitlines` and many editors end a
+line at these and TOML does not, so a `[guard]` header after one stands on a line of its own
+for a reader and inside a comment for TOML: such a file cannot be read one way. Written as an
+escape inside a string (`"\\u2028"`), each is a character of that string like any other.
 
 Whoever can write `<dir>/config.toml` chooses the keep list, which decides which values are
 kept in the local recording, the size cap, and what is guarded: removing the `[guard]` table,
@@ -115,6 +127,7 @@ MAX_GUARD_TOOLS = 1000
 MAX_TOOL_NAME = 200
 MAX_TEMPLATE = 2000
 MAX_PARAMETER_NAME = 200
+MAX_CALLS_LIMIT = 1_000_000_000
 DEFAULT_EXPIRES_S = 300
 DEFAULT_TOKEN_PARAM = "confirm_token"
 
@@ -122,6 +135,10 @@ _GUARD_KEYS = frozenset(
     {"tools", "expires_s", "max_calls", "token_param", "proposal", "idempotency"}
 )
 _TOKEN_PARAM = re.compile(r"[A-Za-z0-9_]{1,64}")
+
+# What `str.splitlines` and many editors break a line at and TOML does not: to TOML, a table
+# header after one of these is part of a comment.
+_LINE_SEPARATORS = ("\u0085", "\u2028", "\u2029")
 
 _PREFIX = "vetlayer proxy: "
 _KEEP_FORM = "is not of the form <tool>:args.<key>, <tool>:result.<key> or <tool>:error.message."
@@ -158,11 +175,13 @@ GUARD_CONFIG_ERRORS: Final = {
     "tools_many": _FILE + f"[guard] tools holds more than {MAX_GUARD_TOOLS} entries.",
     "tools_entry": _FILE
     + f"[guard] tools entry {{0}} is not a tool name of 1 to {MAX_TOOL_NAME} characters "
-    "without a control character and without white space at either end.",
+    "without a control or invisible character and without white space at either end.",
     "tools_repeat": _FILE + "[guard] tools entry {0} repeats an earlier entry.",
+    "tools_star": _FILE
+    + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
     "expires_s": _FILE
     + f"[guard] expires_s must be a whole number from {MIN_EXPIRES_S} to {MAX_EXPIRES_S}.",
-    "max_calls": _FILE + "[guard] max_calls must be a whole number from 1.",
+    "max_calls": _FILE + f"[guard] max_calls must be a whole number from 1 to {MAX_CALLS_LIMIT}.",
     "token_param": _FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
     "proposal_not_table": _FILE + "[guard] proposal must be a table.",
@@ -175,12 +194,15 @@ GUARD_CONFIG_ERRORS: Final = {
     + "[guard.idempotency] has a key that is not an entry of [guard] tools.",
     "idempotency_name": _FILE
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to "
-    f"{MAX_PARAMETER_NAME} characters without a control character.",
+    f"{MAX_PARAMETER_NAME} characters without a control or invisible character.",
     "idempotency_token_param": _FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": _FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it.",
+    "line_separator": _PREFIX
+    + "config.toml has a line separator that TOML does not read as the end of a line "
+    "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
 }
 
 
@@ -255,6 +277,8 @@ def _read(path: Path) -> str | None:
 
 
 def _build(text: str) -> Config:
+    if any(separator in text for separator in _LINE_SEPARATORS):
+        raise ConfigError("line_separator")
     try:
         document = tomllib.loads(text)
     except Exception:
@@ -338,8 +362,16 @@ def _guard(document: dict, record: dict) -> GuardConfig | None:
     )
 
 
-def _has_control(text: str) -> bool:
-    return any(unicodedata.category(char) == "Cc" for char in text)
+def _unseen(text: str) -> bool:
+    """True when `text` holds a control or invisible character: one whose Unicode category
+    starts with `C` (controls, format characters such as directional overrides and zero-width
+    characters, private use, unassigned), or a line or paragraph separator. They are the
+    characters a proposal shows replaced."""
+    for char in text:
+        category = unicodedata.category(char)
+        if category[0] == "C" or category in ("Zl", "Zp"):
+            return True
+    return False
 
 
 def _guard_tools(table: dict) -> frozenset[str]:
@@ -354,8 +386,10 @@ def _guard_tools(table: dict) -> frozenset[str]:
         raise ConfigError("tools_type")
     seen: set[str] = set()
     for position, name in enumerate(tools):
-        if not 1 <= len(name) <= MAX_TOOL_NAME or name != name.strip() or _has_control(name):
+        if not 1 <= len(name) <= MAX_TOOL_NAME or name != name.strip() or _unseen(name):
             raise ConfigError("tools_entry", position)
+        if name == "*":
+            raise ConfigError("tools_star", position)
         if name in seen:
             raise ConfigError("tools_repeat", position)
         seen.add(name)
@@ -375,7 +409,7 @@ def _max_calls(table: dict) -> int | None:
     if "max_calls" not in table:
         return None
     calls = table["max_calls"]
-    if type(calls) is not int or calls < 1:
+    if type(calls) is not int or not 1 <= calls <= MAX_CALLS_LIMIT:
         raise ConfigError("max_calls")
     return calls
 
@@ -409,7 +443,7 @@ def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[s
     for tool, name in names.items():
         if tool not in tools:
             raise ConfigError("idempotency_tool")
-        if type(name) is not str or not 1 <= len(name) <= MAX_PARAMETER_NAME or _has_control(name):
+        if type(name) is not str or not 1 <= len(name) <= MAX_PARAMETER_NAME or _unseen(name):
             raise ConfigError("idempotency_name")
         if fold(name) == token:
             raise ConfigError("idempotency_token_param")

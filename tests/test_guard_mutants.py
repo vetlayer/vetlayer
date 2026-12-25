@@ -32,6 +32,10 @@ def raises_again(self: Guard, message: object) -> object:
     raise  # noqa: PLE0704
 
 
+def spends_nothing(self: Guard, entry: object) -> None:
+    """No spending step: a presented token stays good."""
+
+
 @dataclass(frozen=True)
 class Row:
     """One check: what stands in for it when it is off, and what catches that. `caught_by`
@@ -67,15 +71,44 @@ TABLE: dict[str, Row] = {
             ("a token used twice", "token-spent"),
             ("a token used twice", "two-forwards"),
             ("a token spent by a refusal", "token-spent"),
+            ("a token on an unguarded call", "token-spent"),
+            ("a token on another method", "token-spent"),
+            ("a token beside a look-alike name", "token-spent"),
+            ("a token beside a look-alike method", "token-spent"),
+            ("a token beside a look-alike top-level key", "token-spent"),
+            ("a token beside a look-alike key in params", "token-spent"),
+            ("a token under a look-alike of its key", "token-spent"),
+            ("a token under a look-alike of params", "token-spent"),
+            ("a token under a look-alike of arguments", "token-spent"),
+            ("a token in a batch", "token-spent"),
+        ),
+        spends_nothing,
+    ),
+    "values_exact": Row(
+        (
+            ("a value no parser produces", "held-unexpected"),
+            ("a value no parser produces", "guarded-unproven"),
         )
     ),
-    "lookalike_token_key": Row((("a look-alike of the token key", "unclear-call"),)),
+    "lookalike_token_key": Row(
+        (
+            ("a look-alike of the token key", "unclear-call"),
+            ("a look-alike of the token key on an unguarded tool", "unclear-call"),
+        )
+    ),
     "readable_id": Row((("a confirmation without an id", "no-id"),)),
     "token_param_free": Row((("a tool marked taken", "taken"),)),
     "token_present": Row((("a call without a token", "no-token"),)),
     "token_known": Row((("a token nobody issued", "no-proposal"),)),
     "tool_bound": Row((("a token of another tool", "other-tool"),)),
-    "arguments_bound": Row((("changed arguments", "other-arguments"),)),
+    "arguments_bound": Row(
+        (
+            ("changed arguments", "other-arguments"),
+            ("a key of params added", "other-params"),
+            ("a key of params dropped", "other-params"),
+            ("a key of params changed", "other-params"),
+        )
+    ),
     "expiry": Row((("an expired token", "expired"),)),
 }
 
@@ -146,9 +179,19 @@ def test_a_guard_without_this_check_fails_the_whole_suite(name):
     assert {scenario for scenario, _ in TABLE[name].caught_by} <= set(found)
 
 
-def test_every_scenario_but_the_happy_path_catches_a_row():
+# The scenarios in which a correct guard forwards the guarded call: they show what must still
+# work, and switching a check off changes nothing in them.
+MUST_STILL_WORK = {
+    "happy path",
+    "a token in a line over the cap",
+    "a token in a line no strict reader reads",
+    "the keys of params in another order",
+}
+
+
+def test_every_scenario_but_those_that_must_still_work_catches_a_row():
     used = {scenario for row in TABLE.values() for scenario, _ in row.caught_by}
-    assert used == set(SCENARIOS) - {"happy path"}
+    assert used == set(SCENARIOS) - MUST_STILL_WORK
 
 
 def test_a_mutant_changes_one_method_and_nothing_else():
@@ -171,6 +214,7 @@ def test_the_checker_is_given_no_guard():
             "answer",
             "raised",
             "taken",
+            "handmade",
         }
 
 

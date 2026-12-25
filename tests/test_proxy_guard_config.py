@@ -10,8 +10,10 @@ from proxy_support import WAIT
 from test_config import SECRET
 from test_config_guard import (
     BIKE_SHOP,
+    GUARD_IN_A_COMMENT,
     GUARD_REFUSED,
     GUARD_SENTENCES,
+    LINE_SEPARATORS,
     MARK,
     MARKED_REFUSED,
     SHORT,
@@ -91,6 +93,24 @@ def test_a_guard_table_that_refuses_stops_the_proxy_without_stdio_too(
     ran = run(tmp_path, text)
     assert_refused(ran, sentence(key, position))
     assert_no_mark(ran)
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS)
+@pytest.mark.parametrize("shape", GUARD_IN_A_COMMENT)
+def test_a_guard_table_after_a_line_break_toml_does_not_know_never_starts_the_proxy(
+    tmp_path, shape, separator
+):
+    text = shape.replace("{0}", separator)
+    assert "[guard]" in text.splitlines()  # a line of its own for whatever breaks lines there
+    ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
+    assert_refused(ran, GUARD_SENTENCES["line_separator"])
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS)
+def test_a_line_separator_stops_the_proxy_without_a_guard_table_too(tmp_path, separator):
+    text = f"[record]\nmax_file_mb = 8  # the cap{separator}\n"
+    ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
+    assert_refused(ran, GUARD_SENTENCES["line_separator"])
 
 
 def test_too_many_tools_stop_the_proxy(tmp_path):
@@ -216,7 +236,7 @@ def test_a_guarded_session_leaves_the_config_file_as_it_was(tmp_path):
     )
 
 
-# Without the table the proxy relays as it did
+# Without the table the proxy relays
 
 
 @pytest.mark.parametrize(
