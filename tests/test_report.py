@@ -376,6 +376,19 @@ BANNED = (
 SIDES = ("client", "server")  # labels of the side a stop of pairing is recorded for
 
 
+def without_side_labels(text):
+    """The text without the side labels of section 8's table rows and of the JSON causes."""
+    text = re.sub(r"(?m)^  (client|server)  +[a-z]+ +[0-9]+$", "", text)
+    return re.sub(r'"side": "(client|server)"', "", text)
+
+
+def test_only_the_rows_of_the_cause_table_are_stripped_of_their_side_label():
+    row = "  client  lost          1"
+    assert without_side_labels(row) == ""
+    assert banned_in(without_side_labels("  server did not report a tool")) == ["server"]
+    assert banned_in(without_side_labels("  client  lost  and the server tried")) != []
+
+
 def banned_in(text):
     """The banned words that start a word of `text`."""
     return [word for word in BANNED if re.search(r"\b" + re.escape(word), text.lower())]
@@ -427,7 +440,7 @@ def test_the_report_says_only_what_the_recordings_show():
     texts = [*fixed_strings()]
     for name in ("expected.txt", "expected_since.txt", "expected.json"):
         text = (golden / name).read_text()
-        texts.append(re.sub(r'(?m)^  (client|server)\b|"side": "(client|server)"', "", text))
+        texts.append(without_side_labels(text))
     assert len(texts) > 50
     for text in texts:
         assert banned_in(text) == [], text
@@ -454,12 +467,12 @@ def test_pairing_counts_stopped_sessions_responses_and_causes(tmp_path):
 
 
 def test_causes_are_ordered_by_sessions_then_side_then_cause(tmp_path):
-    stops = {"a": ("lost", "parse", 1, 0), "b": ("lost", None, 1, 0), "c": (None, "lost", 1, 0)}
+    stops = {"a": ("lost", "keys", 1, 0), "b": (None, "keys", 1, 0), "c": ("parse", None, 1, 0)}
     found = pairing(source(tmp_path, sessions=s("a", "b", "c"), pairing=stops))["causes"]
     assert [(row["side"], row["cause"], row["sessions"]) for row in found] == [
-        ("client", "lost", 2),
-        ("server", "lost", 1),
-        ("server", "parse", 1),
+        ("server", "keys", 2),
+        ("client", "lost", 1),
+        ("client", "parse", 1),
     ]
 
 
@@ -489,3 +502,25 @@ def test_totals_carry_the_unpaired_count_and_the_sessions_in_which_pairing_stopp
     found = totals(source(tmp_path, sessions=s("a", "b", "c"), pairing=stops))
     assert found["unpaired"] == 4 and found["pairing_stopped"] == 2
     assert list(found).index("pairing_stopped") + 1 == list(found).index("unpaired")
+
+
+def test_a_cause_of_other_counts_as_a_stop(tmp_path):
+    stops = {"a": ("other", None, 1, 0), "b": (None, "other", 1, 0), "c": (None, None, 1, 0)}
+    found = pairing(source(tmp_path, sessions=s("a", "b", "c"), pairing=stops))
+    assert found["sessions_stopped"] == 2
+    assert {row["side"] for row in found["causes"] if row["cause"] == "other"} == {
+        "client",
+        "server",
+    }
+
+
+def test_the_pairing_figures_follow_the_window_by_last_event(tmp_path):
+    sessions = [
+        ("long", "2026-02-20T00:00:00.000Z", "2026-03-04T00:00:00.000Z"),
+        ("old", "2026-02-20T00:00:00.000Z", "2026-02-21T00:00:00.000Z"),
+    ]
+    stops = {"long": ("keys", None, 7, 2), "old": ("lost", None, 5, 5)}
+    window = "2026-03-01T00:00:00.000Z"
+    found = pairing(source(tmp_path, window, sessions=sessions, pairing=stops))
+    assert found["sessions"] == 1 and found["responses"] == 7 and found["unpaired"] == 2
+    assert found["causes"] == [{"side": "client", "cause": "keys", "sessions": 1}]

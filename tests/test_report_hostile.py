@@ -208,3 +208,26 @@ def test_pairing_columns_of_the_wrong_type_leave_the_row_out_and_count_it(tmp_pa
         result.stderr == "vetlayer: Rows of the index left out because a value cannot be used: 2.\n"
     )
     assert json.loads(result.stdout)["pairing"]["sessions"] == 0
+
+
+def test_a_row_with_more_unpaired_than_responses_or_a_huge_count_is_left_out(tmp_path):
+    big = 2**63 - 1
+    write(
+        tmp_path / "index.db",
+        sessions=[(f"s{n}", f"2026-03-0{n}T00:00:00.000Z") for n in range(1, 8)],
+        pairing=[
+            ("s1", None, None, 1, 5),
+            ("s2", None, None, big, 0),
+            ("s3", None, None, big, 0),
+            ("s4", None, None, big, big),
+            ("s5", None, None, 2**53 + 1, 0),
+            ("s6", None, None, 2**53, 2**53),
+            ("s7", None, None, 3, 3),
+        ],
+    )
+    result = invoke("report", "--dir", str(tmp_path), "--json")
+    assert (
+        result.stderr == "vetlayer: Rows of the index left out because a value cannot be used: 5.\n"
+    )
+    found = json.loads(result.stdout)["pairing"]
+    assert (found["sessions"], found["responses"], found["unpaired"]) == (2, 2**53 + 3, 2**53 + 3)

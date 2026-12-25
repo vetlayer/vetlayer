@@ -454,3 +454,79 @@ def test_totals_say_in_how_many_sessions_pairing_stopped_before_the_unpaired_cou
     assert "  Sessions in which pairing stopped: 3\n  Responses recorded as unpaired: 4\n" in text
     data = json.loads(report(shop, "--json").stdout)
     assert data["totals"]["pairing_stopped"] == data["pairing"]["sessions_stopped"] == 3
+
+
+def pairing_section(text):
+    return " ".join(text[text.index("8. Pairing") :].split())
+
+
+def test_a_stop_by_the_limit_is_described_truthfully(tmp_path, monkeypatch):
+    monkeypatch.setattr("vetlayer.record.MAX_PENDING", 2)
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
+    for number in range(3):
+        session.client({"jsonrpc": "2.0", "id": 100 + number, "method": "ping"})
+    run(session, "get_customers", {})
+    session.close("close")
+    text = report(tmp_path).stdout
+    assert "client  limit" in text and "client  limit         1" in text
+    section = pairing_section(text)
+    assert "while every line of the requesting side was plain" not in section
+    assert (
+        "The recorder pairs a response with its request until, on the requesting side, a line is "
+        "not plain, a line is reported lost, or more requests are outstanding than it tracks."
+    ) in section
+    assert "more requests were outstanding than the recorder tracks" in section
+
+
+def test_a_response_after_a_stop_is_unpaired_and_its_call_has_no_recorded_response(tmp_path):
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
+    early = session.call("get_customers", {})
+    session.client({"jsonrpc": "2.0", "id": 90, "method": "ping", "extra": 1})
+    session.result(early, {"content": []})
+    session.close("close")
+    text = report(tmp_path).stdout
+    assert "  Calls with no recorded response: 1\n" in text
+    assert "  Responses recorded as unpaired: 1\n" in text
+    section = pairing_section(text)
+    assert (
+        "Side is the side whose requests are no longer paired. From the line that stopped it, no "
+        "response to that side's requests is paired, including responses to its earlier "
+        "requests."
+    ) in section
+
+
+def test_the_single_response_clause_covers_all_three_ways_a_response_goes_unpaired(shop):
+    section = pairing_section(report(shop).stdout)
+    assert (
+        "a single response can also be unpaired while pairing runs: when it matches no single "
+        "outstanding request, or its result has a key that looks like one the recorder reads."
+    ) in section
+
+
+def test_the_meanings_of_id_and_lookalike_say_what_the_recorder_refuses(tmp_path):
+    write_pairing = {"a": ("id", "lookalike", 1, 0), "b": ("other", None, 1, 0)}
+    path = hand_index(
+        tmp_path / "index.db",
+        sessions=[("a", "2026-03-01T00:00:00.000Z"), ("b", "2026-03-02T00:00:00.000Z")],
+        pairing=write_pairing,
+    )
+    assert path.exists()
+    text = " ".join(report(tmp_path).stdout.split())
+    assert (
+        "id: a request had an id that is not an integer from 0 to 2147483647 or a string of 1 to "
+        "128 printable characters with no space at either end"
+    ) in text
+    assert (
+        "lookalike: a client tools/call or initialize request had a key in params or clientInfo "
+        "that looks like one the recorder reads, without being exactly it"
+    ) in text
+    assert (
+        "other: a cause this version does not know, or a record of pairing in the session end "
+        "that could not be read"
+    ) in text
+
+
+def test_the_help_of_report_describes_the_pairing_section():
+    helped = " ".join(invoke("report", "--help").stdout.split())
+    assert "the pairing of responses with requests" in helped
+    assert "seven" not in helped

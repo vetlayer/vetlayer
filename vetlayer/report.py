@@ -33,6 +33,7 @@ from vetlayer.index import (
     CANNOT_READ,
     CAUSES,
     LOCKED,
+    MAX_COUNT,
     MAX_FILES,
     OTHER,
     UNUSABLE,
@@ -228,8 +229,7 @@ def _pairing_row(row: tuple[Any, ...]) -> tuple[str | None, str | None, int, int
         and (server is None or isinstance(server, str))
         and type(responses) is int
         and type(unpaired) is int
-        and responses >= 0
-        and unpaired >= 0
+        and 0 <= unpaired <= responses <= MAX_COUNT
     ):
         return client, server, responses, unpaired
     return None
@@ -708,15 +708,19 @@ SENTENCES = {
         "one after another."
     ),
     "pairing": (
-        "The recorder pairs a response with its request while every line of the requesting side "
-        "was plain and none was reported lost. A response it did not pair is recorded as "
-        "unpaired. A tool call whose response was not paired is counted above as a call with no "
-        "recorded response: whether it returned an error is not known."
+        "The recorder pairs a response with its request until, on the requesting side, a line is "
+        "not plain, a line is reported lost, or more requests are outstanding than it tracks. A "
+        "response it did not pair is recorded as unpaired; a single response can also be unpaired "
+        "while pairing runs: when it matches no single outstanding request, or its result has a "
+        "key that looks like one the recorder reads. A tool call whose response was not paired "
+        "is counted above as a call with no recorded response: whether it returned an error is "
+        "not known."
     ),
     "pairing_none": "No session records a stop of pairing.",
     "side": (
-        "Side is the sender of the line that stopped pairing; from that line on, that side's "
-        "requests have no paired response."
+        "Side is the side whose requests are no longer paired. From the line that stopped it, no "
+        "response to that side's requests is paired, including responses to its earlier "
+        "requests."
     ),
     "causes": "Meaning of the causes shown:",
     "repeats_empty": "No call was repeated with the same tool and the same arguments in a session.",
@@ -735,13 +739,22 @@ CAUSE_MEANINGS = {
     "parse": "a line was not one unambiguous JSON value",
     "keys": "a message had a top-level key outside jsonrpc, id, method, params, result, error",
     "shape": "a message did not have the shape of a request, a notification or a response",
-    "id": "a request had an id that is not a plain integer or a short printable string",
+    "id": (
+        "a request had an id that is not an integer from 0 to 2147483647 or a string of 1 to "
+        "128 printable characters with no space at either end"
+    ),
     "kind": "a request id was of the other kind (integer or string) than the side's first",
     "limit": "more requests were outstanding than the recorder tracks",
     "batch": "a batch had an item that is not an object, or items past the batch limit",
-    "lookalike": "a message had a key that looks like a known key but is not exactly it",
+    "lookalike": (
+        "a client tools/call or initialize request had a key in params or clientInfo that looks "
+        "like one the recorder reads, without being exactly it"
+    ),
     "lost": "a line was reported as lost before it could be recorded",
-    OTHER: "a cause this version does not know",
+    OTHER: (
+        "a cause this version does not know, or a record of pairing in the session end that "
+        "could not be read"
+    ),
 }
 
 

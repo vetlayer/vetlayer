@@ -571,10 +571,11 @@ def report(
     Rebuilds <PATH>/index.db first when it is missing or older than the session files. Prints
     totals, calls per tool, the most frequent pairs and triples of calls, sessions whose last
     recorded tool call returned an error, calls to write tools with no earlier read, tools
-    listed and never called, and repeated identical calls. A session is in the window when its
-    last recorded event is at or after --since, and is then counted whole. Exits 0 when the
-    report was made and 2 when the directory or the index cannot be used or --since is not
-    accepted.
+    listed and never called, repeated identical calls, and the pairing of responses with
+    requests (the sessions in which it stopped and the responses recorded as unpaired). A
+    session is in the window when its last recorded event is at or after --since, and is then
+    counted whole. Exits 0 when the report was made and 2 when the directory or the index cannot
+    be used or --since is not accepted.
     """
     try:
         result = make_report(directory, since, _now())
