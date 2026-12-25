@@ -6,7 +6,7 @@ import os
 
 import pytest
 from guard_proxy_support import config
-from proxy_support import argv_for, drive_full
+from proxy_support import argv_for, drive_full, kill_pid_file
 
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import GuardCounts, Outcome, Timings, relay_stdio
@@ -77,11 +77,14 @@ def test_a_guard_that_cannot_be_made_starts_nothing(tmp_path, capfd, guard):
     out_r, out_w = os.pipe()
     pid_file = tmp_path / "pid"
     os.environ["PROXY_PID_FILE"] = str(pid_file)
+    # The client's input is at its end, so a session that starts all the same ends by itself.
+    os.close(in_w)
     try:
         outcome = relay_stdio(argv_for("echo"), in_r, out_w, tmp_path / "d", guard=guard)
     finally:
         os.environ.pop("PROXY_PID_FILE", None)
-        for descriptor in (in_r, in_w, out_r, out_w):
+        kill_pid_file(pid_file)
+        for descriptor in (in_r, out_r, out_w):
             os.close(descriptor)
     assert outcome == Outcome(1, guard=GuardCounts())
     assert capfd.readouterr().err == stdio.DIAGNOSTICS["internal"] + "\n"
