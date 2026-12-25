@@ -360,6 +360,23 @@ def test_two_proxies_released_together_in_a_new_folder_both_record(tmp_path, sta
 # Steps that fail
 
 
+def open_files():
+    """The regular files this process has open: descriptor, device and inode of each.
+
+    Pipes and sockets are left out, and the inode tells a reused descriptor number from the
+    file that had it before, so what other tests in the process open or close does not count.
+    """
+    found = set()
+    for name in os.listdir("/dev/fd"):
+        try:
+            status = os.fstat(int(name))
+        except OSError:
+            continue  # the descriptor that listed the folder
+        if stat.S_ISREG(status.st_mode):
+            found.add((int(name), status.st_dev, status.st_ino))
+    return found
+
+
 @pytest.mark.parametrize(
     ("step", "number"),
     [
@@ -377,8 +394,10 @@ def test_two_proxies_released_together_in_a_new_folder_both_record(tmp_path, sta
 )
 def test_a_step_that_fails_is_an_os_error_and_leaves_nothing(folder, monkeypatch, step, number):
     monkeypatch.setattr(record, "os", Seam(**{step: failing(number)}))
+    before = open_files()
     with pytest.raises(OSError) as caught:
         load_salt(folder)
+    assert open_files() - before == set()
     assert caught.value.errno == number
     assert names(folder) == []
 
