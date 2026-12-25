@@ -169,9 +169,11 @@ confirmation. `parse_message` has already refused repeated keys, numbers JSON ca
 lone surrogates, so the value is what a strict reader sees. The order of keys is not part of
 what is bound. `1` and `1.0` are different values, and so are `true` and `1`.
 
-Not bound: `_meta`, because a progress token differs from request to request; the id; and the
-keys of the message itself beside `jsonrpc`, `id`, `method` and `params`. Those ride along on
-the confirmed call as the client sent them.
+Not bound: `_meta`, because a progress token differs from request to request; the id;
+`jsonrpc`, which the guard neither binds nor reads; and the keys of the message itself beside
+`jsonrpc`, `id`, `method` and `params`. Those ride along on the confirmed call as the client
+sent them. So a confirmation may carry another `jsonrpc` than the held call did, or none, and
+the rewritten line carries what the confirmation carried.
 
 The forwarded line
 ==================
@@ -224,8 +226,10 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than `fold`, reads lines the guard did not. The fold keeps the underscore: with
   `delete_ticket` guarded, `deleteticket` and `delete-ticket` are names of other tools.
-- It does not bind `_meta`, the id, or a key of the message beside the four it reads; a
-  confirmation may differ from the held call in those.
+- It does not bind `_meta`, the id, `jsonrpc`, or a key of the message beside those and
+  `method` and `params`; a confirmation may differ from the held call in those.
+- It does not read `jsonrpc`. A message with another value there, or with none, is decided
+  like one with "2.0", and the upstream gets that value as the client sent it.
 - It does not show the values of what a call carries beside its arguments; the proposal names
   those keys and binds their values.
 - It does not reorder text for display. A strong right-to-left letter in a value is kept, and a

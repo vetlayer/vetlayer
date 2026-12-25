@@ -2253,6 +2253,37 @@ def test_meta_is_not_bound_a_progress_token_differs_from_request_to_request(held
     assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2, **sent))
 
 
+@pytest.mark.parametrize("version", ["1.0", None, "absent"])
+def test_jsonrpc_is_neither_bound_nor_read_and_the_rewritten_line_has_the_confirmations(version):
+    """A limit, stated in the specification: a call held with "2.0" is confirmed by one with
+    another `jsonrpc`, with null or with none, and the upstream gets what the confirmation
+    carried there."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    assert hold(made, "delete_ticket", ARGS).message["jsonrpc"] == "2.0"
+    confirmation = confirming("delete_ticket", ARGS, tokens.token(0))
+    expected = call("delete_ticket", ARGS, 2)
+    for message in (confirmation, expected):
+        if version == "absent":
+            del message["jsonrpc"]
+        else:
+            message["jsonrpc"] = version
+    decision = made.decide(confirmation)
+    assert_confirmed(decision, "delete_ticket", expected)
+    written = json.loads(decision.line)
+    assert written.get("jsonrpc", "absent") == version
+    assert list(written) == [key for key in ("jsonrpc", "id", "method", "params") if key in written]
+    assert made.forwarded_calls == 1
+
+
+def test_a_first_call_without_jsonrpc_is_held_like_any_other():
+    made = make()
+    first = call("delete_ticket", ARGS)
+    del first["jsonrpc"]
+    assert made.decide(first).guard == "held"
+    assert made.decide({**call("delete_ticket", ARGS), "jsonrpc": "1.0"}).guard == "held"
+
+
 def test_a_held_call_says_what_it_carries_beside_its_arguments():
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -2594,6 +2625,8 @@ def test_the_specification_states_its_limits():
         "A `BaseException` that is not one",
         "The rewritten line can be over the cap.",
         "Not bound: `_meta`",
+        "`jsonrpc`, which the guard neither binds nor reads",
+        "the rewritten line carries what the confirmation carried",
         "a token in a line no strict reader read (row 1)",
         "a fault before row 4 leaves every token of the message outstanding",
         "a fault in row 4 leaves those it had not come to",
