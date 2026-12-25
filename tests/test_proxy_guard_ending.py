@@ -313,7 +313,7 @@ def test_descriptors_above_1024_are_relayed_with_the_guard_on(tmp_path):
     assert driven.outcome.guard == GuardCounts()
 
 
-def test_through_the_command_a_wrapped_server_is_gone_when_the_proxy_is_signalled(tmp_path):
+def test_through_the_command_a_wrapped_server_is_gone_when_the_proxy_is_signaled(tmp_path):
     guard_the_command(tmp_path)
     endings.test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signalled(False, tmp_path)
 
