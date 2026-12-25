@@ -97,3 +97,6 @@ Window: sessions whose last recorded event is at or after 2026-03-05T00:00:00.00
     keys: a message had a top-level key outside jsonrpc, id, method, params, result, error
     batch: a batch had an item that is not an object, or items past the batch limit
     lost: a line was reported as lost before it could be recorded
+
+9. The guard
+  No session in scope was recorded with the guard on.

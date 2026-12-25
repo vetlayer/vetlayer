@@ -85,6 +85,7 @@ def test_the_json_has_the_pinned_keys_in_order(shop):
         "never_called",
         "repeated_calls",
         "pairing",
+        "guard",
     ]
     assert data["schema"] == 1 and data["since"] is None
     assert list(data["totals"]) == [
@@ -92,6 +93,7 @@ def test_the_json_has_the_pinned_keys_in_order(shop):
         "tool_calls",
         "errors",
         "no_response",
+        "calls_answered_by_guard",
         "pairing_stopped",
         "unpaired",
         "first_session_start",
@@ -120,6 +122,9 @@ def test_every_number_in_the_text_is_in_the_json_and_the_other_way_round(shop):
     text = report(shop).stdout
     data = json.loads(report(shop, "--json").stdout)
     del data["pairing"]["stopped"]  # the session ids are in the JSON only
+    # Without a guarded session the text has one sentence for the guard and no line in the totals.
+    assert data.pop("guard")["sessions"] == 0
+    assert data["totals"].pop("calls_answered_by_guard") == 0
     text = re.sub(r"^[0-9]\. ", "", text, flags=re.M)
     text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z", "", text)
     printed = Counter(re.findall(r"[0-9]+(?:\.[0-9]%|)", text))

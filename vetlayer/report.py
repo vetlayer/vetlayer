@@ -15,6 +15,13 @@ Timestamps compare as text in the recorder's format. A session whose `last_event
 outside every window and inside the report without one. Section 6 goes by sessions too: a tool
 is listed when a session in scope has a `session_tools` row for it, and is never called when no
 call in scope names it.
+
+The guard. A call the proxy's guard held or refused was answered by the proxy and never sent to
+the server. Sections 1 to 5 and 7 count the calls that were sent: the rows of `calls` whose
+`guard` is NULL or `confirmed`. A held or refused call is counted in the totals' own line and
+in the section "The guard" only, so that a held call does not read as a tool error, nor a held
+call and the call that confirms it as a repeated call. Section 6 takes a tool for called when
+any call names it, held and refused ones included.
 """
 
 import heapq
@@ -43,6 +50,7 @@ from vetlayer.index import (
     open_index,
     reindex,
 )
+from vetlayer.record import GUARD_CAUSES, GUARD_WORDS
 
 __all__ = [
     "LOCKED",
@@ -52,6 +60,7 @@ __all__ = [
     "Source",
     "build_data",
     "empty_data",
+    "guard",
     "last_call_errors",
     "make_report",
     "never_called",
@@ -125,7 +134,8 @@ _SESSION_SPAN = (
 )
 # `calls` is the outer loop so that its primary key (session, seq) gives the order without a sort.
 _CALLS = (
-    "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash FROM calls AS c "
+    "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash, c.guard, c.guard_cause,"
+    " s.guard FROM calls AS c "
     "CROSS JOIN sessions AS s ON s.id = c.session "
     "WHERE (? IS NULL OR s.last_event >= ?) ORDER BY c.session, c.seq"
 )
@@ -146,6 +156,18 @@ _ORPHAN_LISTINGS = (
     "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = t.session)"
 )
 
+_GUARD_SESSIONS = (
+    f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
+)
+_GUARD_OTHER = (
+    "SELECT g.cause, g.n FROM guard_other AS g CROSS JOIN sessions AS s ON s.id = g.session "
+    "WHERE (? IS NULL OR s.last_event >= ?)"
+)
+_ORPHAN_GUARD_OTHER = (
+    "SELECT COUNT(*) FROM guard_other AS g "
+    "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = g.session)"
+)
+
 MAX_SEQUENCES = 1_000_000
 _SHIFT = 32
 
@@ -157,6 +179,14 @@ class Call(NamedTuple):
     ok: int | None
     is_write: int | None
     args_hash: str | None
+    guard: str | None  # what the guard decided about the call, if it decided anything
+    cause: str | None  # why it refused the call: one of the fixed causes, else `other`
+    guard_on: bool  # the call's session was recorded with the guard on
+
+
+def _guard_cause(word: str) -> str:
+    """The cause of a refusal as printed: one of the guard's fixed words, else `other`."""
+    return word if word in GUARD_CAUSES else OTHER
 
 
 def _flag(value: object) -> bool:
@@ -164,7 +194,7 @@ def _flag(value: object) -> bool:
 
 
 def _call(row: tuple[Any, ...]) -> Call | None:
-    session, seq, tool, ok, is_write, args_hash = row
+    session, seq, tool, ok, is_write, args_hash, guard, cause, guard_on = row
     if (
         isinstance(session, str)
         and type(seq) is int
@@ -173,8 +203,20 @@ def _call(row: tuple[Any, ...]) -> Call | None:
         and _flag(ok)
         and _flag(is_write)
         and (args_hash is None or isinstance(args_hash, str))
+        and (guard is None or (isinstance(guard, str) and guard in GUARD_WORDS))
+        and (cause is None or isinstance(cause, str))
+        and _flag(guard_on)
     ):
-        return Call(session, seq, tool, ok, is_write, args_hash)
+        refused = guard == "refused"
+        cause = _guard_cause(cause) if refused and cause is not None else None
+        return Call(session, seq, tool, ok, is_write, args_hash, guard, cause, guard_on == 1)
+    return None
+
+
+def _guard_other_row(row: tuple[Any, ...]) -> tuple[str, int] | None:
+    cause, n = row
+    if isinstance(cause, str) and type(n) is int and 0 < n <= MAX_COUNT:
+        return _guard_cause(cause), n
     return None
 
 
@@ -199,6 +241,7 @@ class Source:
         self.ids_left_out = 0
         self._scan: Scan | None = None
         self._pairing: dict[str, Any] | None = None
+        self._guard: dict[str, Any] | None = None
 
     @property
     def skipped(self) -> int:
@@ -276,6 +319,14 @@ class Scan:
     repeat_calls: dict[int, int] = field(default_factory=dict)
     repeat_sessions: dict[int, int] = field(default_factory=dict)
     longest_run: dict[int, int] = field(default_factory=dict)
+    # The guard: per tool name the calls held, confirmed and refused; the refused calls per
+    # cause; per tool the held calls never confirmed; the held calls without a hash; and per
+    # tool the write-classed calls the guard decided nothing about, by whether it was on.
+    guarded: dict[str, list[int]] = field(default_factory=dict)
+    refused_causes: dict[str, int] = field(default_factory=dict)
+    never_confirmed: dict[str, int] = field(default_factory=dict)
+    held_without_hash: int = 0
+    open_writes: dict[bool, dict[str, int]] = field(default_factory=lambda: {True: {}, False: {}})
 
 
 def _bump(counts: dict[int, int], key: int) -> None:
@@ -303,8 +354,15 @@ def _scan(source: Source) -> Scan:
     repeated: set[int] = set()
     previous: tuple[int, str] | None = None
     run = 0
+    sent = False  # the session has a call that was sent to the server
+    waiting: dict[tuple[str, str], int] = {}  # held calls not confirmed yet, by tool and hash
 
     def end_session() -> None:
+        for (name, _), n in waiting.items():
+            scan.never_confirmed[name] = scan.never_confirmed.get(name, 0) + n
+        waiting.clear()
+        if not sent:
+            return
         scan.sessions_with_calls += 1
         if last_ok == 0:
             _bump(scan.ending, one)
@@ -318,9 +376,16 @@ def _scan(source: Source) -> Scan:
             if session is not None:
                 end_session()
             session, one, two, read, previous, run = call.session, -1, -1, False, None, 0
+            sent, last_ok = False, None
             seen.clear()
             wrote.clear()
             repeated.clear()
+        if call.guard is not None and _guarded(scan, call, waiting):
+            continue
+        sent = True
+        if call.guard is None and call.is_write == 1:
+            found = scan.open_writes[call.guard_on]
+            found[call.tool] = found.get(call.tool, 0) + 1
         tool = ids.get(call.tool)
         if tool is None:
             tool = ids[call.tool] = len(scan.names)
@@ -360,11 +425,33 @@ def _scan(source: Source) -> Scan:
     return scan
 
 
+def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> bool:
+    """Count a call the guard decided; True when the proxy answered it, so that it was not sent
+    to the server and is no call of the other sections."""
+    counts = scan.guarded.setdefault(call.tool, [0, 0, 0])
+    counts[GUARD_WORDS.index(call.guard)] += 1  # type: ignore[arg-type]
+    if call.guard == "confirmed":
+        if call.args_hash is not None:
+            waiting.pop((call.tool, call.args_hash), None)
+        return False
+    if call.guard == "refused":
+        cause = call.cause or OTHER
+        scan.refused_causes[cause] = scan.refused_causes.get(cause, 0) + 1
+    elif call.args_hash is None:
+        scan.held_without_hash += 1
+        scan.never_confirmed[call.tool] = scan.never_confirmed.get(call.tool, 0) + 1
+    else:
+        key = (call.tool, call.args_hash)
+        waiting[key] = waiting.get(key, 0) + 1
+    return True
+
+
 # Sections
 
 
 def totals(source: Source) -> dict[str, Any]:
-    """Section 1: sessions, calls, calls that returned an error, calls with no response."""
+    """Section 1: sessions, the calls that were sent to the server, those that returned an
+    error and those with no response, and the calls the guard answered itself."""
     (count,) = source.connection.execute(_SESSION_COUNT, (source.since, source.since)).fetchone()
     first, last = source.connection.execute(_SESSION_SPAN, (source.since, source.since)).fetchone()
     scan = source.result()
@@ -373,6 +460,9 @@ def totals(source: Source) -> dict[str, Any]:
         "tool_calls": scan.calls,
         "errors": scan.errors,
         "no_response": scan.no_response,
+        "calls_answered_by_guard": sum(
+            held + refused for held, _, refused in scan.guarded.values()
+        ),
         "pairing_stopped": pairing(source)["sessions_stopped"],
         "unpaired": pairing(source)["unpaired"],
         "first_session_start": first if isinstance(first, str) else None,
@@ -507,7 +597,8 @@ def never_called(source: Source) -> dict[str, Any]:
     """Section 6: the number of tools listed in the window and the names, in name order, of
     those with no call in it."""
     listed = set(source.rows("listed", _LISTED, _name))
-    return {"listed": len(listed), "tools": sorted(listed - set(source.result().names))}
+    scan = source.result()
+    return {"listed": len(listed), "tools": sorted(listed - set(scan.names) - set(scan.guarded))}
 
 
 def repeated_calls(source: Source) -> list[dict[str, Any]]:
@@ -525,6 +616,73 @@ def repeated_calls(source: Source) -> list[dict[str, Any]]:
         for tool, n in scan.repeat_calls.items()
     ]
     return sorted(rows, key=lambda row: (-row["repeated_calls"], row["tool"]))
+
+
+def _most(counts: dict[str, int], key: str, value: str, top: int | None = None) -> list[dict]:
+    """Counts as rows, the largest first and equal ones in name order; at most `top`."""
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [{key: name, value: n} for name, n in ordered[:top]]
+
+
+def guard(source: Source) -> dict[str, Any]:
+    """Section 9: of the sessions in scope, how many were recorded with the guard on; the
+    calls the guard held, confirmed and refused, in total and per tool; the refused calls and
+    the refused lines that are no calls, per cause; the held calls with no later confirmed
+    call of the same tool and argument hash in their session, per tool, and how many held
+    calls have no hash (each is counted as never confirmed); and, per tool, the calls to a
+    tool the index classes as a write that the guard decided nothing about, for the sessions
+    with the guard on and for those without, the TOP tools of each. A cause outside the
+    guard's fixed set, or none, is `other`."""
+    if source._guard is None:
+        scan = source.result()
+        (on,) = source.connection.execute(_GUARD_SESSIONS, (source.since, source.since)).fetchone()
+        outside: dict[str, int] = {}
+        for cause, n in source.rows("guard_other", _GUARD_OTHER, _guard_other_row):
+            outside[cause] = min(MAX_COUNT, outside.get(cause, 0) + n)
+        rows = [
+            {"tool": name, "held": held, "confirmed": confirmed, "refused": refused}
+            for name, (held, confirmed, refused) in scan.guarded.items()
+        ]
+        rows.sort(key=lambda row: (-(row["held"] + row["confirmed"] + row["refused"]), row["tool"]))
+        never = [
+            {"tool": name, "held": scan.guarded[name][0], "never_confirmed": n}
+            for name, n in scan.never_confirmed.items()
+        ]
+        never.sort(key=lambda row: (-row["never_confirmed"], row["tool"]))
+        source._guard = {
+            "sessions": on,
+            "held": sum(row["held"] for row in rows),
+            "confirmed": sum(row["confirmed"] for row in rows),
+            "refused": sum(row["refused"] for row in rows),
+            "tools": rows,
+            "refused_by_cause": _most(scan.refused_causes, "cause", "calls"),
+            "refused_outside_calls": _most(outside, "cause", "count"),
+            "never_confirmed": {
+                "held": sum(row["held"] for row in rows),
+                "never_confirmed": sum(scan.never_confirmed.values()),
+                "without_hash": scan.held_without_hash,
+                "tools": never,
+            },
+            "writes_not_guarded": {
+                "guard_on": _most(scan.open_writes[True], "tool", "calls", TOP),
+                "guard_off": _most(scan.open_writes[False], "tool", "calls", TOP),
+            },
+        }
+    return source._guard
+
+
+def _empty_guard() -> dict[str, Any]:
+    return {
+        "sessions": 0,
+        "held": 0,
+        "confirmed": 0,
+        "refused": 0,
+        "tools": [],
+        "refused_by_cause": [],
+        "refused_outside_calls": [],
+        "never_confirmed": {"held": 0, "never_confirmed": 0, "without_hash": 0, "tools": []},
+        "writes_not_guarded": {"guard_on": [], "guard_off": []},
+    }
 
 
 # The whole report
@@ -558,6 +716,7 @@ def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
             "tool_calls": 0,
             "errors": 0,
             "no_response": 0,
+            "calls_answered_by_guard": 0,
             "pairing_stopped": 0,
             "unpaired": 0,
             "first_session_start": None,
@@ -579,6 +738,7 @@ def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
             "causes": [],
             "stopped": [],
         },
+        "guard": _empty_guard(),
     }
 
 
@@ -594,7 +754,8 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
     scan = source.result()
     (orphans,) = source.connection.execute(_ORPHANS).fetchone()
     (orphan_listings,) = source.connection.execute(_ORPHAN_LISTINGS).fetchone()
-    source._bad["orphans"] = orphans + orphan_listings
+    (orphan_refusals,) = source.connection.execute(_ORPHAN_GUARD_OTHER).fetchone()
+    source._bad["orphans"] = orphans + orphan_listings + orphan_refusals
     return {
         "schema": SCHEMA_NUMBER,
         "since": source.since,
@@ -609,6 +770,7 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
         "never_called": never_called(source),
         "repeated_calls": repeated_calls(source),
         "pairing": pairing(source),
+        "guard": guard(source),
     }
 
 
@@ -777,6 +939,43 @@ SENTENCES = {
     ),
     "causes": "Meaning of the causes shown:",
     "repeats_empty": "No call was repeated with the same tool and the same arguments in a session.",
+    "guard": (
+        "With the guard on, the proxy answers a call of a guarded tool itself. A call it held "
+        "got a proposal and a confirmation token in place of a result; a confirmed call "
+        "carried such a token and was passed on; a refused call got a refusal. Held and refused "
+        "calls were not passed on: they are counted here and in no section above. Confirmed "
+        "calls are counted above as well."
+    ),
+    "guard_none": "No session in scope was recorded with the guard on.",
+    "guard_tools_empty": "No call was held, confirmed or refused.",
+    "guard_causes": "Refused calls by cause, most frequent first.",
+    "guard_outside": (
+        "Lines of the client that the guard refused and that are not recorded as tool calls, by "
+        "cause."
+    ),
+    "guard_never": (
+        "A held call counts as never confirmed when no later call in the same session, of the "
+        "same tool with the same arguments, was confirmed. This is counted from the recording, "
+        "by tool and argument hash, not from the tokens, which are never recorded."
+    ),
+    "guard_never_none": "No held call is without a later confirmed call.",
+    "guard_writes_on": (
+        "In sessions recorded with the guard on: calls to a tool VetLayer classes as a write "
+        "from its tool list entry that the guard neither held, confirmed nor refused. Most "
+        "calls first, at most ten tools."
+    ),
+    "guard_writes_on_none": (
+        "In sessions recorded with the guard on, no call to a tool VetLayer classes as a write "
+        "went without a decision of the guard."
+    ),
+    "guard_writes_off": (
+        "In sessions recorded without the guard: calls to a tool VetLayer classes as a write "
+        "from its tool list entry. Most calls first, at most ten tools."
+    ),
+    "guard_writes_off_none": (
+        "In sessions recorded without the guard, no call went to a tool VetLayer classes as a "
+        "write."
+    ),
 }
 HEADINGS = (
     "Totals",
@@ -787,7 +986,23 @@ HEADINGS = (
     "Tools listed and never called",
     "Repeated identical calls",
     "Pairing of responses with requests",
+    "The guard",
 )
+GUARD_CAUSE_MEANINGS = {
+    "expired": "the call carried a confirmation token that was too old",
+    "used": "the call carried a confirmation token that was already spent",
+    "unknown_token": "the call carried a confirmation token the guard had no proposal for",
+    "other_tool": "the call carried a confirmation token that was given for another tool",
+    "other_arguments": "the call was not the one its confirmation token was given for",
+    "lookalike": "a key, the method or the tool name looked like another one without being it",
+    "unreadable": "the line could not be read as one tool call",
+    "cap": "the session had reached its limit of tool calls",
+    "token_param_taken": (
+        "the tool has a parameter of its own with the name of the confirmation token parameter"
+    ),
+    "internal": "the guard could not check the line because of a fault of its own",
+    OTHER: "a cause this version does not know, or no recorded cause",
+}
 CAUSE_MEANINGS = {
     "parse": "a line was not one unambiguous JSON value",
     "keys": "a message had a top-level key outside jsonrpc, id, method, params, result, error",
@@ -914,6 +1129,84 @@ def _pairing_body(found: dict[str, Any]) -> list[str]:
     return body
 
 
+def _cause_lines(shown: set[str]) -> list[str]:
+    lines = [f"  {SENTENCES['causes']}"]
+    for cause, meaning in GUARD_CAUSE_MEANINGS.items():
+        if cause in shown:
+            lines += textwrap.wrap(
+                f"{cause}: {meaning}", WIDTH - 4, initial_indent="    ", subsequent_indent="      "
+            )
+    return lines
+
+
+def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
+    if not found["sessions"] and not found["tools"] and not found["refused_outside_calls"]:
+        return _paragraph(SENTENCES["guard_none"])
+    body = [
+        *_paragraph(SENTENCES["guard"]),
+        "",
+        f"  Sessions recorded with the guard on: {found['sessions']} of {sessions}",
+        f"  Calls held: {found['held']}",
+        f"  Calls confirmed: {found['confirmed']}",
+        f"  Calls refused: {found['refused']}",
+        "",
+    ]
+    if found["tools"]:
+        show = _namer([row["tool"] for row in found["tools"]])
+        rows = [
+            [show(row["tool"]), str(row["held"]), str(row["confirmed"]), str(row["refused"])]
+            for row in found["tools"]
+        ]
+        body += _table(["Tool", "Held", "Confirmed", "Refused"], rows)
+    else:
+        body += _paragraph(SENTENCES["guard_tools_empty"])
+    shown: set[str] = set()
+    for key, sentence, header, count in (
+        ("refused_by_cause", "guard_causes", "Calls", "calls"),
+        ("refused_outside_calls", "guard_outside", "Lines", "count"),
+    ):
+        if found[key]:
+            rows = [[row["cause"], str(row[count])] for row in found[key]]
+            body += ["", *_paragraph(SENTENCES[sentence]), "", *_table(["Cause", header], rows)]
+            shown |= {row["cause"] for row in found[key]}
+    if shown:
+        body += ["", *_cause_lines(shown)]
+    never = found["never_confirmed"]
+    if never["held"]:
+        body += [
+            "",
+            *_paragraph(SENTENCES["guard_never"]),
+            "",
+            f"  Held calls never confirmed: {never['never_confirmed']} of {never['held']}",
+        ]
+        if never["without_hash"]:
+            verb = "has" if never["without_hash"] == 1 else "have"
+            body += _paragraph(
+                f"{never['without_hash']} of them {verb} no recorded argument hash, so no "
+                "later call could be matched with them."
+            )
+        if never["tools"]:
+            show = _namer([row["tool"] for row in never["tools"]])
+            rows = [
+                [show(row["tool"]), str(row["never_confirmed"]), str(row["held"])]
+                for row in never["tools"]
+            ]
+            body += ["", *_table(["Tool", "Never confirmed", "Held"], rows)]
+        else:
+            body += ["", *_paragraph(SENTENCES["guard_never_none"])]
+    for key in ("guard_on", "guard_off"):
+        rows_ = found["writes_not_guarded"][key]
+        name = "guard_writes_" + key[len("guard_") :]
+        body += ["", *_paragraph(SENTENCES[name if rows_ else name + "_none"])]
+        if rows_:
+            show = _namer([row["tool"] for row in rows_])
+            body += [
+                "",
+                *_table(["Tool", "Calls"], [[show(r["tool"]), str(r["calls"])] for r in rows_]),
+            ]
+    return body
+
+
 def render_text(data: dict[str, Any]) -> str:
     """The report as plain ASCII text ending in a newline."""
     head = data["totals"]
@@ -933,6 +1226,14 @@ def render_text(data: dict[str, Any]) -> str:
             f"  Tool calls: {head['tool_calls']}",
             f"  Calls that returned an error: {head['errors']}",
             f"  Calls with no recorded response: {head['no_response']}",
+            *(
+                [
+                    "  Tool calls answered by the guard and not passed on: "
+                    f"{head['calls_answered_by_guard']}"
+                ]
+                if head["calls_answered_by_guard"]
+                else []
+            ),
             f"  Sessions in which pairing stopped: {head['pairing_stopped']}",
             f"  Responses recorded as unpaired: {head['unpaired']}",
             f"  First session start: {_show(head['first_session_start'] or 'none')}",
@@ -1035,6 +1336,7 @@ def render_text(data: dict[str, Any]) -> str:
         body = _paragraph(SENTENCES["repeats_empty"])
     lines += _section(7, body)
     lines += _section(8, _pairing_body(data["pairing"]))
+    lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"
 
 

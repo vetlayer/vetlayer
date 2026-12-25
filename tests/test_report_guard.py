@@ -1,0 +1,454 @@
+"""The guard in the report: what the totals leave out, and the section "The guard".
+
+The sessions are made by the real recorder, told what a guard decided, and indexed by the real
+index; the hostile rows are written into a database without constraints.
+"""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+import recording
+from index_sessions import OK
+from report_sessions import SHOP_TOOLS, day, run, shop_sessions, started
+from test_report_hostile import LOOSE
+
+from vetlayer import guard as guard_module
+from vetlayer import report as report_module
+from vetlayer.index import OTHER, SCHEMA_VERSION, open_index, reindex
+from vetlayer.report import (
+    GUARD_CAUSE_MEANINGS,
+    SENTENCES,
+    Source,
+    build_data,
+    guard,
+    make_report,
+    render_json,
+    render_text,
+)
+
+HELD = {"isError": True, "content": [{"type": "text", "text": "held"}]}
+TOKEN = "zq-token"
+
+
+def guarded(directory: Path, number: int):
+    """A session of the shop recorded with the guard on, stamped on day `number`."""
+    saved = recording.START
+    recording.START = day(number)
+    try:
+        session = recording.Session(directory, token_param="confirm_token")
+    finally:
+        recording.START = saved
+    session.list_tools(SHOP_TOOLS)
+    return session
+
+
+def ask(session, name: str, arguments: dict, word: str | None = None, cause: str | None = None):
+    """One call as the guard decided it, with the answer of whoever answered."""
+    request_id = next(session.ids)
+    if word == "confirmed":
+        arguments = {**arguments, "confirm_token": TOKEN}
+    params = {"name": name, "arguments": arguments}
+    message = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": params}
+    decided = {} if word is None else {"guard": word, "cause": cause}
+    session.recorder.message("client", message, **decided)
+    answer = {"jsonrpc": "2.0", "id": request_id}
+    if word in ("held", "refused"):
+        session.recorder.message("proxy", {**answer, "result": HELD})
+    else:
+        session.recorder.message("server", {**answer, "result": OK})
+
+
+def guard_sessions(directory: Path) -> None:
+    """Two sessions with the guard on and one without."""
+    one = guarded(directory, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    ask(one, "delete_ticket", {"ticket_id": 1}, "held")
+    ask(one, "delete_ticket", {"ticket_id": 1}, "confirmed")
+    ask(one, "delete_ticket", {"ticket_id": 1}, "refused", "used")
+    ask(one, "delete_ticket", {"ticket_id": 2}, "held")
+    ask(one, "post_tickets", {"subject": "bell"}, "held")
+    ask(one, "post_tickets", {"subject": "bell"}, "refused", "expired")
+    ask(one, "put_ticket_by_id", {"ticket_id": 1})
+    ask(one, "put_ticket_by_id", {"ticket_id": 2})
+    one.recorder.message("client", 7, guard="refused", cause="unreadable")
+    one.close()
+
+    two = guarded(directory, 2)
+    ask(two, "delete_ticket", {"ticket_id": 1}, "held")
+    ask(two, "delete_ticket", {"ticket_id": 3}, "refused", "used")
+    ask(two, "delete_ticket", {"ticket_id": 3}, "refused", "unknown_token")
+    ask(two, "post_ticket_comments", {"ticket_id": 1})
+    two.recorder.message("client", 7, guard="refused", cause="unreadable")
+    two.recorder.message("client", [8], guard="refused", cause="lookalike")
+    two.close()
+
+    three = started(directory, day(3))
+    run(three, "put_ticket_by_id", {"ticket_id": 1})
+    run(three, "delete_ticket", {"ticket_id": 1})
+    three.close()
+
+
+def data_of(directory: Path, since: str | None = None) -> dict:
+    return make_report(directory, since).data
+
+
+@pytest.fixture
+def shop(tmp_path):
+    guard_sessions(tmp_path)
+    return tmp_path
+
+
+def loose(path: Path, sessions=(), calls=(), others=()) -> Path:
+    """A database without constraints: sessions `(id, guard)`, calls `(session, seq, tool,
+    is_write, guard, guard_cause, args_hash)`, and rows of `guard_other`."""
+    connection = sqlite3.connect(path)
+    for statement in LOOSE:
+        connection.execute(statement)
+    for sid, flag in sessions:
+        connection.execute(
+            "INSERT INTO sessions (id, started, last_event, tool_calls, errors, responses,"
+            " unpaired, guard) VALUES (?, ?, ?, 0, 0, 0, 0, ?)",
+            (sid, "2026-03-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z", flag),
+        )
+    for row in calls:
+        connection.execute(
+            "INSERT INTO calls (session, seq, tool, ok, is_write, guard, guard_cause, args_hash)"
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?)",
+            row,
+        )
+    for row in others:
+        connection.execute("INSERT INTO guard_other VALUES (?, ?, ?)", row)
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    connection.commit()
+    connection.close()
+    return path
+
+
+def of(path: Path) -> tuple[dict, int]:
+    connection = open_index(path)
+    try:
+        source = Source(connection)
+        return build_data(source, path.parent), source.skipped
+    finally:
+        connection.close()
+
+
+# Refusals first: what a hostile index cannot make the report say
+
+
+@pytest.mark.parametrize("word", ["Held", "allowed", "", 7, 1.5, b"held"])
+def test_a_call_whose_guard_value_is_not_one_of_the_three_words_is_a_left_out_row(tmp_path, word):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1)],
+        calls=[("s1", 1, "delete_ticket", 1, word, None, "h"), ("s1", 2, "x", 0, None, None, "h")],
+    )
+    data, skipped = of(path)
+    assert skipped == 1
+    assert data["totals"]["tool_calls"] == 1 and data["totals"]["calls_answered_by_guard"] == 0
+    assert data["guard"]["tools"] == []
+
+
+@pytest.mark.parametrize("cause", ["USED", "plantedmark4471\x1b[31m", "", "other"])
+def test_a_cause_outside_the_fixed_set_is_printed_as_other_and_never_as_stored(tmp_path, cause):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1)],
+        calls=[("s1", 1, "delete_ticket", 1, "refused", cause, "h")],
+        others=[("s1", cause, 2)],
+    )
+    data, skipped = of(path)
+    assert skipped == 0
+    assert data["guard"]["refused_by_cause"] == [{"cause": OTHER, "calls": 1}]
+    assert data["guard"]["refused_outside_calls"] == [{"cause": OTHER, "count": 2}]
+    text = render_text(data) + render_json(data)
+    assert "plantedmark" not in text and "USED" not in text and "\x1b" not in text
+
+
+@pytest.mark.parametrize("cause", [7, 1.5, b"used"])
+def test_a_cause_of_the_wrong_type_leaves_the_row_out(tmp_path, cause):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1)],
+        calls=[("s1", 1, "delete_ticket", 1, "refused", cause, "h")],
+        others=[("s1", cause, 2)],
+    )
+    data, skipped = of(path)
+    assert skipped == 2
+    assert data["guard"]["refused"] == 0 and data["guard"]["refused_outside_calls"] == []
+
+
+@pytest.mark.parametrize("count", [-1, 0, "3", 1.5, None, 2**60])
+def test_a_count_of_guard_other_that_is_no_plain_count_leaves_the_row_out(tmp_path, count):
+    path = loose(tmp_path / "index.db", sessions=[("s1", 1)], others=[("s1", "used", count)])
+    data, skipped = of(path)
+    assert skipped == 1 and data["guard"]["refused_outside_calls"] == []
+
+
+def test_a_row_of_guard_other_without_a_session_row_is_a_left_out_row(tmp_path):
+    path = loose(
+        tmp_path / "index.db", sessions=[("s1", 1)], others=[("ghost", "used", 4), ("s1", "cap", 1)]
+    )
+    data, skipped = of(path)
+    assert skipped == 1
+    assert data["guard"]["refused_outside_calls"] == [{"cause": "cap", "count": 1}]
+
+
+@pytest.mark.parametrize("flag", ["1", 2, -1, 1.0, b"1"])
+def test_a_session_whose_guard_flag_is_no_flag_is_not_counted_as_guarded(tmp_path, flag):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", flag)],
+        calls=[("s1", 1, "delete_ticket", 1, None, None, "h")],
+    )
+    data, skipped = of(path)
+    assert data["guard"]["sessions"] == 0
+    assert skipped == 1 and data["totals"]["tool_calls"] == 0
+    assert SENTENCES["guard_none"] in render_text(data)
+
+
+def test_a_session_whose_guard_flag_is_null_is_one_without_the_guard(tmp_path):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", None)],
+        calls=[("s1", 1, "delete_ticket", 1, None, None, "h")],
+    )
+    data, skipped = of(path)
+    assert skipped == 0 and data["guard"]["sessions"] == 0
+    assert data["guard"]["writes_not_guarded"]["guard_off"] == [
+        {"tool": "delete_ticket", "calls": 1}
+    ]
+
+
+def test_a_tool_name_of_a_guard_row_is_printed_as_any_name_is(tmp_path):
+    name = "red\x1b[31m\ntool"
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1)],
+        calls=[("s1", 1, name, 1, "held", None, None), ("s1", 2, name, 1, None, None, None)],
+    )
+    data, _ = of(path)
+    text = render_text(data)
+    assert "\x1b" not in text and "red?[31m?tool" in text
+
+
+# The sections above count what was sent to the server
+
+
+def test_held_and_refused_calls_are_in_no_count_of_the_sections_above(shop):
+    data = data_of(shop)
+    assert data["totals"]["tool_calls"] == 7
+    assert data["totals"]["calls_answered_by_guard"] == 8
+    assert data["totals"]["errors"] == 0 and data["totals"]["no_response"] == 0
+    assert {row["tool"]: row["calls"] for row in data["tools"]} == {
+        "put_ticket_by_id": 3,
+        "delete_ticket": 2,
+        "list_tickets": 1,
+        "post_ticket_comments": 1,
+    }
+    assert data["repeated_calls"] == []
+    assert data["sessions_ending_in_error"]["ending_in_error"] == 0
+    assert {"tools": ["list_tickets", "delete_ticket"], "count": 1} in data["pairs"]
+
+
+def test_a_tool_whose_calls_were_all_held_is_not_listed_as_never_called(shop):
+    data = data_of(shop)
+    assert "post_tickets" not in data["never_called"]["tools"]
+    assert "get_customers" in data["never_called"]["tools"]
+    assert all(row["tool"] != "post_tickets" for row in data["tools"])
+
+
+def test_the_totals_say_how_many_calls_the_guard_answered_only_when_there_are_any(shop, tmp_path):
+    text = render_text(data_of(shop))
+    assert "  Tool calls answered by the guard and not passed on: 8\n" in text
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    shop_sessions(plain)
+    data = data_of(plain)
+    assert data["totals"]["calls_answered_by_guard"] == 0
+    assert "answered by the guard" not in render_text(data)
+
+
+# The section
+
+
+def test_the_counts_per_tool_and_in_total(shop):
+    found = data_of(shop)["guard"]
+    assert (found["sessions"], found["held"], found["confirmed"], found["refused"]) == (2, 4, 1, 4)
+    assert found["tools"] == [
+        {"tool": "delete_ticket", "held": 3, "confirmed": 1, "refused": 3},
+        {"tool": "post_tickets", "held": 1, "confirmed": 0, "refused": 1},
+    ]
+
+
+def test_refusals_are_counted_by_cause_most_frequent_first_then_by_name(shop):
+    found = data_of(shop)["guard"]
+    assert found["refused_by_cause"] == [
+        {"cause": "used", "calls": 2},
+        {"cause": "expired", "calls": 1},
+        {"cause": "unknown_token", "calls": 1},
+    ]
+    assert found["refused_outside_calls"] == [
+        {"cause": "unreadable", "count": 2},
+        {"cause": "lookalike", "count": 1},
+    ]
+
+
+def test_a_held_call_is_never_confirmed_without_a_later_confirmed_call_of_the_same_hash(shop):
+    assert data_of(shop)["guard"]["never_confirmed"] == {
+        "held": 4,
+        "never_confirmed": 3,
+        "without_hash": 0,
+        "tools": [
+            {"tool": "delete_ticket", "held": 3, "never_confirmed": 2},
+            {"tool": "post_tickets", "held": 1, "never_confirmed": 1},
+        ],
+    }
+
+
+def test_a_confirmed_call_before_the_held_one_or_in_another_session_does_not_confirm_it(tmp_path):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1), ("s2", 1)],
+        calls=[
+            ("s1", 1, "delete_ticket", 1, "confirmed", None, "h"),
+            ("s1", 2, "delete_ticket", 1, "held", None, "h"),
+            ("s2", 1, "delete_ticket", 1, "confirmed", None, "h"),
+            ("s2", 2, "post_tickets", 1, "held", None, "h"),
+            ("s2", 3, "delete_ticket", 1, "confirmed", None, "other-hash"),
+        ],
+    )
+    data, _ = of(path)
+    assert data["guard"]["never_confirmed"]["never_confirmed"] == 2
+
+
+def test_a_held_call_without_a_hash_is_never_confirmed_and_counted_apart(tmp_path):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1)],
+        calls=[
+            ("s1", 1, "delete_ticket", 1, "held", None, None),
+            ("s1", 2, "delete_ticket", 1, "confirmed", None, None),
+            ("s1", 3, "delete_ticket", 1, "held", None, "h"),
+            ("s1", 4, "delete_ticket", 1, "confirmed", None, "h"),
+        ],
+    )
+    data, _ = of(path)
+    found = data["guard"]["never_confirmed"]
+    assert (found["held"], found["never_confirmed"], found["without_hash"]) == (2, 1, 1)
+    assert "1 of them has no recorded argument hash" in " ".join(render_text(data).split())
+
+
+def test_write_calls_that_are_not_guarded_are_split_by_whether_the_guard_was_on(shop):
+    assert data_of(shop)["guard"]["writes_not_guarded"] == {
+        "guard_on": [
+            {"tool": "put_ticket_by_id", "calls": 2},
+            {"tool": "post_ticket_comments", "calls": 1},
+        ],
+        "guard_off": [
+            {"tool": "delete_ticket", "calls": 1},
+            {"tool": "put_ticket_by_id", "calls": 1},
+        ],
+    }
+
+
+def test_only_the_ten_tools_with_the_most_such_calls_are_listed(tmp_path):
+    calls = [
+        ("s1", seq, f"post_{seq % 12:02d}", 1, None, None, None)
+        for seq in range(1, 12 * 3)
+        if seq % 12 < 11 or seq < 12
+    ]
+    path = loose(tmp_path / "index.db", sessions=[("s1", 1)], calls=calls)
+    data, _ = of(path)
+    rows = data["guard"]["writes_not_guarded"]["guard_on"]
+    assert len(rows) == report_module.TOP
+    assert "post_11" not in [row["tool"] for row in rows]
+
+
+def test_the_section_follows_the_window(shop):
+    found = data_of(shop, "2026-03-02")["guard"]
+    assert (found["sessions"], found["held"], found["refused"]) == (1, 1, 2)
+    assert found["refused_outside_calls"] == [
+        {"cause": "lookalike", "count": 1},
+        {"cause": "unreadable", "count": 1},
+    ]
+    found = data_of(shop, "2026-03-03")["guard"]
+    assert found["sessions"] == 0 and found["tools"] == []
+
+
+def test_every_cause_has_a_phrase_and_no_phrase_is_without_a_cause():
+    assert set(GUARD_CAUSE_MEANINGS) == set(guard_module.CAUSES) | {OTHER}
+    for phrase in GUARD_CAUSE_MEANINGS.values():
+        assert phrase and phrase.isascii() and not phrase.endswith(".")
+
+
+def test_the_causes_shown_are_explained_and_the_others_are_not(shop):
+    text = render_text(data_of(shop))
+    section = text[text.index("9. The guard") :]
+    for cause in ("used", "expired", "unknown_token", "unreadable", "lookalike"):
+        assert f"    {cause}: " in section
+    for cause in ("cap", "internal", "other_tool", "token_param_taken"):
+        assert f"    {cause}: " not in section
+
+
+def test_without_a_guarded_session_the_section_is_one_sentence(tmp_path):
+    shop_sessions(tmp_path)
+    data = data_of(tmp_path)
+    assert data["guard"]["sessions"] == 0
+    text = render_text(data)
+    assert text.endswith("9. The guard\n  " + SENTENCES["guard_none"] + "\n")
+
+
+def test_a_guarded_session_without_a_guarded_call_prints_the_section(tmp_path):
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.close()
+    data = data_of(tmp_path)
+    text = render_text(data)
+    assert data["guard"]["sessions"] == 1
+    assert SENTENCES["guard_none"] not in text
+    assert "  Sessions recorded with the guard on: 1 of 1\n" in text
+    assert SENTENCES["guard_tools_empty"] in text
+
+
+def test_a_guard_value_in_a_session_without_the_flag_prints_the_section(tmp_path):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 0)],
+        calls=[("s1", 1, "delete_ticket", 1, "held", None, "h")],
+    )
+    data, _ = of(path)
+    text = render_text(data)
+    assert SENTENCES["guard_none"] not in text and "  Calls held: 1\n" in text
+
+
+def test_the_text_of_the_section_is_ascii_within_the_width_and_has_no_session_id(shop):
+    reindex(shop)
+    text = render_text(data_of(shop))
+    section = text[text.index("9. The guard") :]
+    assert section.isascii() and all(len(line) <= 100 for line in section.splitlines())
+    assert "s_0" not in section
+    assert list(json.loads(render_json(data_of(shop)))["guard"]) == [
+        "sessions",
+        "held",
+        "confirmed",
+        "refused",
+        "tools",
+        "refused_by_cause",
+        "refused_outside_calls",
+        "never_confirmed",
+        "writes_not_guarded",
+    ]
+
+
+def test_the_section_function_reads_the_calls_once_with_the_others(shop):
+    reindex(shop)
+    connection = open_index(shop / "index.db")
+    try:
+        source = Source(connection)
+        first = guard(source)
+        assert guard(source) == first and source.skipped == 0
+    finally:
+        connection.close()
