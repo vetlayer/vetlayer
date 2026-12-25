@@ -13,6 +13,7 @@ from test_cli import invoke
 from vetlayer.record import Allowlist
 from vetlayer.recorded import SENTENCES
 from vetlayer.render import Report, to_html, to_markdown
+from vetlayer.report_json import report_json
 from vetlayer.rules import r8, r14
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -168,8 +169,62 @@ def test_r12_markdown_sentence_counts_sessions(recordings):
 def test_r8_markdown_sentence_is_its_own(tmp_path):
     kept(tmp_path, "denied")
     text = lint(tmp_path, "--format", "markdown").stdout
-    assert "1 tool has kept error messages of fewer than 4 words." in text
+    assert "1 tool has kept error messages of fewer than 15 words." in text
     assert "R8" in tiles(text) and tiles(text)["R8"] == "Info"
+
+
+GOOD_ERROR = (
+    "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
+)
+
+
+@pytest.mark.parametrize("message", ["denied", GOOD_ERROR], ids=["short", "good"])
+@pytest.mark.parametrize("beside", [[], ["--file", str(CLEAN)]])
+@pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
+def test_when_r8_ran_every_format_says_once_that_only_the_length_was_checked(
+    tmp_path, fmt, beside, message
+):
+    kept(tmp_path, message)
+    out = lint(tmp_path, *beside, "--format", fmt).stdout
+    assert out.count(r8.LENGTH_ONLY) == 1
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
+def test_when_r8_did_not_run_no_format_says_the_length_was_checked(recordings, tmp_path, fmt):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for directory in (recordings, empty):
+        out = lint(directory, "--format", fmt).stdout
+        assert "R8" in out and "only the length" not in out
+    plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
+    assert "only the length" not in plain
+
+
+def test_r8_with_nothing_found_is_clean_on_length_only_not_clean(tmp_path):
+    kept(tmp_path, GOOD_ERROR)
+    text = lint(tmp_path, "--format", "markdown").stdout
+    assert tiles(text)["R8"] == "Clean on length only"
+    assert tiles(text)["R12"] == tiles(text)["R14"] == "Clean"
+    assert "\n2 are clean, 1 is clean on length only, 9 need a tool list, and 2 need more" in text
+    html = lint(tmp_path, "--format", "html").stdout
+    assert 'aria-label="R8, Errors are instructions: Clean on length only"' in html
+    assert "2 are clean, 1 is clean on length only, 9 need a tool list, and 2 need more" in html
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "html"])
+def test_r8_is_not_among_the_rules_that_ran_and_found_nothing(tmp_path, fmt):
+    kept(tmp_path, GOOD_ERROR)
+    out = lint(tmp_path, "--file", str(BIKESHOP), "--format", fmt).stdout
+    (line,) = [part for part in out.replace("<", "\n").splitlines() if "found nothing" in part]
+    assert "R12 and R14 ran and found nothing." in line and "R8" not in line
+
+
+def test_the_json_keeps_recordings_with_no_notes(tmp_path):
+    kept(tmp_path, GOOD_ERROR)
+    report = Report.model_validate_json(lint(tmp_path, "--json").stdout)
+    bare = report.recordings.model_copy(update={"notes": []})
+    data = json.loads(report_json(report.model_copy(update={"recordings": bare})))
+    assert data["recordings"]["notes"] == [] and data["recordings"]["rules_run"]
 
 
 # Beside a tool list
