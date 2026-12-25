@@ -6,6 +6,7 @@ import sys
 
 import pytest
 from proxy_support import UPSTREAM, WAIT
+from test_cli import plain_env
 from typer.testing import CliRunner
 
 from vetlayer.cli import app
@@ -27,6 +28,7 @@ def proxy(*args: str, shell: str = "") -> subprocess.CompletedProcess[bytes]:
         shell=True,
         capture_output=True,
         timeout=WAIT,
+        env=plain_env(),
     )
 
 
