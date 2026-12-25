@@ -261,8 +261,6 @@ SENTENCE_CLEAN_ONE = "{b} is clean"
 SENTENCE_NEEDS = "{c} need a recorded session"
 SENTENCE_NEEDS_ONE = "{c} needs a recorded session"
 CLEAN_LINE = "{ids} ran and found nothing."
-NO_TOOL_LIST = "No tool list was read, so only the rules that read recordings ran."
-READ_NO_LIST = "No tool list was read."
 THIS_SERVER = "this server"
 THIS_SERVER_START = "This server"
 READ_NONE = "No tools."
@@ -1071,22 +1069,7 @@ def _ids_line(ids: list[str]) -> str:
     return CLEAN_LINE.format(ids=listed)
 
 
-@dataclass(frozen=True)
-class RunNotes:
-    """What a lint run that read recordings adds to its report.
-
-    `ran` is the ids of the rules that ran, `sentences` the fixed sentences the report says
-    about the rules that could not, and `tool_list` whether a tool list was read.
-    """
-
-    ran: frozenset[str]
-    sentences: tuple[str, ...]
-    tool_list: bool
-
-
-def summarize(
-    report: "Report", *, server: str | None = None, notes: RunNotes | None = None
-) -> ReportSummary:
+def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     """Everything a renderer shows about `report`, worked out once.
 
     `server` is the server's name as the caller formats it for its output (escaped for its
@@ -1117,7 +1100,7 @@ def summarize(
             if f is not None:
                 result = f.worst
                 counts["found"] += 1
-            elif rule_id in (REGISTERED if notes is None else notes.ran):
+            elif rule_id in REGISTERED:
                 result = "clean"
                 counts["clean"] += 1
                 clean_ids.append(rule_id)
@@ -1166,8 +1149,6 @@ def summarize(
             lead, ci_sentence, ci_command = NOTHING_TO_FIX, CI_SENTENCE, CI_COMMAND
     else:
         lead = NOTHING_FIRST
-    if notes is not None and not notes.tool_list and not report.findings:
-        lead, ci_sentence, ci_command = NO_TOOL_LIST, None, None
 
     # the part for each rule that found something
     names: dict[str, Text] = {}
@@ -1308,8 +1289,6 @@ def summarize(
         line = (NOT_FOUND_TOOLS_ONE if without == 1 else NOT_FOUND_TOOLS).format(c=without)
 
     read = read_list(report, tools)
-    if notes is not None and not notes.tool_list:
-        read = (READ_NO_LIST, ())
     summary = report.summary
     numbers = Numbers(tools, clamp(summary.critical), clamp(summary.warning), clamp(summary.info))
     numbers_line = (

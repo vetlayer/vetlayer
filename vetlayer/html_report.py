@@ -31,13 +31,11 @@ from vetlayer.summary import (
     NO_DESCRIPTION,
     R1_MATCHING,
     R1_OTHERS,
-    READ_NO_LIST,
     RESULT_WORDS,
     ReportSummary,
     Row,
     RuleResult,
     RuleSection,
-    RunNotes,
     Served,
     Text,
     ToolSection,
@@ -575,7 +573,6 @@ def report_sections(
     actions: Sequence[tuple[str, str]] = (),
     rules_url: str = DOC_BASE,
     ci_command: str | None = None,
-    notes: RunNotes | None = None,
 ) -> str:
     """Everything inside `<main>` of the report page, for a page that wraps it.
 
@@ -584,12 +581,11 @@ def report_sections(
     after the title; an href must be a site path starting with a single "/" or an https:// URL.
     `rules_url` is the base of every rule link (`{rules_url}#r9`), checked the same way and
     without a fragment. `ci_command` replaces the command shown on a clean report. A refused
-    argument raises ValueError. `notes` is what a run that read recordings adds: the rules that
-    ran, and a section with its fixed sentences. Labels, `meta` and `ci_command` are escaped, and
-    cleaned first: the first line only, printable characters only. `meta` is cut at 400
-    characters and a label at 200; a label with nothing printable in it is refused. A
-    `ci_command` is never changed: it is refused when it has more than one line, more than 400
-    characters, a character that is not printable (a tab included), or nothing but spaces.
+    argument raises ValueError. Labels, `meta` and `ci_command` are escaped, and cleaned first:
+    the first line only, printable characters only. `meta` is cut at 400 characters and a label
+    at 200; a label with nothing printable in it is refused. A `ci_command` is never
+    changed: it is refused when it has more than one line, more than 400 characters, a character
+    that is not printable (a tab included), or nothing but spaces.
     """
     links = _check_actions(actions)
     if meta is not None:
@@ -598,14 +594,12 @@ def report_sections(
         ci_command = _check_command(ci_command)
     base = _check_rules_url(rules_url)
     name = _name_of(report.server, "server" in report.capped)
-    summary = summarize(report, server=name or None, notes=notes)
+    summary = summarize(report, server=name or None)
     if meta is None:
         version = _name_of(report.server_version, "server_version" in report.capped)
         meta = f"{_plural(summary.numbers.tools, 'tool')} read."
         if version:
             meta += f" Server version {version}."
-        if notes is not None and not notes.tool_list:
-            meta = READ_NO_LIST
     parts = [
         SPRITE,
         _head(name or "server", meta, links),
@@ -613,21 +607,10 @@ def report_sections(
         _start(summary, ci_command),
         _read(summary) if summary.clean else _findings(summary, base),
     ]
-    if notes is not None and notes.sentences:
-        parts.append(_recordings(notes))
     return "\n".join(parts) + "\n"
 
 
-def _recordings(notes: RunNotes) -> str:
-    """The section with the fixed sentences of a run that read recordings."""
-    paragraphs = "".join(f'<p class="sub">{_esc(sentence)}</p>' for sentence in notes.sentences)
-    return (
-        f'<section class="block"><div class="wrap"><h2 class="h2">Recordings</h2>'
-        f"{paragraphs}</div></section>"
-    )
-
-
-def to_html(report: "Report", notes: RunNotes | None = None) -> str:
+def to_html(report: "Report") -> str:
     """The report as one self-contained HTML page, ending in one newline."""
     name = _name_of(report.server, "server" in report.capped) or "server"
     return (
@@ -642,7 +625,7 @@ def to_html(report: "Report", notes: RunNotes | None = None) -> str:
         f"<style>\n{REPORT_CSS}</style>\n"
         "</head>\n"
         "<body>\n"
-        f"<main>\n{report_sections(report, notes=notes)}</main>\n"
+        f"<main>\n{report_sections(report)}</main>\n"
         "</body>\n"
         "</html>\n"
     )
