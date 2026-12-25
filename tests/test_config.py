@@ -24,17 +24,13 @@ SENTENCES = {
     "not_utf8": PREFIX + "config.toml is not valid UTF-8.",
     "bad_toml": PREFIX + "config.toml is not valid TOML.",
     "unknown_table": PREFIX
-    + "config.toml has a table that is not known; the tables are [upstream] and [record].",
-    "upstream_not_table": PREFIX + "config.toml: upstream must be a table.",
+    + "config.toml has a table or key that is not known; the only table is [record].",
+    "upstream_table": PREFIX
+    + "config.toml: the upstream command is given with --stdio; [upstream] is not a table of "
+    "this file.",
     "record_not_table": PREFIX + "config.toml: record must be a table.",
-    "unknown_upstream_key": PREFIX
-    + "config.toml: [upstream] has a key that is not known; the only key is command.",
     "unknown_record_key": PREFIX
     + "config.toml: [record] has a key that is not known; the keys are keep and max_file_mb.",
-    "command_type": PREFIX + "config.toml: [upstream] command must be a non-empty string.",
-    "command_refused": PREFIX
-    + "config.toml: [upstream] command is not one the proxy accepts; it must start with a "
-    "program, and not be a URL, an assignment or an option.",
     "keep_type": PREFIX + "config.toml: [record] keep must be an array of strings.",
     "keep_many": PREFIX + "config.toml: [record] keep holds more than 1000 entries.",
     "keep_entry": PREFIX + "config.toml: [record] keep entry {0} " + KEEP_FORM,
@@ -65,24 +61,28 @@ def test_the_table_of_sentences_is_the_one_in_these_tests():
 
 # Refusals first
 
+UPSTREAM_SHAPES = [
+    '[upstream]\ncommand = "python server.py"\n',
+    "[upstream]\n",
+    "[upstream]\ncommand = 5\n",
+    '[upstream]\ncommand = ""\n',
+    f'[upstream]\ncommand = "TOKEN={SECRET} python server.py"\n',
+    f'[upstream]\n{SECRET} = "x"\n',
+    f'upstream = "{SECRET}"\n',
+    f"upstream = [1, 2, '{SECRET}']\n",
+    f'[[upstream]]\ncommand = "{SECRET}"\n',
+    f'[record]\nmax_file_mb = 8\n[upstream]\ncommand = "{SECRET}"\n',
+    f'[upstream]\ncommand = "ok"\n[{SECRET}]\n',
+]
+
 REFUSED = [
-    (f'[upstream]\ncommand = "ok"\n[{SECRET}]\n', "unknown_table"),
+    *[(text, "upstream_table") for text in UPSTREAM_SHAPES],
+    (f"[{SECRET}]\nx = 1\n", "unknown_table"),
+    (f"[record]\n[{SECRET}]\n", "unknown_table"),
     (f"{SECRET} = 1\n", "unknown_table"),
-    (f'[upstream]\n{SECRET} = "x"\n', "unknown_upstream_key"),
     (f'[record]\n{SECRET} = "x"\n', "unknown_record_key"),
-    (f'upstream = "{SECRET}"\n', "upstream_not_table"),
-    (f"upstream = [1, 2, '{SECRET}']\n", "upstream_not_table"),
-    (f'[[upstream]]\ncommand = "{SECRET}"\n', "upstream_not_table"),
     (f'record = "{SECRET}"\n', "record_not_table"),
     (f'[[record]]\nkeep = ["{SECRET}"]\n', "record_not_table"),
-    ('[upstream]\ncommand = ""\n', "command_type"),
-    (f'[upstream]\ncommand = ["{SECRET}"]\n', "command_type"),
-    ("[upstream]\ncommand = 5\n", "command_type"),
-    (f'[upstream]\ncommand = "   "\n# {SECRET}\n', "command_refused"),
-    (f'[upstream]\ncommand = "python \'unterminated {SECRET}"\n', "command_refused"),
-    (f'[upstream]\ncommand = "https://user:{SECRET}@example.com/mcp"\n', "command_refused"),
-    (f'[upstream]\ncommand = "TOKEN={SECRET} python server.py"\n', "command_refused"),
-    (f'[upstream]\ncommand = "--token={SECRET} python"\n', "command_refused"),
     (f'[record]\nkeep = "{SECRET}"\n', "keep_type"),
     ("[record]\nkeep = [1]\n", "keep_type"),
     (f'[record]\nkeep = [["{SECRET}"]]\n', "keep_type"),
@@ -148,13 +148,11 @@ def test_too_many_entries_are_refused_before_any_is_looked_at(tmp_path):
 def test_a_file_over_64_kib_is_refused_and_one_of_64_kib_is_read(tmp_path):
     over = b"#" * (64 * 1024 + 1)
     assert refusal(put(tmp_path, over)).key == "too_large"
-    assert load_config(put(tmp_path, b"#" * (64 * 1024))) == Config(
-        None, Allowlist.empty(), 64 * MIB
-    )
+    assert load_config(put(tmp_path, b"#" * (64 * 1024))) == Config(Allowlist.empty(), 64 * MIB)
 
 
 def test_bytes_that_are_not_utf8_are_refused(tmp_path):
-    error = refusal(put(tmp_path, b'[upstream]\ncommand = "\xff"\n'))
+    error = refusal(put(tmp_path, b'[record]\nkeep = ["\xff"]\n'))
     assert error.key == "not_utf8"
 
 
@@ -216,7 +214,7 @@ def test_a_symlink_loop_is_unreadable(tmp_path):
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
 def test_a_file_that_cannot_be_opened_is_unreadable(tmp_path):
-    directory = put(tmp_path, '[upstream]\ncommand = "x"\n')
+    directory = put(tmp_path, "[record]\nmax_file_mb = 1\n")
     path = directory / "config.toml"
     path.chmod(0)
     try:
@@ -257,7 +255,7 @@ def test_the_error_carries_only_its_key():
 
 # Defaults and the happy path
 
-DEFAULTS = Config(None, Allowlist.empty(), 64 * MIB)
+DEFAULTS = Config(Allowlist.empty(), 64 * MIB)
 
 
 def test_no_file_gives_the_defaults(tmp_path):
@@ -272,7 +270,7 @@ def test_a_directory_that_is_a_file_gives_the_defaults(tmp_path):
 
 @pytest.mark.parametrize(
     "text",
-    ["", "\n", "# only a comment\n", "[upstream]\n", "[record]\n", "[upstream]\n[record]\n"],
+    ["", "\n", "# only a comment\n", "[record]\n"],
 )
 def test_an_empty_file_or_missing_tables_and_keys_give_the_defaults(tmp_path, text):
     assert load_config(put(tmp_path, text)) == DEFAULTS
@@ -281,11 +279,9 @@ def test_an_empty_file_or_missing_tables_and_keys_give_the_defaults(tmp_path, te
 def test_a_whole_file_is_read(tmp_path):
     directory = put(
         tmp_path,
-        "[upstream]\ncommand = \"uv run python 'my server.py' --flag\"\n\n"
         '[record]\nkeep = ["list_products:args.status", "*:args.limit"]\nmax_file_mb = 8\n',
     )
     config = load_config(directory)
-    assert config.upstream == ("uv", "run", "python", "my server.py", "--flag")
     assert config.allowlist == Allowlist.parse(["list_products:args.status", "*:args.limit"])
     assert config.max_file_bytes == 8 * MIB
 
@@ -299,27 +295,45 @@ def test_a_symlink_to_a_regular_file_is_read(tmp_path):
     directory = tmp_path / f"dir-{SECRET}"
     directory.mkdir()
     real = tmp_path / "elsewhere.toml"
-    real.write_text('[upstream]\ncommand = "python server.py"\n')
+    real.write_text("[record]\nmax_file_mb = 8\n")
     (directory / "config.toml").symlink_to(real)
-    assert load_config(directory).upstream == ("python", "server.py")
+    assert load_config(directory).max_file_bytes == 8 * MIB
 
 
 def test_the_config_is_frozen_and_has_no_switch_for_redaction():
     with pytest.raises(AttributeError):
         DEFAULTS.max_file_bytes = 1  # type: ignore[misc]
-    names = {"upstream", "allowlist", "max_file_bytes"}
-    assert set(Config.__dataclass_fields__) == names
+    assert set(Config.__dataclass_fields__) == {"allowlist", "max_file_bytes"}
+
+
+def test_the_word_upstream_in_a_comment_or_a_keep_entry_is_not_an_upstream_table(tmp_path):
+    directory = put(
+        tmp_path,
+        "# the upstream comes from --stdio\n"
+        '[record]\nkeep = ["get_upstream:args.status"]  # upstream\n',
+    )
+    assert load_config(directory).allowlist == Allowlist.parse(["get_upstream:args.status"])
+
+
+def test_a_key_outside_any_table_is_refused_with_the_unknown_sentence(tmp_path):
+    error = refusal(put(tmp_path, f'command = "{SECRET}"\n'))
+    assert error.key == "unknown_table"
+    assert "or key" in str(error)
+
+
+def test_the_config_has_no_upstream():
+    assert not hasattr(DEFAULTS, "upstream")
+    assert not hasattr(Config, "upstream")
 
 
 @pytest.mark.parametrize("key", ["redact", "redaction", "redact_off", "raw", "unredacted"])
 def test_there_is_no_key_that_turns_redaction_off(tmp_path, key):
-    for table in ("record", "upstream"):
-        directory = put(tmp_path, f"[{table}]\n{key} = false\n")
-        assert refusal(directory).key.startswith("unknown_")
+    directory = put(tmp_path, f"[record]\n{key} = false\n")
+    assert refusal(directory).key == "unknown_record_key"
 
 
 def test_loading_never_writes_or_changes_the_file(tmp_path):
-    directory = put(tmp_path, '[upstream]\ncommand = "x"\n')
+    directory = put(tmp_path, "[record]\nmax_file_mb = 1\n")
     path = directory / "config.toml"
     path.chmod(0o640)
     before = path.stat()
