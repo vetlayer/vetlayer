@@ -450,6 +450,7 @@ BAD_LINES = {
     "two lines": OWN + OWN,
     "a line that ends in two newlines": OWN + b"\n",
     "a line that starts with a newline": b"\n" + OWN,
+    "one newline that is not at the end": OWN + OWN[:-1],
 }
 WRONG_DECISIONS = {
     "no decision": None,
