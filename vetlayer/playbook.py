@@ -8,16 +8,24 @@ Nothing here prints, starts a process or opens a connection.
 """
 
 import os
+import re
 import stat
+from bisect import bisect_right
 from dataclasses import dataclass
 
 import yaml
+
+from vetlayer.record import _is_clean
+from vetlayer.rules.finding import Finding, doc_url
+from vetlayer.surface import Surface
 
 __all__ = [
     "MAX_BYTES",
     "PLAYBOOK_ERRORS",
     "Playbook",
     "PlaybookError",
+    "check",
+    "code_spans",
     "load_playbook",
 ]
 
@@ -150,3 +158,131 @@ def load_playbook(path: str | os.PathLike[str]) -> Playbook:
     if "description" in fields and type(description) is not str:
         raise _refuse("description_not_text")
     return Playbook(name, description, tuple(tools), body)
+
+
+_RUN = re.compile(r"`+")
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
+_FENCE_LINE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+
+
+def _without_fences(body: str) -> list[str]:
+    """The lines of `body` outside fenced code blocks. A fence opens on a line of three or more
+    backticks or tildes (at most three spaces in, and for backticks no backtick in the rest of
+    the line) and closes on a line of the same character, at least as long, with only spaces
+    after it; an unclosed fence runs to the end."""
+    kept: list[str] = []
+    fence: str | None = None
+    for line in body.split("\n"):
+        found = _FENCE_LINE.fullmatch(line.rstrip("\r"))
+        if fence is None:
+            if found and not (found.group(1)[0] == "`" and "`" in found.group(2)):
+                fence = found.group(1)
+                kept.append("")
+            else:
+                kept.append(line)
+        elif found and found.group(1)[0] == fence[0] and len(found.group(1)) >= len(fence):
+            if not found.group(2).strip(" \t"):
+                fence = None
+                kept.append("")
+    return kept
+
+
+def _backslashes_before(text: str, position: int) -> int:
+    count = 0
+    while position - count > 0 and text[position - count - 1] == "\\":
+        count += 1
+    return count
+
+
+def _paragraph_spans(text: str) -> list[str]:
+    runs = [(match.start(), match.end()) for match in _RUN.finditer(text)]
+    by_length: dict[int, list[int]] = {}
+    for number, (start, end) in enumerate(runs):
+        by_length.setdefault(end - start, []).append(number)
+    spans: list[str] = []
+    number = 0
+    while number < len(runs):
+        start, end = runs[number]
+        length = end - start
+        if _backslashes_before(text, start) % 2:
+            # A backslash makes the first backtick of the run literal text.
+            length -= 1
+        same = by_length.get(length, []) if length else []
+        at = bisect_right(same, number)
+        if at < len(same):
+            close = same[at]
+            spans.append(text[end : runs[close][0]].replace("\n", " ").strip(" "))
+            number = close + 1
+        else:
+            number += 1
+    return spans
+
+
+def code_spans(body: str) -> list[str]:
+    """The contents of the inline code spans of a Markdown body, in order.
+
+    A run of N backticks opens a span and the next run of exactly N closes it; line ends in the
+    content count as spaces and spaces at both ends are dropped. A run with no such closer is
+    text. A span does not cross a blank line. Fenced code blocks are skipped. The work is
+    linear in the size of the body.
+    """
+    spans: list[str] = []
+    for paragraph in _PARAGRAPH_BREAK.split("\n".join(_without_fences(body))):
+        if "`" in paragraph:
+            spans.extend(_paragraph_spans(paragraph))
+    return spans
+
+
+RULE_ID = "R13"
+FIX_MISSING = "list only tools the server has, spelled exactly as it spells them"
+FIX_UNLISTED = "add the tool to tools, or take it out of the text"
+
+
+def _named(entry: str) -> str:
+    """` (name)` for a name that is clean text, else nothing."""
+    return f" ({entry})" if _is_clean(entry) else ""
+
+
+def check(playbook: Playbook, surface: Surface) -> list[Finding]:
+    """Findings of R13 for a playbook against a server's tool list.
+
+    A critical finding for each distinct entry of `tools` that is not exactly the name of a tool
+    on the server, in list order; then a warning for each server tool that is not listed and
+    whose exact name is the whole content of a code span of the body, in order of first
+    appearance. An entry from the file is named by its position and, when it is clean text, by
+    name; a tool of the server is named by name.
+    """
+    on_server = {tool.name for tool in surface.tools}
+    findings: list[Finding] = []
+    seen: set[str] = set()
+    for position, entry in enumerate(playbook.tools, 1):
+        if entry in on_server or entry in seen:
+            continue
+        seen.add(entry)
+        findings.append(
+            Finding(
+                rule=RULE_ID,
+                severity="critical",
+                message=(
+                    f"entry {position} of tools{_named(entry)} is not a tool on the server: "
+                    f"{FIX_MISSING}"
+                ),
+                fix=FIX_MISSING,
+                doc=doc_url(RULE_ID),
+            )
+        )
+    listed = set(playbook.tools)
+    for span in code_spans(playbook.body):
+        if span in on_server and span not in listed:
+            listed.add(span)
+            findings.append(
+                Finding(
+                    rule=RULE_ID,
+                    severity="warning",
+                    tool=span,
+                    message=f"the text names this tool but tools does not list it: {FIX_UNLISTED}",
+                    fix=FIX_UNLISTED,
+                    doc=doc_url(RULE_ID),
+                )
+            )
+    return findings
