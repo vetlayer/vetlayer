@@ -35,6 +35,7 @@ from vetlayer.guard import REFUSALS
 from vetlayer.proxy.stdio import DIAGNOSTICS
 
 WITH_PID = Path(__file__).resolve().parent / "fixtures" / "proxy" / "with_pid.py"
+TEE_STDIN = Path(__file__).resolve().parent / "fixtures" / "proxy" / "tee_stdin.py"
 TOOLS = ", ".join(json.dumps(name) for name in sorted(GUARDED))
 CONFIG = f"[guard]\ntools = [{TOOLS}]\n"
 COMMENT = "zq-comment-7741"
@@ -55,14 +56,17 @@ def shop_command(pid_file: Path) -> str:
     return shlex.join([sys.executable, str(WITH_PID), str(pid_file), str(BIKESHOP)])
 
 
-def guarded_params(directory: Path, pid_file: Path, config: str = CONFIG) -> StdioServerParameters:
+def guarded_params(
+    directory: Path, pid_file: Path, config: str = CONFIG, command: str | None = None
+) -> StdioServerParameters:
     import os
 
     directory.mkdir(exist_ok=True)
     (directory / "config.toml").write_text(config)
+    command = shop_command(pid_file) if command is None else command
     return StdioServerParameters(
         command=sys.executable,
-        args=proxy_argv(shop_command(pid_file), directory)[1:],
+        args=proxy_argv(command, directory)[1:],
         env=dict(os.environ),
     )
 
@@ -108,10 +112,19 @@ async def session(params: StdioServerParameters, script, mode: str | None = None
     return shop.out
 
 
-def run_guarded(tmp_path: Path, script, config: str = CONFIG, mode: str | None = None) -> dict:
+def run_guarded(
+    tmp_path: Path,
+    script,
+    config: str = CONFIG,
+    mode: str | None = None,
+    command: str | None = None,
+) -> dict:
+    """One guarded session through the command; `command` is the upstream when it is not the
+    shop itself, and writes its pid to `tmp_path / "shop.pid"` as the shop does."""
     pid_file = tmp_path / "shop.pid"
+    params = guarded_params(tmp_path / "d", pid_file, config, command)
     try:
-        out = anyio.run(session, guarded_params(tmp_path / "d", pid_file, config), script, mode)
+        out = anyio.run(session, params, script, mode)
         assert_dead(read_pid(pid_file, "server.py"))
     finally:
         kill_pid_file(pid_file, "server.py")
@@ -396,6 +409,39 @@ def test_reads_still_pass_at_the_end_of_the_session(direct, guarded):
     for label in ("one ticket", "no ticket", "customers"):
         assert guarded[label + " at the end"] == direct[label], label
     assert guarded["tickets at the end"] == guarded["after writes"]
+
+
+def test_the_shop_receives_one_guarded_call_the_confirmed_one_without_its_token(tmp_path):
+    """A copy in front of the shop writes down every byte the shop is sent."""
+    received = tmp_path / "received.log"
+    command = shlex.join(
+        [sys.executable, str(TEE_STDIN), str(tmp_path / "shop.pid"), str(received), str(BIKESHOP)]
+    )
+    tokens: list[str] = []
+
+    async def script(shop: Shop) -> None:
+        tokens.append(await shop.hold("held", "delete_ticket", {"ticket_id": 1}))
+        confirmed = {"ticket_id": 1, "confirm_token": tokens[0]}
+        await shop.run("confirmed", "delete_ticket", confirmed)
+        await shop.run("again", "delete_ticket", confirmed)
+        await shop.run("unknown", "delete_ticket", {"ticket_id": 2, "confirm_token": "zq-none"})
+        tokens.append(await shop.hold("held again", "delete_ticket", {"ticket_id": 2}))
+        changed = {"ticket_id": 3, "confirm_token": tokens[1]}
+        await shop.run("other arguments", "delete_ticket", changed)
+        await shop.run("lookalike", "Delete_Ticket", {"ticket_id": 2})
+        await shop.tickets("after")
+
+    out = run_guarded(tmp_path, script, command=command)
+    assert out["confirmed"] == (json.dumps({"deleted": 1}), False)
+    assert out["again"] == (REFUSALS["used"], True)
+    assert sorted(by_id(out["after"])) == [2, 3, 4]
+    log = received.read_bytes()
+    messages = [json.loads(text) for text in log.splitlines()]
+    calls = [message["params"] for message in messages if message.get("method") == "tools/call"]
+    assert [params["name"] for params in calls] == ["delete_ticket", "get_tickets"]
+    assert calls[0]["arguments"] == {"ticket_id": 1}
+    assert len(tokens) == 2 and all(token.encode() not in log for token in tokens)
+    assert b"confirm_token" not in log and b"zq-none" not in log and b"Delete_Ticket" not in log
 
 
 # The two protocols
