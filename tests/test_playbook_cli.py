@@ -410,3 +410,10 @@ def test_the_directory_error_is_checked_for_a_repeated_header_value(tmp_path, mo
     )  # fmt: skip
     assert done.exit_code == 2
     assert done.stderr == cli_module.ECHOED_HEADER_MESSAGE + "\n"
+
+
+def test_the_example_has_no_finding_against_the_real_servers_tool_list():
+    done = invoke("playbook", "test", str(EXAMPLE), "--stdio", f"{sys.executable} {SERVER}")
+    assert done.exit_code == 0
+    assert "No findings." in done.stdout
+    assert done.stdout.startswith("triage-a-ticket: 3 tools listed, 3 found on the server")
