@@ -46,6 +46,7 @@ def test_it_states_the_limits_the_module_enforces():
     text = " ".join(section().split())
     assert f"{NUMBER_WORDS[scan.CONCURRENCY]} servers at a time" in text
     assert f"gives each attempt {scan.TIMEOUT_S:g} seconds" in text
+    assert "`--timeout SECONDS` changes it" in text
     assert f"closing the session can add up to {_close_grace()} more" in text
     assert scan.MAX_RETRIES == 1
     assert (

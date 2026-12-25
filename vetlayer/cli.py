@@ -31,6 +31,7 @@ from vetlayer.rules import (
 )
 from vetlayer.scan import (
     STATUSES,
+    TIMEOUT_S,
     ConnectionDownError,
     Result,
     ScanFileError,
@@ -398,6 +399,12 @@ def scan(
             ),
         ),
     ] = False,
+    timeout: float = typer.Option(
+        TIMEOUT_S,
+        "--timeout",
+        callback=_positive,
+        help="Seconds to wait for each server before giving up.",
+    ),
 ) -> None:
     """Lint every server of a YAML file over streamable HTTP and keep a summary.
 
@@ -427,6 +434,7 @@ def scan(
                 entries,
                 Path(out),
                 environ=os.environ,
+                timeout_s=timeout,
                 save_tool_lists=save_tool_lists,
                 resume=resume,
                 on_result=lambda result: typer.echo(_result_line(result)),
