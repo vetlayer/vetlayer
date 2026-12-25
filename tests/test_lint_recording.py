@@ -403,3 +403,9 @@ def test_the_new_options_are_not_in_any_help():
         result = invoke(*args)
         for word in ("--from-recording", "--max-calls", "--max-result-bytes"):
             assert word not in result.stdout, (args, word)
+
+
+def test_the_options_are_not_in_the_readme():
+    readme = (FIXTURES.parent.parent / "README.md").read_text("utf-8")
+    for word in ("--from-recording", "--max-calls", "--max-result-bytes"):
+        assert word not in readme
