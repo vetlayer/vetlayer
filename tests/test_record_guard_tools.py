@@ -101,6 +101,18 @@ def test_the_most_names_of_the_longest_kind_are_all_written_within_the_line_limi
     assert session.recorder.dropped == 0
 
 
+@pytest.mark.parametrize("width", [80, 100, 120])
+def test_the_commas_between_many_shorter_names_are_counted(tmp_path, width):
+    """A line takes hundreds of names of this length, and their commas alone take more bytes
+    than the allowance for the common keys leaves free."""
+    names = {f"{n:04}" + "x" * (width - 4) for n in range(config.MAX_GUARD_TOOLS)}
+    session = guarded(tmp_path, frozenset(names))
+    assert named(session) == sorted(names)
+    lines = session.raw().splitlines(keepends=True)
+    assert len(lines) == 3 and max(map(len, lines)) <= LIMIT
+    assert session.recorder.dropped == 0
+
+
 def test_a_line_is_filled_before_the_next_one_is_begun(tmp_path):
     names = {f"tool_{n:04}" + "x" * 191 for n in range(1000)}
     session = guarded(tmp_path, names)
