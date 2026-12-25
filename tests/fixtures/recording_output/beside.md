@@ -2,7 +2,7 @@
 
 9 tools, 5 critical, 26 warnings.
 
-9 found something, 2 are clean, 2 need a recorded session, and 1 was not checked.
+9 found something, 2 are clean, 2 need more than a tool list or recordings, and 1 was not checked.
 
 ## Fourteen rules
 
@@ -17,7 +17,7 @@
 | [R7](https://vetlayer.dev/rules#r7) | Enums over free strings where the set is known | Warning | 3 tools |
 | [R8](https://vetlayer.dev/rules#r8) | Errors are instructions | Not checked | - |
 | [R9](https://vetlayer.dev/rules#r9) | Every write proposes, then confirms, then executes | Critical | 4 tools |
-| [R10](https://vetlayer.dev/rules#r10) | The agent can never do more than the person behind it | Needs a session | - |
+| [R10](https://vetlayer.dev/rules#r10) | The agent can never do more than the person behind it | Needs the auth configuration | - |
 | [R11](https://vetlayer.dev/rules#r11) | Writes are idempotent | Warning | 4 tools |
 | [R12](https://vetlayer.dev/rules#r12) | Cap tool calls per session | Warning | The recordings |
 | [R13](https://vetlayer.dev/rules#r13) | A playbook ships only if the plain-text version works | Needs your playbooks | - |

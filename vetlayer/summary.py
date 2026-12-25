@@ -65,7 +65,8 @@ class Wording:
 
     Fields: `heading` and `sentence` of a step, `section` the sentence inside the rule's own
     part of the report, and the three leads (`lead`, `lead_one` when one tool is meant,
-    `lead_only` when the server has one tool). The `_one` forms are the singular ones.
+    `lead_only` when the server has one tool; R8, R12 and R14 count sessions or recorded tools,
+    not the server's tools, and have no `lead_only`). The `_one` forms are the singular ones.
     """
 
     heading: str
@@ -76,7 +77,7 @@ class Wording:
     section_one: str
     lead: str
     lead_one: str
-    lead_only: str
+    lead_only: str = ""  # a rule whose count is not of tools leaves it empty and never uses it
 
 
 R5_NONE_SAYS_WHEN = "None of them says when to reach for the tool."
@@ -228,7 +229,6 @@ WORDING: dict[str, Wording] = {
         section_one=_R8_STEP_ONE,
         lead=_R8_STEP,
         lead_one=_R8_STEP_ONE,
-        lead_only="A tool has kept error messages of fewer than {limit} words.",
     ),
     "R11": Wording(
         heading="Make {k} tools that look like writes safe to retry",
@@ -256,7 +256,6 @@ WORDING: dict[str, Wording] = {
         section_one=_R12_STEP_ONE,
         lead="{k} recorded sessions made more than {limit} {calls}.",
         lead_one="{k} recorded session made more than {limit} {calls}.",
-        lead_only="Recorded sessions made more than {limit} {calls}.",
     ),
     "R14": Wording(
         heading="Bound what the tools return",
@@ -267,7 +266,6 @@ WORDING: dict[str, Wording] = {
         section_one=_R14_STEP_ONE,
         lead=_R14_STEP,
         lead_one=_R14_STEP_ONE,
-        lead_only="A tool returns answers larger than {limit} {bytes}.",
     ),
 }
 
@@ -314,6 +312,9 @@ SENTENCE_CLEAN = "{b} are clean"
 SENTENCE_CLEAN_ONE = "{b} is clean"
 SENTENCE_NEEDS = "{c} need a recorded session"
 SENTENCE_NEEDS_ONE = "{c} needs a recorded session"
+SENTENCE_OTHER = "{c} need more than a tool list or recordings"
+SENTENCE_OTHER_ONE = "{c} needs more than a tool list or recordings"
+RESULT_WORD_AUTH = "Needs the auth configuration"
 SENTENCE_LIST = "{c} need a tool list"
 SENTENCE_LIST_ONE = "{c} needs a tool list"
 SENTENCE_UNCHECKED = "{c} were not checked"
@@ -377,6 +378,9 @@ def _collect_wording() -> tuple[str, ...]:
             RESULT_WORD_NOT_CHECKED,
             SENTENCE_LIST,
             SENTENCE_LIST_ONE,
+            SENTENCE_OTHER,
+            SENTENCE_OTHER_ONE,
+            RESULT_WORD_AUTH,
             SENTENCE_UNCHECKED,
             SENTENCE_UNCHECKED_ONE,
             ONE_PAIR,
@@ -581,7 +585,13 @@ class ReportSummary:
 
 # ---------------------------------------------------------------- small helpers
 
-RECORDING_KEY = "\x00recordings"  # no tool name holds it: the index only stores printable names
+
+class _RecordingsKey:
+    """The key of the part of the report about the recorded sessions. It is a private object,
+    so no tool name a server serves, whatever characters it holds, can equal it."""
+
+
+RECORDING_KEY: Any = _RecordingsKey()
 
 _WHOLE_WITHOUT_ROW = frozenset({"R1", "R2", "R3"})
 _WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -1110,7 +1120,7 @@ def _make_step(facts: _Facts, tools: int, server: str | None) -> Step:
             row = replace(
                 row, lead=R5_LEAD_EMPTY, lead_one=R5_LEAD_EMPTY_ONE, lead_only=R5_LEAD_EMPTY_ONLY
             )
-        if tools == 1:
+        if tools == 1 and facts.rule_id not in RECORDING_RULES:
             template = row.lead_only
         else:
             template = row.lead_one if _single(facts) else row.lead
@@ -1215,7 +1225,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
 
     # the fourteen tiles
     groups: list[Group] = []
-    counts = {"found": 0, "clean": 0, "needs": 0, "list": 0, "unchecked": 0}
+    counts = {"found": 0, "clean": 0, "needs": 0, "list": 0, "unchecked": 0, "other": 0}
     clean_ids: list[str] = []
     for title, ids in GROUPS:
         tiles: list[RuleResult] = []
@@ -1237,6 +1247,9 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
                 elif recorded is not None and rule_id in RECORDING_RULES:
                     counts["unchecked"] += 1
                     word = RESULT_WORD_NOT_CHECKED
+                elif recorded is not None:
+                    counts["other"] += 1
+                    word = RESULT_WORD_AUTH if rule_id == "R10" else None
                 else:
                     counts["needs"] += 1
                     word = None
@@ -1262,6 +1275,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     for key, many, one in (
         ("needs", SENTENCE_NEEDS, SENTENCE_NEEDS_ONE),
         ("list", SENTENCE_LIST, SENTENCE_LIST_ONE),
+        ("other", SENTENCE_OTHER, SENTENCE_OTHER_ONE),
         ("unchecked", SENTENCE_UNCHECKED, SENTENCE_UNCHECKED_ONE),
     ):
         if counts[key]:

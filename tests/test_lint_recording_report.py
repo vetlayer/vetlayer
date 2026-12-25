@@ -117,7 +117,7 @@ def test_alone_the_tiles_say_what_each_rule_needs(recordings):
     for rule in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11"):
         assert result[rule] == "Needs a tool list", rule
     assert result["R8"] == "Not checked"
-    assert result["R10"] == "Needs a session"
+    assert result["R10"] == "Needs the auth configuration"
     assert result["R12"] == "Clean" and result["R14"] == "Clean"
     assert result["R13"] == "Needs your playbooks"
 
@@ -135,10 +135,9 @@ def test_alone_the_report_has_no_tool_count_and_no_claim_about_a_server(recordin
 def test_the_summary_sentence_counts_the_kinds_of_need(recordings):
     text = lint(recordings, "--format", "markdown").stdout
     assert (
-        "2 are clean, 9 need a tool list, 1 needs a recorded session and 1 needs your playbooks"
-        in text.replace(", and ", " and ")
-    ) or "9 need a tool list" in text
-    assert "1 was not checked" in text
+        "2 are clean, 9 need a tool list, 2 need more than a tool list or recordings, "
+        "and 1 was not checked."
+    ) in text
 
 
 def test_r12_is_about_recordings_not_the_surface(recordings):
