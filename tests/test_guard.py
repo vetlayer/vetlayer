@@ -2688,6 +2688,10 @@ PLACES = {
     "_meta": lambda odd: call("delete_ticket", {"ticket_id": 7}, _meta={"k": odd}),
     "another key of params": lambda odd: call("delete_ticket", {"ticket_id": 7}, task=odd),
     "another key of the message": lambda odd: {**call("delete_ticket", {"ticket_id": 7}), "x": odd},
+    # Row 9 comes before row 10: the value is named, not the look-alike of the token key.
+    "an argument beside a look-alike of the token key": lambda odd: call(
+        "delete_ticket", {"ticket_id": 7, "target": odd, "Confirm_Token": "x"}
+    ),
 }
 
 
