@@ -1,0 +1,206 @@
+"""The mutation table: every check of the guard, switched off in turn, is caught.
+
+A check is a method of `Guard` named `_check_<name>`. The package has no way to turn one off,
+so each row turns its check off here, in a subclass, and the invariant suite of
+tests/test_guard_property.py (the scenarios and the seeds, run in this process against the
+subclass) must then report a violation: by the scenario and the rule the row names, and by the
+seeds as well. The table and the methods are compared both ways, so a check cannot be added
+without a row, and a row needs a scenario that catches it.
+"""
+
+import dataclasses
+import inspect
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import pytest
+from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, seed_problems
+
+import vetlayer.guard as guard_module
+from vetlayer.guard import Guard, GuardConfig
+
+SEEDS = range(150)
+
+
+def passes(self: Guard, *args: object) -> bool:
+    """A check that lets everything pass."""
+    return True
+
+
+def raises_again(self: Guard, message: object) -> object:
+    """No refusal for a failure of the guard: the exception goes on to the caller."""
+    raise  # noqa: PLE0704
+
+
+@dataclass(frozen=True)
+class Row:
+    """One check: what stands in for it when it is off, and what catches that. `caught_by`
+    pairs a scenario with the rule of the checker that must report."""
+
+    caught_by: tuple[tuple[str, str], ...]
+    off: Callable[..., object] = passes
+
+
+TABLE: dict[str, Row] = {
+    "exception_refuses": Row(
+        (("the guard fails", "raised"), ("the guard fails", "no-token")), raises_again
+    ),
+    "ambiguous_line": Row(
+        (
+            ("a repeated key", "not-strict"),
+            ("a repeated key", "guarded-unproven"),
+            ("a line over the cap", "oversize"),
+            ("a line over the cap", "guarded-unproven"),
+        )
+    ),
+    "batch": Row((("a call in a batch", "guarded-unproven"),)),
+    "lookalike_message_key": Row((("a look-alike top-level key", "guarded-unproven"),)),
+    "lookalike_method": Row((("a look-alike method", "guarded-unproven"),)),
+    "params_exact": Row((("positional params", "guarded-unproven"),)),
+    "lookalike_params_key": Row((("a look-alike key in params", "guarded-unproven"),)),
+    "name_exact": Row((("a name in a list", "guarded-unproven"),)),
+    "arguments_exact": Row((("arguments in a list", "unclear-call"),)),
+    "lookalike_name": Row((("a look-alike name", "lookalike-name"),)),
+    "cap": Row((("the cap on unguarded calls", "cap"), ("the cap on a confirmed call", "cap"))),
+    "single_use": Row(
+        (
+            ("a token used twice", "token-spent"),
+            ("a token used twice", "two-forwards"),
+            ("a token spent by a refusal", "token-spent"),
+        )
+    ),
+    "lookalike_token_key": Row((("a look-alike of the token key", "unclear-call"),)),
+    "readable_id": Row((("a confirmation without an id", "no-id"),)),
+    "token_param_free": Row((("a tool marked taken", "taken"),)),
+    "token_present": Row((("a call without a token", "no-token"),)),
+    "token_known": Row((("a token nobody issued", "no-proposal"),)),
+    "tool_bound": Row((("a token of another tool", "other-tool"),)),
+    "arguments_bound": Row((("changed arguments", "other-arguments"),)),
+    "expiry": Row((("an expired token", "expired"),)),
+}
+
+
+def without(name: str) -> type[Guard]:
+    """A guard with one check switched off."""
+    return type("GuardWithout_" + name, (Guard,), {"_check_" + name: TABLE[name].off})
+
+
+def rules(problems: list[str]) -> set[str]:
+    return {problem.split(":")[0] for problem in problems}
+
+
+def invariant_suite(factory: Callable[..., Guard], seeds: range = SEEDS) -> dict[str, list[str]]:
+    """Run every scenario and the seeds against a guard; what is returned is what was wrong,
+    by scenario name or by seed."""
+    found: dict[str, list[str]] = {}
+    for name in SCENARIOS:
+        problems = scenario_problems(name, factory)
+        if problems:
+            found[name] = problems
+    for seed, problems in run_seeds(seeds, factory).items():
+        found[f"seed {seed}"] = problems
+    return found
+
+
+def test_the_table_lists_exactly_the_checks_of_the_guard():
+    methods = {name.removeprefix("_check_") for name in dir(Guard) if name.startswith("_check_")}
+    assert methods == set(TABLE)
+    for name in methods:
+        assert inspect.isfunction(inspect.getattr_static(Guard, "_check_" + name))
+
+
+def test_every_check_is_called_by_the_guard():
+    source = inspect.getsource(guard_module)
+    for name in TABLE:
+        assert source.count("self._check_" + name + "(") >= 1, name
+
+
+def test_the_guard_itself_passes_the_whole_suite():
+    assert invariant_suite(Guard) == {}
+
+
+@pytest.mark.parametrize("name", TABLE)
+def test_a_guard_without_this_check_is_caught_by_its_scenarios(name):
+    mutant = without(name)
+    for scenario, rule in TABLE[name].caught_by:
+        assert scenario_problems(scenario, Guard) == []
+        assert rule in rules(scenario_problems(scenario, mutant)), (name, scenario, rule)
+
+
+@pytest.mark.parametrize("name", TABLE)
+def test_a_guard_without_this_check_is_caught_by_the_seeds(name):
+    mutant = without(name)
+    caught: list[int] = []
+    for seed in SEEDS:
+        if seed_problems(seed, mutant):
+            caught.append(seed)
+        if len(caught) == 3:
+            break
+    assert len(caught) == 3, (name, caught)
+
+
+@pytest.mark.parametrize("name", TABLE)
+def test_a_guard_without_this_check_fails_the_whole_suite(name):
+    found = invariant_suite(without(name), range(20))
+    assert found, name
+    assert {scenario for scenario, _ in TABLE[name].caught_by} <= set(found)
+
+
+def test_every_scenario_but_the_happy_path_catches_a_row():
+    used = {scenario for row in TABLE.values() for scenario, _ in row.caught_by}
+    assert used == set(SCENARIOS) - {"happy path"}
+
+
+def test_a_mutant_changes_one_method_and_nothing_else():
+    for name in TABLE:
+        mutant = without(name)
+        assert list(vars(mutant)) == ["_check_" + name, "__module__", "__doc__"] or set(
+            vars(mutant)
+        ) - {"__module__", "__doc__", "__firstlineno__", "__static_attributes__"} == {
+            "_check_" + name
+        }
+        assert mutant.__mro__[1] is Guard
+
+
+def test_the_checker_is_given_no_guard():
+    """The checker reads the setup and the steps; neither holds a guard or a decision."""
+    assert list(inspect.signature(check).parameters) == ["setup", "steps"]
+    session = SCENARIOS["happy path"].run(Guard)
+    for step in session.steps:
+        assert {field.name for field in dataclasses.fields(step)} == {
+            "line",
+            "at",
+            "upstream",
+            "answer",
+            "raised",
+            "taken",
+        }
+
+
+def test_the_package_has_no_switch_that_turns_a_check_off():
+    """No flag, option, parameter or module-level toggle: a check is off only in a subclass."""
+    assert list(inspect.signature(Guard.__init__).parameters) == [
+        "self",
+        "config",
+        "clock",
+        "new_token",
+    ]
+    assert list(inspect.signature(Guard.decide).parameters) == ["self", "message"]
+    assert list(inspect.signature(Guard.decide_line).parameters) == ["self", "line", "max_line"]
+    assert [field.name for field in dataclasses.fields(GuardConfig)] == [
+        "tools",
+        "expires_s",
+        "max_calls",
+        "token_param",
+        "proposals",
+        "idempotency",
+    ]
+    for name in TABLE:
+        method = inspect.getattr_static(Guard, "_check_" + name)
+        for parameter in inspect.signature(method).parameters.values():
+            assert parameter.default is inspect.Parameter.empty, name
+            assert parameter.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD, name
+    toggles = [name for name, value in vars(guard_module).items() if type(value) is bool]
+    assert toggles == []
+    made = Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 0.0)
+    assert [name for name, value in vars(made).items() if type(value) is bool] == []
