@@ -186,6 +186,16 @@ or a cause outside the sets, a cause beside a word that is not `refused`, and ei
 a message that is not the client's are not written, the event is written without them, and the
 message is counted once in `dropped`.
 
+The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
+answer to a call the guard holds or refuses. It is paired against the client's requests and
+read through the same doors as a server's response, with the same `unpaired` words, and its
+event has `from` `proxy`. Only the client's request stream decides whether it is paired; a
+gap in the server's does not. It never gives identity, never registers a tool and never
+writes a `tools` event. A message of the proxy that is not a plain response is written as an
+`other` event with `from` `proxy` and stops nobody's pairing. The text of such an answer, the
+proposal and the token in it, has no door: the event holds the types and lengths of its
+content blocks and nothing else of it.
+
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
 Descriptions of tools are never written.
@@ -287,6 +297,7 @@ _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
 _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
 _CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
 _SIDES = {"client": "server", "server": "client"}
+_PROXY = "proxy"  # the sender of a response the proxy wrote to the client in the server's place
 _REASONS = ("close", "timeout", "error")
 
 
@@ -1114,7 +1125,7 @@ class Recorder:
 
     def message(
         self,
-        sender: Literal["client", "server"],
+        sender: Literal["client", "server", "proxy"],
         message: object,
         *,
         guard: str | None = None,
@@ -1123,8 +1134,8 @@ class Recorder:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
 
         `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
-        proxy's guard decided about a client's line; see "The guard" in the module docstring
-        for what is written of them.
+        proxy's guard decided about a client's line, and the sender `"proxy"` is for a response
+        the proxy wrote to the client itself; see "The guard" in the module docstring.
         """
         try:
             if self._closed:
@@ -1137,6 +1148,9 @@ class Recorder:
             if message is BLANK:
                 return
             self._guard_fields = self._guard_door(sender, guard, cause)
+            if sender == _PROXY:
+                self._own(message)
+                return
             if message is AMBIGUOUS:
                 self._stop_pairing(side, "parse")
                 self._write("other", {"from": side})
@@ -1176,6 +1190,15 @@ class Recorder:
         if left_out:
             self._dropped += 1
         return fields
+
+    def _own(self, message: object) -> None:
+        """Record a message the proxy wrote to the client itself. A plain response is paired
+        against the client's requests, as a server's is; anything else is an `other` event,
+        and it stops nobody's pairing."""
+        if self._classify(_PROXY, message, False)[0] == "response":
+            self._response(_PROXY, message)  # type: ignore[arg-type]
+        else:
+            self._write("other", {"from": _PROXY})
 
     def lost(self, side: str) -> None:
         """Say that something `side` sent could not be handed over whole. Never raises.
@@ -1466,7 +1489,7 @@ class Recorder:
     def _response(self, side: str, message: dict[Any, Any]) -> None:
         self._responses += 1
         response_id = self._door_id(message["id"])
-        requester = _SIDES.get(side)
+        requester = "client" if side == _PROXY else _SIDES.get(side)
         pending, why = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")
