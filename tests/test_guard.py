@@ -7,6 +7,7 @@ import enum
 import hashlib
 import hmac
 import json
+import time
 
 import anyio
 import pytest
@@ -2944,3 +2945,312 @@ def test_the_call_tool_of_the_sdk_client_returns_an_answer_at_every_protocol_ver
     parsed = anyio.run(session.call_tool, "delete_ticket", dict(ARGS))
     assert answering.methods == ["tools/call"]
     assert_the_tool_result_of(decision, parsed)
+
+
+# A string too long to fold
+
+MAX_FOLDED = 256
+CPU_BOUND_S = 0.25
+
+
+def marks(chars: int) -> str:
+    """A string of `chars` characters whose fold costs time that grows with the square of its
+    length: a letter and two runs of combining marks."""
+    half = (chars - 1) // 2
+    return "T" + "\u0301" * half + "\u0316" * (chars - 1 - half)
+
+
+LONG_STRINGS = {
+    "257 letters": lambda: "k" * 257,
+    "300 letters": lambda: "k" * 300,
+    "300 marks": lambda: marks(300),
+    "a name and 300 spaces": lambda: "name" + " " * 300,
+}
+# Where a string out of a message is compared with a name the guard knows: what the guard
+# decides when the string is too long to fold, and when it is 256 letters that fold to no name.
+LONG_PLACES = {
+    "a top-level key of a call": (
+        lambda long: {**call("get_tickets", ARGS), long: 1},
+        "lookalike",
+        "forward call",
+    ),
+    "a top-level key of another request": (
+        lambda long: {"jsonrpc": "2.0", "id": 1, "method": "ping", long: 1},
+        "lookalike",
+        "forward",
+    ),
+    "the method": (
+        lambda long: {**call("get_tickets", ARGS), "method": long},
+        "lookalike",
+        "forward",
+    ),
+    "a key of params of a call": (
+        lambda long: call("get_tickets", ARGS, **{long: 1}),
+        "lookalike",
+        "forward call",
+    ),
+    "the tool name": (lambda long: call(long, ARGS), "lookalike", "forward call"),
+    "an argument name of an unguarded call": (
+        lambda long: call("get_tickets", {**ARGS, long: 1}),
+        "lookalike",
+        "forward call",
+    ),
+    "an argument name of a guarded call": (
+        lambda long: call("delete_ticket", {**ARGS, long: 1}),
+        "lookalike",
+        "held",
+    ),
+    "an argument name of a call without an id": (
+        lambda long: call("get_tickets", {long: 1}, request_id=None),
+        "drop:lookalike",
+        "forward call",
+    ),
+    "a key under params.arguments of another request": (
+        lambda long: {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "ping",
+            "params": {"arguments": {long: 1}},
+        },
+        "forward",
+        "forward",
+    ),
+    "a key of params of another request": (
+        lambda long: {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {long: {"a": 1}}},
+        "forward",
+        "forward",
+    ),
+    "a top-level key in a batch": (
+        lambda long: [{"jsonrpc": "2.0", "id": 1, "method": "ping", long: 1}],
+        "drop:unreadable",
+        "forward",
+    ),
+    "a method in a batch": (
+        lambda long: [5, [{"jsonrpc": "2.0", "id": 1, "method": long}]],
+        "drop:unreadable",
+        "forward",
+    ),
+}
+
+
+def assert_decided(decision: Decision, expected: str) -> None:
+    if expected.startswith("forward"):
+        assert_forwarded(decision)
+    elif expected == "held":
+        assert decision.kind == "answer" and decision.guard == "held"
+    elif expected.startswith("drop:"):
+        assert_dropped(decision, expected.removeprefix("drop:"))
+    else:
+        assert_refused(decision, expected)
+
+
+class CountedFold:
+    """Stands where the guard finds the fold, in its own module and in the recorder's, and
+    writes down the length of every string it is asked to fold."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.lengths: list[int] = []
+        real = record.fold
+
+        def counted(text: str) -> str:
+            self.lengths.append(len(text))
+            return real(text)
+
+        monkeypatch.setattr(guard_module, "fold", counted)
+        monkeypatch.setattr(record, "fold", counted)
+
+
+def test_the_cap_of_the_fold_is_256_characters():
+    assert guard_module.MAX_FOLDED == MAX_FOLDED
+
+
+@pytest.mark.parametrize("string", LONG_STRINGS)
+@pytest.mark.parametrize("place", LONG_PLACES)
+def test_a_string_too_long_to_fold_is_taken_for_a_lookalike_wherever_it_stands(place, string):
+    build, expected, _ = LONG_PLACES[place]
+    made = make()
+    decision = made.decide(build(LONG_STRINGS[string]()))
+    assert_decided(decision, expected)
+    assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("place", LONG_PLACES)
+def test_a_string_of_256_characters_is_folded_and_is_no_lookalike_of_a_short_name(place):
+    build, _, expected = LONG_PLACES[place]
+    made = make()
+    decision = made.decide(build("k" * MAX_FOLDED))
+    assert_decided(decision, expected)
+    assert made.forwarded_calls == (expected == "forward call")
+
+
+def test_an_argument_name_of_256_characters_is_forwarded_and_one_of_257_is_refused():
+    made = make()
+    for name in ("k" * 256, marks(256), "\U0001f6b2" * 256):
+        assert_forwarded(made.decide(call("get_tickets", {**ARGS, name: 1})))
+    assert made.forwarded_calls == 3
+    for name in ("k" * 257, marks(257), "\U0001f6b2" * 257):
+        assert_refused(made.decide(call("get_tickets", {**ARGS, name: 1})), "lookalike")
+    assert made.forwarded_calls == 3
+
+
+@pytest.mark.parametrize("place", LONG_PLACES)
+def test_a_string_of_64_kib_is_decided_without_being_folded(place, monkeypatch):
+    """The fold of this string takes half a second and more; the guard does not ask for it."""
+    build, expected, _ = LONG_PLACES[place]
+    long = marks(32768)
+    assert len(long.encode("utf-8")) == 65535
+    message = build(long)
+    made = make()
+    folded = CountedFold(monkeypatch)
+    started = time.process_time()
+    decision = made.decide(message)
+    spent = time.process_time() - started
+    monkeypatch.undo()
+    assert_decided(decision, expected)
+    assert max(folded.lengths, default=0) <= MAX_FOLDED, sorted(folded.lengths)[-3:]
+    assert spent < CPU_BOUND_S, spent
+
+
+def test_the_line_of_a_ping_with_a_long_key_under_its_arguments_is_decided_at_once(monkeypatch):
+    long = marks(32768)
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"arguments": {long: 1}}}
+    line = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
+    assert 65536 < len(line) < 65700
+    made = make()
+    folded = CountedFold(monkeypatch)
+    started = time.process_time()
+    decision = made.decide_line(line, 1 << 24)
+    spent = time.process_time() - started
+    monkeypatch.undo()
+    assert_forwarded(decision)
+    assert max(folded.lengths, default=0) <= MAX_FOLDED
+    assert spent < CPU_BOUND_S, spent
+
+
+LONG_CARRIERS = {
+    "in place of the token parameter": (
+        lambda long, token: {"params": {"arguments": {long: token}}},
+        "forward",
+    ),
+    "in place of arguments": (
+        lambda long, token: {"params": {long: {"confirm_token": token}}},
+        "forward",
+    ),
+    "in place of params": (
+        lambda long, token: {long: {"arguments": {"confirm_token": token}}},
+        "lookalike",
+    ),
+    "in all three places": (
+        lambda long, token: {long: {long + "a": {long + "b": token}}},
+        "lookalike",
+    ),
+}
+
+
+@pytest.mark.parametrize("chars", [257, 300, 32768])
+@pytest.mark.parametrize("where", LONG_CARRIERS)
+def test_a_token_under_a_key_too_long_to_fold_is_spent(where, chars, monkeypatch):
+    """The closed side: a long key counts as a look-alike of `params`, of `arguments` and of
+    the token parameter, so what stands under it is read for tokens."""
+    carrier, expected = LONG_CARRIERS[where]
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    hold(made, "post_tickets")
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    message = {**ping, **carrier(marks(chars), tokens.token(0))}
+    folded = CountedFold(monkeypatch)
+    decision = made.decide(message)
+    monkeypatch.undo()
+    assert_decided(decision, expected)
+    assert max(folded.lengths, default=0) <= MAX_FOLDED
+    assert repr(made).startswith("Guard(outstanding=1, spent=1, ")
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+    # The other proposal is untouched.
+    other = made.decide(confirming("post_tickets", ARGS, tokens.token(1)))
+    assert other.guard == "confirmed"
+
+
+def test_a_token_under_a_long_argument_name_of_a_call_is_spent_and_the_call_refused():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    for _ in range(3):
+        hold(made)
+    unguarded = made.decide(call("get_tickets", {**ARGS, "k" * 257: tokens.token(0)}))
+    assert_refused(unguarded, "lookalike")
+    guarded = made.decide(call("delete_ticket", {**ARGS, "k" * 257: tokens.token(1)}))
+    assert_refused(guarded, "lookalike")
+    assert repr(made) == "Guard(outstanding=1, spent=2, forwarded_calls=0, dropped=0)"
+
+
+def test_a_tool_property_too_long_to_fold_counts_as_the_token_parameter(monkeypatch):
+    folded = CountedFold(monkeypatch)
+    assert names_token_param(config(), "k" * 256) is False
+    assert names_token_param(config(), "k" * 257) is True
+    assert names_token_param(config(), marks(32768)) is True
+    assert names_token_param(config(), "confirm_token" + " " * 300) is True
+    assert max(folded.lengths) == MAX_FOLDED
+
+
+def test_an_idempotency_parameter_too_long_to_fold_is_refused(monkeypatch):
+    config(idempotency={"delete_ticket": "k" * 256})
+    folded = CountedFold(monkeypatch)
+    for name in ("k" * 257, marks(32768)):
+        with pytest.raises(ValueError) as caught:
+            config(idempotency={"delete_ticket": name})
+        assert str(caught.value) == IDEMPOTENCY_TOKEN_MESSAGE
+    assert max(folded.lengths, default=0) <= MAX_FOLDED
+
+
+def test_every_name_the_guard_compares_with_is_shorter_than_the_cap_of_the_fold():
+    """So a string too long to fold is never one of them, and taking it for a look-alike
+    refuses nothing that an exact match would have let pass."""
+    own = (
+        *guard_module._MESSAGE_KEYS,
+        *guard_module._PARAMS_KEYS,
+        guard_module._CALL,
+        "params",
+        "arguments",
+    )
+    assert max(len(name) for name in own) <= 10 < MAX_FOLDED
+    assert config(token_param="t" * 64).token_param == "t" * 64
+    with pytest.raises(ValueError):
+        config(token_param="t" * 65)
+    assert 64 < MAX_FOLDED
+
+
+def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
+    """`GuardConfig` sets no length for a tool name. A guarded name longer than the cap is
+    still that tool when it is spelled exactly, and anything else that long is its look-alike."""
+    name = "delete_" + "t" * 300
+    tokens = Tokens()
+    made = Guard(config(tools=frozenset({name})), Clock(), tokens)
+    hold(made, name)
+    decision = made.decide(confirming(name, ARGS, tokens.token(0)))
+    assert decision.guard == "confirmed" and decision.tool == name
+    assert_refused(made.decide(call(name + "s", ARGS)), "lookalike")
+    assert_refused(made.decide(call(name[:-1], ARGS)), "lookalike")
+    assert made.forwarded_calls == 1
+
+
+def test_the_guard_folds_in_two_helpers_and_nowhere_else():
+    """A string out of a message is folded by `_looks_like` alone, of the module and of the
+    guard, behind the cap; `_folds` folds the names the guard knows. `record.lookalike` folds
+    without a cap and is not used."""
+    tree = ast.parse(open(guard_module.__file__, encoding="utf-8").read())
+    callers: dict[str, int] = {}
+
+    def walk(node: ast.AST, inside: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            name = inside
+            if isinstance(child, ast.FunctionDef | ast.ClassDef):
+                name = (inside + "." if inside else "") + child.name
+            is_call = isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+            if is_call and child.func.id in ("fold", "lookalike"):
+                callers[inside] = callers.get(inside, 0) + 1
+            walk(child, name)
+
+    walk(tree, "")
+    assert callers == {"_folds": 1, "_looks_like": 1, "Guard._looks_like": 1}
+    assert not hasattr(guard_module, "lookalike")
+    assert "unicodedata.normalize" not in open(guard_module.__file__, encoding="utf-8").read()

@@ -65,6 +65,19 @@ TABLE: dict[str, Row] = {
     "name_exact": Row((("a name in a list", "guarded-unproven"),)),
     "arguments_exact": Row((("arguments in a list", "unclear-call"),)),
     "lookalike_name": Row((("a look-alike name", "lookalike-name"),)),
+    "fold_cap": Row(
+        (
+            ("a token under a key too long to fold", "token-spent"),
+            ("a token under a long key in place of arguments", "token-spent"),
+            ("a token under a long key in place of params", "token-spent"),
+            ("a token on a ping under a long key", "token-spent"),
+            ("a long argument name on an unguarded call", "unclear-call"),
+            ("a long tool name", "lookalike-name"),
+            ("a long method", "guarded-unproven"),
+            ("a long top-level key", "guarded-unproven"),
+            ("a long key in params", "guarded-unproven"),
+        )
+    ),
     "cap": Row((("the cap on unguarded calls", "cap"), ("the cap on a confirmed call", "cap"))),
     "single_use": Row(
         (

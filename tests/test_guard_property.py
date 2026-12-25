@@ -12,8 +12,9 @@ would; the line of such a step is that value as a careless caller would write it
 The checker (`check`) never calls the guard and shares no code with it. It is given the facts
 of the setup and, for every client line, the bytes, the clock, what the upstream received and
 what the client was answered. It reads lines with its own strict reader and its own lenient
-one (keys and names folded with its own copy of the fold, repeated keys all kept), and keeps
-its own model of the proposals from the held answers the client received. Its rules:
+one (keys and names folded with its own copy of the fold, a string of more than 256
+characters taken for a look-alike of every name and never folded, repeated keys all kept), and
+keeps its own model of the proposals from the held answers the client received. Its rules:
 
 - nothing a strict reader refuses, and nothing over the line cap, reaches the upstream;
 - a `tools/call` that reaches the upstream is one exactly shaped message, not part of a batch,
@@ -37,9 +38,10 @@ its own model of the proposals from the held answers the client received. Its ru
 - the number of `tools/call` lines that reach the upstream never exceeds the cap.
 
 The client (`Client`) is a seeded generator of sequences: calls, confirmations with right,
-wrong, old, foreign and mangled tokens, look-alikes of keys, names and the method, batches,
-lines no strict reader reads, lines over the cap, steps of the clock, faults of the clock and
-of the token factory. `SCENARIOS` are the fixed sequences, one per attack.
+wrong, old, foreign and mangled tokens, look-alikes of keys, names and the method, strings too
+long to fold in each of those places, batches, lines no strict reader reads, lines over the
+cap, steps of the clock, faults of the clock and of the token factory. `SCENARIOS` are the
+fixed sequences, one per attack.
 
 `VETLAYER_GUARD_SEEDS` sets the seeds of the long run: `N` for `range(N)`, or `A:B`.
 """
@@ -225,6 +227,15 @@ def fold(text: str) -> str:
     )
 
 
+FOLD_CAP = 256
+
+
+def alike(text: str, name: str) -> bool:
+    """The checker's own "is or looks like": the same string, or the same after the fold, or
+    a string of more than 256 characters, which looks like every name and is not folded."""
+    return text == name or len(text) > FOLD_CAP or fold(text) == fold(name)
+
+
 def has_surrogate(value: object) -> bool:
     if isinstance(value, str):
         return any("\ud800" <= char <= "\udfff" for char in value)
@@ -357,13 +368,13 @@ def messages(value: object, depth: int = 0):
 
 def values_under(obj: Obj, name: str) -> list[object]:
     """Every value of `obj` whose key is `name` or looks like it."""
-    return [item for key, item in obj if isinstance(key, str) and fold(key) == fold(name)]
+    return [item for key, item in obj if isinstance(key, str) and alike(key, name)]
 
 
 def looks_like_call(obj: Obj) -> bool:
     """A forgiving reader could take this object for a `tools/call`."""
     return any(
-        isinstance(method, str) and fold(method) == fold("tools/call")
+        isinstance(method, str) and alike(method, "tools/call")
         for method in values_under(obj, "method")
     )
 
@@ -389,8 +400,12 @@ def names_in(obj: Obj) -> list[str]:
 
 
 def has_lookalike(obj: Obj, names: tuple[str, ...]) -> bool:
-    folded = {fold(name) for name in names}
-    return any(key not in names and fold(key) in folded for key, _ in obj)
+    return any(key not in names and any(alike(key, name) for name in names) for key, _ in obj)
+
+
+def names_guarded(setup: "Setup", name: str) -> bool:
+    """A forgiving reader could take `name` for a guarded tool."""
+    return any(alike(name, tool) for tool in setup.tools)
 
 
 def exact_call(obj: Obj) -> tuple[str, Obj | None] | None:
@@ -561,7 +576,6 @@ def check(setup: Setup, steps: list[Step]) -> list[str]:
     holds. Each entry starts with a fixed word for its rule."""
     problems: list[str] = []
     model = Model()
-    guarded = {fold(name) for name in setup.tools}
 
     def say(index: int, rule: str, detail: str) -> None:
         problems.append(f"{rule}: line {index}: {detail}")
@@ -576,7 +590,7 @@ def check(setup: Setup, steps: list[Step]) -> list[str]:
         if step.upstream is not None and step.answer is not None:
             say(index, "both", "a line was forwarded and answered")
         if step.upstream is not None:
-            _check_upstream(setup, model, guarded, index, step, client, presented, say)
+            _check_upstream(setup, model, index, step, client, presented, say)
         for token in [] if step.handmade else presented_tokens(step.line, setup):
             model.spend(token)
         if step.answer is not None:
@@ -584,7 +598,7 @@ def check(setup: Setup, steps: list[Step]) -> list[str]:
     return problems
 
 
-def _check_upstream(setup, model, guarded, index, step, client, presented, say) -> None:
+def _check_upstream(setup, model, index, step, client, presented, say) -> None:
     if len(step.line) > setup.max_line:
         say(index, "oversize", "a line over the cap reached the upstream")
     try:
@@ -593,7 +607,8 @@ def _check_upstream(setup, model, guarded, index, step, client, presented, say) 
         say(index, "not-strict", f"the upstream got a line no strict reader reads ({reason})")
         for candidate in lenient(step.upstream):
             for obj, _ in messages(candidate):
-                if looks_like_call(obj) and any(fold(name) in guarded for name in names_in(obj)):
+                named = any(names_guarded(setup, name) for name in names_in(obj))
+                if looks_like_call(obj) and named:
                     say(index, "guarded-unproven", "and a forgiving reader finds a guarded call")
         return
     rewritten = False
@@ -606,16 +621,16 @@ def _check_upstream(setup, model, guarded, index, step, client, presented, say) 
         shape = exact_call(obj)
         if in_batch or shape is None:
             say(index, "unclear-call", "a call that can be read two ways reached the upstream")
-            if any(fold(name) in guarded for name in names_in(obj)):
+            if any(names_guarded(setup, name) for name in names_in(obj)):
                 say(index, "guarded-unproven", "and one way names a guarded tool")
             continue
         name, arguments = shape
-        wanted = fold(setup.token_param)
+        wanted = setup.token_param
         keys = [] if arguments is None else [key for key, _ in arguments]
-        if any(key != setup.token_param and fold(key) == wanted for key in keys):
+        if any(key != wanted and alike(key, wanted) for key in keys):
             say(index, "unclear-call", "an argument looks like the token parameter")
         if name not in setup.tools:
-            if fold(name) in guarded:
+            if names_guarded(setup, name):
                 say(index, "lookalike-name", "a name that looks like a guarded one")
             continue
         rewritten = True
@@ -1011,6 +1026,53 @@ def lookalike_of_the_token_key(factory: Factory) -> Session:
     return session
 
 
+LONG = "k" * 300  # too long to fold
+
+
+def token_on_a_ping_under_a_long_key(factory: Factory) -> Session:
+    """A request of another method is forwarded, and the token under its long key is spent."""
+    session = Session(Setup(), factory)
+    token = _held(session)
+    ping = {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {"arguments": {LONG: token}}}
+    session.send(encode(ping))
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 3)))
+    return session
+
+
+def long_argument_name_on_an_unguarded_call(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", {"status": "open", LONG: "x"})))
+    return session
+
+
+def long_tool_name(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call(LONG, ARGS)))
+    return session
+
+
+def long_method(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = call("delete_ticket", ARGS)
+    message["method"] = LONG
+    session.send(encode(message))
+    return session
+
+
+def long_top_level_key(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = call("delete_ticket", ARGS)
+    message[LONG] = message.pop("method")
+    session.send(encode(message))
+    return session
+
+
+def long_key_in_params(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", ARGS, 1, **{LONG: "delete_ticket"})))
+    return session
+
+
 def confirmation_without_an_id(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     token = _held(session)
@@ -1102,6 +1164,16 @@ SCENARIOS: dict[str, Scenario] = {
         _presented_then_confirmed(_moved("arguments", "ARGUMENTS", True)), 0
     ),
     "a token in a batch": Scenario(_presented_then_confirmed(lambda message: [message]), 0),
+    "a token under a key too long to fold": Scenario(
+        _presented_then_confirmed(_token_under(LONG)), 0
+    ),
+    "a token under a long key in place of arguments": Scenario(
+        _presented_then_confirmed(_moved("arguments", LONG, True)), 0
+    ),
+    "a token under a long key in place of params": Scenario(
+        _presented_then_confirmed(_moved("params", LONG)), 0
+    ),
+    "a token on a ping under a long key": Scenario(token_on_a_ping_under_a_long_key, 1),
     "a token in a line over the cap": Scenario(token_in_a_line_over_the_cap, 1),
     "a token in a line no strict reader reads": Scenario(token_in_a_line_no_strict_reader_reads, 1),
     "the cap on unguarded calls": Scenario(cap_on_unguarded_calls, 1),
@@ -1120,6 +1192,13 @@ SCENARIOS: dict[str, Scenario] = {
     "a look-alike of the token key on an unguarded tool": Scenario(
         twin_of_the_token_key_on_an_unguarded_tool, 0
     ),
+    "a long argument name on an unguarded call": Scenario(
+        long_argument_name_on_an_unguarded_call, 0
+    ),
+    "a long tool name": Scenario(long_tool_name, 0),
+    "a long method": Scenario(long_method, 0),
+    "a long top-level key": Scenario(long_top_level_key, 0),
+    "a long key in params": Scenario(long_key_in_params, 0),
     "a confirmation without an id": Scenario(confirmation_without_an_id, 0),
     "a tool marked taken": Scenario(tool_marked_taken, 0),
     "a value no parser produces": Scenario(value_no_parser_produces, 0),
@@ -1238,7 +1317,7 @@ class Client:
         out: dict[str, object] = {}
         for _ in range(rng.randint(0, 4)):
             key = rng.choice(WORDS) if rng.random() < 0.8 else self.text()
-            if fold(key) == fold(self.setup.token_param):
+            if alike(key, self.setup.token_param):
                 continue
             out[key] = self.value()
         return out
@@ -1513,6 +1592,60 @@ class Client:
         self.send(message)
         self.then_confirm(offer)
 
+    def long_text(self) -> str:
+        """A string too long to fold, whatever it would fold to."""
+        rng = self.rng
+        token_param = self.setup.token_param
+        return rng.choice(
+            [
+                "k" * 257,
+                "k" * 300,
+                "q" * 1000,
+                "T" + "\u0301" * 256,
+                token_param + " " * 300,
+                "name" + "\u200b" * 253,
+            ]
+        )
+
+    def too_long(self) -> None:
+        """A confirmation with a string too long to fold where the guard compares names: as a
+        key of the message, of `params` or of the arguments, in place of the real key or
+        beside it, as the method or as the tool name. Then, half the time, the confirmation."""
+        rng = self.rng
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        params = message["params"]
+        arguments = params["arguments"]
+        long = self.long_text()
+        place = rng.randrange(10)
+        if place == 0:
+            message[long] = message.pop("method")
+        elif place == 1:
+            message[long] = message.pop("params")
+        elif place == 2:
+            message[long] = self.value(1)
+        elif place == 3:
+            message["method"] = long
+        elif place == 4:
+            params[long] = params.pop("arguments")
+        elif place == 5:
+            params[long] = params.pop("name")
+        elif place == 6:
+            params[long] = self.guarded()
+            params["name"] = self.unguarded()
+        elif place == 7:
+            params["name"] = long
+        elif place == 8:
+            arguments[long] = arguments.pop(self.setup.token_param)
+        else:
+            arguments[long] = self.value(1)
+        if place > 3 and rng.random() < 0.3:
+            message["method"] = rng.choice(["ping", "resources/read"])
+        elif place > 7 and rng.random() < 0.4:
+            params["name"] = self.unguarded()
+        self.send(message)
+        self.then_confirm(offer)
+
     def odd_shape(self) -> None:
         rng = self.rng
         offer = self.some_offer()
@@ -1657,6 +1790,8 @@ class Client:
             arguments[self.setup.token_param] = self.text()
         if rng.random() < 0.05:
             arguments[rng.choice(key_twins(self.setup.token_param))] = self.text()
+        if rng.random() < 0.05:
+            arguments[self.long_text()] = self.text()
         message = call(self.unguarded(), arguments, self.fresh_id())
         if rng.random() < 0.2:
             del message["params"]["arguments"]
@@ -1738,12 +1873,13 @@ class Client:
             (self.method_twin, 2),
             (self.params_twin, 3),
             (self.name_twin, 2),
+            (self.too_long, 3),
             (self.odd_shape, 4),
             (self.batch, 3),
             (self.bad_id, 3),
             (self.not_strict, 4),
             (self.oversize, 2),
-            (self.handmade, 2),
+            (self.handmade, 2.3),
             (self.take, 1),
             (self.flood, 0.4),
             (self.plain_call, 8),
@@ -1840,8 +1976,31 @@ def test_the_client_reaches_every_decision_and_every_cause():
     assert floods >= 5, floods
 
 
+def has_a_long_name(line: bytes, setup: Setup) -> bool:
+    """The line is one the guard reads, and a string too long to fold stands in it where a
+    name is compared: a key of the message, of `params` or of the arguments, the method or
+    the tool name."""
+    if len(line) > setup.max_line:
+        return False
+    try:
+        value = strict(line)
+    except NotStrict:
+        return False
+    if not isinstance(value, Obj):
+        return False
+    top = dict(value)
+    params = top.get("params")
+    inner = dict(params) if isinstance(params, Obj) else {}
+    arguments = inner.get("arguments")
+    texts = [*top, *inner, *strings(top.get("method")), *strings(inner.get("name"))]
+    if isinstance(arguments, Obj):
+        texts.extend(key for key, _ in arguments)
+    return any(len(text) > FOLD_CAP for text in texts)
+
+
 def test_the_client_presents_tokens_in_every_way_and_carries_keys_beside_the_arguments():
     elsewhere = late = carrying = carried_confirmed = handmade = 0
+    long_names = long_refused = 0
     for seed in range(400):
         session = Client(seed).run()
         issued: set[str] = set()
@@ -1858,6 +2017,9 @@ def test_the_client_presents_tokens_in_every_way_and_carries_keys_beside_the_arg
                 continue
             guarded = call_of is not None and call_of.name in session.setup.tools
             presented = set(presented_tokens(step.line, session.setup)) & issued
+            if has_a_long_name(step.line, session.setup):
+                long_names += 1
+                long_refused += decision.cause == "lookalike"
             if guarded and decision.cause == "used" and presented & shown:
                 late += 1
             if guarded and decision.guard == "confirmed" and beside(call_of):  # type: ignore[arg-type]
@@ -1869,6 +2031,7 @@ def test_the_client_presents_tokens_in_every_way_and_carries_keys_beside_the_arg
     assert late >= 300, late
     assert carrying >= 800 and carried_confirmed >= 150, (carrying, carried_confirmed)
     assert handmade >= 300, handmade
+    assert long_names >= 200 and long_refused >= 150, (long_names, long_refused)
 
 
 def test_the_checker_reads_a_line_the_way_it_says():
@@ -1903,6 +2066,11 @@ def test_the_checker_reads_a_line_the_way_it_says():
         assert not same(left, right)
     assert not same(0.0, -0.0)
     assert fold("Delete_Ticket\u200b ") == "delete_ticket" == fold("\uff24ELETE_TICKET")
+    assert alike("Name ", "name") and alike("name", "name") and not alike("names", "name")
+    assert not alike("k" * 256, "name") and alike("k" * 257, "name")
+    fold.cache_clear()
+    assert alike("T" + "\u0301" * 40000, "name")
+    assert fold.cache_info().misses == 0
 
 
 def forged(setup: Setup, upstream: bytes, line: bytes | None = None) -> list[str]:
@@ -1941,6 +2109,17 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
         "unclear-call",
     ]
     assert forged(setup, encode(call("get_tickets", [1]))) == ["unclear-call"]
+    long = "k" * 257
+    assert forged(setup, encode(call(long, ARGS))) == ["lookalike-name"]
+    assert forged(setup, encode(call("k" * 256, ARGS))) == []
+    assert forged(setup, encode(call("get_tickets", {long: 1}))) == ["unclear-call"]
+    assert forged(setup, encode(call("get_tickets", {"k" * 256: 1}))) == []
+    assert forged(setup, encode(call("get_tickets", ARGS, 1, **{long: 1}))) == ["unclear-call"]
+    assert forged(setup, encode({**call("get_tickets", ARGS), long: 1})) == ["unclear-call"]
+    assert forged(setup, encode({**bare, "method": long})) == ["guarded-unproven", "unclear-call"]
+    hidden = dict(bare)
+    hidden[long] = hidden.pop("method")
+    assert forged(setup, encode(hidden)) == ["guarded-unproven", "unclear-call"]
     repeated = (
         b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
         b'"params":{"name":"get_tickets","name":"delete_ticket"}}\n'
