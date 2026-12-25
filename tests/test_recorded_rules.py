@@ -76,7 +76,7 @@ def test_r14_one_finding_per_tool_with_counts_and_the_largest():
     assert found.tool == "list_tickets"
     assert found.doc == doc_url("R14")
     assert "2 of 3 measured answers" in found.message
-    assert "larger than 50000 bytes" in found.message
+    assert "are larger than 50000 bytes" in found.message
     assert "the largest is 90000 bytes" in found.message
     assert found.message.endswith(found.fix) and found.fix
     (item,) = found.evidence
@@ -99,7 +99,7 @@ def test_r14_exactly_the_limit_is_clean(size, flagged):
 def test_r14_an_answer_without_bytes_is_not_counted_either_way():
     answers = [Answer("t", None), Answer("t", None), Answer("t", 60_000)]
     (found,) = r14.check(Recorded(sessions=[], answers=answers, errors=[]))
-    assert "1 of 1 measured answer " in found.message
+    assert "1 of 1 measured answer is larger than 50000 bytes" in found.message
 
 
 def test_r14_takes_the_limit_as_given():
@@ -115,8 +115,8 @@ def test_r8_counts_short_kept_messages_per_tool_as_info():
     first, second = outcome.findings
     assert first.rule == "R8" and first.severity == "info" and first.doc == doc_url("R8")
     assert "2 of 3 kept error messages" in first.message
-    assert "fewer than 4 words" in first.message
-    assert "1 of 1 kept error message " in second.message
+    assert "have fewer than 4 words" in first.message
+    assert "1 of 1 kept error message has fewer than 4 words" in second.message
     assert first.message.endswith(first.fix) and first.fix
     (item,) = first.evidence
     assert item.field == "surface"

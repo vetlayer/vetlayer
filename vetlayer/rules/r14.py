@@ -37,8 +37,9 @@ def check(recorded: Recorded, limit: int = DEFAULT_LIMIT) -> list[Finding]:
             severity=SEVERITY,
             tool=tool,
             message=(
-                f"{over[tool]} of {counted(measured[tool], 'measured answer')} are larger than "
-                f"{limit} bytes (the largest is {largest[tool]} bytes): {FIX}"
+                f"{over[tool]} of {counted(measured[tool], 'measured answer')} "
+                f"{'is' if over[tool] == 1 else 'are'} larger than {limit} bytes "
+                f"(the largest is {largest[tool]} bytes): {FIX}"
             ),
             fix=FIX,
             doc=doc_url(ID),

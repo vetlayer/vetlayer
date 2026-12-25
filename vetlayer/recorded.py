@@ -15,14 +15,24 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from vetlayer.index import MAX_COUNT, UNUSABLE, error_words
 from vetlayer.record import MAX_NAME
 from vetlayer.report import ReportError, Source, open_recordings
+from vetlayer.rules import r8, r12, r14, sort_findings
+from vetlayer.rules.finding import Finding
 from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
 
-__all__ = ["Loaded", "read_recordings"]
+__all__ = ["SENTENCES", "Loaded", "RecordingRun", "read_recordings", "run_recording_rules"]
+
+# The sentences of `lint --from-recording` that are fixed text: two refusals and two statements.
+SENTENCES = {
+    "twice": "--from-recording was given more than once; give it once.",
+    "limits_alone": "--max-calls and --max-result-bytes are valid only with --from-recording.",
+    "needs_tool_list": "R1 to R7, R9 and R11 need a tool list, which this run did not read.",
+    "no_list": "no tool list was read",
+}
 
 _WINDOW = "(? IS NULL OR s.last_event >= ?)"
 _SESSIONS = f"SELECT s.tool_calls FROM sessions AS s WHERE {_WINDOW} ORDER BY s.id"
@@ -97,3 +107,25 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
         yield Loaded(recorded, lambda: source.skipped)
     finally:
         connection.close()
+
+
+class RecordingRun(NamedTuple):
+    """What R8, R12 and R14 made of a directory: the findings (sorted), whether R8 had a kept
+    message to read, and how many index rows could not be used."""
+
+    findings: list[Finding]
+    r8_checked: bool
+    skipped: int
+
+
+def run_recording_rules(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
+    """R12 with a limit of `max_calls`, R14 with a limit of `max_result_bytes` and R8 over the
+    recordings in `directory`. Raises `ReportError` as `read_recordings` does."""
+    with read_recordings(directory) as loaded:
+        calls = r12.check(loaded.recorded, limit=max_calls)
+        results = r14.check(loaded.recorded, limit=max_result_bytes)
+        errors = r8.check(loaded.recorded)
+        skipped = loaded.skipped()
+    return RecordingRun(
+        sort_findings([*calls, *results, *errors.findings]), errors.checked, skipped
+    )

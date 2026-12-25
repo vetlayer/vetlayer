@@ -41,8 +41,8 @@ def check(recorded: Recorded) -> Checked:
             severity=SEVERITY,
             tool=tool,
             message=(
-                f"{short[tool]} of {counted(kept[tool], 'kept error message')} have fewer than "
-                f"{MIN_WORDS} words: {FIX}"
+                f"{short[tool]} of {counted(kept[tool], 'kept error message')} "
+                f"{'has' if short[tool] == 1 else 'have'} fewer than {MIN_WORDS} words: {FIX}"
             ),
             fix=FIX,
             doc=doc_url(ID),
