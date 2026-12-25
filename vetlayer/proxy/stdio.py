@@ -79,15 +79,16 @@ when the proxy cannot tell, it does not forward. Which relay runs is chosen once
 session starts.
 
 - Client to child. Nothing of a client line is written to the child before the line is
-  complete and the guard has decided it: `Guard.decide_line` for the line without its newline.
-  An unfinished last line at the client's EOF is a line and is decided too. A `forward` gives
-  the child exactly the bytes the client sent for the line, with the newline when the client
-  sent one (a trailing `\\r` stays, and no newline is added to a last line that had none). A
-  `rewrite` gives the child a line of the proxy's own and nothing of the client's bytes. An
-  `answer` gives the client a line of the proxy's own and the child nothing. A `drop` gives
-  nobody anything. Whatever is not one of these, an exception included, is handled as a drop:
-  the line is counted in `GuardCounts.dropped` and the session goes on. These are the only
-  writes to the child.
+  complete and the guard has decided it: `Guard.decide_line` for the line without its
+  newline, `Guard.decide` with the guard's `OVERSIZE` for a line over the limit below, whose
+  bytes are not kept. An unfinished last line at the client's EOF is a line and is decided
+  too. A `forward` gives the child exactly the bytes the client sent for the line, with the
+  newline when the client sent one (a trailing `\\r` stays, and no newline is added to a last
+  line that had none). A `rewrite` gives the child a line of the proxy's own and nothing of
+  the client's bytes. An `answer` gives the client a line of the proxy's own and the child
+  nothing. A `drop` gives nobody anything. Whatever is not one of these, an exception
+  included, is handled as a drop: the line is counted in `GuardCounts.dropped` and the
+  session goes on. These are the only writes to the child.
 - The limit. This direction has a line limit, `MAX_LINE`: a longer line is dropped, never
   relayed.
 - The lines the proxy writes itself are of three kinds: to the child, a confirmed call (the
@@ -117,22 +118,25 @@ session starts.
 - A server line over `MAX_LINE` cannot be kept whole. From the byte that passes the cap, what
   was kept and what follows up to the line's newline are relayed as they arrive, unchanged,
   with the writers' lock held throughout: an answer of the proxy waits for the end of that
-  line, and the client is not read while it waits. Such a line is never parsed or changed.
+  line, and the client is not read while it waits. Such a line is never parsed or changed;
+  while a `tools/list` is remembered it may be the answer, so it is counted in
+  `GuardCounts.lists_as_sent`, and the request stays remembered.
 - The tool list. When a forwarded line is a request whose `method` is exactly `tools/list`,
   with an id that pairing accepts, its id is remembered by kind and value before the line is
-  written; `MAX_LISTS` are remembered, the oldest forgotten first. While none is remembered no
-  server line is parsed. While one is, each whole server line is parsed, and a message
-  without a `method` key that has a remembered id is that request's answer, whatever else it
-  holds; the id is forgotten. A message with a `method` key is a request or a notification of
-  the server, which numbers its requests on its own: it is relayed as sent, and an id it
-  shares with a remembered request stays remembered.
-  `Guard.tool_list_answer` then adds the token parameter and one fixed sentence to the entry
-  of each guarded tool whose schema it can extend safely. A changed answer is made of the same
-  parsed values, in dicts and a list the guard made, written by `serialise`; an answer in
-  which no entry
-  changed, one that cannot be read and one over `MAX_LINE` are relayed as the server's own
-  bytes. None of this is needed for the rule above: a call of a tool on the list is held
-  whatever its schema says and whatever the server answered.
+  written; at most `MAX_LISTS` are remembered, the oldest forgotten first. While none is
+  remembered no server line is parsed. While one is, each whole server line is parsed, and a
+  message without a `method` key that has a remembered id is that request's answer, whatever
+  else it holds; the id is forgotten. A message with a `method` key is a request or a
+  notification of the server, which numbers its requests on its own: it is relayed as sent,
+  and an id it shares with a remembered request stays remembered. `Guard.tool_list_answer`
+  then adds the token parameter and one fixed sentence to the entry of each guarded tool
+  whose schema it can extend safely, and marks a guarded tool whose own schema has a
+  parameter that is the token parameter or looks like it: every later call of that tool is
+  refused. A changed answer is made of the same parsed values, in dicts and a list the guard
+  made, written by `serialise`; an answer in which no entry changed, one that cannot be read
+  and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
+  the rule above: a call of a tool on the list is held whatever its schema says and whatever
+  the server answered.
 - The recorder is given what it is given without a guard: the client's chunks as they are
   read, before any decision, and the server's chunks as they are read; a chunk is queued
   before anything it causes is written. So a call that was held or refused is in the
@@ -960,10 +964,10 @@ class _GuardedRelay(_Relay):
         `("nowhere", b"")`. `line` is the line without its newline, or `OVERSIZE`.
 
         It never raises and never writes. The upstream is named for a `forward`, with the bytes
-        the client sent, and for a `rewrite`, with the proxy's own line for it. Whatever the
-        guard did not decide in one of the three ways goes nowhere and is counted as dropped:
-        a `drop`, a decision that is not one, a line of the proxy's own that cannot be written,
-        a `forward` for a line whose bytes were not kept, an exception.
+        the client sent, and for a `rewrite`, with the decision's line. Whatever the guard did
+        not decide in one of the three ways goes nowhere and is counted as dropped: a `drop`,
+        a decision that is not one, a `rewrite` or an `answer` without exactly one line of
+        bytes, a `forward` for a line whose bytes were not kept, an exception.
         """
         try:
             with self.deciding:
