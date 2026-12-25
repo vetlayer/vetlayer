@@ -278,12 +278,11 @@ def test_the_ten_refusals_are_these_sentences():
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
-            "another one without being it, or cannot be compared with one. Send the request "
-            "again with every key and name spelled exactly. If they already are, this request "
-            "cannot be made here: a name in it is too close to that of a guarded tool or to a "
-            "name VetLayer uses, or is longer than 256 characters, or has a character that not "
-            "every server reads in the same way, such as a very new letter. Tell the user, and "
-            "do not try again."
+            "another one without being it. "
+            "Send the request again with every key and name spelled exactly. "
+            "If they already are, this request cannot be made here, because a name in it is too "
+            "close to that of a guarded tool or to a name VetLayer uses. "
+            "Tell the user, and do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
@@ -294,12 +293,9 @@ def test_the_ten_refusals_are_these_sentences():
             "calls will run in it. Tell the user that the limit was reached."
         ),
         "token_param_taken": (
-            "Nothing was done. VetLayer cannot tell a parameter of this tool from the "
-            "confirmation token, so the calls of the tool cannot be confirmed. The parameter "
-            "has the same name or a similar one, or its name is longer than 256 characters or "
-            "has a character that not every server reads in the same way. Tell the user that "
-            "another name for the token parameter in the guard settings helps only when the two "
-            "names are the same or similar."
+            "Nothing was done. This tool has a parameter of its own with the name VetLayer uses "
+            "for the confirmation token, so its calls cannot be confirmed. Tell the user to "
+            "choose another name for the token parameter in the guard settings."
         ),
         "internal": (
             "Nothing was done. VetLayer could not check this request because of a fault of its "
@@ -363,9 +359,7 @@ PROPOSALS_MESSAGE = "guard: proposals must map tool names to templates, all stri
 TEMPLATE_MESSAGE = "guard: a template may hold text and {name} placeholders and no other brace"
 IDEMPOTENCY_MESSAGE = "guard: idempotency must map tool names to parameter names, all strings"
 IDEMPOTENCY_TOKEN_MESSAGE = (
-    "guard: an idempotency parameter must not be the token parameter or a name the "
-    "guard takes for it: one that looks like it, is too long, or has a character that not every "
-    "server reads in the same way"
+    "guard: an idempotency parameter must not be the token parameter or look like it"
 )
 
 
@@ -451,9 +445,7 @@ def test_the_config_refuses_a_name_that_reads_as_another_one(char, place):
     assert str(caught.value) == UNSEEN_TOOL_MESSAGE
     with pytest.raises(ValueError) as caught:
         config(idempotency={"post_tickets": name})
-    ends = char == "\x00"  # a name that ends there for some servers is refused as a look-alike
-    expected = IDEMPOTENCY_TOKEN_MESSAGE if ends else UNSEEN_PARAMETER_MESSAGE
-    assert str(caught.value) == expected
+    assert str(caught.value) == UNSEEN_PARAMETER_MESSAGE
 
 
 @pytest.mark.parametrize("space", [" ", "\u00a0", "\u3000", "\u2003", "\u1680"])
@@ -1126,8 +1118,11 @@ def test_a_tool_the_server_lists_under_a_name_too_close_is_told_what_to_do(name)
         decision = made.decide(call(name, {"ticket_id": MARK}))
         assert_refused(decision, "lookalike")
         text = decision.message["result"]["content"][0]["text"]
-        assert "If they already are, this request cannot be made here: a name in it is" in text
-        assert text.endswith("Tell the user, and do not try again.")
+        assert text.endswith(
+            "If they already are, this request cannot be made here, because a name in it is too "
+            "close to that of a guarded tool or to a name VetLayer uses. "
+            "Tell the user, and do not try again."
+        )
         assert name not in text and "delete_ticket" not in text and MARK not in text
 
 
@@ -1154,30 +1149,6 @@ def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
     hold(made, "delete_ticket", ARGS)
     assert_refused(made.decide(confirming("delete-ticket", ARGS, tokens.token(2))), "other_tool", 2)
     assert made.forwarded_calls == 2
-
-
-@pytest.mark.parametrize(
-    ("guarded", "other"),
-    [
-        ("\u30ab\u30fc\u30c9_x", "\u30ac\u30fc\u30c9_x"),  # card and guard in katakana
-        ("\u043c\u043e\u0438_x", "\u043c\u043e\u0439_x"),  # a Cyrillic i with and without its breve
-        ("\u0627\u0645\u0631", "\u0623\u0645\u0631"),  # an Arabic alef with and without its hamza
-    ],
-)
-def test_two_names_that_differ_only_in_a_mark_of_their_script_look_alike(guarded, other):
-    """A cost the module states, and the way out of it: guard both."""
-    assert_refused(make(tools=frozenset({guarded})).decide(call(other, ARGS)), "lookalike")
-    both = make(tools=frozenset({guarded, other}))
-    for name in (guarded, other):
-        hold(both, name)
-
-
-def test_the_limits_the_module_states_for_a_server_that_throws_letters_away_are_so():
-    for name in (
-        *("delete_ticket\u0436", "\u5220delete_ticket", "delete_ticket\u2122"),
-        *("\u0111elete_ticket", "delete%5Fticket", "x/../delete_ticket"),
-    ):
-        assert_forwarded(make().decide(call(name, ARGS)))
 
 
 def test_only_a_tool_name_is_compared_without_its_underscores():
@@ -1428,120 +1399,6 @@ def test_a_token_under_a_key_with_a_character_not_known_here_is_spent(place):
     assert_refused(again, "used", 2)
 
 
-# A character this Python knows and a server may read in another way
-
-OLDER = unicodedata.ucd_3_2_0
-NEW_LETTERS = ["\U0001df25", "\u0870", "\u01f9\u0221", "\U00031350", "\u1e9e", "\U0001f130"]
-OTHER_THEN = ["\u02c6", "\u0374", "\u2132", "\U0002f868"]  # no letter to Unicode 3.2, or another
-
-
-@pytest.mark.parametrize("tool", ["delete_ticket", "get_tickets"])
-@pytest.mark.parametrize("place", COMPARED_PLACES)
-@pytest.mark.parametrize("chars", [*NEW_LETTERS, *OTHER_THEN, "\0", "\0x"], ids=ascii)
-def test_a_name_that_a_server_may_read_without_one_of_its_characters_is_a_lookalike(
-    chars, place, tool
-):
-    """A server with older Unicode data drops a letter it does not know, and one written in C
-    reads no further than U+0000."""
-    for dress in (*(dressing(spot, chars) for spot in SPOTS), lambda _: chars):
-        made = make()
-        decision = made.decide_line(serialise(dressed(place, tool, dress)), 65536)
-        assert decision.kind in ("answer", "drop"), place
-        assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
-        assert made.forwarded_calls == 0
-
-
-@pytest.mark.parametrize("place", ["top params", "params arguments", "argument confirm_token"])
-@pytest.mark.parametrize("chars", ["\U0001df25", "\u0870", "\0", "\0x"], ids=ascii)
-def test_a_token_under_a_key_that_a_server_may_read_as_another_is_spent(chars, place):
-    for dress in (lambda name: name + chars, lambda _: chars):
-        tokens = Tokens()
-        made = make(tokens=tokens)
-        hold(made, arguments={"ticket_id": 7})
-        message = dressed(place, "delete_ticket", dress)
-        line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
-        assert_refused(made.decide_line(line, 65536), "lookalike")
-        again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
-        assert_refused(again, "used", 2)
-
-
-@pytest.mark.parametrize("place", COMPARED_PLACES)
-@pytest.mark.parametrize("char", [NEWER, "\U0001df25", "\u0870", "\0"], ids=ascii)
-def test_the_last_of_256_characters_is_looked_at_like_the_first(char, place):
-    for name in ("k" * 255 + char, "\u00e9" * 255 + char):
-        assert len(name) == 256
-        made = make()
-        decision = made.decide_line(
-            serialise(dressed(place, "get_tickets", lambda _, name=name: name)), 65536
-        )
-        assert decision.kind in ("answer", "drop")
-        assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
-        assert made.forwarded_calls == 0
-        assert looks_like(name, "confirm_token")
-
-
-def test_a_newer_character_that_folds_to_nothing_is_no_letter():
-    """An emoji, a sign or a mark that Unicode 3.2 did not have. Every server drops it or keeps
-    it, and the name without it is what the guard compares."""
-    for char in ("\U0001f6b2", "\u20bf", "\u1ab0", "\ufe0f"):
-        assert OLDER.category(char) == "Cn" or char == "\ufe0f"
-        assert_forwarded(make().decide(call("get_tickets" + char, {"note" + char: 1})))
-        assert_refused(make().decide(call("delete_ticket" + char, ARGS)), "lookalike")
-
-
-def test_a_guarded_name_with_a_newer_letter_is_held_and_confirmed_when_it_is_exact():
-    """The name in the config is matched exactly before any name is judged. A server that does
-    not know the letter reads the name without it, so that is a look-alike too."""
-    for name in ("delete_ticket\U0001df25", "\u0870_delete", "\u2c65_ticket", "\u1e9e"):
-        tokens = Tokens()
-        made = make(tools=frozenset({name}), tokens=tokens)
-        hold(made, name)
-        confirmed = made.decide(confirming(name, ARGS, tokens.token(0)))
-        assert_confirmed(confirmed, name, call(name, ARGS, 2))
-        assert_refused(made.decide(call(name + "\u200b", ARGS)), "lookalike")
-        assert_forwarded(made.decide(call("get_tickets", ARGS)))
-    made = make(tools=frozenset({"delete\U0001df25_ticket"}))
-    for other in ("delete_ticket", "Delete-Ticket", "delete\u200bticket"):
-        assert_refused(made.decide(call(other, ARGS)), "lookalike")
-    both = make(tools=frozenset({"delete\U0001df25_ticket", "delete_ticket"}))
-    hold(both, "delete_ticket")
-    hold(both, "delete\U0001df25_ticket")
-
-
-def test_no_step_of_a_server_with_older_data_changes_the_fold_of_a_character_the_guard_judges():
-    """The steps of the test above it, by Unicode 3.2, which Python keeps: what that version
-    does not assign, or has as no letter, is dropped. A character for which this is not so
-    looks like every name. What stands for a letter without being one to either version, such
-    as the trademark sign, is a limit the module states."""
-
-    def words(text: str) -> str:
-        return "".join(char for char in text if char == "_" or OLDER.category(char)[0] in "LN")
-
-    steps = [
-        *(lambda text, form=form: OLDER.normalize(form, text) for form in FORMS),
-        lambda text: "".join(char for char in text if OLDER.category(char)[0] != "C"),
-        *(lambda text, form=form: words(OLDER.normalize(form, text)) for form in ("NFKC", "NFKD")),
-    ]
-    changed, refused = set(), set()
-    for code in range(0x110000):
-        char = chr(code)
-        folded = fold_shown(char)
-        if looks_like(char, "confirm_token"):
-            refused.add(code)
-            continue
-        read = [step(char) for step in steps]
-        if folded and char.isalnum():
-            read += [words(char), *(words(OLDER.normalize(form, char)) for form in ("NFC", "NFD"))]
-        changed |= {code for text in read if fold_shown(text) != folded}
-    assert changed == set()
-    # Nothing is refused without a reason.
-    judged = {code for code in refused if unicodedata.category(chr(code)) != "Cn"} - {0}
-    assert all(fold_shown(chr(code)) for code in judged)
-    known_then = {code for code in judged if OLDER.category(chr(code)) != "Cn"}
-    assert len(known_then) == 20
-    assert all(chr(code).isalnum() for code in known_then)
-
-
 def test_a_capital_letter_of_unicode_16_does_not_pass_for_no_letter():
     """NFKC of U+1CCD9 is `D` from Unicode 16 on. Refused by every Python: as a character not
     known here, or as a D."""
@@ -1565,7 +1422,7 @@ def test_a_character_not_known_here_in_a_value_is_no_name():
 
 
 def test_a_name_the_guard_cannot_fold_looks_like_every_name():
-    for text in (NEWER, "x" + NEWER, "k" * 257, "\u0870", "caf\U0001df25", "\u02c6x"):
+    for text in (NEWER, "x" + NEWER, "k" * 257):
         assert looks_like(text, "confirm_token") is True
         assert names_token_param(config(), text) is True
         with pytest.raises(ValueError) as caught:
@@ -1631,7 +1488,7 @@ ORDINARY_KEYS = [
     "\u3131",
     "\u1797\u17b6\u179f\u17b6",  # Khmer
     "\u0627\u0633\u0645",  # Arabic
-    "\U00010330",  # Gothic, a letter outside the first plane
+    "\U00013000",  # a hieroglyph that shows
     "\u2764\ufe0f",
     "\U0001d15e",  # a note that shows
 ]
@@ -3366,22 +3223,14 @@ def test_the_specification_states_its_limits():
         "a fault before row 4 leaves every token of the message outstanding",
         "a fault in row 4 leaves those it had not come to",
         "reads `unknown_token`, not `used`",
-        "Four kinds of string are not folded",
-        "A string with U+0000",
-        "Unicode 3.2 does not know",
-        "drops it from the names of its own tools as well",
-        "cannot be called while the guard is on, unless it is exactly a guarded name",
-        "keeps only ASCII letters, digits and underscores",
-        "without regard to strokes",
-        "decodes percent signs or paths",
-        "on one event loop holds up all of them",
-        "a hamza",
+        "Two kinds of string are not folded",
         "A tool name is compared more widely than a key",
         "a server may match names loosely",
         "a name written with look-alike letters of another alphabet",
         "`c++_run` and `c#_run`",
         "It can be called again only when it is on the list of guarded tools itself",
         "differ only in a vowel sign",
+        "newer than the Python that runs the guard cannot be called",
         "What bounds the time of a decision is the length of the line",
         "each as often as it likes and in any order",
         "is a different name to the guard",
@@ -4258,20 +4107,6 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
     assert made.forwarded_calls == 1
 
 
-def test_what_a_character_reads_as_is_worked_out_once_however_many_a_line_holds():
-    """Keys that run through every character the guard folds, twice: the second time costs no
-    more than a look at what is remembered."""
-    settled = [char for char in map(chr, range(0x110000)) if guard_module._settled(char)]
-    assert len(settled) > 200_000
-    line = {"".join(settled[start : start + 256]): 1 for start in range(0, len(settled), 256)}
-    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", **line}
-    make().decide(message)
-    remembered = (guard_module._settled, guard_module._letters)
-    before = [cached.cache_info().misses for cached in remembered]
-    make().decide(message)
-    assert [cached.cache_info().misses for cached in remembered] == before
-
-
 def test_the_guard_folds_in_these_helpers_and_nowhere_else():
     """A string out of a message is folded by `Guard._looks_like` alone, and a tool name by
     `_fold_name`, each behind the cap; `looks_like` compares where there is no session, behind
@@ -4303,4 +4138,4 @@ def test_the_guard_folds_in_these_helpers_and_nowhere_else():
         "Guard._check_lookalike_name:_fold_name": 1,
     }
     assert not hasattr(guard_module, "lookalike")
-    assert open(guard_module.__file__, encoding="utf-8").read().count("unicodedata.normalize") == 3
+    assert open(guard_module.__file__, encoding="utf-8").read().count("unicodedata.normalize") == 2

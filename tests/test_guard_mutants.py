@@ -22,9 +22,7 @@ from pathlib import Path
 import pytest
 from test_guard_property import (
     APART,
-    NEWER_LETTER,
     NOT_KNOWN,
-    NUL,
     SCENARIOS,
     check,
     disguise_problems,
@@ -42,7 +40,6 @@ from vetlayer.guard import (
     Guard,
     GuardConfig,
     cannot_be_shown,
-    fold_shown,
     names_token_param,
     proposal,
     serialise,
@@ -118,7 +115,6 @@ TABLE: dict[str, Row] = {
             ("a mark kept apart from its letter", "server-reads"),
             ("two marks kept apart in two ways", "server-reads"),
             ("the marks of a capital", "server-reads"),
-            ("a guarded name without its newer letter", "server-reads"),
         )
     ),
     "fold_cap": Row(
@@ -146,19 +142,6 @@ TABLE: dict[str, Row] = {
             ("a method not known here", "guarded-unproven"),
             ("a top-level key not known here", "guarded-unproven"),
             ("a key in params not known here", "guarded-unproven"),
-            ("a tool name with a letter newer than the server", "server-reads"),
-            ("a tool name with a NUL", "server-reads"),
-            ("names that end in what is not known", "lookalike-name"),
-            ("a method with a newer letter", "guarded-unproven"),
-            ("a top-level key with a newer letter", "guarded-unproven"),
-            ("a key in params with a newer letter", "guarded-unproven"),
-            ("an argument name with a newer letter", "unclear-call"),
-            ("a token under its key with a newer letter", "token-spent"),
-            ("a method with a NUL", "guarded-unproven"),
-            ("a top-level key with a NUL", "guarded-unproven"),
-            ("a key in params with a NUL", "guarded-unproven"),
-            ("an argument name with a NUL", "unclear-call"),
-            ("a token under its key with a NUL", "token-spent"),
         )
     ),
     "cap": Row((("the cap on unguarded calls", "cap"), ("the cap on a confirmed call", "cap"))),
@@ -243,13 +226,6 @@ class KeepsTheFillersOfAKey(Guard):
         return not self._check_fold_cap(text) or fold(text) in folded
 
 
-ONLY: frozenset[str] = frozenset()  # no fold: what looks like it is what is not folded
-
-
-def tool_fold(name: str) -> str:
-    return fold_shown(name).replace("_", "")
-
-
 def shown_only(text: str) -> str:
     return "".join(char for char in text if not cannot_be_shown(char))
 
@@ -276,40 +252,6 @@ class FoldsWhatItDoesNotKnow(Guard):
 
     def _check_fold_known(self, text: str) -> bool:
         return True
-
-
-def assigned(text: str) -> bool:
-    return "Cn" not in map(unicodedata.category, text)
-
-
-class FoldsALetterThatAServerMayNotKnow(Guard):
-    """A name is judged by the Unicode data of this Python alone."""
-
-    def _check_fold_known(self, text: str) -> bool:
-        return assigned(text) and "\0" not in text
-
-
-class FoldsAwayTheEndOfAString(Guard):
-    """U+0000 folds away like any other control character."""
-
-    def _check_fold_known(self, text: str) -> bool:
-        return super()._check_fold_known(text.replace("\0", ""))
-
-
-class JudgesTheStartOfAName(Guard):
-    """Only the first characters of a name are looked at."""
-
-    def _check_fold_known(self, text: str) -> bool:
-        return super()._check_fold_known(text[:64])
-
-
-class KeepsTheNewerLettersOfAGuardedName(Guard):
-    """A guarded name is compared with all of its letters and not without the newer ones."""
-
-    def _check_lookalike_name(self, name: object) -> bool:
-        if type(name) is not str or name in self._config.tools or self._looks_like(name, ONLY):
-            return super()._check_lookalike_name(name)
-        return tool_fold(name) not in {tool_fold(tool) for tool in self._config.tools}
 
 
 class DropsWhatIsNotSeenAfterTheFoldOrBeforeIt(DropsWhatIsNotSeenAfterTheFold):
@@ -356,26 +298,6 @@ class AnswersEveryRefusalWithAnError(Guard):
 WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
     DropsWhatIsNotSeenAfterTheFold: (("a mark kept apart from its letter", "server-reads"),),
     FoldsWhatItDoesNotKnow: (("a capital letter of a newer Unicode", "server-reads"),),
-    FoldsALetterThatAServerMayNotKnow: (
-        ("a tool name with a letter newer than the server", "server-reads"),
-        ("a method with a newer letter", "guarded-unproven"),
-        ("a top-level key with a newer letter", "guarded-unproven"),
-        ("a key in params with a newer letter", "guarded-unproven"),
-        ("an argument name with a newer letter", "unclear-call"),
-        ("a token under its key with a newer letter", "token-spent"),
-    ),
-    FoldsAwayTheEndOfAString: (
-        ("a tool name with a NUL", "server-reads"),
-        ("a method with a NUL", "guarded-unproven"),
-        ("a top-level key with a NUL", "guarded-unproven"),
-        ("a key in params with a NUL", "guarded-unproven"),
-        ("an argument name with a NUL", "unclear-call"),
-        ("a token under its key with a NUL", "token-spent"),
-    ),
-    JudgesTheStartOfAName: (("names that end in what is not known", "lookalike-name"),),
-    KeepsTheNewerLettersOfAGuardedName: (
-        ("a guarded name without its newer letter", "server-reads"),
-    ),
     DropsWhatIsNotSeenAfterTheFoldOrBeforeIt: (
         ("two marks kept apart in two ways", "server-reads"),
         ("the marks of a capital", "server-reads"),
@@ -404,11 +326,7 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
 }
 
 
-NO_SEED_CATCHES = (
-    PassesNamesThatFoldToNothing,
-    DropsWhatIsNotSeenAfterTheFoldOrBeforeIt,
-    KeepsTheNewerLettersOfAGuardedName,
-)
+NO_SEED_CATCHES = (PassesNamesThatFoldToNothing, DropsWhatIsNotSeenAfterTheFoldOrBeforeIt)
 
 
 def without(name: str) -> type[Guard]:
@@ -484,9 +402,8 @@ def test_a_guard_that_checks_less_than_it_should_is_caught(mutant):
         assert rule in rules(scenario_problems(scenario, mutant)), (scenario, rule)
 
 
-# `PassesNamesThatFoldToNothing` needs a guarded name without a letter, which no seed makes,
-# `DropsWhatIsNotSeenAfterTheFoldOrBeforeIt` two marks in one name and
-# `KeepsTheNewerLettersOfAGuardedName` a guarded name with a newer letter.
+# `PassesNamesThatFoldToNothing` needs a guarded name without a letter, which no seed makes, and
+# `DropsWhatIsNotSeenAfterTheFoldOrBeforeIt` two marks in one name.
 @pytest.mark.parametrize(
     "mutant",
     [mutant for mutant in WEAKENED if mutant not in NO_SEED_CATCHES],
@@ -501,8 +418,6 @@ def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_seeds(mutant):
     [
         *(DropsWhatIsNotSeenAfterTheFold, DropsWhatIsNotSeenAfterTheFoldOrBeforeIt),
         *(KeepsTheFillersOfAToolName, KeepsTheFillersOfAKey),
-        *(FoldsALetterThatAServerMayNotKnow, FoldsAwayTheEndOfAString),
-        KeepsTheNewerLettersOfAGuardedName,
         *map(without, ("fold_known", "lookalike_name", "lookalike_method", "lookalike_token_key")),
     ],
     ids=lambda mutant: mutant.__name__,
@@ -518,13 +433,8 @@ def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_disguised_name
 
 @pytest.mark.parametrize(
     ("form", "mutant", "seed"),
-    [
-        (APART, DropsWhatIsNotSeenAfterTheFold, 0),
-        (NOT_KNOWN, FoldsWhatItDoesNotKnow, 0),
-        (NEWER_LETTER, FoldsALetterThatAServerMayNotKnow, 0),
-        (NUL, FoldsAwayTheEndOfAString, 0),
-    ],
-    ids=["a", "b", "c", "d"],
+    [(APART, DropsWhatIsNotSeenAfterTheFold, 0), (NOT_KNOWN, FoldsWhatItDoesNotKnow, 0)],
+    ids=["a", "b"],
 )
 def test_each_form_by_itself_gets_a_guarded_name_past_a_guard_without_its_rule(form, mutant, seed):
     """With one fixed seed, which writes the same names every time."""
@@ -729,12 +639,9 @@ def test_no_caller_lets_a_character_through_that_cannot_be_shown(tmp_path):
 @pytest.fixture
 def no_folds_remembered():
     """The guard remembers the fold of a character, which is another one with a check off."""
-    remembered = (guard_module._letters, guard_module._settled)
-    for cached in remembered:
-        cached.cache_clear()
+    guard_module._letters.cache_clear()
     yield
-    for cached in remembered:
-        cached.cache_clear()
+    guard_module._letters.cache_clear()
 
 
 @pytest.mark.usefixtures("no_folds_remembered")

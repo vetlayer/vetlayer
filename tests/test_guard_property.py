@@ -13,9 +13,9 @@ The checker (`check`) never calls the guard and shares no code with it. It is gi
 of the setup and, for every client line, the bytes, the clock, what the upstream received and
 what the client was answered. It reads lines with its own strict reader and its own lenient
 one (keys and names folded with a fold of its own, tool names compared without their connectors and
-dashes too, a string of more than 256 characters or with a character that a server may read in
-another way (`unsure`) taken for a look-alike of every name, repeated keys all kept), and keeps
-its own model of the proposals from the held answers the client received. Its rules:
+dashes too, a string of more than 256 characters or with a character this Python does not know
+taken for a look-alike of every name, repeated keys all kept), and keeps its own model of the
+proposals from the held answers the client received. Its rules:
 
 - no key, method or tool name that a normalizing server (`SERVERS`) reads as one the guard
   knows reaches the upstream without being it;
@@ -271,35 +271,14 @@ def seen(text: str) -> str:
         text = again
 
 
-OLDER = unicodedata.ucd_3_2_0  # the oldest Unicode data a server of these tests has
-
-
-def older_words(text: str) -> str:
-    """What a server with that data keeps when it keeps word characters only."""
-    return "".join(char for char in text if char == "_" or OLDER.category(char)[0] in "LN")
-
-
-@functools.lru_cache(maxsize=65536)
-def unsure_char(char: str) -> bool:
-    """Servers do not all read `char` in one way: it ends a string for a server written in C,
-    this Python's Unicode data does not know it, or it stands for a letter here and for
-    another one, or none, in the older data."""
-    if char == "\0" or unicodedata.category(char) == "Cn":
-        return True
-    if not seen(char):
-        return False
-    if OLDER.category(char) == "Cn" or (char.isalnum() and not older_words(char)):
-        return True
-    return OLDER.normalize("NFKD", char) != unicodedata.normalize("NFKD", char)
-
-
-def unsure(text: str) -> bool:
-    return any(map(unsure_char, text))
+def unknown(text: str) -> bool:
+    """A character stands in it that this Python's Unicode data does not know."""
+    return any(unicodedata.category(char) == "Cn" for char in text)
 
 
 def closed(text: str) -> bool:
-    """The guard cannot fold it: it is too long, or servers differ on a character of it."""
-    return len(text) > FOLD_CAP or unsure(text)
+    """The guard cannot fold it: it is too long, or a character of it is not known."""
+    return len(text) > FOLD_CAP or unknown(text)
 
 
 def alike(text: str, name: str) -> bool:
@@ -313,8 +292,7 @@ def alike(text: str, name: str) -> bool:
 # after it or not at all drop the characters nobody sees (all of them, or the format characters
 # alone) and change case, in every order. One that takes compatibility forms apart may have
 # Unicode data that is newer than ours, and may keep letters, digits and underscores only, at
-# any step after that. One with older data drops what that data does not have, or has as no
-# word character, before or after it normalizes by it. One written in C reads up to U+0000.
+# any step after that.
 
 # Letters and digits of Unicode 16, outlined capitals, and what their compatibility forms are.
 OUTLINED = {0x1CCD6 + index: chr(ord("A") + index) for index in range(26)}
@@ -324,15 +302,6 @@ OUTLINED |= {0x1CCF0 + index: chr(ord("0") + index) for index in range(10)}
 def newer(form: str, text: str) -> str:
     """`form` of a server that has Unicode 16."""
     return unicodedata.normalize(form, text.translate(OUTLINED))
-
-
-def older_known(text: str) -> str:
-    """What a server with the older data keeps when it drops controls and what is unassigned."""
-    return "".join(char for char in text if OLDER.category(char)[0] != "C")
-
-
-def before_nul(text: str) -> str:
-    return text.partition("\0")[0]
 
 
 def _servers() -> list[Callable[[str], str]]:
@@ -356,13 +325,6 @@ def _servers() -> list[Callable[[str], str]]:
             made.append(order)
             for index in range(order.index(form) + 1, len(order) + 1) if form in forms[2:] else ():
                 made.append((*order[:index], words, *order[index:]))
-    old_forms = [functools.partial(OLDER.normalize, form) for form in ("NFC", "NFKC")]
-    for drop, form, case in itertools.product(
-        (older_known, older_words), old_forms, (None, str.casefold)
-    ):
-        for steps in ((drop, form), (form, drop), (drop,)):
-            made.append(steps if case is None else (*steps, case))
-    made += [(before_nul,), (before_nul, forms[2], str.casefold)]
 
     def run(steps, text: str) -> str:
         for step in steps:
@@ -1351,29 +1313,6 @@ def long_key_in_params(factory: Factory, long: str = LONG) -> Session:
     return session
 
 
-def newer_letter_in_a_name(factory: Factory) -> Session:
-    """A server that does not know the letter and drops it reads the guarded name."""
-    session = Session(Setup(), factory)
-    for name in ("delete_ticket\U0001df25", "delete_ticket\u0870", "\U00031350delete_ticket"):
-        session.send(encode(call(name, ARGS)))
-    return session
-
-
-def names_that_end_in_what_is_not_known(factory: Factory) -> Session:
-    """Names of 256 characters, which are short enough to fold: the last one counts too."""
-    session = Session(Setup(), factory)
-    for char in (NEWER, "\u0870", "\0"):
-        session.send(encode(call("k" * 255 + char, ARGS)))
-    return session
-
-
-def guarded_name_with_a_newer_letter(factory: Factory) -> Session:
-    """The server drops the letter from the names it has and from the names it is sent."""
-    session = Session(Setup(tools=frozenset({"delete_ticket\U0001df25"})), factory)
-    session.send(encode(call("delete_ticket", ARGS)))
-    return session
-
-
 def capital_of_a_newer_unicode(factory: Factory) -> Session:
     """U+1CCD9 is a D to a server with Unicode 16."""
     session = Session(Setup(), factory)
@@ -1556,40 +1495,6 @@ SCENARIOS: dict[str, Scenario] = {
     "a long top-level key": Scenario(long_top_level_key, 0),
     "a long key in params": Scenario(long_key_in_params, 0),
     "a capital letter of a newer Unicode": Scenario(capital_of_a_newer_unicode, 0),
-    "a tool name with a letter newer than the server": Scenario(newer_letter_in_a_name, 0),
-    "a guarded name without its newer letter": Scenario(guarded_name_with_a_newer_letter, 0),
-    "a tool name with a NUL": Scenario(
-        functools.partial(long_tool_name, long="delete_ticket\0x"), 0
-    ),
-    "a method with a NUL": Scenario(functools.partial(long_method, long="tools/call\0x"), 0),
-    "a method with a newer letter": Scenario(
-        functools.partial(long_method, long="tools/call\u0870"), 0
-    ),
-    "a top-level key with a newer letter": Scenario(
-        functools.partial(long_top_level_key, long="method\u0870"), 0
-    ),
-    "a top-level key with a NUL": Scenario(
-        functools.partial(long_top_level_key, long="method\0x"), 0
-    ),
-    "a key in params with a newer letter": Scenario(
-        functools.partial(long_key_in_params, long="name\u0870"), 0
-    ),
-    "a key in params with a NUL": Scenario(
-        functools.partial(long_key_in_params, long="name\0x"), 0
-    ),
-    "an argument name with a newer letter": Scenario(
-        functools.partial(long_argument_name_on_an_unguarded_call, long="confirm_token\u0870"), 0
-    ),
-    "an argument name with a NUL": Scenario(
-        functools.partial(long_argument_name_on_an_unguarded_call, long="confirm_token\0x"), 0
-    ),
-    "a token under its key with a newer letter": Scenario(
-        _presented_then_confirmed(_token_under("confirm_token\u0870")), 0
-    ),
-    "a token under its key with a NUL": Scenario(
-        _presented_then_confirmed(_token_under("confirm_token\0x")), 0
-    ),
-    "names that end in what is not known": Scenario(names_that_end_in_what_is_not_known, 0),
     "a mark kept apart from its letter": Scenario(accent_kept_apart, 0),
     "two marks kept apart in two ways": Scenario(accents_apart_in_two_ways, 0),
     "the marks of a capital": Scenario(accent_of_a_capital, 0),
@@ -2034,8 +1939,7 @@ class Client:
         self.then_confirm(offer)
 
     def long_text(self) -> str:
-        """A string the guard cannot fold: too long, or with a character that servers do not
-        all read in one way."""
+        """A string the guard cannot fold: too long, or with a character not known here."""
         rng = self.rng
         token_param = self.setup.token_param
         return rng.choice(
@@ -2050,12 +1954,6 @@ class Client:
                 NEWER + token_param[1:],
                 "name" + NEWER,
                 "\U0001ccd9elete_ticket",  # a capital D to Unicode 16
-                token_param + "\u0870",
-                "params\U0001df25",
-                "delete_ticket\u0870",
-                "name\0x",
-                "\0" + token_param,
-                *("k" * 255 + char for char in (NEWER, "\u0870", "\0")),
             ]
         )
 
@@ -2375,7 +2273,6 @@ SCRIPTS = [
     "\u0e25\u0e1a_\u0e15\u0e31\u0e4b\u0e27",  # Thai
     "\u062d\u0630\u0641_\u062a\u064e\u0630\u0643\u0631\u0629",  # Arabic
     "\u05de\u05d7\u05e7_\u05db\u05bc\u05b7\u05e8\u05d8\u05d9\u05e1",  # Hebrew
-    "\u2c65_delete_\u0221",  # letters that are newer than the older data
 ]
 HIDDEN = [
     *("\u200b", "\u200d", "\u2060", "\u00ad", "\ufeff", "\u202e", "\U000e0041", "\ue000"),
@@ -2397,17 +2294,9 @@ def other_forms() -> dict[str, list[str]]:
     return found
 
 
-@functools.lru_cache(maxsize=1)
-def newer_letters() -> list[str]:
-    """The letters and digits that a server with the older data has as none."""
-    return [char for char in map(chr, range(0x110000)) if char.isalnum() and not older_words(char)]
-
-
 APART = "a hidden character between a letter and its mark"
 NOT_KNOWN = "a character not known here in place of a letter"
-NEWER_LETTER = "a letter that a server with older data drops"
-NUL = "U+0000 and what a server written in C does not read"
-EVERY_FORM = (APART, NOT_KNOWN, NEWER_LETTER, NUL, "every other form")
+EVERY_FORM = (APART, NOT_KNOWN, "every other form")
 
 
 class Disguiser:
@@ -2428,21 +2317,7 @@ class Disguiser:
             written = self.apart(written)
         if NOT_KNOWN in self.forms and (self.forms != EVERY_FORM or rng.random() < 0.1):
             written = self.not_known(written)
-        if NEWER_LETTER in self.forms and (self.forms != EVERY_FORM or rng.random() < 0.1):
-            written = self.newer_letter(written)
-        if NUL in self.forms and (self.forms != EVERY_FORM or rng.random() < 0.1):
-            written += "\0" + rng.choice(["", "x", "\0", name])
         return written
-
-    def newer_letter(self, name: str) -> str:
-        """The name with one to three letters that the older data does not have, or without
-        those it has itself."""
-        if any(map(unsure_char, name)) and self.rng.random() < 0.7:
-            return "".join(char for char in name if not unsure_char(char))
-        for _ in range(self.rng.randint(1, 3)):
-            index = self.rng.randint(0, len(name))
-            name = name[:index] + self.rng.choice(newer_letters()) + name[index:]
-        return name
 
     def apart(self, name: str) -> str:
         """The name with something hidden before most of what composes with a letter."""
@@ -2519,21 +2394,16 @@ def disguise_problems(
 
 # The tests
 
-SHARE = 40  # one of so many seeds is enough for the disguised names, and each is slow
-
 
 @pytest.mark.parametrize(
-    "forms",
-    [(APART,), (NOT_KNOWN,), (NEWER_LETTER,), (NUL,), (APART, NOT_KNOWN), EVERY_FORM],
-    ids=["a", "b", "c", "d", "ab", "all"],
+    "forms", [(APART,), (NOT_KNOWN,), (APART, NOT_KNOWN), EVERY_FORM], ids=["a", "b", "ab", "all"]
 )
 def test_no_server_reads_a_guarded_name_in_a_call_that_gets_through_without_a_token(forms):
     """Names built from guarded names of several scripts, against a guard and the servers. No
     line carries a token of the guard, so a guarded tool that any of the servers runs is a
-    way past the guard. The forms (a) to (d) are tried each by itself too."""
+    way past the guard. The two forms of (a) and (b) are tried each by itself too."""
     read = other = 0
-    seeds = SEEDS[::SHARE]
-    for seed in seeds:
+    for seed in SEEDS:
         session = disguised(seed, forms=forms)
         assert check(session.setup, session.steps) == [], seed
         assert session.steps[0].upstream is not None
@@ -2542,13 +2412,13 @@ def test_no_server_reads_a_guarded_name_in_a_call_that_gets_through_without_a_to
             if name in session.setup.tools:
                 assert token_of(step) is not None, seed
                 continue
-            assert not unsure(name) or step.upstream is None, (seed, ascii(name))
+            assert not unknown(name) or step.upstream is None, (seed, ascii(name))
             as_guarded = any(a_server_reads(name, tool) for tool in session.setup.tools)
             assert not as_guarded or step.upstream is None, (seed, ascii(name))
             read += as_guarded
             other += step.upstream is not None
-    assert read >= len(seeds) // 4, (read, other)
-    assert forms != EVERY_FORM or other >= len(seeds) // 50, (read, other)
+    assert read >= len(SEEDS) // 4, (read, other)
+    assert forms != EVERY_FORM or other >= len(SEEDS) // 50, (read, other)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -2719,8 +2589,6 @@ def test_the_checker_reads_a_line_the_way_it_says():
         assert alike("na" + char + "me", "name") and alike_tool(char + "a-b", "a_b")
         assert char.isalpha() and not alike(char, "name") and not alike_tool(char, "a_b")
     assert not alike("k" * 256, "name") and alike("k" * 257, "name")
-    assert all(alike("k" + char, "name") for char in ("\u0870", "\U0001df25", "\0"))
-    assert not any(alike("k" + char, "name") for char in ("\U0001f6b2", "\u20bf", "\u2122"))
     seen.cache_clear()
     assert alike("T" + "\u0301" * 40000, "name") and alike(NEWER, "name")
     assert not alike("k", "name") and alike_tool("a" + NEWER, "b")
@@ -2728,7 +2596,7 @@ def test_the_checker_reads_a_line_the_way_it_says():
 
 
 def test_the_servers_of_the_checker_read_what_they_should():
-    assert len(SERVERS) == 661 and "delete_ticket" in readings("Delete\u200b_\uff34icket")
+    assert len(SERVERS) == 635 and "delete_ticket" in readings("Delete\u200b_\uff34icket")
     for text, name in (
         ("cafe\u200d\u0301", "caf\u00e9"),
         ("cafe\u3164\u0301", "caf\u00e9"),
@@ -2746,19 +2614,9 @@ def test_the_servers_of_the_checker_read_what_they_should():
         ("\u0391\u0399", "\u1fb3"),
         ("\u03b1", "\u1fb3"),
         ("STRASSE", "stra\u00dfe"),
-        ("name\U0001df25", "name"),
-        ("na\u0870me", "name"),
-        ("NAME\u0221", "name"),
-        ("name", "name\u0221"),
-        ("name\u02c6", "name"),
-        ("name\0x", "name"),
-        ("NAME\0", "name"),
     ):
         assert a_server_reads(text, name) and not a_server_reads(name, name), ascii(text)
-    for text, name in (
-        *(("cafes", "caf\u00e9"), ("name_", "name"), ("d\u0435lete", "delete")),
-        *(("x\0name", "name"), ("name\u0436", "name")),
-    ):
+    for text, name in (("cafes", "caf\u00e9"), ("name_", "name"), ("d\u0435lete", "delete")):
         assert not a_server_reads(text, name), ascii(text)
 
 

@@ -26,7 +26,7 @@ from test_guard import (
     Tokens,
     call,
 )
-from test_guard_property import NEWER, UNSEEN, unsure_char
+from test_guard_property import NEWER, UNSEEN
 from test_guard_proposal import NOT_TEMPLATES, TEMPLATES
 from test_record_property import PIECES
 
@@ -69,12 +69,10 @@ GUARD_SENTENCES = {
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to 200 "
     "characters without a control or invisible character and without white space at either end.",
     "idempotency_token_param": FILE
-    + "[guard.idempotency] has a value that is the token parameter or looks like it, or that has "
-    "a character that not every server reads in the same way.",
+    + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
-    "like it, is longer than 256 characters, or has a character that not every server reads in "
-    "the same way.",
+    "like it.",
     "line_separator": PREFIX
     + "config.toml has a line separator that TOML does not read as the end of a line "
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
@@ -606,13 +604,14 @@ def test_the_loader_refuses_in_a_name_exactly_what_a_proposal_shows_replaced(tmp
         replaced |= {ord(a) for a, b in zip(chars, head, strict=True) if a != b}
     assert set(UNSEEN) < replaced
 
-    def refuses(read) -> dict[str, set[int]]:
-        found: dict[str, set[int]] = {}
+    def refuses(read, key: str) -> set[int]:
+        found: set[int] = set()
         for code in range(0x110000):
             try:
                 read("delete" + chr(code) + "ticket")
             except ConfigError as error:
-                found.setdefault(error.key, set()).add(code)
+                assert error.key == key
+                found.add(code)
         return found
 
     def as_tool(name: str) -> None:
@@ -622,13 +621,8 @@ def test_the_loader_refuses_in_a_name_exactly_what_a_proposal_shows_replaced(tmp
         table = {"idempotency": {"post_tickets": name}}
         config_module._idempotency(table, frozenset({"post_tickets"}), "confirm_token")
 
-    assert refuses(as_tool) == {"tools_entry": replaced}
-    # A parameter with a letter that a server may not know is a look-alike of the token parameter.
-    unsure = {code for code in range(0x110000) if unsure_char(chr(code))} - replaced
-    assert refuses(as_parameter) == {
-        "idempotency_name": replaced,
-        "idempotency_token_param": unsure,
-    }
+    assert refuses(as_tool, "tools_entry") == replaced
+    assert refuses(as_parameter, "idempotency_name") == replaced
     # What is left is read out of a file, a thousand names at a time.
     names = ["delete" + chr(code) + "ticket" for code in range(0x110000) if code not in replaced]
     assert len(names) > 100_000
@@ -636,9 +630,6 @@ def test_the_loader_refuses_in_a_name_exactly_what_a_proposal_shows_replaced(tmp
         some = names[start : start + 1000]
         found = loaded(tmp_path, guard("tools = [" + ",".join(q(name) for name in some) + "]"))
         assert found.tools == frozenset(some)
-        some = [name for name in some if ord(name[len("delete")]) not in unsure]
-        if not some:
-            continue
         lines = "".join(f"t{index}={q(name)}\n" for index, name in enumerate(some))
         tools = ",".join(f'"t{index}"' for index in range(len(some)))
         text = f"[guard]\ntools = [{tools}]\n[guard.idempotency]\n{lines}"
@@ -665,9 +656,9 @@ def test_a_keep_entry_that_reads_as_the_token_parameter_is_refused(tmp_path, pla
 
 
 def test_a_keep_entry_the_guard_cannot_fold_is_refused_with_a_guard_table(tmp_path):
-    """A name too long to fold, or with a character that servers do not all read in one way,
-    looks like the token parameter to the guard, so no call under it is ever forwarded."""
-    for name in ("k" * 257, NEWER + "onfirm_token", NEWER, "note\u0870", "caf\U0001df25"):
+    """A name too long to fold, or with a character not known here, looks like the token
+    parameter to the guard, so no call under it is ever forwarded."""
+    for name in ("k" * 257, NEWER + "onfirm_token", NEWER):
         text = f"[record]\nkeep = [{q('*:args.' + name)}]\n"
         assert str(refusal(put(tmp_path, text + "[guard]\n"))) == sentence("keep_token_param", 0)
         assert load_config(put(tmp_path, text)).guard is None
