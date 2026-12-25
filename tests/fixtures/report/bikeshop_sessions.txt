@@ -1,4 +1,4 @@
-Vetlayer report
+VetLayer report
 
 1. Totals
   Sessions: 4
@@ -54,7 +54,7 @@ Vetlayer report
   get_ticket_by_id           1
 
 5. Calls to write tools with no earlier read call
-  Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a tool it
+  Calls to a tool VetLayer classes as a write from its tool list entry, with no call to a tool it
   classes as a read earlier in the same session.
 
   Tool           Calls  Sessions

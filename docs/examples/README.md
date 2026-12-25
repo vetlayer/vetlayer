@@ -2,11 +2,11 @@
 
 ## What is here
 
-One directory per server host. Each holds `report.json`, the same report `vetlayer lint --format json` prints, and `report.md`, the same report as Markdown. `report.json` holds the server's name and version as the server reported them; for each tool its name, description, parameters and annotation hints as served, cut to fixed limits; and Vetlayer's findings, each once, in `findings`, naming its tool, with its fix and its evidence. It holds no raw schemas. `report.md` opens with the counts, a table of the fourteen rules and where to start, then lists what each rule found; each row shows the start of the tool's description, or the parameter for R6 and R7, cut at 160 characters, next to what the linter saw.
+One directory per server host. Each holds `report.json`, the same report `vetlayer lint --format json` prints, and `report.md`, the same report as Markdown. `report.json` holds the server's name and version as the server reported them; for each tool its name, description, parameters and annotation hints as served, cut to fixed limits; and VetLayer's findings, each once, in `findings`, naming its tool, with its fix and its evidence. It holds no raw schemas. `report.md` opens with the counts, a table of the fourteen rules and where to start, then lists what each rule found; each row shows the start of the tool's description, or the parameter for R6 and R7, cut at 160 characters, next to what the linter saw.
 
 ## How they were made
 
-On 2026-12-23, with Vetlayer 0.0.1 at commit `e7f60d1`. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers, so these reports are the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
+On 2026-12-23, with VetLayer 0.0.1 at commit `e7f60d1`. That version has nine static rules: R1, R2, R3, R4, R5, R6, R7, R9 and R11. Write detection reads a tool's annotations first (`readOnlyHint` true is a read, `destructiveHint` true is a write) and then a list of verbs in the tool's name that was calibrated on these three servers, so these reports are the cases the list was fitted to. The commands, with each key read from an environment variable and never typed:
 
 ```
 vetlayer lint --url https://api.githubcopilot.com/mcp/ --header "Authorization: Bearer $GITHUB_MCP_TOKEN" --format json --output docs/examples/api.githubcopilot.com/report.json
