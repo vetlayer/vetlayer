@@ -385,7 +385,9 @@ def _make_salt(path: Path) -> bytes | None:
     folder, `.salt-<32 hex digits>.tmp`, which is then linked to `path`: a link never replaces
     what is there. The temporary name is removed whatever happens, and a failure to remove it
     changes nothing else. One that a killed process left is not looked for: it is never read,
-    and it is not removed because it can belong to a process that is making its salt now.
+    and it is not removed because it can belong to a process that is making its salt now. After
+    a kill between the link and the removal it is a second name of the salt in use, so it is as
+    secret as `salt` itself.
     """
     salt = secrets.token_bytes(SALT_BYTES)
     temporary = path.with_name(f".salt-{secrets.token_hex(16)}.tmp")
