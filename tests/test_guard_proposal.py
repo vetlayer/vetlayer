@@ -747,7 +747,9 @@ def test_a_value_is_rendered_once_however_often_the_template_names_it(monkeypatc
     monkeypatch.setattr(guard_module, "_json", counted)
     arguments = {"a": ["x" * 500], "b": "y" * 500, "c": 3, "unused": [4]}
     carried = {"task": {"ttl": 5}}
-    for template in (None, " ".join(["{a}", "{b}", "{c}", "{none}"] * 300), "{a} {a} {a}", "z"):
+    cut_through = "y" * 2990 + "{b}"  # so the value is listed as well, from the one rendering
+    often = " ".join(["{a}", "{b}", "{c}", "{none}"] * 300)
+    for template in (None, often, "{a} {a} {a}", "z", cut_through):
         asked.clear()
         text = carrying(arguments, carried, template)
         values = [value for value in asked if value not in ("a", "b", "c", "unused", "task")]
