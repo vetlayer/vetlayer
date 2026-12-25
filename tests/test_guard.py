@@ -8,7 +8,16 @@ import hashlib
 import hmac
 import json
 
+import anyio
 import pytest
+from mcp import types as sdk
+from mcp.client.session import ClientSession
+from mcp.types.methods import SERVER_RESULTS, parse_server_result
+from mcp.types.version import (
+    HANDSHAKE_PROTOCOL_VERSIONS,
+    KNOWN_PROTOCOL_VERSIONS,
+    MODERN_PROTOCOL_VERSIONS,
+)
 
 import vetlayer.guard as guard_module
 import vetlayer.record as record
@@ -76,7 +85,11 @@ def refusal(request_id: object, cause: str) -> dict:
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {"content": [{"type": "text", "text": REFUSALS[cause]}], "isError": True},
+        "result": {
+            "content": [{"type": "text", "text": REFUSALS[cause]}],
+            "isError": True,
+            "resultType": "complete",
+        },
     }
 
 
@@ -1043,7 +1056,11 @@ def held(request_id: object, text: str) -> dict:
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {"content": [{"type": "text", "text": text}], "isError": True},
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": True,
+            "resultType": "complete",
+        },
     }
 
 
@@ -2421,7 +2438,7 @@ def test_an_answer_carries_its_line_and_is_serialised_once(monkeypatch):
     assert held_decision.line == serialise(held_decision.message)
     assert held_decision.line.startswith(b'{"jsonrpc":"2.0","id":"r-1","result":{"content":[{')
     assert tokens.token(0).encode() in held_decision.line
-    assert held_decision.line.endswith(b'"isError":true}}\n')
+    assert held_decision.line.endswith(b'"isError":true,"resultType":"complete"}}\n')
     assert held_decision.line.count(b"\n") == 1
     assert refused.line == serialise(refusal(2, "other_arguments"))
     assert dropped.line is None and forwarded.line is None
@@ -2790,3 +2807,140 @@ def test_decide_never_raises_and_never_forwards_what_it_cannot_read(name):
     assert decision.guard == "refused"
     assert MARK not in repr(decision) + repr(decision.message)
     assert made.forwarded_calls == 0
+
+
+# The answer as a client of each protocol version reads it
+
+ANSWERS = ("held", *CAUSES)
+RESULT_KEYS = ["content", "isError", "resultType"]
+
+
+def every_answer() -> dict[str, Decision]:
+    """The held answer and one refusal of each cause, as the guard returns them."""
+    found: dict[str, Decision] = {}
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    found["held"] = made.decide(call("delete_ticket", ARGS, "r-1"))
+    changed = confirming("delete_ticket", {"ticket_id": 8}, tokens.token(0))
+    found["other_arguments"] = made.decide(changed)
+    found["used"] = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    found["unknown_token"] = made.decide(confirming("delete_ticket", ARGS, "never-issued"))
+    hold(made, "delete_ticket", ARGS)
+    found["other_tool"] = made.decide(confirming("put_ticket_by_id", ARGS, tokens.token(1)))
+    found["lookalike"] = made.decide(call("Delete_Ticket", ARGS))
+    found["unreadable"] = made.decide(call("delete_ticket", [7]))
+    made.mark_token_param_taken("post_tickets")
+    found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tyre"}))
+
+    clock = Clock()
+    tokens = Tokens()
+    late = make(clock, tokens, expires_s=30)
+    hold(late, "delete_ticket", ARGS)
+    clock.now += 30
+    found["expired"] = late.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+
+    capped = make(max_calls=1)
+    assert_forwarded(capped.decide(call("get_tickets")))
+    found["cap"] = capped.decide(call("get_tickets", request_id=3))
+
+    broken = BrokenAtTheMethod(config(), Clock())
+    found["internal"] = broken.decide(call("delete_ticket", ARGS))
+    return found
+
+
+def test_every_answer_of_the_guard_is_here_once_and_is_what_its_name_says():
+    found = every_answer()
+    assert sorted(found) == sorted(ANSWERS)
+    assert len(ANSWERS) == 11
+    for name, decision in found.items():
+        assert decision.kind == "answer", name
+        assert decision.guard == ("held" if name == "held" else "refused"), name
+        assert decision.cause == (None if name == "held" else name), name
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+def test_the_result_of_an_answer_ends_with_the_result_type_in_the_message_and_on_the_line(name):
+    decision = every_answer()[name]
+    assert list(decision.message) == ["jsonrpc", "id", "result"]
+    result = decision.message["result"]
+    assert list(result) == RESULT_KEYS
+    assert result["isError"] is True
+    assert type(result["resultType"]) is str and result["resultType"] == "complete"
+    assert decision.line == serialise(decision.message)
+    assert decision.line.endswith(b'"isError":true,"resultType":"complete"}}\n')
+    assert decision.line.count(b'"resultType"') == 1
+    assert list(json.loads(decision.line)["result"]) == RESULT_KEYS
+
+
+def test_the_sdk_has_a_tools_call_result_for_every_protocol_version_it_knows():
+    """The two tests below run once for each version, so none may be left out without notice."""
+    assert MODERN_PROTOCOL_VERSIONS and HANDSHAKE_PROTOCOL_VERSIONS
+    assert sorted(KNOWN_PROTOCOL_VERSIONS) == sorted(
+        (*HANDSHAKE_PROTOCOL_VERSIONS, *MODERN_PROTOCOL_VERSIONS)
+    )
+    for version in KNOWN_PROTOCOL_VERSIONS:
+        assert ("tools/call", version) in SERVER_RESULTS, version
+
+
+def assert_the_tool_result_of(decision: Decision, parsed: object) -> None:
+    """`parsed` is the SDK's reading of the answer: an error result with the one text block."""
+    assert type(parsed) is sdk.CallToolResult
+    assert parsed.is_error is True
+    assert parsed.result_type == "complete"
+    text = decision.message["result"]["content"][0]["text"]
+    assert [(type(block), block.text) for block in parsed.content] == [(sdk.TextContent, text)]
+    assert parsed.structured_content is None
+    assert parsed.meta is None
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_sdk_takes_an_answer_for_a_tools_call_result_of_every_protocol_version(version, name):
+    """The SDK's own check of a `tools/call` result: the model of that protocol version, then
+    the model the client hands to its caller. The result is the one on the line."""
+    decision = every_answer()[name]
+    result = json.loads(decision.line)["result"]
+    assert_the_tool_result_of(decision, parse_server_result("tools/call", version, result))
+
+
+class Answering:
+    """Stands where the SDK client's transport would: every request gets the one result."""
+
+    def __init__(self, result: dict) -> None:
+        self.result = result
+        self.methods: list[str] = []
+
+    async def send_raw_request(self, method: str, params: object, opts: object = None) -> dict:
+        self.methods.append(method)
+        return copy.deepcopy(self.result)
+
+
+def client_at(version: str, result: dict) -> tuple[ClientSession, Answering]:
+    """The SDK's client as it is once `version` was negotiated, with no server behind it."""
+    answering = Answering(result)
+    session = ClientSession(dispatcher=answering)  # type: ignore[arg-type]
+    capabilities = sdk.ServerCapabilities()
+    if version in MODERN_PROTOCOL_VERSIONS:
+        session.adopt(sdk.DiscoverResult(supported_versions=[version], capabilities=capabilities))
+    else:
+        session.adopt(
+            sdk.InitializeResult(
+                protocol_version=version,
+                capabilities=capabilities,
+                server_info=sdk.Implementation(name="bikeshop", version="1"),
+            )
+        )
+    assert session.protocol_version == version
+    return session, answering
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_call_tool_of_the_sdk_client_returns_an_answer_at_every_protocol_version(version, name):
+    """`call_tool` raises on a result its protocol version does not allow; the client then
+    never sees the proposal, the token or the reason of a refusal."""
+    decision = every_answer()[name]
+    session, answering = client_at(version, json.loads(decision.line)["result"])
+    parsed = anyio.run(session.call_tool, "delete_ticket", dict(ARGS))
+    assert answering.methods == ["tools/call"]
+    assert_the_tool_result_of(decision, parsed)

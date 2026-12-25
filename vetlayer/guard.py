@@ -115,8 +115,10 @@ A refusal is answered when the message has a readable id (`vetlayer.record.id_ki
 answer to a refusal and to a held call is a JSON-RPC response with the request's id and a tool
 result: one text block and `isError` true, because nothing was done, and because a client that
 checks a successful result against the tool's output schema skips that check for an error
-result. The text of a refusal is one fixed entry of `REFUSALS`; it says what to do next and
-never repeats anything the client sent.
+result. The result ends with `"resultType": "complete"`, because from protocol version
+2026-07-28 on MCP requires that key of every result and a client rejects a result without it,
+while a client of an earlier version ignores the key. The text of a refusal is one fixed entry
+of `REFUSALS`; it says what to do next and never repeats anything the client sent.
 
 Tokens
 ======
@@ -729,15 +731,22 @@ _FORWARD = Decision("forward")
 
 
 def _result(request_id: object, text: str) -> dict[str, Any]:
-    """A JSON-RPC response that carries a tool result with one text block and `isError` true.
+    """A JSON-RPC response that carries a tool result with one text block, `isError` true and
+    `resultType` "complete", in that order.
 
     `isError` is true because nothing was done, and because a client that checks a successful
-    result against the tool's output schema skips that check for an error result.
+    result against the tool's output schema skips that check for an error result. `resultType`
+    is there because MCP requires it of every result from protocol version 2026-07-28 on; a
+    client of an earlier version ignores the key.
     """
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {"content": [{"type": "text", "text": text}], "isError": True},
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": True,
+            "resultType": "complete",
+        },
     }
 
 

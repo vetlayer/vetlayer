@@ -490,7 +490,9 @@ def answer_text(answer: object) -> str | None:
     result = answer["result"]
     if answer["jsonrpc"] != "2.0" or type(result) is not dict:
         return None
-    if set(result) != {"content", "isError"} or result["isError"] is not True:
+    if set(result) != {"content", "isError", "resultType"} or result["isError"] is not True:
+        return None
+    if type(result["resultType"]) is not str or result["resultType"] != "complete":
         return None
     content = result["content"]
     if type(content) is not list or len(content) != 1 or type(content[0]) is not dict:
