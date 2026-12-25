@@ -409,10 +409,10 @@ def test_an_unknown_extra_key_in_tools_call_params_keeps_pairing(tmp_path, key):
 
 
 def test_the_normalisation_is_one_definition():
-    assert record._fold("NA-me\u200b ") == "name"
-    assert record._fold("\uff4e\uff41\uff4d\uff45") == "name"
-    assert record._fold("_Meta") == "_meta"
-    assert record._fold("protocol_Version") == "protocol_version"
+    assert record.fold("NA-me\u200b ") == "name"
+    assert record.fold("\uff4e\uff41\uff4d\uff45") == "name"
+    assert record.fold("_Meta") == "_meta"
+    assert record.fold("protocol_Version") == "protocol_version"
 
 
 # BLANK
@@ -638,7 +638,7 @@ def test_every_one_character_substitute_of_a_read_key_looks_like_it():
         for index, letter in enumerate(key):
             for char in wanted.get(letter, ()):
                 twin = key[:index] + char + key[index + 1 :]
-                if record._fold(twin) != record._fold(key):
+                if record.fold(twin) != record.fold(key):
                     missed.append((key, twin))
     assert not missed, missed[:5]
 
