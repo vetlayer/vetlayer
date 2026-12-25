@@ -167,6 +167,9 @@ the upstream, the command line or an exception. No `Exception` reaches the threa
 A `BaseException` that is not an `Exception`, out of the clock a caller gives `relay_stdio`,
 does, and it ends the thread it was raised in. When that is the thread that reads the client,
 the line it was deciding and all that follow are not forwarded, and the child's stdin is closed.
+With the guard on, the client's input then counts as at its end, and the same holds when an
+`Exception` ends that thread: a child that lingers is ended by the grace and kill ladder once
+nobody reads the proxy's stdout, and the recorder's reason is then `timeout`.
 
 The relay uses `select.poll` and process groups, so it runs on POSIX systems only; importing
 this module does not need either.
@@ -961,7 +964,6 @@ class _GuardedRelay(_Relay):
                     data = b""
                 if not data:
                     self._client_lines(sink, splitter.flush(), b"", cap)
-                    self.client_eof.set()
                     break
                 self._record("client", data)
                 if not self._client_lines(sink, splitter.feed(data), b"\n", cap):
@@ -969,6 +971,9 @@ class _GuardedRelay(_Relay):
         except Exception:
             self.failures += 1
         finally:
+            # Nothing reads the client from here on, whatever ended the loop, so its end of
+            # input cannot be seen: it counts as seen, and the session ends by the same rules.
+            self.client_eof.set()
             try:
                 stdin.close()
             except OSError:

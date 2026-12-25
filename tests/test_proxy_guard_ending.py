@@ -373,7 +373,6 @@ def test_a_failed_write_to_the_client_ends_the_session_by_the_grace_step_whateve
             kill_pid_file(pid_file)
             runner.join(WAIT)
         assert relay.client_gone.is_set()
-        assert not relay.client_eof.is_set()
         assert not select.select([client_out], [], [], 0)[0]
         assert_nothing_held(relay)
     assert_dead(read_pid(pid_file))
@@ -482,6 +481,58 @@ def test_what_is_not_an_exception_ends_the_thread_and_nothing_more_is_forwarded(
             outcome = session.finish()
     assert seen == [(Interrupt, "vetlayer-proxy-in")]
     assert outcome.guard == GuardCounts()
+
+
+# The thread that reads the client fails
+
+# The upstream of `Session`, which stays when its input has ended, and is silent.
+STAYS = f"""
+import signal, sys
+sys.path.insert(0, {str(SHOP_UPSTREAM.parent)!r})
+import shop_upstream
+shop_upstream.main()
+while True:
+    signal.pause()
+"""
+
+
+@pytest.mark.parametrize("fault", [RuntimeError, Interrupt])
+def test_a_fault_in_the_thread_that_reads_the_client_does_not_keep_the_session_when_it_leaves(
+    tmp_path, monkeypatch, fault
+):
+    """The chunk the thread fails on and what the client sends after it are not forwarded. The
+    server ignores the end of its input, so it is ended by the grace step."""
+    failing = threading.Event()
+    real = stdio.LineSplitter.feed
+
+    def feed(splitter, data):
+        if failing.is_set() and threading.current_thread().name == "vetlayer-proxy-in":
+            raise fault
+        return real(splitter, data)
+
+    monkeypatch.setattr(stdio.LineSplitter, "feed", feed)
+    script = tmp_path / "stays_upstream.py"
+    script.write_text(STAYS)
+    argv = [sys.executable, str(script), str(tmp_path / "upstream.log")]
+    timings = Timings(grace=0.3, kill_after=60.0, drain=5.0, recorder=30.0)
+    seen = []
+    with monkeypatch.context() as patched:
+        patched.setattr(threading, "excepthook", lambda args: seen.append(args.exc_type))
+        with Session(tmp_path, config(), argv=argv, timings=timings) as session:
+            session.works(100)
+            failing.set()
+            session.send(line(ping(1)) + line(call("delete_ticket", ARGS, 2)))
+            wait_until(lambda: not pump_alive("in"), what="the thread to end")
+            failing.clear()
+            session.send(line(ping(3)))
+            session.stop_reading()
+            session.close()
+            outcome = session.finish(code=128 + signal.SIGTERM)
+    assert session.upstream == line(ping(100))
+    assert seen == ([Interrupt] if fault is Interrupt else [])
+    assert outcome.failures == (0 if fault is Interrupt else 1)
+    assert outcome.guard == GuardCounts()
+    assert events(session.directory)[-1]["reason"] == "timeout"
 
 
 # The upstream closes its stdin
