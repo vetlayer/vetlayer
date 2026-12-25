@@ -386,8 +386,14 @@ def _make_salt(path: Path) -> bytes | None:
     what is there. The temporary name is removed whatever happens, and a failure to remove it
     changes nothing else. One that a killed process left is not looked for: it is never read,
     and it is not removed because it can belong to a process that is making its salt now. After
-    a kill between the link and the removal it is a second name of the salt in use, so it is as
-    secret as `salt` itself.
+    a kill between the link and the removal, or a failed removal, it is a second name of the
+    salt in use, so it is as secret as `salt` itself.
+
+    Without the flush a power loss soon after the link could leave an empty `salt`, which every
+    later start refuses. The flush runs only when a folder gets its first salt. It has no time
+    limit, and the proxy makes the salt after it starts the upstream and before it relays
+    anything, so a stalled disk holds up the start of that session. A file system that refuses
+    the flush gives an `OSError`, like any other step that fails.
     """
     salt = secrets.token_bytes(SALT_BYTES)
     temporary = path.with_name(f".salt-{secrets.token_hex(16)}.tmp")
