@@ -7,8 +7,8 @@ OUT_DIR ends up holding what a user's `.vetlayer` directory holds: `config.toml`
 through the `mcp` SDK's stdio client, runs `tools/list` and its calls against
 `examples/bikeshop/server.py`, and closes cleanly. Three of them use the client's `legacy` mode
 (it opens with `initialize`); `discover` uses the default mode, which opens with
-`server/discover` and carries the client's and the server's identity in `_meta`. No model is involved and nothing leaves this
-machine: client, proxy and server talk over pipes.
+`server/discover` and carries the client's and the server's identity in `_meta`. No model is
+involved and nothing leaves this machine: client, proxy and server talk over pipes.
 
 The salt is fixed so that `args_hash` is the same on every recording. It is a sentence, not a
 secret, and it is never committed. The upstream command line (this interpreter and the path of
