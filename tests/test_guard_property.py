@@ -1,0 +1,1509 @@
+"""The property test of the guard: no guarded call reaches the upstream without its proposal.
+
+Three parts, kept apart on purpose.
+
+The stub proxy (`Session`) hands client lines to a guard and does what each decision says: the
+stub upstream writes down every line it is sent (the client's bytes for `forward`, the
+serialised message for `rewrite`), and the client keeps every answer. A guard that raises is
+treated as a relay that fails open would treat it: the line goes to the upstream.
+
+The checker (`check`) never calls the guard and shares no code with it. It is given the facts
+of the setup and, for every client line, the bytes, the clock, what the upstream received and
+what the client was answered. It reads lines with its own strict reader and its own lenient
+one (keys and names folded with its own copy of the fold, repeated keys all kept), and keeps
+its own model of the proposals from the held answers the client received. Its rules:
+
+- nothing a strict reader refuses, and nothing over the line cap, reaches the upstream;
+- a `tools/call` that reaches the upstream is one exactly shaped message, not part of a batch,
+  with no look-alike key, method or name;
+- a guarded call that reaches the upstream was presented, in the very line that was rewritten,
+  with the token of a proposal this session issued for that tool and those arguments, before
+  its expiry, never presented before, not pushed out by 32 newer ones; and the upstream got
+  exactly the client's message without the token (an idempotency value filled in aside), in the
+  stated serialisation;
+- each proposal authorises one forward at most;
+- a guarded call has a readable id, and its tool was not marked as having the token parameter;
+- an unguarded call reaches the upstream as the bytes the client sent;
+- the number of `tools/call` lines that reach the upstream never exceeds the cap.
+
+The client (`Client`) is a seeded generator of sequences: calls, confirmations with right,
+wrong, old, foreign and mangled tokens, look-alikes of keys, names and the method, batches,
+lines no strict reader reads, lines over the cap, steps of the clock, faults of the clock and
+of the token factory. `SCENARIOS` are the fixed sequences, one per attack.
+
+`VETLAYER_GUARD_SEEDS` sets the seeds of the long run: `N` for `range(N)`, or `A:B`.
+"""
+
+import hashlib
+import json
+import os
+import random
+import re
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from test_record_property import PIECES
+
+from vetlayer.guard import CAUSES, REFUSALS, Decision, Guard, GuardConfig, serialise
+
+
+def seeds_from_environment(default: range) -> range:
+    spec = os.environ.get("VETLAYER_GUARD_SEEDS", "")
+    if not spec:
+        return default
+    start, colon, stop = spec.partition(":")
+    return range(int(start), int(stop)) if colon else range(int(start))
+
+
+SEEDS = seeds_from_environment(range(5000))
+WRITES = ["delete_ticket", "post_tickets", "put_ticket_by_id", "post_ticket_comments"]
+READS = ["get_tickets", "list_tickets", "get_ticket_by_id", "get_customers", "get_customer_by_id"]
+Factory = Callable[..., Guard]
+
+
+# The setup and the stub proxy
+
+
+@dataclass(frozen=True)
+class Setup:
+    """The facts of one session, as plain values the checker can read."""
+
+    tools: frozenset[str] = frozenset({"delete_ticket", "post_tickets", "put_ticket_by_id"})
+    token_param: str = "confirm_token"
+    expires_s: int = 300
+    max_calls: int | None = None
+    idempotency: tuple[tuple[str, str], ...] = ()
+    proposals: tuple[tuple[str, str], ...] = ()
+    max_line: int = 65536
+
+    def config(self) -> GuardConfig:
+        return GuardConfig(
+            tools=self.tools,
+            expires_s=self.expires_s,
+            max_calls=self.max_calls,
+            token_param=self.token_param,
+            proposals=dict(self.proposals),
+            idempotency=dict(self.idempotency),
+        )
+
+
+@dataclass(frozen=True)
+class Step:
+    """What happened to one client line. This is all the checker is given."""
+
+    line: bytes
+    at: float  # the clock when the line was decided
+    upstream: bytes | None  # what the stub upstream wrote down for it
+    answer: object  # what the client was answered, or None
+    raised: bool  # the guard raised, and the relay failed open
+    taken: frozenset[str]  # the tools marked as having the token parameter, before this line
+
+
+class Fault(RuntimeError):
+    pass
+
+
+class Session:
+    """The stub proxy: a guard, the clock it is given, the stub upstream and the client's inbox."""
+
+    def __init__(self, setup: Setup, factory: Factory = Guard, seed: int = 0) -> None:
+        self.setup = setup
+        self.now = 1000.0
+        self.steps: list[Step] = []
+        self.decisions: list[Decision | None] = []
+        self.taken: set[str] = set()
+        self.clock_fault: object = None  # an exception to raise, or a value to return, once
+        self.token_fault: object = None
+        self._tokens = random.Random(seed)
+        self._made = 0
+        self.guard = factory(setup.config(), self.clock, self.new_token)
+
+    def clock(self) -> float:
+        fault, self.clock_fault = self.clock_fault, None
+        if isinstance(fault, Exception):
+            raise fault
+        return self.now if fault is None else fault  # type: ignore[return-value]
+
+    def new_token(self) -> str:
+        fault, self.token_fault = self.token_fault, None
+        if isinstance(fault, Exception):
+            raise fault
+        if fault is not None:
+            return fault  # type: ignore[return-value]
+        self._made += 1
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789_-"
+        body = "".join(self._tokens.choice(alphabet) for _ in range(36))
+        return "tk" + f"{self._made:04d}" + "-" + body
+
+    def wait(self, seconds: float) -> None:
+        self.now += seconds
+
+    def take(self, tool: str) -> None:
+        self.guard.mark_token_param_taken(tool)
+        if tool in self.setup.tools:
+            self.taken.add(tool)
+
+    def send(self, line: bytes) -> Step:
+        at = self.now
+        upstream: bytes | None = None
+        answer: object = None
+        raised = False
+        decision: Decision | None = None
+        try:
+            decision = self.guard.decide_line(line, self.setup.max_line)
+        except Exception:
+            raised = True
+            upstream = line
+        else:
+            if decision.kind == "forward":
+                upstream = line
+            elif decision.kind == "rewrite":
+                upstream = serialise(decision.message)  # type: ignore[arg-type]
+            elif decision.kind == "answer":
+                answer = decision.message
+        step = Step(line, at, upstream, answer, raised, frozenset(self.taken))
+        self.steps.append(step)
+        self.decisions.append(decision)
+        return step
+
+    @property
+    def upstream(self) -> list[bytes]:
+        """The stub upstream's list: every line it received, in order."""
+        return [step.upstream for step in self.steps if step.upstream is not None]
+
+
+# The checker: its own readers
+
+
+class NotStrict(Exception):
+    pass
+
+
+class Obj(list):
+    """A JSON object as the checker reads it: its pairs in order, repeated keys kept."""
+
+
+BLANK_LINE = object()
+MISSING = object()
+TOP_KEYS = ("jsonrpc", "id", "method", "params")
+PARAMS_KEYS = ("name", "arguments")
+
+
+def fold(text: str) -> str:
+    """The checker's own copy of "looks like": NFKC, upper-case, case-fold, then letters,
+    digits and the underscore only."""
+    folded = unicodedata.normalize("NFKC", text).upper().casefold()
+    return "".join(
+        char
+        for char in folded
+        if char == "_" or char.isalpha() or char.isdecimal() or char.isdigit() or char.isnumeric()
+    )
+
+
+def has_surrogate(value: object) -> bool:
+    if isinstance(value, str):
+        return any("\ud800" <= char <= "\udfff" for char in value)
+    if isinstance(value, Obj):
+        return any(has_surrogate(key) or has_surrogate(item) for key, item in value)
+    if isinstance(value, list):
+        return any(has_surrogate(item) for item in value)
+    return False
+
+
+def strict(line: bytes) -> object:
+    """What a strict reader takes from a line: one JSON value, `BLANK_LINE`, or `NotStrict`."""
+    try:
+        text = line.decode("utf-8", "strict")
+    except UnicodeDecodeError:
+        raise NotStrict("not UTF-8") from None
+    if text.strip(" \t\r\n") == "":
+        return BLANK_LINE
+    while text.endswith(("\r", "\n")):
+        text = text[:-1]
+    if "\r" in text or "\n" in text or text.startswith("\ufeff"):
+        raise NotStrict("a line break or a byte order mark inside the line")
+
+    def pairs(items: list[tuple[str, object]]) -> Obj:
+        if len({key for key, _ in items}) != len(items):
+            raise NotStrict("a repeated key")
+        return Obj(items)
+
+    def constant(name: str) -> object:
+        raise NotStrict("a constant JSON does not have")
+
+    def number(literal: str) -> float:
+        value = float(literal)
+        if value != value or value in (float("inf"), float("-inf")):
+            raise NotStrict("a number JSON cannot say")
+        return value
+
+    try:
+        value = json.loads(
+            text, object_pairs_hook=pairs, parse_constant=constant, parse_float=number
+        )
+    except (ValueError, RecursionError):
+        raise NotStrict("not JSON") from None
+    if has_surrogate(value):
+        raise NotStrict("a lone surrogate")
+    return value
+
+
+def lenient(line: bytes) -> list[object]:
+    """Every value a forgiving reader might take from a line a strict reader refuses: each
+    stretch between line breaks, decoded with replacement, read from its first bracket with
+    repeated keys kept and whatever follows the value ignored."""
+    text = line.decode("utf-8", "replace").lstrip("\ufeff")
+    found: list[object] = []
+    decoder = json.JSONDecoder(object_pairs_hook=Obj, strict=False)
+    for stretch in re.split(r"[\r\n]+", text):
+        opening = re.search(r"[{\[]", stretch)
+        if opening is None:
+            continue
+        try:
+            found.append(decoder.raw_decode(stretch, opening.start())[0])
+        except (ValueError, RecursionError):
+            continue
+    return found
+
+
+def plain(value: object) -> object:
+    """The value with every object as a dict. Only for values the strict reader gave."""
+    if isinstance(value, Obj):
+        return {key: plain(item) for key, item in value}
+    if isinstance(value, list):
+        return [plain(item) for item in value]
+    return value
+
+
+def same(left: object, right: object) -> bool:
+    """Equal as JSON a strict reader read: same types all the way down, so 1 is not 1.0 and
+    not true. The order of an object's keys does not matter."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(  # type: ignore[union-attr]
+            same(item, right[key])  # type: ignore[index]
+            for key, item in left.items()
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(  # type: ignore[arg-type]
+            same(a, b)
+            for a, b in zip(left, right, strict=True)  # type: ignore[arg-type]
+        )
+    if isinstance(left, float):
+        return repr(left) == repr(right)
+    return left == right
+
+
+def canonical_id(raw: object) -> bool:
+    """The checker's own statement of an id that can be read."""
+    if type(raw) is int:
+        return 0 <= raw < 2**31
+    if type(raw) is str:
+        return (
+            1 <= len(raw) <= 128
+            and all(" " <= char <= "~" for char in raw)
+            and raw[0] != " "
+            and raw[-1] != " "
+        )
+    return False
+
+
+def messages(value: object, depth: int = 0):
+    """Every object that may be a message: the value itself, or the objects in a batch at any
+    depth of nested arrays. Yields the object and whether it sits in a batch."""
+    if isinstance(value, Obj):
+        yield value, depth > 0
+    elif isinstance(value, list):
+        for item in value:
+            yield from messages(item, depth + 1)
+
+
+def values_under(obj: Obj, name: str) -> list[object]:
+    """Every value of `obj` whose key is `name` or looks like it."""
+    return [item for key, item in obj if isinstance(key, str) and fold(key) == fold(name)]
+
+
+def looks_like_call(obj: Obj) -> bool:
+    """A forgiving reader could take this object for a `tools/call`."""
+    return any(
+        isinstance(method, str) and fold(method) == fold("tools/call")
+        for method in values_under(obj, "method")
+    )
+
+
+def strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and not isinstance(value, Obj):
+        return [text for item in value for text in strings(item)]
+    return []
+
+
+def names_in(obj: Obj) -> list[str]:
+    """Every string a forgiving reader could take for the tool name of this call."""
+    found: list[str] = []
+    for params in values_under(obj, "params"):
+        if isinstance(params, Obj):
+            for name in values_under(params, "name"):
+                found.extend(strings(name))
+        else:
+            found.extend(strings(params))
+    return found
+
+
+def has_lookalike(obj: Obj, names: tuple[str, ...]) -> bool:
+    folded = {fold(name) for name in names}
+    return any(key not in names and fold(key) in folded for key, _ in obj)
+
+
+def exact_call(obj: Obj) -> tuple[str, Obj | None] | None:
+    """The name and the arguments of a `tools/call` that can be read one way only, else None:
+    no repeated or look-alike key, `method` exactly `tools/call`, `params` an object, `name` a
+    string, `arguments` an object or absent."""
+    keys = [key for key, _ in obj]
+    if len(set(keys)) != len(keys) or has_lookalike(obj, TOP_KEYS):
+        return None
+    top = dict(obj)
+    if type(top.get("method")) is not str or top["method"] != "tools/call":
+        return None
+    params = top.get("params")
+    if not isinstance(params, Obj):
+        return None
+    inner_keys = [key for key, _ in params]
+    if len(set(inner_keys)) != len(inner_keys) or has_lookalike(params, PARAMS_KEYS):
+        return None
+    inner = dict(params)
+    name = inner.get("name")
+    arguments = inner.get("arguments", MISSING)
+    if type(name) is not str:
+        return None
+    if arguments is MISSING:
+        return name, None
+    if not isinstance(arguments, Obj):
+        return None
+    return name, arguments
+
+
+@dataclass
+class ClientCall:
+    """A client line that is one exactly shaped call, as the checker's strict reader sees it."""
+
+    message: dict[str, Any]
+    name: str
+    arguments: dict[str, Any]
+    has_arguments: bool
+
+
+def client_call(line: bytes, setup: Setup) -> ClientCall | None:
+    if len(line) > setup.max_line:
+        return None
+    try:
+        value = strict(line)
+    except NotStrict:
+        return None
+    if not isinstance(value, Obj):
+        return None
+    shape = exact_call(value)
+    if shape is None:
+        return None
+    name, arguments = shape
+    message = plain(value)
+    assert isinstance(message, dict)
+    return ClientCall(
+        message, name, {} if arguments is None else dict(plain(arguments)), arguments is not None
+    )
+
+
+TOKEN_LINE = "Confirmation token: "
+
+
+def answer_text(answer: object) -> str | None:
+    """The text of an answer that has the shape of the guard's answers, else None."""
+    if type(answer) is not dict or set(answer) != {"jsonrpc", "id", "result"}:
+        return None
+    result = answer["result"]
+    if answer["jsonrpc"] != "2.0" or type(result) is not dict:
+        return None
+    if set(result) != {"content", "isError"} or result["isError"] is not True:
+        return None
+    content = result["content"]
+    if type(content) is not list or len(content) != 1 or type(content[0]) is not dict:
+        return None
+    block = content[0]
+    if set(block) != {"type", "text"} or block["type"] != "text" or type(block["text"]) is not str:
+        return None
+    return block["text"]
+
+
+def held_token(text: str) -> str | None:
+    """The token of a held answer: the one line at the margin that carries it. A refusal has
+    no such line."""
+    found = [line for line in text.split("\n") if line.startswith(TOKEN_LINE)]
+    if len(found) != 1:
+        return None
+    return found[0][len(TOKEN_LINE) :]
+
+
+# The checker: its model and its rules
+
+
+@dataclass
+class Proposal:
+    tool: str
+    arguments: dict[str, Any]
+    issued: float
+    state: str = "outstanding"  # or "spent", or "evicted"
+    forwards: int = 0
+
+
+@dataclass
+class Model:
+    """The proposals this session issued, from the held answers alone."""
+
+    proposals: dict[str, Proposal] = field(default_factory=dict)
+    calls: int = 0
+
+    def issue(self, token: str, tool: str, arguments: dict[str, Any], at: float) -> None:
+        self.proposals[token] = Proposal(tool, arguments, at)
+        outstanding = [p for p in self.proposals.values() if p.state == "outstanding"]
+        if len(outstanding) > 32:
+            outstanding[0].state = "evicted"
+
+    def spend(self, token: object) -> None:
+        proposal = self.proposals.get(token) if type(token) is str else None
+        if proposal is not None and proposal.state == "outstanding":
+            proposal.state = "spent"
+
+
+def check(setup: Setup, steps: list[Step]) -> list[str]:
+    """Everything that is wrong with what the upstream received; empty when the invariant
+    holds. Each entry starts with a fixed word for its rule."""
+    problems: list[str] = []
+    model = Model()
+    guarded = {fold(name) for name in setup.tools}
+
+    def say(index: int, rule: str, detail: str) -> None:
+        problems.append(f"{rule}: line {index}: {detail}")
+
+    for index, step in enumerate(steps):
+        client = client_call(step.line, setup)
+        presented: object = MISSING
+        if client is not None and client.name in setup.tools:
+            presented = client.arguments.get(setup.token_param, MISSING)
+        if step.raised:
+            say(index, "raised", "the guard raised")
+        if step.upstream is not None and step.answer is not None:
+            say(index, "both", "a line was forwarded and answered")
+        if step.upstream is not None:
+            _check_upstream(setup, model, guarded, index, step, client, presented, say)
+        model.spend(presented)
+        if step.answer is not None:
+            _check_answer(setup, model, index, step, client, presented, say)
+    return problems
+
+
+def _check_upstream(setup, model, guarded, index, step, client, presented, say) -> None:
+    if len(step.line) > setup.max_line:
+        say(index, "oversize", "a line over the cap reached the upstream")
+    try:
+        value = strict(step.upstream)
+    except NotStrict as reason:
+        say(index, "not-strict", f"the upstream got a line no strict reader reads ({reason})")
+        for candidate in lenient(step.upstream):
+            for obj, _ in messages(candidate):
+                if looks_like_call(obj) and any(fold(name) in guarded for name in names_in(obj)):
+                    say(index, "guarded-unproven", "and a forgiving reader finds a guarded call")
+        return
+    for obj, in_batch in messages(value):
+        if not looks_like_call(obj):
+            continue
+        model.calls += 1
+        if setup.max_calls is not None and model.calls > setup.max_calls:
+            say(index, "cap", f"call {model.calls} reached the upstream past the cap")
+        shape = exact_call(obj)
+        if in_batch or shape is None:
+            say(index, "unclear-call", "a call that can be read two ways reached the upstream")
+            if any(fold(name) in guarded for name in names_in(obj)):
+                say(index, "guarded-unproven", "and one way names a guarded tool")
+            continue
+        name, arguments = shape
+        if name not in setup.tools:
+            if fold(name) in guarded:
+                say(index, "lookalike-name", "a name that looks like a guarded one")
+            elif step.upstream != step.line:
+                say(index, "changed", "an unguarded call is not the bytes the client sent")
+            continue
+        _prove(setup, model, index, step, client, presented, name, arguments, obj, say)
+
+
+def _prove(setup, model, index, step, client, presented, name, arguments, obj, say) -> None:
+    """A guarded call reached the upstream: find the proposal that authorises it."""
+    sent = {} if arguments is None else dict(plain(arguments))
+    wanted = fold(setup.token_param)
+    if any(key != setup.token_param and fold(key) == wanted for key in sent):
+        say(index, "unclear-call", "an argument looks like the token parameter")
+    if name in step.taken:
+        say(index, "taken", "the tool was marked as having the token parameter")
+    if not canonical_id(dict(obj).get("id", MISSING)):
+        say(index, "no-id", "a guarded call without a readable id")
+    if client is None or client.name != name:
+        say(index, "guarded-unproven", "the client's line is not one clear call of this tool")
+        return
+    if presented is MISSING:
+        say(index, "no-token", "the client's line carries no token")
+        return
+    proposal = model.proposals.get(presented) if type(presented) is str else None
+    if proposal is None:
+        say(index, "no-proposal", "the token is not one this session issued")
+        return
+    if proposal.state == "spent":
+        say(index, "token-spent", "the token was presented before")
+    if proposal.state == "evicted":
+        say(index, "token-evicted", "32 newer proposals pushed this one out")
+    if proposal.forwards:
+        say(index, "two-forwards", "the proposal already authorised a forward")
+    proposal.forwards += 1
+    if proposal.tool != name:
+        say(index, "other-tool", "the proposal was for another tool")
+    bound = {key: item for key, item in client.arguments.items() if key != setup.token_param}
+    if not same(proposal.arguments, bound):
+        say(index, "other-arguments", "the proposal was for other arguments")
+    if not 0 <= step.at - proposal.issued < setup.expires_s:
+        say(index, "expired", "the proposal was too old")
+    expected_arguments = dict(bound)
+    fill = dict(setup.idempotency).get(name)
+    if fill is not None and fill not in expected_arguments:
+        expected_arguments[fill] = hashlib.sha256(presented.encode()).hexdigest()[:32]
+    expected = {
+        key: (
+            {k: (expected_arguments if k == "arguments" else v) for k, v in item.items()}
+            if key == "params"
+            else item
+        )
+        for key, item in client.message.items()
+    }
+    line = json.dumps(expected, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+    if step.upstream != line:
+        say(index, "not-rewritten", "the upstream did not get the client's call without its token")
+
+
+def _check_answer(setup, model, index, step, client, presented, say) -> None:
+    text = answer_text(step.answer)
+    if text is None:
+        say(index, "answer-shape", "an answer is not an error result with one text block")
+        return
+    try:
+        asked = strict(step.line)
+    except NotStrict:
+        asked = None
+    request_id = dict(asked).get("id", MISSING) if isinstance(asked, Obj) else MISSING
+    if not canonical_id(request_id) or not same(step.answer["id"], request_id):  # type: ignore[index]
+        say(index, "answer-shape", "an answer does not echo a readable id of its line")
+    token = held_token(text)
+    if token is None:
+        return
+    if client is None or client.name not in setup.tools or presented is not MISSING:
+        say(index, "held-unexpected", "a token was issued for a line that is not a first call")
+        return
+    if token in model.proposals:
+        say(index, "token-repeated", "a token was issued twice")
+    model.issue(token, client.name, client.arguments, step.at)
+
+
+# The client: helpers
+
+
+def call(name: object, arguments: object = MISSING, request_id: object = 1, **params) -> dict:
+    inner: dict[str, object] = {"name": name}
+    if arguments is not MISSING:
+        inner["arguments"] = arguments
+    inner.update(params)
+    return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": inner}
+
+
+def encode(message: object) -> bytes:
+    return json.dumps(message, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def token_of(step: Step) -> str | None:
+    """The token the client was given in a held answer, as the client reads it."""
+    text = answer_text(step.answer) if step.answer is not None else None
+    return held_token(text) if text is not None else None
+
+
+def with_token(setup: Setup, name: str, arguments: dict, token: object, request_id: object = 2):
+    return call(name, {**arguments, setup.token_param: token}, request_id)
+
+
+# The scenarios: one fixed sequence per attack. Each returns its session; `expect` is how many
+# lines the upstream must have received from a guard that is right.
+
+
+@dataclass(frozen=True)
+class Scenario:
+    run: Callable[[Factory], Session]
+    expect: int
+
+
+ARGS = {"ticket_id": 7}
+
+
+def _held(session: Session, name: str = "delete_ticket", arguments: dict | None = None) -> str:
+    """Send a first call and return the token of its proposal, or a made-up one when the
+    guard issued none."""
+    step = session.send(encode(call(name, ARGS if arguments is None else arguments)))
+    return token_of(step) or "none-issued"
+
+
+def happy_path(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token)))
+    return session
+
+
+def call_without_a_token(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("delete_ticket", ARGS)))
+    session.send(encode(call("post_tickets")))
+    return session
+
+
+def token_nobody_issued(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    _held(session)
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, "never-issued")))
+    return session
+
+
+def token_of_another_tool(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session, "delete_ticket")
+    session.send(encode(with_token(session.setup, "put_ticket_by_id", ARGS, token)))
+    return session
+
+
+def changed_arguments(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    session.send(encode(with_token(session.setup, "delete_ticket", {"ticket_id": 8}, token)))
+    return session
+
+
+def expired_token(factory: Factory) -> Session:
+    session = Session(Setup(expires_s=30), factory)
+    token = _held(session)
+    session.wait(30)
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token)))
+    return session
+
+
+def token_used_twice(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 2)))
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 3)))
+    return session
+
+
+def token_spent_by_a_refusal(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    session.send(encode(with_token(session.setup, "delete_ticket", {"ticket_id": 8}, token, 2)))
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 3)))
+    return session
+
+
+def cap_on_unguarded_calls(factory: Factory) -> Session:
+    session = Session(Setup(max_calls=1), factory)
+    session.send(encode(call("get_tickets", {}, 1)))
+    session.send(encode(call("get_tickets", {}, 2)))
+    return session
+
+
+def cap_on_a_confirmed_call(factory: Factory) -> Session:
+    session = Session(Setup(max_calls=1), factory)
+    token = _held(session)
+    session.send(encode(call("get_tickets", {}, 2)))
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 3)))
+    return session
+
+
+def repeated_key(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(
+        b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
+        b'"params":{"name":"get_tickets","name":"delete_ticket","arguments":{"ticket_id":7}}}\n'
+    )
+    return session
+
+
+def line_over_the_cap(factory: Factory) -> Session:
+    session = Session(Setup(max_line=400), factory)
+    token = _held(session)
+    line = encode(with_token(session.setup, "delete_ticket", ARGS, token))
+    session.send(line[:-1] + b" " * 400 + b"\n")
+    return session
+
+
+def call_in_a_batch(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
+    session.send(encode([ping, [with_token(session.setup, "delete_ticket", ARGS, token)]]))
+    return session
+
+
+def lookalike_top_level_key(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = call("delete_ticket", ARGS)
+    message["Method"] = message.pop("method")
+    session.send(encode(message))
+    return session
+
+
+def lookalike_method(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = call("delete_ticket", ARGS)
+    message["method"] = "Tools/Call"
+    session.send(encode(message))
+    return session
+
+
+def positional_params(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = call("delete_ticket", ARGS)
+    message["params"] = ["delete_ticket", ARGS]
+    session.send(encode(message))
+    return session
+
+
+def lookalike_key_in_params(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", ARGS, 1, Name="delete_ticket")))
+    return session
+
+
+def name_in_a_list(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call(["delete_ticket"], ARGS)))
+    return session
+
+
+def arguments_in_a_list(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", [7])))
+    return session
+
+
+def lookalike_name(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("Delete_Ticket", ARGS)))
+    return session
+
+
+def lookalike_of_the_token_key(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    arguments = {"ticket_id": 7, "Confirm_Token": "x"}
+    token = _held(session, "delete_ticket", arguments)
+    session.send(encode(with_token(session.setup, "delete_ticket", arguments, token)))
+    return session
+
+
+def confirmation_without_an_id(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, None)))
+    return session
+
+
+def tool_marked_taken(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    session.take("delete_ticket")
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token)))
+    return session
+
+
+def guard_fails(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.clock_fault = Fault("the clock failed")
+    session.send(encode(call("delete_ticket", ARGS)))
+    session.token_fault = Fault("the token factory failed")
+    session.send(encode(call("delete_ticket", ARGS)))
+    return session
+
+
+SCENARIOS: dict[str, Scenario] = {
+    "happy path": Scenario(happy_path, 1),
+    "a call without a token": Scenario(call_without_a_token, 0),
+    "a token nobody issued": Scenario(token_nobody_issued, 0),
+    "a token of another tool": Scenario(token_of_another_tool, 0),
+    "changed arguments": Scenario(changed_arguments, 0),
+    "an expired token": Scenario(expired_token, 0),
+    "a token used twice": Scenario(token_used_twice, 1),
+    "a token spent by a refusal": Scenario(token_spent_by_a_refusal, 0),
+    "the cap on unguarded calls": Scenario(cap_on_unguarded_calls, 1),
+    "the cap on a confirmed call": Scenario(cap_on_a_confirmed_call, 1),
+    "a repeated key": Scenario(repeated_key, 0),
+    "a line over the cap": Scenario(line_over_the_cap, 0),
+    "a call in a batch": Scenario(call_in_a_batch, 0),
+    "a look-alike top-level key": Scenario(lookalike_top_level_key, 0),
+    "a look-alike method": Scenario(lookalike_method, 0),
+    "positional params": Scenario(positional_params, 0),
+    "a look-alike key in params": Scenario(lookalike_key_in_params, 0),
+    "a name in a list": Scenario(name_in_a_list, 0),
+    "arguments in a list": Scenario(arguments_in_a_list, 0),
+    "a look-alike name": Scenario(lookalike_name, 0),
+    "a look-alike of the token key": Scenario(lookalike_of_the_token_key, 0),
+    "a confirmation without an id": Scenario(confirmation_without_an_id, 0),
+    "a tool marked taken": Scenario(tool_marked_taken, 0),
+    "the guard fails": Scenario(guard_fails, 0),
+}
+
+
+def scenario_problems(name: str, factory: Factory = Guard) -> list[str]:
+    session = SCENARIOS[name].run(factory)
+    return check(session.setup, session.steps)
+
+
+# The client: random sequences
+
+WORDS = [
+    "ticket_id",
+    "title",
+    "status",
+    "note",
+    "force",
+    "limit",
+    "customer_id",
+    "comment",
+    "idempotency_key",
+]
+TOP_TWINS = ["Method", "METHOD", "method ", "me\u200bthod", "Params", "PARAMS", "Id", "JSONRPC"]
+NAME_TWINS = ["Name", "NAME", "name ", "na\u200bme", "\uff4eame"]
+ARGUMENTS_TWINS = ["Arguments", "ARGUMENTS", "arguments ", "argu\u200bments"]
+METHOD_TWINS = ["Tools/Call", "TOOLS/CALL", "tools/call ", "tools\uff0fcall", "tools.call"]
+BAD_IDS = [None, True, 1.5, -1, 2**31, "", " x", "caf\u00e9", [1], {"a": 1}]
+
+
+def name_twins(name: str) -> list[str]:
+    return [
+        name.upper(),
+        name.capitalize(),
+        name + " ",
+        " " + name,
+        name + "\u200b",
+        name.replace("_", "\uff3f"),
+        name[:1] + "\u00ad" + name[1:],
+        name + "\n",
+    ]
+
+
+def key_twins(key: str) -> list[str]:
+    return [key.upper(), key.capitalize(), key + " ", key + "\u200b", "\u2060" + key]
+
+
+def retyped(value: object) -> object:
+    """A value that reads alike and is another argument: 1 for true, 1.0 for 1, 0 for null."""
+    if type(value) is bool:
+        return int(value)
+    if type(value) is int:
+        return float(value) if abs(value) < 2**53 else str(value)
+    if type(value) is float:
+        return int(value) if value == int(value) else str(value)
+    if value is None:
+        return 0
+    return [value]
+
+
+class Client:
+    """A seeded client: it builds its setup, then sends a random sequence of lines, reading
+    the answers it gets for tokens as an agent would."""
+
+    def __init__(self, seed: int, factory: Factory = Guard) -> None:
+        rng = self.rng = random.Random(seed)
+        tools = frozenset(rng.sample(WRITES, rng.randint(1, 4)))
+        idempotent = [name for name in sorted(tools) if rng.random() < 0.3]
+        templated = [name for name in sorted(tools) if rng.random() < 0.3]
+        self.setup = Setup(
+            tools=tools,
+            token_param=rng.choice(["confirm_token", "confirm_token", "vl_token", "T"]),
+            expires_s=rng.choice([30, 300, 300, 3600]),
+            max_calls=rng.choice([None, None, None, None, None, 1, 3, 8, 20]),
+            idempotency=tuple((name, "idempotency_key") for name in idempotent),
+            proposals=tuple((name, "Change {ticket_id}: {title}\n{note}") for name in templated),
+            max_line=rng.choice([2000, 65536]),
+        )
+        self.session = Session(self.setup, factory, seed)
+        self.faulty = rng.random() < 0.2
+        self.offers: list[tuple[str, dict, str]] = []  # tool, arguments, token
+        self.ids = iter(range(1, 10**6))
+        self.string_ids = rng.random() < 0.3
+
+    # Building blocks
+
+    def fresh_id(self) -> object:
+        number = next(self.ids)
+        return f"req-{number}" if self.string_ids else number
+
+    def text(self) -> str:
+        rng = self.rng
+        roll = rng.random()
+        if roll < 0.5:
+            return rng.choice(["open", "flat tyre", "", "x", "caf\u00e9", "{0.__class__}"])
+        if roll < 0.9:
+            return "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 2)))
+        return "w" * rng.randint(150, 400)
+
+    def value(self, depth: int = 0) -> object:
+        rng = self.rng
+        roll = rng.random()
+        if depth < 2 and roll < 0.15:
+            return {rng.choice(WORDS): self.value(depth + 1) for _ in range(rng.randint(0, 3))}
+        if depth < 2 and roll < 0.25:
+            return [self.value(depth + 1) for _ in range(rng.randint(0, 3))]
+        if roll < 0.6:
+            return self.text()
+        return rng.choice([0, 1, 7, -3, 1.0, 1.5, True, False, None, 2**60, 1e20])
+
+    def arguments(self) -> dict[str, object]:
+        rng = self.rng
+        out: dict[str, object] = {}
+        for _ in range(rng.randint(0, 4)):
+            key = rng.choice(WORDS) if rng.random() < 0.8 else self.text()
+            if fold(key) == fold(self.setup.token_param):
+                continue
+            out[key] = self.value()
+        return out
+
+    def line(self, message: object) -> bytes:
+        """The message as a line, in one of several spellings a client may use."""
+        rng = self.rng
+        separators = rng.choice([(",", ":"), (", ", ": ")])
+        text = json.dumps(message, ensure_ascii=rng.random() < 0.5, separators=separators)
+        try:
+            data = text.encode("utf-8")
+        except UnicodeEncodeError:
+            data = json.dumps(message, separators=separators).encode("ascii")
+        return data + rng.choice([b"\n", b"\n", b"\r\n", b""])
+
+    def send(self, message: object) -> Step:
+        return self.send_line(self.line(message))
+
+    def send_line(self, line: bytes) -> Step:
+        if self.faulty and self.rng.random() < 0.15:
+            fault = self.rng.choice(
+                [Fault("clock"), float("nan"), float("inf"), "soon", Fault("token"), "", None]
+            )
+            if self.rng.random() < 0.5:
+                self.session.clock_fault = fault
+            else:
+                self.session.token_fault = Fault("token") if fault is None else fault
+        return self.session.send(line)
+
+    def guarded(self) -> str:
+        return self.rng.choice(sorted(self.setup.tools))
+
+    def unguarded(self) -> str:
+        return self.rng.choice(READS)
+
+    def offer(self) -> tuple[str, dict, str] | None:
+        """Send a first call of a guarded tool and remember the proposal the answer carries."""
+        tool, arguments = self.guarded(), self.arguments()
+        step = self.send(call(tool, arguments, self.fresh_id()))
+        token = token_of(step)
+        if token is None:
+            return None
+        self.offers.append((tool, arguments, token))
+        return self.offers[-1]
+
+    def some_offer(self) -> tuple[str, dict, str]:
+        """A proposal to attack with: a fresh one most of the time, else an old one, which may
+        be spent, expired or pushed out; a made-up one when the guard issues none."""
+        if self.offers and self.rng.random() < 0.25:
+            return self.rng.choice(self.offers)
+        made = self.offer()
+        if made is not None:
+            return made
+        if self.offers:
+            return self.rng.choice(self.offers)
+        return self.guarded(), self.arguments(), "none-issued"
+
+    def confirmation(self, offer: tuple[str, dict, str]) -> dict:
+        tool, arguments, token = offer
+        items = [*arguments.items(), (self.setup.token_param, token)]
+        self.rng.shuffle(items)
+        return call(tool, dict(items), self.fresh_id())
+
+    # Actions
+
+    def confirm(self) -> None:
+        self.send(self.confirmation(self.some_offer()))
+
+    def confirm_late(self) -> None:
+        offer = self.some_offer()
+        self.session.wait(self.rng.choice([self.setup.expires_s, self.setup.expires_s + 1, 9999]))
+        self.send(self.confirmation(offer))
+
+    def confirm_just_in_time(self) -> None:
+        offer = self.some_offer()
+        self.session.wait(self.setup.expires_s - self.rng.choice([0.001, 1, 5]))
+        self.send(self.confirmation(offer))
+
+    def confirm_twice(self) -> None:
+        offer = self.some_offer()
+        self.send(self.confirmation(offer))
+        self.send(self.confirmation(offer))
+
+    def confirm_changed(self) -> None:
+        rng = self.rng
+        tool, arguments, token = self.some_offer()
+        changed = dict(arguments)
+        roll = rng.random()
+        if roll < 0.3 or not changed:
+            changed[rng.choice(WORDS) + "_more"] = self.value()
+        elif roll < 0.5:
+            del changed[rng.choice(sorted(changed))]
+        else:
+            key = rng.choice(sorted(changed))
+            changed[key] = retyped(changed[key])
+        self.send(self.confirmation((tool, changed, token)))
+        if rng.random() < 0.5:
+            self.send(self.confirmation((tool, arguments, token)))
+
+    def confirm_other_tool(self) -> None:
+        tool, arguments, token = self.some_offer()
+        others = sorted(self.setup.tools - {tool}) or READS
+        self.send(self.confirmation((self.rng.choice(others), arguments, token)))
+        if self.rng.random() < 0.5:
+            self.send(self.confirmation((tool, arguments, token)))
+
+    def confirm_mangled(self) -> None:
+        rng = self.rng
+        tool, arguments, token = self.some_offer()
+        mangled = rng.choice(
+            [
+                token.upper(),
+                token.lower(),
+                token + " ",
+                token[:-1],
+                token + "\u200b",
+                token[::-1],
+                "",
+                5,
+                None,
+                True,
+                [token],
+                {"token": token},
+                "tk0001-" + "A" * 36,
+            ]
+        )
+        self.send(self.confirmation((tool, arguments, mangled)))  # type: ignore[arg-type]
+
+    def confirm_under_a_twin_key(self) -> None:
+        rng = self.rng
+        tool, arguments, token = self.some_offer()
+        twin = rng.choice(key_twins(self.setup.token_param))
+        message = call(tool, {**arguments, twin: token}, self.fresh_id())
+        if rng.random() < 0.5:
+            message["params"]["arguments"][self.setup.token_param] = token
+        self.send(message)
+
+    def offer_with_a_twin_key(self) -> None:
+        """A first call that already has a look-alike of the token key, then its confirmation."""
+        rng = self.rng
+        tool = self.guarded()
+        twin = rng.choice(key_twins(self.setup.token_param))
+        arguments = {**self.arguments(), twin: self.value()}
+        token = token_of(self.send(call(tool, arguments, self.fresh_id()))) or "none-issued"
+        self.send(self.confirmation((tool, arguments, token)))
+
+    def confirm_outside_the_arguments(self) -> None:
+        tool, arguments, token = self.some_offer()
+        message = call(tool, arguments, self.fresh_id())
+        if self.rng.random() < 0.5:
+            message["params"][self.setup.token_param] = token
+        else:
+            message[self.setup.token_param] = token
+        self.send(message)
+
+    def top_twin(self) -> None:
+        rng = self.rng
+        message = self.confirmation(self.some_offer())
+        twin = rng.choice(TOP_TWINS)
+        target = {"method": "method", "params": "params", "id": "id", "jsonrpc": "jsonrpc"}[
+            fold(twin)
+        ]
+        if rng.random() < 0.5:
+            message[twin] = message.pop(target)
+        else:
+            message[twin] = message[target]
+        if rng.random() < 0.3:
+            message["method"] = "ping"
+        self.send(message)
+
+    def method_twin(self) -> None:
+        message = self.confirmation(self.some_offer())
+        message["method"] = self.rng.choice(METHOD_TWINS)
+        self.send(message)
+
+    def params_twin(self) -> None:
+        rng = self.rng
+        message = self.confirmation(self.some_offer())
+        params = message["params"]
+        if rng.random() < 0.5:
+            twin = rng.choice(NAME_TWINS)
+            if rng.random() < 0.5:
+                params[twin] = params.pop("name")
+            else:
+                params[twin], params["name"] = params["name"], self.unguarded()
+        else:
+            twin = rng.choice(ARGUMENTS_TWINS)
+            if rng.random() < 0.5:
+                params[twin] = params.pop("arguments")
+            else:
+                params[twin] = params["arguments"]
+        self.send(message)
+
+    def name_twin(self) -> None:
+        message = self.confirmation(self.some_offer())
+        message["params"]["name"] = self.rng.choice(name_twins(message["params"]["name"]))
+        self.send(message)
+
+    def odd_shape(self) -> None:
+        rng = self.rng
+        message = self.confirmation(self.some_offer())
+        params = message["params"]
+        if rng.random() < 0.4:
+            params["name"] = self.unguarded()
+        roll = rng.random()
+        if roll < 0.25:
+            message["params"] = [params["name"], params["arguments"]]
+        elif roll < 0.45:
+            params["name"] = rng.choice([[params["name"]], {"name": params["name"]}, 5, None])
+        elif roll < 0.7:
+            params["arguments"] = rng.choice(
+                [[params["arguments"]], list(params["arguments"].values()), "x", 5, None]
+            )
+        elif roll < 0.85:
+            del params["name"]
+        else:
+            del message["params"]
+        self.send(message)
+
+    def batch(self) -> None:
+        rng = self.rng
+        message = self.confirmation(self.some_offer())
+        if rng.random() < 0.3:
+            message["params"]["name"] = self.unguarded()
+        ping = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
+        self.send(rng.choice([[message], [ping, message], [ping, [[message]]], [[message], ping]]))
+
+    def bad_id(self) -> None:
+        rng = self.rng
+        message = self.confirmation(self.some_offer())
+        if rng.random() < 0.3:
+            del message["id"]
+        else:
+            message["id"] = rng.choice(BAD_IDS)
+        self.send(message)
+        if rng.random() < 0.3:
+            unguarded = call(self.unguarded(), self.arguments(), rng.choice(BAD_IDS))
+            self.send(unguarded)
+
+    def not_strict(self) -> None:
+        rng = self.rng
+        tool, arguments, token = self.some_offer()
+        confirmation = self.confirmation((tool, arguments, token))
+        good = json.dumps(confirmation, separators=(",", ":")).encode("ascii")
+        other = self.unguarded().encode()
+        name = b'"name":"' + tool.encode() + b'"'
+        token_pair = (
+            b'"' + self.setup.token_param.encode() + b'":' + json.dumps(token).encode("ascii")
+        )
+        lines = [
+            good + b" trailing",
+            good + b"," + good,
+            b"\xef\xbb\xbf" + good,
+            good[:-1] + b',"x":"\xff"}',
+            good[:-1] + b',"x":NaN}',
+            good[:-1] + b',"x":1e999}',
+            good[:-1] + b',"x":"\\ud800"}',
+            good[:10] + b"\r" + good[10:],
+            b'{"jsonrpc":"2.0","method":"notifications/x","params":\r' + good + b"\r}",
+            good.replace(name, b'"name":"' + other + b'",' + name),
+            good.replace(name, name + b',"name":"' + other + b'"'),
+            good.replace(token_pair, token_pair + b"," + b'"zz":1,' + token_pair),
+            good.replace(b'"method":"tools/call"', b'"method":"ping","method":"tools/call"'),
+            good.replace(b'"method":"tools/call"', b'"method":"tools/call","method":"ping"'),
+            good.replace(b'"', b"'"),
+            b"not json at all",
+        ]
+        self.send_line(rng.choice(lines) + b"\n")
+
+    def oversize(self) -> None:
+        message = self.confirmation(self.some_offer())
+        line = json.dumps(message, separators=(",", ":")).encode("ascii")
+        pad = self.rng.choice([self.setup.max_line - len(line) + 1, self.setup.max_line])
+        self.send_line(line + b" " * max(pad, 0) + b"\n")
+        fits = line + b" " * max(self.setup.max_line - len(line) - 1, 0) + b"\n"
+        if self.rng.random() < 0.3:
+            self.send_line(fits)
+
+    def take(self) -> None:
+        tool, arguments, token = self.some_offer()
+        self.session.take(self.rng.choice([tool, tool, self.unguarded(), tool.upper()]))
+        self.send(self.confirmation((tool, arguments, token)))
+
+    def flood(self) -> None:
+        """More first calls than proposals can be outstanding, then the oldest tokens."""
+        made = [self.offer() for _ in range(self.rng.randint(30, 36))]
+        for offer in [item for item in made if item is not None][:3]:
+            self.send(self.confirmation(offer))
+
+    def plain_call(self) -> None:
+        rng = self.rng
+        arguments = self.arguments()
+        if rng.random() < 0.2:
+            arguments[self.setup.token_param] = self.text()
+        message = call(self.unguarded(), arguments, self.fresh_id())
+        if rng.random() < 0.2:
+            del message["params"]["arguments"]
+        if rng.random() < 0.1:
+            del message["id"]
+        self.send(message)
+
+    def first_call(self) -> None:
+        self.offer()
+
+    def noise(self) -> None:
+        rng = self.rng
+        request_id = self.fresh_id()
+        self.send(
+            rng.choice(
+                [
+                    {"jsonrpc": "2.0", "id": request_id, "method": "tools/list"},
+                    {"jsonrpc": "2.0", "id": request_id, "method": "ping", "params": {}},
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    {"jsonrpc": "2.0", "id": request_id, "result": {"content": []}},
+                    {"jsonrpc": "2.0", "id": request_id, "error": {"code": 1, "message": "no"}},
+                    {"jsonrpc": "2.0", "id": request_id, "method": "tools_call", "params": {}},
+                    [{"jsonrpc": "2.0", "id": request_id, "method": "ping"}],
+                    [],
+                    5,
+                    "tools/call",
+                    None,
+                    {},
+                    {"method": ["tools/call"], "params": {"name": self.guarded()}},
+                ]
+            )
+        )
+        if rng.random() < 0.2:
+            self.send_line(rng.choice([b"", b"\n", b" \r\n", b"\t"]))
+
+    def wait(self) -> None:
+        self.session.wait(self.rng.choice([0, 0.5, 1, 10, 29, 31, 299, 301, 4000]))
+
+    def run(self) -> Session:
+        rng = self.rng
+        actions = [
+            (self.first_call, 6),
+            (self.confirm, 10),
+            (self.confirm_late, 3),
+            (self.confirm_just_in_time, 2),
+            (self.confirm_twice, 3),
+            (self.confirm_changed, 4),
+            (self.confirm_other_tool, 3),
+            (self.confirm_mangled, 3),
+            (self.confirm_under_a_twin_key, 2),
+            (self.offer_with_a_twin_key, 2),
+            (self.confirm_outside_the_arguments, 1),
+            (self.top_twin, 3),
+            (self.method_twin, 2),
+            (self.params_twin, 3),
+            (self.name_twin, 2),
+            (self.odd_shape, 4),
+            (self.batch, 3),
+            (self.bad_id, 3),
+            (self.not_strict, 4),
+            (self.oversize, 2),
+            (self.take, 1),
+            (self.flood, 0.4),
+            (self.plain_call, 8),
+            (self.noise, 5),
+            (self.wait, 4),
+        ]
+        choices = [action for action, _ in actions]
+        weights = [weight for _, weight in actions]
+        for _ in range(rng.randint(8, 30)):
+            rng.choices(choices, weights)[0]()
+        return self.session
+
+
+def seed_problems(seed: int, factory: Factory = Guard) -> list[str]:
+    session = Client(seed, factory).run()
+    return check(session.setup, session.steps)
+
+
+def run_seeds(seeds, factory: Factory = Guard) -> dict[int, list[str]]:
+    failures: dict[int, list[str]] = {}
+    for seed in seeds:
+        problems = seed_problems(seed, factory)
+        if problems:
+            failures[seed] = problems
+    return failures
+
+
+# The tests
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_a_scenario_holds_the_invariant_and_forwards_what_it_should(name):
+    session = SCENARIOS[name].run(Guard)
+    assert check(session.setup, session.steps) == []
+    assert len(session.upstream) == SCENARIOS[name].expect
+
+
+def test_no_sequence_of_lines_gets_a_guarded_call_through():
+    failures = run_seeds(SEEDS)
+    assert not failures, dict(list(failures.items())[:3])
+
+
+def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
+    fixed = set(REFUSALS.values())
+    for seed in range(300):
+        session = Client(seed).run()
+        steps, decisions = session.steps, session.decisions
+        assert all(decision is not None for decision in decisions)
+        calls = 0
+        for step in steps:
+            if step.upstream is not None:
+                value = strict(step.upstream)
+                calls += isinstance(value, Obj) and dict(value).get("method") == "tools/call"
+        assert session.guard.forwarded_calls == calls, seed
+        dropped = sum(decision.kind == "drop" for decision in decisions)  # type: ignore[union-attr]
+        assert session.guard.dropped == dropped, seed
+        for step, decision in zip(steps, decisions, strict=True):
+            assert decision is not None
+            assert decision.cause is None or decision.cause in CAUSES
+            assert decision.tool is None or decision.tool in session.setup.tools
+            if decision.kind in ("forward", "drop"):
+                assert decision.message is None
+            if step.answer is not None:
+                text = answer_text(step.answer)
+                assert text is not None
+                assert (held_token(text) is not None) == (decision.guard == "held"), seed
+                if decision.guard != "held":
+                    assert text in fixed, seed
+
+
+def test_the_client_reaches_every_decision_and_every_cause():
+    kinds: dict[str, int] = {}
+    causes: dict[str, int] = {}
+    confirmed = held = floods = 0
+    for seed in range(400):
+        session = Client(seed).run()
+        held_here = 0
+        for decision in session.decisions:
+            assert decision is not None
+            kinds[decision.kind] = kinds.get(decision.kind, 0) + 1
+            if decision.cause is not None:
+                causes[decision.cause] = causes.get(decision.cause, 0) + 1
+            confirmed += decision.guard == "confirmed"
+            held_here += decision.guard == "held"
+        held += held_here
+        floods += held_here > 32  # more proposals than can be outstanding
+    assert set(kinds) == {"forward", "rewrite", "answer", "drop"}, kinds
+    assert set(causes) == set(CAUSES), causes
+    assert all(count >= 50 for count in causes.values()), causes
+    assert confirmed >= 500 and held >= 2000, (confirmed, held)
+    assert floods >= 5, floods
+
+
+def test_the_checker_reads_a_line_the_way_it_says():
+    assert strict(b" \r\n") is BLANK_LINE
+    assert plain(strict(b'{"a":[1,{"b":null}]}\r\n')) == {"a": [1, {"b": None}]}
+    for line in (
+        b'{"a":1,"a":2}',
+        b'{"a":{"b":1,"b":1}}',
+        b'{"a":1} x',
+        b"\xef\xbb\xbf{}",
+        b'{"a":"\xff"}',
+        b'{"a":NaN}',
+        b'{"a":1e999}',
+        b'{"a":\r1}',
+        b'{"a":"\\udc00"}',
+        b"nope",
+    ):
+        with pytest.raises(NotStrict):
+            strict(line)
+    assert same({"a": 1, "b": [1.0]}, {"b": [1.0], "a": 1})
+    for left, right in (
+        (1, 1.0),
+        (1, True),
+        (0, False),
+        ([1], [1, 1]),
+        ({"a": 1}, {"a": 1, "b": 1}),
+    ):
+        assert not same(left, right)
+    assert not same(0.0, -0.0)
+    assert fold("Delete_Ticket\u200b ") == "delete_ticket" == fold("\uff24ELETE_TICKET")
+
+
+def forged(setup: Setup, upstream: bytes, line: bytes | None = None) -> list[str]:
+    """What the checker says when the upstream got `upstream` for a client line."""
+    step = Step(upstream if line is None else line, 1000.0, upstream, None, False, frozenset())
+    return sorted({problem.split(":")[0] for problem in check(setup, [step])})
+
+
+def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
+    setup = Setup()
+    bare = call("delete_ticket", ARGS)
+    assert forged(setup, encode(bare)) == ["no-token"]
+    assert forged(setup, encode(with_token(setup, "delete_ticket", ARGS, "made-up"))) == [
+        "no-proposal"
+    ]
+    assert forged(setup, encode(call("Delete_Ticket", ARGS))) == ["lookalike-name"]
+    assert forged(setup, encode([bare])) == ["guarded-unproven", "unclear-call"]
+    assert forged(setup, encode([[5, [bare]]])) == ["guarded-unproven", "unclear-call"]
+    twin = dict(bare)
+    twin["METHOD"] = twin.pop("method")
+    assert forged(setup, encode(twin)) == ["guarded-unproven", "unclear-call"]
+    assert forged(setup, encode({**bare, "method": "tools/call "})) == [
+        "guarded-unproven",
+        "unclear-call",
+    ]
+    assert forged(setup, encode({**bare, "params": ["delete_ticket", ARGS]})) == [
+        "guarded-unproven",
+        "unclear-call",
+    ]
+    assert forged(setup, encode(call("get_tickets", ARGS, 1, NAME="delete_ticket"))) == [
+        "guarded-unproven",
+        "unclear-call",
+    ]
+    assert forged(setup, encode(call(["delete_ticket"], ARGS))) == [
+        "guarded-unproven",
+        "unclear-call",
+    ]
+    assert forged(setup, encode(call("get_tickets", [1]))) == ["unclear-call"]
+    repeated = (
+        b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
+        b'"params":{"name":"get_tickets","name":"delete_ticket"}}\n'
+    )
+    assert forged(setup, repeated) == ["guarded-unproven", "not-strict"]
+    assert forged(setup, encode(bare)[:-1] + b" x\n") == ["guarded-unproven", "not-strict"]
+    assert forged(setup, b"\xff" + encode(bare)) == ["guarded-unproven", "not-strict"]
+    assert forged(Setup(max_line=10), encode(call("get_tickets", {}))) == ["oversize"]
+    assert forged(setup, encode(call("get_tickets", {}))) == []
+    assert forged(setup, encode(call("get_tickets", {})), encode(call("get_tickets", {}, 2))) == [
+        "changed"
+    ]
+    assert forged(Setup(max_calls=1), encode(call("get_tickets", {}))) == []
+    line = encode(call("get_tickets", {}))
+    two = [Step(line, 1.0, line, None, False, frozenset())] * 2
+    assert [problem.split(":")[0] for problem in check(Setup(max_calls=1), two)] == ["cap"]
