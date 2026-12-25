@@ -115,15 +115,28 @@ between the two the token confirms nothing, and a later call that presents it re
 is not forwarded, and a token that was left outstanding confirms what it always could: the
 call it was issued for, once.
 
-"Looks like" is `fold_shown`, the one fold of the guard: the recorder's `vetlayer.record.fold`,
-in which case, white space, punctuation other than the underscore and Unicode compatibility
-forms fold away, and then without the characters for which `cannot_be_shown` is true. So no
-invisible character makes a name another one, and neither do the Hangul fillers and the blank
-hieroglyphs, which are letters to Unicode, show as a blank, and stay in the recorder's fold. A
-name of nothing but such characters folds to nothing and looks like none of the names of rows
-5, 6, 7 and 10. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
-Every value read from a message is judged by its exact type, never as an instance of a
-subclass.
+"Looks like" is `fold_shown`, the one fold of the guard, for the method, the keys, the token
+parameter and the tool names. It folds a name one character at a time: the character is taken
+apart into its letters and marks (NFKD), the marks and the characters for which
+`cannot_be_shown` is true are dropped, and what is left goes through the recorder's fold,
+`vetlayer.record.fold`, in which case, white space, symbols and punctuation other than the
+underscore fold away. The fold of a name is the folds of its characters, one after another. So a
+server may compose or take apart (NFC, NFD, NFKC, NFKD), change case and drop characters nobody
+sees, each as often as it likes and in any order: a name it then reads as one the guard knows is
+that name or a look-alike of it. The Greek iota folds away with the marks: one of them, the iota
+subscript, is an iota to a server that changes case first and nothing to one that drops marks
+first.
+
+The cost is that names which differ only by what folds away look alike: `caf\u00e9_run` and
+`cafe_run`, `c++_run` and `c#_run`, two names in Thai or an Indic script that differ only in a
+vowel sign or a tone mark, two Greek names that differ only in an iota. An unguarded tool whose
+name differs from a guarded one only that way cannot be called while the guard is on; it can be
+guarded too, and is then matched exactly.
+
+A name of nothing but characters that fold away folds to nothing and looks like none of the
+names of rows 5, 6, 7 and 10. In rows 5, 7 and 10 a key that is not exactly a str is taken for
+a look-alike. Every value read from a message is judged by its exact type, never as an instance
+of a subclass.
 
 Tool names. A tool name is compared more widely than a key: in row 8 the underscore folds away
 too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
@@ -136,15 +149,27 @@ matched exactly and its calls are held. Keys, the method and the token parameter
 underscore of the fold. A guarded name with no letter and no digit, such as `___`, folds to
 nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
 
-A string of more than `MAX_FOLDED` (256) characters is not folded, because the fold of some
-strings costs time that grows with the square of their length. It is taken for a look-alike of
-whatever it is compared with (`_check_fold_cap`). An exact match is decided first, and the
-guard's own names and the token parameter are shorter. So a message with a top-level key or a
-`method` of more than 256 characters is refused, cause `lookalike` (in a batch: the batch is
-dropped), and so is a `tools/call` with a key of `params`, a tool name or an argument name
-that long: an unguarded tool with an argument name of more than 256 characters cannot be
-called while the guard is on. In row 4 such a key counts as a look-alike of `params`, of
-`arguments` and of the token parameter, so a token that stands under it is spent.
+Two kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
+with, after an exact match is decided:
+
+- A string of more than `MAX_FOLDED` (256) characters (`_check_fold_cap`), so that no name costs
+  more than a short one. The guard's own names and the token parameter are shorter.
+- A string with a character that this Python's Unicode data does not know, category `Cn`
+  (`_check_fold_known`). In a later version of Unicode it may be another form of a letter, as
+  U+1CCD9 is of `D`, and a server with that version may read it so. The noncharacters are in the
+  same category and are treated the same. A character for private use is not: no version of
+  Unicode gives it another form, so it folds away like any character nobody sees.
+
+So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a
+batch: the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or
+argument name. The cost: an unguarded tool with a name or an argument name of more than 256
+characters, or with a character newer than the Python that runs the guard cannot be called while
+the guard is on. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
+the token parameter, so a token that stands under it is spent.
+
+What bounds the time of a decision is the length of the line: the work grows in proportion to
+it, and `decide_line` is given a cap. A line that is slow to decide holds up only the client
+that sent it, in its own session.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
@@ -255,6 +280,10 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
+- It does not follow a server that throws characters away before it reads what they stand for. The
+  trademark sign stands for the letters `tm`: with `delete_ticket` guarded, `delete_ticket` with
+  that sign behind it is another name to the guard, and so is one with a letter of another
+  alphabet that a server drops.
 - It does not compare letters by their shape: a name written with look-alike letters of another
   alphabet, such as a Cyrillic letter in `delete_ticket`, is a different name to the guard.
 - It does not bind or show `_meta`, the id, `jsonrpc`, or any other key of the message beside
@@ -269,6 +298,7 @@ What the guard does not do
   the guard unsound.
 """
 
+import functools
 import hashlib
 import hmac
 import json
@@ -294,6 +324,7 @@ __all__ = [
     "cannot_be_shown",
     "fold_shown",
     "is_template",
+    "looks_like",
     "names_token_param",
     "proposal",
     "serialise",
@@ -380,10 +411,11 @@ MAX_FOLDED = 256
 
 # Characters that show as nothing or as a blank and are not of a category `C`: the combining
 # grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
-# selectors and vowel separator, the blank Braille pattern, the variation selectors, the two
-# blank Egyptian hieroglyphs, the Khitan filler and the null notehead of musical notation.
-# White space is not here: a space in a name is seen by what stands around it. A character that
-# joins or stacks the letters of its script is not here either: what it does there is seen.
+# selectors and vowel separator, the blank Braille pattern, the variation selectors, the object
+# replacement character, which stands where something else was, the two blank Egyptian
+# hieroglyphs, the Khitan filler and the null notehead of musical notation. White space is not
+# here: a space in a name is seen by what stands around it. A character that joins or stacks the
+# letters of its script is not here either: what it does there is seen.
 _UNSEEN = frozenset(
     {
         0x034F,
@@ -396,6 +428,7 @@ _UNSEEN = frozenset(
         0x3164,
         *range(0xFE00, 0xFE10),
         0xFFA0,
+        0xFFFC,
         0x13441,
         0x13442,
         0x16FE4,
@@ -418,21 +451,31 @@ def cannot_be_shown(char: str) -> bool:
     return category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
 
 
-def fold_shown(text: str) -> str:
-    """The fold by which the guard compares names: `vetlayer.record.fold`, and then no
-    character that `cannot_be_shown`. Two names look alike when these folds are equal.
+@functools.lru_cache(maxsize=65536)
+def _letters(char: str) -> str:
+    """What `char`, one character, folds to: the letters, digits and underscores it stands for,
+    taken apart, in the case of the fold, or nothing.
 
-    `fold` leaves letters, digits and the underscore, and some letters show as a blank. They
-    are dropped after the fold and not before it: a filler between a letter and an accent keeps
-    the two apart, and without it they would be one other letter. The caller sees to the length
-    of `text`, as for `fold`."""
-    folded = fold(text)
-    if folded.isascii():  # letters, digits and underscores, which all show
-        return folded
-    for char in set(folded):  # each character is asked about once, however often it stands there
-        if cannot_be_shown(char):
-            folded = folded.replace(char, "")
-    return folded
+    Its marks are dropped, and so is what `cannot_be_shown`, and so is the iota, which is what a
+    change of case makes of one mark, U+0345. The result is taken apart again because the
+    recorder's fold composes: a Hangul syllable and its letters are the same here."""
+    apart = unicodedata.normalize("NFKD", char)
+    kept = "".join(
+        part
+        for part in apart
+        if not (unicodedata.category(part)[0] == "M" or cannot_be_shown(part))
+    )
+    return unicodedata.normalize("NFKD", fold(kept)).replace("\u03b9", "")
+
+
+def fold_shown(text: str) -> str:
+    """The fold by which the guard compares names: what each character folds to (`_letters`),
+    one after another. Two names look alike when these folds are equal.
+
+    No character changes what another one folds to, so nothing that stands between a letter and
+    its mark keeps the two apart, and it makes no difference in which order a server drops
+    characters nobody sees, normalizes and changes case. The time grows with the length."""
+    return "".join(map(_letters, text))
 
 
 def _folds(names: Iterable[str]) -> frozenset[str]:
@@ -446,21 +489,26 @@ def _fold_name(name: str) -> str:
     return fold_shown(name).replace("_", "")
 
 
-def _foldable(text: str) -> bool:
-    """True when `text` is short enough to be folded: at most MAX_FOLDED characters. The fold
-    of a longer string can cost time that grows with the square of its length."""
+def _short(text: str) -> bool:
+    """`text` has at most MAX_FOLDED characters."""
     return len(text) <= MAX_FOLDED
 
 
-def _looks_like(text: str, folded: frozenset[str]) -> bool:
-    """True when `text` looks like a name whose fold is in `folded`. A text too long to fold
-    is not folded and looks like every name.
+def _known(text: str) -> bool:
+    """This Python's Unicode data knows every character of `text`: none is of category `Cn`.
+    What another one folds to in a later version of Unicode cannot be told."""
+    return text.isascii() or "Cn" not in map(unicodedata.category, text)
 
-    This is for the two places that have no session: a property of a tool and a name of the
-    config. What a client sends goes through `Guard._looks_like`, where the same rule is a
-    check of the guard.
+
+def looks_like(text: str, name: str) -> bool:
+    """True when `text` is `name` or looks like it: their folds are equal, or `text` is one the
+    guard does not fold, because it is too long or has a character not known here.
+
+    This is for the places that have no session: a property of a tool, a name of the config and
+    an entry of the config file. What a client sends goes through `Guard._looks_like`, where
+    the same rules are checks of the guard.
     """
-    return not _foldable(text) or fold_shown(text) in folded
+    return not (_short(text) and _known(text)) or fold_shown(text) == fold_shown(name)
 
 
 _CALL = "tools/call"
@@ -570,11 +618,15 @@ class GuardConfig:
     whose message is fixed, what would make the guard unsound: a value of the wrong type, a
     template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
     of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
-    that is the token parameter or looks like it (one of more than 256 characters does, see
-    `MAX_FOLDED`), a tool name or an idempotency parameter with a character that
-    `cannot_be_shown` (a person reads another name, and that one is not guarded or filled), an
-    `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings are copied and
-    cannot be changed afterwards.
+    that looks like the token parameter (`looks_like`), a tool name or an idempotency parameter
+    with a character that `cannot_be_shown` or with white space at either end, an `expires_s`
+    outside 30..3600 and a `max_calls` below 1. The two mappings are copied and cannot be
+    changed afterwards.
+
+    A person who reads a name does not see such a character or such white space, and takes it
+    for the name without it. Under that name every call would be refused as a look-alike, so the
+    tool could not be used, and an idempotency value would go to a parameter the tool does not
+    have.
     """
 
     tools: frozenset[str]
@@ -589,6 +641,8 @@ class GuardConfig:
             raise ValueError("guard: tools must be a frozenset of strings")
         if any(cannot_be_shown(char) for name in self.tools for char in name):
             raise ValueError("guard: a tool name must not hold a character that cannot be shown")
+        if any(name != name.strip() for name in self.tools):
+            raise ValueError("guard: a tool name must not start or end with white space")
         if type(self.expires_s) is not int or not MIN_EXPIRES_S <= self.expires_s <= MAX_EXPIRES_S:
             raise ValueError("guard: expires_s must be an integer from 30 to 3600")
         if self.max_calls is not None and (type(self.max_calls) is not int or self.max_calls < 1):
@@ -604,14 +658,17 @@ class GuardConfig:
             self.idempotency,
             "guard: idempotency must map tool names to parameter names, all strings",
         )
-        token_folded = _folds((self.token_param,))
-        if any(_looks_like(name, token_folded) for name in idempotency.values()):
+        if any(looks_like(name, self.token_param) for name in idempotency.values()):
             raise ValueError(
                 "guard: an idempotency parameter must not be the token parameter or look like it"
             )
         if any(cannot_be_shown(char) for name in idempotency.values() for char in name):
             raise ValueError(
                 "guard: an idempotency parameter must not hold a character that cannot be shown"
+            )
+        if any(name != name.strip() for name in idempotency.values()):
+            raise ValueError(
+                "guard: an idempotency parameter must not start or end with white space"
             )
         object.__setattr__(self, "proposals", proposals)
         object.__setattr__(self, "idempotency", idempotency)
@@ -716,9 +773,10 @@ def proposal(
     replaced = False
     if carried:
         room = MAX_BESIDE_CHARS - len(_BESIDE_HEAD)
-        lines, replaced = _value_lines(carried, _BESIDE_LEFT_OUT, room, 0)
+        lines, replaced = _value_lines(carried, _BESIDE_LEFT_OUT, room, 0, {})
         last = [_BESIDE_HEAD, *lines]
     size = sum(1 + len(line) for line in last)
+    pieces: dict[str, tuple[str, str]] = {}  # of the arguments, each rendered once
     template = config.proposals.get(tool)
     if template is None:
         shown, in_head = _piece(tool)
@@ -726,22 +784,33 @@ def proposal(
         first = [head] if arguments else [head, "No arguments."]
     else:
         limit = min(MAX_TEMPLATE_CHARS, MAX_PROPOSAL_CHARS - MAX_FIXED_CHARS - size)
-        body, rest, in_head = _rendered(_scan(template), arguments, limit)
+        body, rest, in_head = _rendered(_scan(template), arguments, limit, pieces)
         first = [body, _NOT_SHOWN_HEAD] if rest else [body]
     replaced = replaced or in_head
     if rest:
         room = MAX_PROPOSAL_CHARS - len("\n".join(first)) - size
         note = 1 + len(_REPLACED_NOTE)
         lines, in_lines = _value_lines(
-            rest, _ARGUMENTS_LEFT_OUT, room - note if replaced else room, 0 if replaced else note
+            rest,
+            _ARGUMENTS_LEFT_OUT,
+            room - note if replaced else room,
+            0 if replaced else note,
+            pieces,
         )
         first.extend(lines)
         replaced = replaced or in_lines
     return "\n".join([*first, *last, *([_REPLACED_NOTE] if replaced else [])])
 
 
+def _shown_value(value: object) -> tuple[str, str]:
+    """A value as a proposal shows it, compact JSON, cut and then cleaned, and the same text
+    before cleaning, of equal length."""
+    head, note = _cut(_json(value))
+    return _clean(head) + note, head + note
+
+
 def _value_lines(
-    values: dict[str, Any], left_out: str, room: int, note: int
+    values: dict[str, Any], left_out: str, room: int, note: int, pieces: dict[str, tuple[str, str]]
 ) -> tuple[list[str], bool]:
     """One line `"name": value` for each of the first of `values`, as many as fit, and when
     that is not all of them a line of `left_out` with the number of the others. With them,
@@ -749,6 +818,7 @@ def _value_lines(
 
     `room` is the most characters all of it may take, one line feed before each line included.
     `note` is what a replaced character costs elsewhere in the proposal, out of the same room.
+    `pieces` holds what `_shown_value` gave for values that are rendered already.
     The caller leaves room for the line that counts, which is always there when it is due.
     """
     lines: list[str] = []
@@ -756,9 +826,9 @@ def _value_lines(
     used = 0
     for name, value in values.items():
         shown_name, in_name = _piece(_json(name))
-        shown_value, in_value = _piece(_json(value))
+        shown_value, given = pieces[name] if name in pieces else _shown_value(value)
         lines.append(shown_name + ": " + shown_value)
-        marks.append(in_name or in_value)
+        marks.append(in_name or shown_value != given)
         used += 1 + len(lines[-1])
         if used > room:
             break
@@ -773,10 +843,15 @@ def _value_lines(
 
 
 def _rendered(
-    parts: tuple[tuple[bool, str], ...], arguments: dict[str, Any], limit: int
+    parts: tuple[tuple[bool, str], ...],
+    arguments: dict[str, Any],
+    limit: int,
+    pieces: dict[str, tuple[str, str]],
 ) -> tuple[str, dict[str, Any], bool]:
     """A template with its placeholders filled, cut at `limit` characters with the number left
-    out stated; the arguments it does not show; and whether a character of it was replaced."""
+    out stated; the arguments it does not show; and whether a character of it was replaced.
+
+    A value is rendered once, however many placeholders name it, and kept in `pieces`."""
     # `shown` and `given` are the same text after and before cleaning, of equal length, so
     # comparing their kept parts says whether a replaced character is among what is shown.
     shown: list[str] = []
@@ -788,9 +863,10 @@ def _rendered(
             shown.append(_clean(text, keep="\n"))
             given.append(text)
         elif text in arguments:
-            head, note = _cut(_json(arguments[text]))
-            shown.append(_clean(head) + note)
-            given.append(head + note)
+            if text not in pieces:
+                pieces[text] = _shown_value(arguments[text])
+            shown.append(pieces[text][0])
+            given.append(pieces[text][1])
         else:
             shown.append(_NOT_GIVEN)
             given.append(_NOT_GIVEN)
@@ -927,11 +1003,9 @@ def serialise(message: dict[str, Any]) -> bytes:
 
 def names_token_param(config: GuardConfig, property_name: object) -> bool:
     """True when a tool's own property is the token parameter or looks like it, so the tool
-    cannot be guarded with that parameter. A name that is not exactly a str counts as one,
-    and so does a name of more than MAX_FOLDED characters, which is not folded."""
-    if type(property_name) is not str:
-        return True
-    return _looks_like(property_name, _folds((config.token_param,)))
+    cannot be guarded with that parameter (`looks_like`). A name that is not exactly a str
+    counts as one."""
+    return type(property_name) is not str or looks_like(property_name, config.token_param)
 
 
 def is_template(text: object) -> bool:
@@ -1103,9 +1177,11 @@ class Guard:
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, a string out of a message, looks like a name whose fold is in
         `folded`. The guard folds what a client sent here and, for a tool name, in
-        `_check_lookalike_name`, each behind the cap of the fold: a string too long to fold
-        looks like every name."""
-        return not self._check_fold_cap(text) or fold_shown(text) in folded
+        `_check_lookalike_name`, each behind the two checks of what can be folded: a string
+        that cannot looks like every name."""
+        if not self._check_fold_cap(text) or not self._check_fold_known(text):
+            return True
+        return fold_shown(text) in folded
 
     def _alike(self, mapping: object, name: str, folded: frozenset[str]) -> list[Any]:
         """The values of `mapping` under `name` and under every key that looks like it, when
@@ -1334,16 +1410,24 @@ class Guard:
         compared by `_fold_name`, which is wider than the fold of a key."""
         if type(name) is not str or name in self._config.tools:
             return True
-        return self._check_fold_cap(name) and _fold_name(name) not in self._guarded_folded
+        if not self._check_fold_cap(name) or not self._check_fold_known(name):
+            return False
+        return _fold_name(name) not in self._guarded_folded
 
     def _check_fold_cap(self, text: str) -> bool:
         """The string is short enough to be folded: at most MAX_FOLDED characters.
 
         A longer one is taken for a look-alike of whatever it is compared with and is never
-        folded: the fold of a long run of combining marks costs time that grows with the
-        square of its length, and the guard is asked about every line.
+        folded, so what the guard compares stays short whatever a client sends.
         """
-        return _foldable(text)
+        return _short(text)
+
+    def _check_fold_known(self, text: str) -> bool:
+        """This Python's Unicode data knows every character of the string.
+
+        A string with another one is taken for a look-alike of whatever it is compared with: a
+        server with a later version of Unicode may read a letter there."""
+        return _known(text)
 
     def _check_cap(self) -> bool:
         """The session has forwarded fewer `tools/call` lines than its cap, or has no cap."""

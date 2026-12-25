@@ -7,6 +7,7 @@ import enum
 import hashlib
 import hmac
 import json
+import re
 import time
 import unicodedata
 
@@ -22,7 +23,7 @@ from mcp.types.version import (
     KNOWN_PROTOCOL_VERSIONS,
     MODERN_PROTOCOL_VERSIONS,
 )
-from test_guard_proposal import UNSEEN
+from test_guard_property import NEWER, SCRIPTS, UNSEEN, seen
 
 import vetlayer.guard as guard_module
 import vetlayer.record as record
@@ -36,6 +37,7 @@ from vetlayer.guard import (
     GuardConfig,
     cannot_be_shown,
     fold_shown,
+    looks_like,
     names_token_param,
     serialise,
 )
@@ -212,6 +214,7 @@ def test_the_module_reads_nothing_and_writes_nothing():
         "hashlib",
         "hmac",
         "json",
+        "functools",
         "math",
         "re",
         "secrets",
@@ -347,6 +350,8 @@ UNSEEN_TOOL_MESSAGE = "guard: a tool name must not hold a character that cannot 
 UNSEEN_PARAMETER_MESSAGE = (
     "guard: an idempotency parameter must not hold a character that cannot be shown"
 )
+EDGES_TOOL_MESSAGE = "guard: a tool name must not start or end with white space"
+EDGES_PARAMETER_MESSAGE = "guard: an idempotency parameter must not start or end with white space"
 PROPOSALS_MESSAGE = "guard: proposals must map tool names to templates, all strings"
 TEMPLATE_MESSAGE = "guard: a template may hold text and {name} placeholders and no other brace"
 IDEMPOTENCY_MESSAGE = "guard: idempotency must map tool names to parameter names, all strings"
@@ -438,6 +443,30 @@ def test_the_config_refuses_a_name_that_reads_as_another_one(char, place):
     with pytest.raises(ValueError) as caught:
         config(idempotency={"post_tickets": name})
     assert str(caught.value) == UNSEEN_PARAMETER_MESSAGE
+
+
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u3000", "\u2003", "\u1680"])
+def test_the_config_refuses_a_name_with_white_space_at_either_end(space):
+    """A person does not see it, and the tool or the parameter has another name."""
+    for name in (space, "name" + space, space + "name", space + "a b" + space):
+        with pytest.raises(ValueError) as caught:
+            config(tools=frozenset({"post_tickets", name}))
+        assert str(caught.value) == EDGES_TOOL_MESSAGE
+        with pytest.raises(ValueError) as caught:
+            config(idempotency={"post_tickets": name})
+        assert str(caught.value) == EDGES_PARAMETER_MESSAGE
+    inside = f"delete{space}ticket"
+    made = config(tools=frozenset({inside}), idempotency={inside: inside})
+    assert made.tools == {inside} and made.idempotency[inside] == inside
+
+
+def test_the_config_refuses_a_name_with_a_character_this_python_does_not_know():
+    """The guard cannot tell what such a character folds to, so it cannot guard the name."""
+    for char in (NEWER, "\uffff", "\ufdd0", "\U0010ffff"):
+        for name in (char + "elete_ticket", "delete_ticket" + char, char):
+            with pytest.raises(ValueError) as caught:
+                config(tools=frozenset({name}))
+            assert str(caught.value) == UNSEEN_TOOL_MESSAGE
 
 
 def test_an_idempotency_parameter_that_folds_to_another_name_is_accepted():
@@ -1196,14 +1225,179 @@ def test_a_token_under_a_key_with_a_character_that_cannot_be_shown_is_spent(plac
         assert_refused(again, "used", 2)
 
 
-def test_a_name_is_folded_before_the_characters_that_cannot_be_shown_are_dropped():
-    """A filler between a letter and its accent keeps the two apart, so the accent folds away
-    as it does alone; without the filler they are one letter."""
-    for char in ("\u3164", "\U00013441"):
-        assert_refused(
-            make().decide(call("get_tickets", ARGS, **{f"name{char}\u0301": 1})), "lookalike"
-        )
-    assert_forwarded(make().decide(call("get_tickets", ARGS, **{"name\u0301": 1})))
+# A letter and its mark, kept apart by a character that cannot be shown
+
+KEPT_APART = [
+    ("caf\u00e9_delete", "cafe\u200d\u0301_delete"),
+    ("caf\u00e9_delete", "cafe\u3164\u0301_delete"),
+    ("caf\u00e9_delete", "cafe\u034f\u0301_delete"),
+    ("caf\u00e9_delete", "CAFE\u200b\u3164\u200d\u0301_delete"),
+    ("cafe\u0301_delete", "caf\u00e9_delete"),
+    ("cafe\u0301_delete", "cafe\u2060\u0301-delete"),
+    ("\u1ec7_delete", "e\u200b\u0323\u034f\u0302_delete"),  # a filler between two marks
+    ("\u1ec7_delete", "e\u0302\u200b\u0323_delete"),  # and the marks in the other order
+    ("\uac00_delete", "\u1100\u200b\u1161_delete"),
+    ("\uac01_delete", "\uac00\u200b\u11a8_delete"),
+    ("\uac00_delete", "\u3131\u3164\u314f_delete"),  # compatibility jamo
+    ("\uac00_delete", "\uffa1\uffa0\uffc2_delete"),  # halfwidth jamo
+    ("\u304c_delete", "\u304b\u200b\u3099_delete"),
+    ("\u30ac_delete", "\uff76\u200b\uff9e_delete"),  # halfwidth katakana
+    ("\u0390_delete", "\u03aa\u0301_delete"),  # no capital has both marks
+    ("\u1fb3_delete", "\u0391\u200b\u0345_delete"),
+    ("\u1fb3_delete", "\u0391\u0399_delete"),
+    ("delete_ticket", "delete_ti\u0345cket"),  # an iota or nothing, by the order of a server
+    # One mark that a server composes and one that it drops.
+    ("caf\u00e9_delete", "cafe\u200d\u0301_dele\u034f\u0301te"),
+]
+
+
+@pytest.mark.parametrize(("guarded", "called"), KEPT_APART)
+def test_a_name_whose_marks_are_kept_apart_from_their_letters_is_a_lookalike(guarded, called):
+    for config_name, name in ((guarded, called), (guarded, called + "\u200b")):
+        made = make(tools=frozenset({config_name}))
+        line = json.dumps(call(name, ARGS), ensure_ascii=False).encode() + b"\n"
+        assert_refused(made.decide_line(line, 65536), "lookalike")
+        assert made.forwarded_calls == 0
+        hold(made, guarded)
+
+
+def test_the_method_and_the_keys_are_compared_by_the_same_fold_as_a_tool_name():
+    """One rule: a mark, wherever it stands and whatever stands before it, makes no name
+    another one."""
+    for mark in ("\u0301", "\u200d\u0301", "\u3164\u0301", "\u0323\u034f\u0301"):
+        for place in COMPARED_PLACES:
+            for spot in ("middle", "end"):
+                made = make()
+                decision = made.decide(dressed(place, "get_tickets", dressing(spot, mark)))
+                assert decision.kind in ("answer", "drop"), (place, spot, ascii(mark))
+                assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
+                assert made.forwarded_calls == 0
+        assert names_token_param(config(), "confirm_token" + mark) is True
+
+
+def test_names_that_differ_only_by_marks_or_symbols_look_alike():
+    """What the rule costs, as the module says: the other one can be guarded too."""
+    for guarded, other in (
+        ("caf\u00e9_delete", "cafe_delete"),
+        ("c++_run", "c#_run"),
+        (
+            "\u092e\u093f\u0932_\u0939\u091f\u093e\u0913",
+            "\u092e\u0947\u0932_\u0939\u091f\u093e\u0913",
+        ),
+        ("\u0e25\u0e1a_\u0e15\u0e31\u0e4b\u0e27", "\u0e25\u0e1a_\u0e15\u0e31\u0e27"),
+    ):
+        assert_refused(make(tools=frozenset({guarded})).decide(call(other, ARGS)), "lookalike")
+        both = make(tools=frozenset({guarded, other}))
+        for name in (guarded, other):
+            hold(both, name)
+
+
+def test_no_step_of_a_normalizing_server_changes_the_fold_of_any_character():
+    """Why one fold is enough: the fold of a text is the folds of its characters, one after
+    another, and none of these steps changes the fold of a character. So a server may take any
+    of them, in any order and as often as it likes: a name it reads as a guarded one folds as
+    that one does. The iota folds away because of U+0345, a mark to a server that drops marks
+    and an iota to one that changes case first."""
+    steps = [
+        *(lambda text, form=form: unicodedata.normalize(form, text) for form in FORMS),
+        *(str.upper, str.lower, str.casefold, str.title, str.swapcase),
+        lambda text: "".join(char for char in text if not cannot_be_shown(char)),
+        lambda text: "".join(char for char in text if unicodedata.category(char)[0] != "M"),
+        lambda text: re.sub(r"\W", "", unicodedata.normalize("NFKC", text)),
+        lambda text: re.sub(r"\W", "", unicodedata.normalize("NFKD", text)),
+        record.fold,
+        fold_shown,
+    ]
+    changed = set()
+    for code in range(0x110000):
+        char = chr(code)
+        folded = fold_shown(char)
+        if unicodedata.category(char) == "Cn":
+            assert folded == "", hex(code)
+            continue
+        assert folded == seen(char), hex(code)  # the fold of the property checker
+        assert not cannot_be_shown(char) or folded == "", hex(code)
+        assert all(kept == "_" or kept.isalnum() for kept in folded), hex(code)
+        changed |= {code for step in steps if fold_shown(step(char)) != folded}
+    assert changed == set()
+    assert fold_shown("\u0345\u0399\u03b9\u1fb3") == "\u03b1"
+
+
+FORMS = ("NFC", "NFD", "NFKC", "NFKD")
+
+
+def test_the_fold_of_a_text_is_the_folds_of_its_characters_one_after_another():
+    for name in (*SCRIPTS, *(called for _, called in KEPT_APART), "\ufdfa\u1ec7", "\u3131\u314f"):
+        folded = fold_shown(name)
+        assert folded == "".join(fold_shown(char) for char in name) == seen(name)
+        for form in FORMS:
+            for case in (str.upper, str.lower, str.casefold):
+                assert fold_shown(unicodedata.normalize(form, case(name))) == folded, ascii(name)
+                assert fold_shown(case(unicodedata.normalize(form, name))) == folded, ascii(name)
+
+
+# A character this Python's Unicode data does not know
+
+
+@pytest.mark.parametrize("tool", ["delete_ticket", "get_tickets"])
+@pytest.mark.parametrize("place", COMPARED_PLACES)
+def test_a_name_with_a_character_not_known_here_is_taken_for_a_lookalike(place, tool):
+    """In a later Unicode it may be another form of a letter, as U+1CCD9 is of D, or none:
+    the guard cannot tell. A noncharacter is one of them. In every place where a string too
+    long to fold is refused."""
+    for char in (NEWER, "\U0001ccd9", "\uffff", "\ufdd0", "\u2065"):
+        if unicodedata.category(char) != "Cn":
+            continue  # known to a later Python
+        for dress in (*(dressing(spot, char) for spot in SPOTS), lambda _, char=char: char):
+            made = make()
+            decision = made.decide_line(serialise(dressed(place, tool, dress)), 65536)
+            assert decision.kind in ("answer", "drop"), (place, hex(ord(char)))
+            assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
+            assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("place", ["top params", "params arguments", "argument confirm_token"])
+def test_a_token_under_a_key_with_a_character_not_known_here_is_spent(place):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, arguments={"ticket_id": 7})
+    message = dressed(place, "delete_ticket", lambda name: NEWER)
+    line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+    assert_refused(made.decide_line(line, 65536), "lookalike")
+    again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
+    assert_refused(again, "used", 2)
+
+
+def test_a_capital_letter_of_unicode_16_does_not_pass_for_no_letter():
+    """NFKC of U+1CCD9 is `D` from Unicode 16 on. Refused by every Python: as a character not
+    known here, or as a D."""
+    decision = make().decide(call("\U0001ccd9elete_ticket", ARGS))
+    assert_refused(decision, "lookalike")
+
+
+def test_a_name_with_a_character_for_private_use_is_compared_without_it():
+    """No version of Unicode gives such a character another form, so it folds away."""
+    for char in ("\ue000", "\U000f0000", "\U0010fffd"):
+        assert_refused(make().decide(call("delete" + char + "_ticket", ARGS)), "lookalike")
+        assert_forwarded(make().decide(call("get" + char + "_tickets", {char: 1})))
+
+
+def test_a_character_not_known_here_in_a_value_is_no_name():
+    made = make()
+    assert_forwarded(made.decide(call("get_tickets", {"note": NEWER, "deep": {NEWER: 1}})))
+    assert_forwarded(
+        made.decide({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {NEWER: 1}})
+    )
+
+
+def test_a_name_the_guard_cannot_fold_looks_like_every_name():
+    for text in (NEWER, "x" + NEWER, "k" * 257):
+        assert looks_like(text, "confirm_token") is True
+        assert names_token_param(config(), text) is True
+        with pytest.raises(ValueError) as caught:
+            config(idempotency={"post_tickets": text})
+        assert str(caught.value) == IDEMPOTENCY_TOKEN_MESSAGE
+    assert looks_like("Name\u3164", "name") and not looks_like("names", "name")
 
 
 def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
@@ -1227,20 +1421,6 @@ def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
             confirmed = made.decide(confirming("delete_ticket", arguments, tokens.token(0)))
             assert confirmed.kind == "rewrite"
             assert confirmed.message["params"]["arguments"] == arguments
-
-
-def test_the_fold_of_the_guard_is_the_recorders_without_what_cannot_be_shown():
-    """For every character of Unicode, alone among ASCII and beside another letter. What
-    differs from the recorder's fold is a letter or a digit that shows as a blank."""
-    differs = set()
-    for code in range(0x110000):
-        for text in (f"a{chr(code)}_{chr(code)}b", f"\u00e9{chr(code)}"):
-            theirs = record.fold(text)
-            ours = fold_shown(text)
-            assert ours == "".join(char for char in theirs if not cannot_be_shown(char)), hex(code)
-            if ours != theirs:
-                differs.add(code)
-    assert differs == {0x115F, 0x1160, 0x3164, 0xFFA0, 0x13441, 0x13442}
 
 
 def test_a_long_name_of_nothing_but_such_characters_is_not_folded():
@@ -3012,10 +3192,15 @@ def test_the_specification_states_its_limits():
         "a fault before row 4 leaves every token of the message outstanding",
         "a fault in row 4 leaves those it had not come to",
         "reads `unknown_token`, not `used`",
-        "A string of more than `MAX_FOLDED` (256) characters is not folded",
+        "Two kinds of string are not folded",
         "A tool name is compared more widely than a key",
         "a server may match names loosely",
         "a name written with look-alike letters of another alphabet",
+        "`c++_run` and `c#_run`",
+        "differ only in a vowel sign",
+        "newer than the Python that runs the guard cannot be called",
+        "What bounds the time of a decision is the length of the line",
+        "each as often as it likes and in any order",
         "is a different name to the guard",
         "an unguarded tool whose name differs from a guarded one only that way cannot be called",
         "A guarded name with no letter and no digit",
@@ -3704,14 +3889,16 @@ class CountedFold:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.lengths: list[int] = []
-        real = record.fold
 
-        def counted(text: str) -> str:
-            self.lengths.append(len(text))
-            return real(text)
+        def counted(real):
+            def fold(text: str) -> str:
+                self.lengths.append(len(text))
+                return real(text)
 
-        monkeypatch.setattr(guard_module, "fold", counted)
-        monkeypatch.setattr(record, "fold", counted)
+            return fold
+
+        monkeypatch.setattr(guard_module, "fold_shown", counted(fold_shown))
+        monkeypatch.setattr(record, "fold", counted(record.fold))
 
 
 def test_the_cap_of_the_fold_is_256_characters():
@@ -3749,7 +3936,8 @@ def test_an_argument_name_of_256_characters_is_forwarded_and_one_of_257_is_refus
 
 @pytest.mark.parametrize("place", LONG_PLACES)
 def test_a_string_of_64_kib_is_decided_without_being_folded(place, monkeypatch):
-    """The fold of this string takes half a second and more; the guard does not ask for it."""
+    """The recorder's fold of this string takes half a second and more; the guard asks for no
+    fold of it."""
     build, expected, _ = LONG_PLACES[place]
     long = marks(32768)
     assert len(long.encode("utf-8")) == 65535
@@ -3888,9 +4076,10 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
 
 
 def test_the_guard_folds_in_these_helpers_and_nowhere_else():
-    """A string out of a message is folded by `_looks_like` alone, of the module and of the
-    guard, and a tool name by `_fold_name`, each behind the cap; `_folds` folds the names the
-    guard knows. All of them go through `fold_shown`. `record.lookalike` folds without a cap
+    """A string out of a message is folded by `Guard._looks_like` alone, and a tool name by
+    `_fold_name`, each behind the cap; `looks_like` compares where there is no session, behind
+    the same cap, and `_folds` folds the names the guard knows. All of them go through
+    `fold_shown`, which folds one character at a time. `record.lookalike` folds without a cap
     and is not used."""
     tree = ast.parse(open(guard_module.__file__, encoding="utf-8").read())
     callers: dict[str, int] = {}
@@ -3908,13 +4097,13 @@ def test_the_guard_folds_in_these_helpers_and_nowhere_else():
 
     walk(tree, "")
     assert callers == {
-        "fold_shown:fold": 1,
+        "_letters:fold": 1,
         "_folds:fold_shown": 1,
         "_fold_name:fold_shown": 1,
-        "_looks_like:fold_shown": 1,
+        "looks_like:fold_shown": 2,
         "Guard._looks_like:fold_shown": 1,
         "Guard.__init__:_fold_name": 1,
         "Guard._check_lookalike_name:_fold_name": 1,
     }
     assert not hasattr(guard_module, "lookalike")
-    assert "unicodedata.normalize" not in open(guard_module.__file__, encoding="utf-8").read()
+    assert open(guard_module.__file__, encoding="utf-8").read().count("unicodedata.normalize") == 2

@@ -14,7 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 
 import pytest
-from test_guard_property import seeds_from_environment
+from test_guard_property import UNSEEN, UNSEEN_CODES, seeds_from_environment
 from test_record_property import PIECES
 
 import vetlayer.guard as guard_module
@@ -41,29 +41,6 @@ NOT_SHOWN = "Arguments not shown: "
 
 def carrying(arguments: dict, beside: object, template: str | None = None) -> str:
     return proposal(config(template), "delete_ticket", arguments, beside=beside)
-
-
-# Characters that show as nothing, or as a blank, without being of a category `C`.
-UNSEEN = [
-    0x034F,
-    0x115F,
-    0x1160,
-    0x17B4,
-    0x17B5,
-    *range(0x180B, 0x1810),
-    0x2800,
-    0x3164,
-    *range(0xFE00, 0xFE10),
-    0xFFA0,
-    0x13441,
-    0x13442,
-    0x16FE4,
-    0x1D159,
-    *range(0xE0100, 0xE01F0),
-]
-
-
-UNSEEN_CODES = frozenset(UNSEEN)
 
 
 def unshowable(text: str) -> list[str]:
@@ -734,6 +711,52 @@ def test_a_replaced_character_in_a_line_that_gave_way_to_the_count_is_not_report
     text = shown(arguments)
     assert text.split("\n")[-1] == "Arguments not shown: 3."
     assert BOX not in text
+
+
+def test_a_value_that_ends_at_the_cut_is_shown_and_one_that_ends_a_character_past_it_is_not():
+    """The cut takes the last character of the second value, so it is listed under the line of
+    the guard's own."""
+    for value in (7, "seven", {"a": [1, 2]}):
+        size = len(own_json(value))
+        fits = shown({"ticket_id": value}, "y" * (3000 - size) + "{ticket_id}")
+        assert fits == "y" * (3000 - size) + own_json(value)
+        past = shown({"ticket_id": value}, "y" * (3001 - size) + "{ticket_id}")
+        assert past == (
+            "y" * (3001 - size)
+            + own_json(value)[:-1]
+            + " [cut; characters left out: 1]\n"
+            + NOT_SHOWN_ABOVE
+            + '\n"ticket_id": '
+            + own_json(value)
+        )
+        # The same where more text follows.
+        for text, listed in (("y" * (3000 - size), False), ("y" * (3001 - size), True)):
+            given = shown({"ticket_id": value}, text + "{ticket_id}" + "z" * 50)
+            assert (NOT_SHOWN_ABOVE in given) is listed
+
+
+def test_a_value_is_rendered_once_however_often_the_template_names_it(monkeypatch):
+    """The rendering of a value costs time that grows with its size."""
+    real = guard_module._json
+    asked: list[object] = []
+
+    def counted(value: object) -> str:
+        asked.append(value)
+        return real(value)
+
+    monkeypatch.setattr(guard_module, "_json", counted)
+    arguments = {"a": ["x" * 500], "b": "y" * 500, "c": 3, "unused": [4]}
+    carried = {"task": {"ttl": 5}}
+    for template in (None, " ".join(["{a}", "{b}", "{c}", "{none}"] * 300), "{a} {a} {a}", "z"):
+        asked.clear()
+        text = carrying(arguments, carried, template)
+        values = [value for value in asked if value not in ("a", "b", "c", "unused", "task")]
+        wanted = [*arguments.values(), *carried.values()]
+        assert sorted(map(repr, values)) == sorted(map(repr, wanted)), template
+        assert len(text) <= 4000
+    asked.clear()
+    huge = carrying({"a": "x" * 4_000_000}, None, "{a} " * 660)
+    assert asked.count("x" * 4_000_000) == 1 and len(huge) <= 4000
 
 
 def test_a_template_leaves_room_for_every_line_of_the_guard():

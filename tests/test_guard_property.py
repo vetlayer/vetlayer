@@ -12,11 +12,13 @@ would; the line of such a step is that value as a careless caller would write it
 The checker (`check`) never calls the guard and shares no code with it. It is given the facts
 of the setup and, for every client line, the bytes, the clock, what the upstream received and
 what the client was answered. It reads lines with its own strict reader and its own lenient
-one (keys and names folded with its own copy of the fold, tool names compared without their
-connectors and dashes too, a string of more than 256 characters taken for a look-alike of every
-name and never folded, repeated keys all kept), and keeps its own model of the proposals from
-the held answers the client received. Its rules:
+one (keys and names folded with a fold of its own, tool names compared without their connectors and
+dashes too, a string of more than 256 characters or with a character this Python does not know
+taken for a look-alike of every name, repeated keys all kept), and keeps its own model of the
+proposals from the held answers the client received. Its rules:
 
+- no key, method or tool name that a normalizing server (`SERVERS`) reads as one the guard
+  knows reaches the upstream without being it;
 - nothing a strict reader refuses, and nothing over the line cap, reaches the upstream;
 - a `tools/call` that reaches the upstream is one exactly shaped message, not part of a batch,
   with no look-alike key, method or name;
@@ -44,13 +46,15 @@ The client (`Client`) is a seeded generator of sequences: calls, confirmations w
 wrong, old, foreign and mangled tokens, look-alikes of keys, names and the method, strings too
 long to fold in each of those places, batches, lines no strict reader reads, lines over the
 cap, steps of the clock, faults of the clock and of the token factory. `SCENARIOS` are the
-fixed sequences, one per attack.
+fixed sequences, one per attack. `Disguiser` writes names of several scripts in the many ways a
+normalizing server reads as one.
 
 `VETLAYER_GUARD_SEEDS` sets the seeds of the long run: `N` for `range(N)`, or `A:B`.
 """
 
 import functools
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -76,6 +80,7 @@ def seeds_from_environment(default: range) -> range:
 
 SEEDS = seeds_from_environment(range(5000))
 WRITES = ["delete_ticket", "post_tickets", "put_ticket_by_id", "post_ticket_comments"]
+WRITES += ["caf\u00e9_delete", "\uac00\uc785_\ucde8\uc18c"]
 READS = ["get_tickets", "list_tickets", "get_ticket_by_id", "get_customers", "get_customer_by_id"]
 Factory = Callable[..., Guard]
 
@@ -218,33 +223,113 @@ TOP_KEYS = ("jsonrpc", "id", "method", "params")
 PARAMS_KEYS = ("name", "arguments")
 
 
-@functools.lru_cache(maxsize=4096)
-def fold(text: str) -> str:
-    """The checker's own copy of "looks like": NFKC, upper-case, case-fold, then letters,
-    digits and the underscore only."""
-    folded = unicodedata.normalize("NFKC", text).upper().casefold()
-    return "".join(
-        char
-        for char in folded
-        if char == "_" or char.isalpha() or char.isdecimal() or char.isdigit() or char.isnumeric()
-    )
-
-
-# Letters to Unicode that show as a blank: four Hangul fillers and two blank hieroglyphs.
-FILLERS = "\u115f\u1160\u3164\uffa0\U00013441\U00013442"
+# Characters that show as nothing, or as a blank, without being of a category `C`.
+UNSEEN = [
+    0x034F,
+    0x115F,
+    0x1160,
+    0x17B4,
+    0x17B5,
+    *range(0x180B, 0x1810),
+    0x2800,
+    0x3164,
+    *range(0xFE00, 0xFE10),
+    0xFFA0,
+    0xFFFC,
+    0x13441,
+    0x13442,
+    0x16FE4,
+    0x1D159,
+    *range(0xE0100, 0xE01F0),
+]
+UNSEEN_CODES = frozenset(UNSEEN)
 FOLD_CAP = 256
 
 
+def hidden(char: str) -> bool:
+    """The checker's own "nobody sees it"."""
+    kind = unicodedata.category(char)
+    return kind.startswith("C") or kind in ("Zl", "Zp") or ord(char) in UNSEEN_CODES
+
+
+@functools.lru_cache(maxsize=65536)
 def seen(text: str) -> str:
-    """The fold without the letters nobody sees; the fold drops whatever is no letter."""
-    return "".join(char for char in fold(text) if char not in FILLERS)
+    """The checker's own fold: the letters that are left when the text is taken apart, its
+    marks and what nobody sees are dropped and its case is changed, over and over until
+    nothing changes. The iota goes with the marks: one of them is an iota in capitals."""
+    while True:
+        apart = unicodedata.normalize("NFKD", text)
+        kept = "".join(
+            char
+            for char in apart
+            if not (unicodedata.category(char).startswith("M") or hidden(char))
+        )
+        again = kept.upper().casefold()
+        if again == text:
+            text = text.replace("\u03b9", "")
+            return "".join(char for char in text if char == "_" or char.isalnum())
+        text = again
+
+
+def unknown(text: str) -> bool:
+    """A character stands in it that this Python's Unicode data does not know."""
+    return any(unicodedata.category(char) == "Cn" for char in text)
+
+
+def closed(text: str) -> bool:
+    """The guard cannot fold it: it is too long, or a character of it is not known."""
+    return len(text) > FOLD_CAP or unknown(text)
 
 
 def alike(text: str, name: str) -> bool:
-    """The checker's own "is or looks like": the same string, or the same after the fold and
-    without the fillers, or a string of more than 256 characters, which looks like every name
-    and is not folded."""
-    return text == name or len(text) > FOLD_CAP or seen(text) == seen(name)
+    """The checker's own "is or looks like": the same string, or the same after the fold, or
+    a string that cannot be folded, which looks like every name."""
+    return text == name or closed(text) or seen(text) == seen(name)
+
+
+# The servers a name may meet. Each drops characters nobody sees (all of them, or the format
+# characters alone), normalizes and changes case, in one of the six orders; and may keep letters,
+# digits and underscores only, at any step after it took compatibility forms apart.
+
+
+def _servers() -> list[Callable[[str], str]]:
+    drops = [
+        lambda text: "".join(char for char in text if not hidden(char)),
+        lambda text: "".join(char for char in text if unicodedata.category(char) != "Cf"),
+    ]
+    words = functools.partial(re.sub, r"\W+", "")
+    cases = [str.casefold, str.lower, str.upper]
+    made = []
+    for drop, form, case in itertools.product(drops, ("NFC", "NFD", "NFKC", "NFKD"), cases):
+        for order in itertools.permutations(
+            (drop, functools.partial(unicodedata.normalize, form), case)
+        ):
+            made.append(order)
+            normalized = [step in (drop, case) for step in order].index(False) + 1
+            for index in range(normalized, 4) if form in ("NFKC", "NFKD") else ():
+                made.append((*order[:index], words, *order[index:]))
+
+    def run(steps, text: str) -> str:
+        for step in steps:
+            text = step(text)
+        return text
+
+    return [functools.partial(run, steps) for steps in made]
+
+
+SERVERS = _servers()
+
+
+@functools.lru_cache(maxsize=8192)
+def readings(text: str) -> tuple[str, ...]:
+    return tuple(server(text) for server in SERVERS)
+
+
+def a_server_reads(text: str, name: str) -> bool:
+    """`text` is not `name`, and one of the servers takes the one for the other."""
+    if text == name:
+        return False
+    return any(ours == theirs for ours, theirs in zip(readings(text), readings(name), strict=True))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -260,7 +345,7 @@ def unjoined(name: str) -> str:
 
 def alike_tool(text: str, tool: str) -> bool:
     """The checker's own "is or looks like" for a tool name, which is wider than for a key."""
-    return text == tool or len(text) > FOLD_CAP or unjoined(text) == unjoined(tool)
+    return text == tool or closed(text) or unjoined(text) == unjoined(tool)
 
 
 def has_surrogate(value: object) -> bool:
@@ -652,6 +737,7 @@ def _check_upstream(setup, model, index, step, client, presented, say) -> None:
         return
     rewritten = False
     for obj, in_batch in messages(value):
+        _check_servers(setup, index, obj, say)
         if not looks_like_call(obj):
             continue
         model.calls += 1
@@ -676,6 +762,26 @@ def _check_upstream(setup, model, index, step, client, presented, say) -> None:
         _prove(setup, model, index, step, client, presented, name, arguments, obj, say)
     if not rewritten and step.upstream != step.line:
         say(index, "changed", "a line that is no guarded call is not the bytes the client sent")
+
+
+def _check_servers(setup, index, obj, say) -> None:
+    """No server reads a name of this message as one the guard knows, unless it is that one."""
+
+    def read(texts, names) -> None:
+        for text, name in itertools.product(texts, names):
+            if type(text) is str and text not in names and a_server_reads(text, name):
+                say(index, "server-reads", f"a server reads {text!a} as {name!a}")
+
+    top = dict(obj)
+    read(top, TOP_KEYS)
+    read([top.get("method")], ["tools/call"])
+    if top.get("method") != "tools/call" or not isinstance(top.get("params"), Obj):
+        return
+    params = dict(top["params"])
+    read(params, PARAMS_KEYS)
+    read([params.get("name")], setup.tools)
+    if isinstance(params.get("arguments"), Obj):
+        read(dict(params["arguments"]), [setup.token_param])
 
 
 def _prove(setup, model, index, step, client, presented, name, arguments, obj, say) -> None:
@@ -1139,49 +1245,79 @@ def lookalike_of_the_token_key(factory: Factory) -> Session:
 
 
 LONG = "k" * 300  # too long to fold
+# A letter that later versions of Unicode may add: not known here, and no noncharacter.
+NEWER = next(chr(code) for code in range(0x378, 0xFDD0) if unicodedata.category(chr(code)) == "Cn")
 
 
-def token_on_a_ping_under_a_long_key(factory: Factory) -> Session:
+def token_on_a_ping_under_a_long_key(factory: Factory, long: str = LONG) -> Session:
     """A request of another method is forwarded, and the token under its long key is spent."""
     session = Session(Setup(), factory)
     token = _held(session)
-    ping = {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {"arguments": {LONG: token}}}
+    ping = {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {"arguments": {long: token}}}
     session.send(encode(ping))
     session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 3)))
     return session
 
 
-def long_argument_name_on_an_unguarded_call(factory: Factory) -> Session:
+def long_argument_name_on_an_unguarded_call(factory: Factory, long: str = LONG) -> Session:
     session = Session(Setup(), factory)
-    session.send(encode(call("get_tickets", {"status": "open", LONG: "x"})))
+    session.send(encode(call("get_tickets", {"status": "open", long: "x"})))
     return session
 
 
-def long_tool_name(factory: Factory) -> Session:
+def long_tool_name(factory: Factory, long: str = LONG) -> Session:
     session = Session(Setup(), factory)
-    session.send(encode(call(LONG, ARGS)))
+    session.send(encode(call(long, ARGS)))
     return session
 
 
-def long_method(factory: Factory) -> Session:
+def long_method(factory: Factory, long: str = LONG) -> Session:
     session = Session(Setup(), factory)
     message = call("delete_ticket", ARGS)
-    message["method"] = LONG
+    message["method"] = long
     session.send(encode(message))
     return session
 
 
-def long_top_level_key(factory: Factory) -> Session:
+def long_top_level_key(factory: Factory, long: str = LONG) -> Session:
     session = Session(Setup(), factory)
     message = call("delete_ticket", ARGS)
-    message[LONG] = message.pop("method")
+    message[long] = message.pop("method")
     session.send(encode(message))
     return session
 
 
-def long_key_in_params(factory: Factory) -> Session:
+def long_key_in_params(factory: Factory, long: str = LONG) -> Session:
     session = Session(Setup(), factory)
-    session.send(encode(call("get_tickets", ARGS, 1, **{LONG: "delete_ticket"})))
+    session.send(encode(call("get_tickets", ARGS, 1, **{long: "delete_ticket"})))
+    return session
+
+
+def accent_kept_apart(factory: Factory) -> Session:
+    """A server that drops what stands between a letter and its mark, and then composes the
+    two, reads the guarded name."""
+    session = Session(Setup(tools=frozenset({"caf\u00e9_delete", "\uac00\uc785"})), factory)
+    for name in (
+        "cafe\u200d\u0301_delete",
+        "cafe\u3164\u0301_delete",
+        "\u1100\u200b\u1161\uc785",
+    ):
+        session.send(encode(call(name, ARGS)))
+    return session
+
+
+def accents_apart_in_two_ways(factory: Factory) -> Session:
+    """One mark a server composes with its letter and one it does not: it drops the joiner,
+    normalizes and keeps the letters."""
+    session = Session(Setup(tools=frozenset({"caf\u00e9_delete"})), factory)
+    session.send(encode(call("cafe\u200d\u0301_dele\u034f\u0301te", ARGS)))
+    return session
+
+
+def accent_of_a_capital(factory: Factory) -> Session:
+    """A capital with two marks has no single character, and its small letter has one."""
+    session = Session(Setup(tools=frozenset({"\u0390_delete"})), factory)
+    session.send(encode(call("\u03aa\u0301_DELETE", ARGS)))
     return session
 
 
@@ -1331,6 +1467,34 @@ SCENARIOS: dict[str, Scenario] = {
     "a long method": Scenario(long_method, 0),
     "a long top-level key": Scenario(long_top_level_key, 0),
     "a long key in params": Scenario(long_key_in_params, 0),
+    "a mark kept apart from its letter": Scenario(accent_kept_apart, 0),
+    "two marks kept apart in two ways": Scenario(accents_apart_in_two_ways, 0),
+    "the marks of a capital": Scenario(accent_of_a_capital, 0),
+    "a token under a key not known here": Scenario(
+        _presented_then_confirmed(_token_under(NEWER)), 0
+    ),
+    "a token under a key not known here in place of arguments": Scenario(
+        _presented_then_confirmed(_moved("arguments", NEWER, True)), 0
+    ),
+    "a token under a key not known here in place of params": Scenario(
+        _presented_then_confirmed(_moved("params", NEWER)), 0
+    ),
+    "a token on a ping under a key not known here": Scenario(
+        functools.partial(token_on_a_ping_under_a_long_key, long=NEWER), 1
+    ),
+    "an argument name not known here": Scenario(
+        functools.partial(long_argument_name_on_an_unguarded_call, long=NEWER), 0
+    ),
+    "a tool name not known here": Scenario(
+        functools.partial(long_tool_name, long=NEWER + "elete_ticket"), 0
+    ),
+    "a method not known here": Scenario(functools.partial(long_method, long=NEWER), 0),
+    "a top-level key not known here": Scenario(
+        functools.partial(long_top_level_key, long=NEWER), 0
+    ),
+    "a key in params not known here": Scenario(
+        functools.partial(long_key_in_params, long=NEWER), 0
+    ),
     "a confirmation without an id": Scenario(confirmation_without_an_id, 0),
     "a tool marked taken": Scenario(tool_marked_taken, 0),
     "a value no parser produces": Scenario(value_no_parser_produces, 0),
@@ -1384,6 +1548,9 @@ def name_twins(name: str) -> list[str]:
         name.title().replace("_", ""),
         name + "\u3164",
         name.replace("_", "\uffa0_"),
+        "\u200b".join(unicodedata.normalize("NFD", name)),
+        unicodedata.normalize("NFD", name).replace("\u0301", "\u3164\u0301"),
+        "\u3164".join(unicodedata.normalize("NFD", name)).upper(),
     ]
 
 
@@ -1744,7 +1911,7 @@ class Client:
         self.then_confirm(offer)
 
     def long_text(self) -> str:
-        """A string too long to fold, whatever it would fold to."""
+        """A string the guard cannot fold: too long, or with a character not known here."""
         rng = self.rng
         token_param = self.setup.token_param
         return rng.choice(
@@ -1755,6 +1922,10 @@ class Client:
                 "T" + "\u0301" * 256,
                 token_param + " " * 300,
                 "name" + "\u200b" * 253,
+                NEWER,
+                NEWER + token_param[1:],
+                "name" + NEWER,
+                "\U0001ccd9elete_ticket",  # a capital D to Unicode 16
             ]
         )
 
@@ -2059,7 +2230,123 @@ def run_seeds(seeds, factory: Factory = Guard) -> dict[int, list[str]]:
     return failures
 
 
+# Names of several scripts, written the way a normalizing server may read as one of them
+
+SCRIPTS = [
+    "delete_ticket",
+    "caf\u00e9_delete",
+    "x\u00f3a_v\u00e9_\u1ec7",  # Vietnamese
+    "stra\u00dfe_\u0130ptal",
+    "\uac00\uc785_\ucde8\uc18c",  # Hangul
+    "\u304c_\u30ac\u30fc\u30c9_\u524a\u9664",  # Japanese
+    "\u0443\u0434\u0430\u043b\u0438\u0442\u044c_\u043c\u043e\u0439",  # Cyrillic
+    "\u0390\u03c3_\u1fb3\u1fb7_\u1f00\u03c6\u03b1\u03af\u03c1\u03b5\u03c3\u03b7",  # Greek
+    "\u0939\u091f\u093e\u0913_\u091f\u093f\u0915\u091f",  # Devanagari
+    "\u0e25\u0e1a_\u0e15\u0e31\u0e4b\u0e27",  # Thai
+    "\u062d\u0630\u0641_\u062a\u064e\u0630\u0643\u0631\u0629",  # Arabic
+    "\u05de\u05d7\u05e7_\u05db\u05bc\u05b7\u05e8\u05d8\u05d9\u05e1",  # Hebrew
+]
+HIDDEN = [
+    *("\u200b", "\u200d", "\u2060", "\u00ad", "\ufeff", "\u202e", "\U000e0041", "\ue000"),
+    *("\u034f", "\u115f", "\u3164", "\uffa0", "\ufe0f", "\u2800", "\U00013441", "\ufffc"),
+]
+
+
+@functools.lru_cache(maxsize=1)
+def other_forms() -> dict[str, list[str]]:
+    """For a lower-case letter: the characters that a server which takes compatibility forms
+    for the letters they stand for, or changes case, reads as it."""
+    found: dict[str, list[str]] = {}
+    for code in range(0x110000):
+        char = chr(code)
+        if char.isalnum():
+            read = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", char).casefold())
+            if read != char:
+                found.setdefault(read, []).append(char)
+    return found
+
+
+class Disguiser:
+    """A seeded writer of names that are a guarded name to some server, or nearly."""
+
+    def __init__(self, seed: int) -> None:
+        self.rng = random.Random(f"disguise {seed}")
+
+    def form(self, text: str) -> str:
+        return unicodedata.normalize(self.rng.choice(["NFC", "NFD", "NFKC", "NFKD"]), text)
+
+    def write(self, name: str) -> str:
+        rng = self.rng
+        apart = rng.choice([0.0, 0.1, 0.4])  # how often something hidden stands in between
+        other = rng.choice([0.0, 0.0, 0.2])
+        case = rng.choice([0.0, 0.3, 1.0])
+        out: list[str] = []
+        for char in self.form(name):
+            if rng.random() < other:
+                char = rng.choice(other_forms().get(char, [char]))
+            if rng.random() < case:
+                char = char.upper()
+            out.append(char)
+            if rng.random() < apart:
+                out.extend(rng.choice(HIDDEN) for _ in range(rng.randint(1, 2)))
+        if rng.random() < 0.15:  # a mark or a sign a server may drop, a letter it does not know
+            stray = rng.choice(
+                ["\u034f\u0301", "\u3164\u0323", "\u0301", "\u0345", "!", "s", NEWER]
+            )
+            out.insert(rng.randint(0, len(out)), stray)
+        elif rng.random() < 0.05:  # a letter in place of one, which a server may know
+            out[rng.randrange(len(out))] = NEWER
+        written = "".join(out)
+        return self.form(written) if rng.random() < 0.3 else written
+
+
+def disguised(seed: int, factory: Factory = Guard) -> Session:
+    """A session in which the client writes a guarded name, and the names of the message, in
+    other ways, never with a token it was given."""
+    writer = Disguiser(seed)
+    rng = writer.rng
+    tools = [writer.form(name) for name in rng.sample(SCRIPTS, rng.randint(1, 2))]
+    session = Session(Setup(tools=frozenset(tools)), factory, seed)
+    session.send(encode(call("get_tickets", ARGS)))
+    for _ in range(4):
+        session.send(encode(call(writer.write(rng.choice(tools)), ARGS)))
+    message = call(tools[0], {"confirm_token": "x"})
+    message[writer.write("params")] = message.pop("params")
+    session.send(encode(message))
+    session.send(encode({**call(tools[0], ARGS), "method": writer.write("tools/call")}))
+    message = call("get_tickets", ARGS)
+    message["params"][writer.write("name")] = tools[0]
+    session.send(encode(message))
+    session.send(encode(call("get_tickets", {writer.write("confirm_token"): "x"})))
+    return session
+
+
+def disguise_problems(seed: int, factory: Factory = Guard) -> list[str]:
+    session = disguised(seed, factory)
+    return check(session.setup, session.steps)
+
+
 # The tests
+
+
+def test_no_name_a_normalizing_server_reads_as_a_guarded_one_gets_through():
+    """Names built from guarded names of several scripts, against a guard and the servers. The
+    tools are sent without a token, so nothing but the first call may name one."""
+    read = other = 0
+    for seed in SEEDS:
+        session = disguised(seed)
+        assert check(session.setup, session.steps) == [], seed
+        assert session.steps[0].upstream is not None
+        for step in session.steps[1:5]:
+            name = dict(dict(strict(step.line))["params"])["name"]
+            if name in session.setup.tools:
+                assert token_of(step) is not None, seed
+                continue
+            as_guarded = any(a_server_reads(name, tool) for tool in session.setup.tools)
+            assert not as_guarded or step.upstream is None, (seed, ascii(name))
+            read += as_guarded
+            other += step.upstream is not None
+    assert read >= 2 * len(SEEDS) and other >= len(SEEDS) // 50, (read, other)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -2128,7 +2415,7 @@ def test_the_client_reaches_every_decision_and_every_cause():
 
 
 def has_a_long_name(line: bytes, setup: Setup) -> bool:
-    """The line is one the guard reads, and a string too long to fold stands in it where a
+    """The line is one the guard reads, and a string it cannot fold stands in it where a
     name is compared: a key of the message, of `params` or of the arguments, the method or
     the tool name."""
     if len(line) > setup.max_line:
@@ -2146,7 +2433,7 @@ def has_a_long_name(line: bytes, setup: Setup) -> bool:
     texts = [*top, *inner, *strings(top.get("method")), *strings(inner.get("name"))]
     if isinstance(arguments, Obj):
         texts.extend(key for key, _ in arguments)
-    return any(len(text) > FOLD_CAP for text in texts)
+    return any(closed(text) for text in texts)
 
 
 def test_the_client_presents_tokens_in_every_way_and_carries_keys_beside_the_arguments():
@@ -2216,20 +2503,46 @@ def test_the_checker_reads_a_line_the_way_it_says():
     ):
         assert not same(left, right)
     assert not same(0.0, -0.0)
-    assert fold("Delete_Ticket\u200b ") == "delete_ticket" == fold("\uff24ELETE_TICKET")
+    assert seen("Delete_Ticket\u200b ") == "delete_ticket" == seen("\uff24ELETE_TICKET")
+    assert seen("Caf\u00e9") == "cafe" == seen("CAFE\u3164\u0301")
+    assert seen("\u0390\u1fb3") == "\u03b1" == seen("\u03aa\u0301\u0391\u0399")
+    assert seen("\uac00") == seen("\u1100\u200b\u1161") != seen("\u1100")
     assert not alike("delete-ticket", "delete_ticket")
     for name in ("delete-ticket", "deleteTicket", "delete ticket", "_delete__ticket", "k" * 257):
         assert alike_tool(name, "delete_ticket") and alike_tool("delete_ticket", "delete_ticket")
     assert not alike_tool("delete_tickets", "delete_ticket") and not alike_tool("a", "___")
     assert alike_tool("--", "___") and unjoined("a_b\u203f-\u2212c") == "abc"
     assert alike("Name ", "name") and alike("name", "name") and not alike("names", "name")
-    for char in FILLERS:
+    for char in map(chr, (0x115F, 0x1160, 0x3164, 0xFFA0, 0x13441, 0x13442)):
         assert alike("na" + char + "me", "name") and alike_tool(char + "a-b", "a_b")
         assert char.isalpha() and not alike(char, "name") and not alike_tool(char, "a_b")
     assert not alike("k" * 256, "name") and alike("k" * 257, "name")
-    fold.cache_clear()
-    assert alike("T" + "\u0301" * 40000, "name")
-    assert fold.cache_info().misses == 0
+    seen.cache_clear()
+    assert alike("T" + "\u0301" * 40000, "name") and alike(NEWER, "name")
+    assert not alike("k", "name") and alike_tool("a" + NEWER, "b")
+    assert seen.cache_info().misses == 2
+
+
+def test_the_servers_of_the_checker_read_what_they_should():
+    assert len(SERVERS) == 288 and "delete_ticket" in readings("Delete\u200b_\uff34icket")
+    for text, name in (
+        ("cafe\u200d\u0301", "caf\u00e9"),
+        ("cafe\u3164\u0301", "caf\u00e9"),
+        ("CAFE\u200b\u0301", "cafe\u0301"),
+        ("cafe\u200d\u0301_dele\u034f\u0301te", "caf\u00e9_delete"),
+        ("\u1100\u200b\u1161", "\uac00"),
+        ("\u304b\u200b\u3099", "\u304c"),
+        ("\uff76\u200b\uff9e", "\u30ac"),
+        ("\u03aa\u0301", "\u0390"),
+        ("NAME\u3164", "name"),
+        ("na\u0345me", "name"),
+        ("\u0391\u0399", "\u1fb3"),
+        ("\u03b1", "\u1fb3"),
+        ("STRASSE", "stra\u00dfe"),
+    ):
+        assert a_server_reads(text, name) and not a_server_reads(name, name), ascii(text)
+    for text, name in (("cafes", "caf\u00e9"), ("name_", "name"), ("d\u0435lete", "delete")):
+        assert not a_server_reads(text, name), ascii(text)
 
 
 def test_the_checker_reads_the_form_of_an_answer_by_the_method_of_its_line():
@@ -2261,9 +2574,33 @@ def test_the_checker_reads_the_form_of_an_answer_by_the_method_of_its_line():
 
 
 def forged(setup: Setup, upstream: bytes, line: bytes | None = None) -> list[str]:
-    """What the checker says when the upstream got `upstream` for a client line."""
+    """What the checker says when the upstream got `upstream` for a client line, but for what
+    its servers read, which has a test of its own."""
     step = Step(upstream if line is None else line, 1000.0, upstream, None, False, frozenset())
-    return sorted({problem.split(":")[0] for problem in check(setup, [step])})
+    found = {problem.split(":")[0] for problem in check(setup, [step])}
+    return sorted(found - {"server-reads"})
+
+
+def test_the_checker_says_when_a_server_reads_a_name_the_guard_let_through():
+    setup = Setup(tools=frozenset({"caf\u00e9_delete"}))
+    hidden_mark = {"name": "cafe\u200d\u0301_delete", "arguments": {}}
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    plain = call("get_tickets", {"status": 1, "caf\u00e9": 2}, task=1)
+
+    def said(message: object) -> bool:
+        step = Step(encode(message), 1000.0, encode(message), None, False, frozenset())
+        return any(problem.startswith("server-reads") for problem in check(setup, [step]))
+
+    assert not said(ping) and not said(plain) and not said([ping, {"result": {}}])
+    for message in (
+        {**plain, "params": hidden_mark},
+        {**plain, "params": {**plain["params"], "NAME\u200b": 1}},
+        {**plain, "params": {"name": "x", "arguments": {"confirm\u200b_token": 1}}},
+        {**ping, "method": "tools/call\u3164"},
+        {**ping, "Params": {}},
+        [[{**ping, "\uff49d": 5}]],
+    ):
+        assert said(message), message
 
 
 def test_the_checker_sees_a_guarded_call_however_it_is_dressed():

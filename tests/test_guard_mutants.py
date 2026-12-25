@@ -20,7 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, seed_problems
+from test_guard_property import (
+    SCENARIOS,
+    check,
+    disguise_problems,
+    run_seeds,
+    scenario_problems,
+    seed_problems,
+)
 
 import vetlayer.config as config_module
 import vetlayer.guard as guard_module
@@ -30,6 +37,7 @@ from vetlayer.guard import (
     Decision,
     Guard,
     GuardConfig,
+    cannot_be_shown,
     names_token_param,
     proposal,
     serialise,
@@ -102,6 +110,9 @@ TABLE: dict[str, Row] = {
             ("a look-alike name without its underscore", "lookalike-name"),
             ("a look-alike name with a filler", "lookalike-name"),
             ("a guarded name without a letter", "lookalike-name"),
+            ("a mark kept apart from its letter", "server-reads"),
+            ("two marks kept apart in two ways", "server-reads"),
+            ("the marks of a capital", "server-reads"),
         )
     ),
     "fold_cap": Row(
@@ -115,6 +126,19 @@ TABLE: dict[str, Row] = {
             ("a long method", "guarded-unproven"),
             ("a long top-level key", "guarded-unproven"),
             ("a long key in params", "guarded-unproven"),
+        )
+    ),
+    "fold_known": Row(
+        (
+            ("a token under a key not known here", "token-spent"),
+            ("a token under a key not known here in place of arguments", "token-spent"),
+            ("a token under a key not known here in place of params", "token-spent"),
+            ("a token on a ping under a key not known here", "token-spent"),
+            ("an argument name not known here", "unclear-call"),
+            ("a tool name not known here", "lookalike-name"),
+            ("a method not known here", "guarded-unproven"),
+            ("a top-level key not known here", "guarded-unproven"),
+            ("a key in params not known here", "guarded-unproven"),
         )
     ),
     "cap": Row((("the cap on unguarded calls", "cap"), ("the cap on a confirmed call", "cap"))),
@@ -199,6 +223,36 @@ class KeepsTheFillersOfAKey(Guard):
         return not self._check_fold_cap(text) or fold(text) in folded
 
 
+def shown_only(text: str) -> str:
+    return "".join(char for char in text if not cannot_be_shown(char))
+
+
+class DropsWhatIsNotSeenAfterTheFold(Guard):
+    """A tool name is folded whole and what cannot be shown is dropped then, so a letter and
+    a mark that something hidden keeps apart are never one letter."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is not str or name in self._config.tools or len(name) > 256:
+            return super()._check_lookalike_name(name)
+        return not self._matches(name)
+
+    def _matches(self, name: str) -> bool:
+        return self._after(name) in {self._after(tool) for tool in self._config.tools}
+
+    @staticmethod
+    def _after(text: str) -> str:
+        return shown_only(fold(text)).replace("_", "")
+
+
+class DropsWhatIsNotSeenAfterTheFoldOrBeforeIt(DropsWhatIsNotSeenAfterTheFold):
+    """A tool name is compared by two folds of the whole of it. A server that composes one
+    mark and drops another reads a third name."""
+
+    def _matches(self, name: str) -> bool:
+        before = {self._after(shown_only(tool)) for tool in self._config.tools}
+        return super()._matches(name) or self._after(shown_only(name)) in before
+
+
 class PassesNamesThatFoldToNothing(Guard):
     """A name without a letter or a digit is no look-alike of one."""
 
@@ -232,6 +286,11 @@ class AnswersEveryRefusalWithAnError(Guard):
 
 
 WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
+    DropsWhatIsNotSeenAfterTheFold: (("a mark kept apart from its letter", "server-reads"),),
+    DropsWhatIsNotSeenAfterTheFoldOrBeforeIt: (
+        ("two marks kept apart in two ways", "server-reads"),
+        ("the marks of a capital", "server-reads"),
+    ),
     FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
     KeepsTheFillersOfAToolName: (("a look-alike name with a filler", "lookalike-name"),),
     KeepsTheFillersOfAKey: (
@@ -254,6 +313,9 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
         ("a token used twice", "answer-shape"),
     ),
 }
+
+
+NO_SEED_CATCHES = (PassesNamesThatFoldToNothing, DropsWhatIsNotSeenAfterTheFoldOrBeforeIt)
 
 
 def without(name: str) -> type[Guard]:
@@ -329,14 +391,33 @@ def test_a_guard_that_checks_less_than_it_should_is_caught(mutant):
         assert rule in rules(scenario_problems(scenario, mutant)), (scenario, rule)
 
 
-# `PassesNamesThatFoldToNothing` needs a guarded name without a letter, which no seed makes.
+# `PassesNamesThatFoldToNothing` needs a guarded name without a letter, which no seed makes, and
+# `DropsWhatIsNotSeenAfterTheFoldOrBeforeIt` two marks in one name.
 @pytest.mark.parametrize(
     "mutant",
-    [mutant for mutant in WEAKENED if mutant is not PassesNamesThatFoldToNothing],
+    [mutant for mutant in WEAKENED if mutant not in NO_SEED_CATCHES],
     ids=lambda mutant: mutant.__name__,
 )
 def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_seeds(mutant):
     assert len(run_seeds(SEEDS, mutant)) >= 3
+
+
+@pytest.mark.parametrize(
+    "mutant",
+    [
+        *(DropsWhatIsNotSeenAfterTheFold, DropsWhatIsNotSeenAfterTheFoldOrBeforeIt),
+        *(KeepsTheFillersOfAToolName, KeepsTheFillersOfAKey),
+        *map(without, ("fold_known", "lookalike_name", "lookalike_method", "lookalike_token_key")),
+    ],
+    ids=lambda mutant: mutant.__name__,
+)
+def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_disguised_names(mutant):
+    caught = 0
+    for seed in range(5000):
+        caught += bool(disguise_problems(seed, mutant))
+        if caught == 3:
+            return
+    raise AssertionError(caught)
 
 
 # The scenarios in which a correct guard forwards the guarded call: they show what must still
@@ -510,8 +591,18 @@ UNSEEN_TABLE: dict[str, tuple[list[tuple[object, str, object]], set[str]]] = {
         [(config_module, "cannot_be_shown", lambda char: False)],
         {"tool name", "idempotency name"},
     ),
-    "the one fold, in the guard": ([(guard_module, "fold_shown", fold)], COMPARED),
-    "the one fold, in the loader": ([(config_module, "fold_shown", fold)], {"keep entry"}),
+    "the one fold, in the guard": (
+        [(guard_module, "fold_shown", fold)],
+        {"keep entry"} | COMPARED,
+    ),
+    "the one comparison, in the loader": (
+        [(config_module, "looks_like", lambda text, name: fold(text) == fold(name))],
+        {"keep entry"},
+    ),
+    "the one comparison, in the guard": (
+        [(guard_module, "looks_like", lambda text, name: fold(text) == fold(name))],
+        {"property of a tool"},
+    ),
     "the loader's names": (
         [(config_module, "_unseen", lambda text: False)],
         {"tool name", "idempotency name"},
@@ -523,6 +614,15 @@ def test_no_caller_lets_a_character_through_that_cannot_be_shown(tmp_path):
     assert unseen_problems(tmp_path) == set()
 
 
+@pytest.fixture
+def no_folds_remembered():
+    """The guard remembers the fold of a character, which is another one with a check off."""
+    guard_module._letters.cache_clear()
+    yield
+    guard_module._letters.cache_clear()
+
+
+@pytest.mark.usefixtures("no_folds_remembered")
 @pytest.mark.parametrize("name", UNSEEN_TABLE)
 def test_the_shared_check_and_each_of_its_callers_switched_off_is_caught(
     name, tmp_path, monkeypatch

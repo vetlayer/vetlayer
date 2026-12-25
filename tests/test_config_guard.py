@@ -10,6 +10,8 @@ import pytest
 from test_config import PREFIX, SECRET, SENTENCES, put, refusal
 from test_guard import (
     ARGS,
+    EDGES_PARAMETER_MESSAGE,
+    EDGES_TOOL_MESSAGE,
     EXPIRES_MESSAGE,
     IDEMPOTENCY_MESSAGE,
     IDEMPOTENCY_TOKEN_MESSAGE,
@@ -24,14 +26,15 @@ from test_guard import (
     Tokens,
     call,
 )
-from test_guard_proposal import NOT_TEMPLATES, TEMPLATES, UNSEEN
+from test_guard_property import NEWER, UNSEEN
+from test_guard_proposal import NOT_TEMPLATES, TEMPLATES
 from test_record_property import PIECES
 
 import vetlayer.config as config_module
 import vetlayer.guard as guard_module
 from vetlayer.config import CONFIG_ERRORS, GUARD_CONFIG_ERRORS, Config, ConfigError, load_config
-from vetlayer.guard import MAX_FOLDED, Guard, GuardConfig, is_template, proposal
-from vetlayer.record import Allowlist, fold
+from vetlayer.guard import MAX_FOLDED, Guard, GuardConfig, fold_shown, is_template, proposal
+from vetlayer.record import Allowlist
 
 # A second marker, which is also a legal token parameter.
 MARK = SECRET.replace("-", "_")
@@ -64,7 +67,7 @@ GUARD_SENTENCES = {
     + "[guard.idempotency] has a key that is not an entry of [guard] tools.",
     "idempotency_name": FILE
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to 200 "
-    "characters without a control or invisible character.",
+    "characters without a control or invisible character and without white space at either end.",
     "idempotency_token_param": FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": FILE
@@ -217,6 +220,7 @@ INVISIBLE = {
     "variation selector 16": "\ufe0f",
     "variation selector 17": "\U000e0100",
     "blank braille pattern": "\u2800",
+    "object replacement character": "\ufffc",
 }
 
 # Characters that stay: they can be seen, or they are a space inside a name.
@@ -298,6 +302,8 @@ LOOKS_LIKE_THE_TOKEN_PARAM = [
 
 BAD_PARAMETER_NAMES = [
     *[q("idempotency" + char + "key") for char in INVISIBLE.values()],
+    *[q(name) for name in (" ", "\u00a0", SECRET + " ", " " + SECRET, SECRET + "\u00a0")],
+    *[q(name) for name in ("\u3000" + SECRET, SECRET + "\u2003")],
     q(UNSEEN_LOOKALIKE),
     q(SECRET + "\u200b"),
     q("\ufeff" + SECRET),
@@ -649,11 +655,20 @@ def test_a_keep_entry_that_reads_as_the_token_parameter_is_refused(tmp_path, pla
         assert load_config(put(tmp_path, text)).guard is None
 
 
+def test_a_keep_entry_the_guard_cannot_fold_is_refused_with_a_guard_table(tmp_path):
+    """A name too long to fold, or with a character not known here, looks like the token
+    parameter to the guard, so no call under it is ever forwarded."""
+    for name in ("k" * 257, NEWER + "onfirm_token", NEWER):
+        text = f"[record]\nkeep = [{q('*:args.' + name)}]\n"
+        assert str(refusal(put(tmp_path, text + "[guard]\n"))) == sentence("keep_token_param", 0)
+        assert load_config(put(tmp_path, text)).guard is None
+
+
 def test_the_package_says_once_which_characters_cannot_be_shown():
     """The rule and the list are in `vetlayer.guard`; the loader asks it."""
     assert config_module.cannot_be_shown is guard_module.cannot_be_shown
-    assert config_module.fold_shown is guard_module.fold_shown
-    assert not hasattr(config_module, "fold")
+    assert config_module.looks_like is guard_module.looks_like
+    assert not hasattr(config_module, "fold") and not hasattr(config_module, "fold_shown")
     assert "cannot_be_shown" in guard_module.__all__
     source = inspect.getsource(config_module)
     assert source.count("unicodedata.category(") == 1  # the control characters of `keep`
@@ -890,6 +905,19 @@ CONSTRUCTOR: list[tuple[str, dict, str, str]] = [
         for name in ("idempotency_key\u3164", "\u2800idempotency_key", "idempotency\u200b_key")
     ],
     *[
+        (f"tools = [{q(name)}]", {"tools": frozenset({name})}, EDGES_TOOL_MESSAGE, "tools_entry")
+        for name in ("delete_ticket ", "\u00a0delete_ticket", " ")
+    ],
+    *[
+        (
+            f"{TOOLS_LINE}\n[guard.idempotency]\npost_tickets = {q(name)}",
+            {"idempotency": {"post_tickets": name}},
+            EDGES_PARAMETER_MESSAGE,
+            "idempotency_name",
+        )
+        for name in ("idempotency_key ", "\u00a0idempotency_key", " ")
+    ],
+    *[
         (f"{TOOLS_LINE}\nexpires_s = {text}", {"expires_s": value}, EXPIRES_MESSAGE, "expires_s")
         for text, value in (
             ("29", 29),
@@ -1002,6 +1030,8 @@ def test_the_rows_above_hold_every_refusal_the_constructor_has():
         TOOLS_MESSAGE,
         UNSEEN_TOOL_MESSAGE,
         UNSEEN_PARAMETER_MESSAGE,
+        EDGES_TOOL_MESSAGE,
+        EDGES_PARAMETER_MESSAGE,
         EXPIRES_MESSAGE,
         MAX_CALLS_MESSAGE,
         TOKEN_PARAM_MESSAGE,
@@ -1011,7 +1041,7 @@ def test_the_rows_above_hold_every_refusal_the_constructor_has():
         IDEMPOTENCY_TOKEN_MESSAGE,
     }
     source = inspect.getsource(GuardConfig.__post_init__)
-    assert source.count("raise ValueError(") == 7
+    assert source.count("raise ValueError(") == 9
     assert source.count("_text_mapping(") == 2
     assert source.count("_scan(") == 1
 
@@ -1241,7 +1271,7 @@ ACCEPTED: list[tuple[str, GuardConfig]] = [
             "k",
             "k" * 200,
             "Idempotency-Key",
-            " key ",
+            "a key",
             "confirmtoken",
             "confirm_tokens",
             "gr\u00f6\u00dfe",
@@ -1496,9 +1526,9 @@ def test_a_table_of_the_longest_names_holds_a_call_and_confirms_it(tmp_path, mon
 
     def measured(text: str) -> str:
         folded.append(len(text))
-        return fold(text)
+        return fold_shown(text)
 
-    monkeypatch.setattr(guard_module, "fold", measured)
+    monkeypatch.setattr(guard_module, "fold_shown", measured)
     tool = of_length("delete_ticket_", config_module.MAX_TOOL_NAME)
     token_param = of_length("confirm_token_", longest_token_param())
     fill = of_length("idempotency_key_", config_module.MAX_PARAMETER_NAME)
