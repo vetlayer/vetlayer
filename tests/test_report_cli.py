@@ -14,6 +14,7 @@ from report_sessions import hand_index, run, shop_sessions, started
 from test_cli import invoke
 
 import vetlayer.cli as cli_module
+import vetlayer.index as index_module
 import vetlayer.report as report_module
 from vetlayer.index import CANNOT_READ, CANNOT_WRITE, UNUSABLE, ReindexError, reindex
 from vetlayer.report import _ascii
@@ -556,3 +557,42 @@ def test_the_stopped_list_follows_since(shop):
     everything = json.loads(report(shop, "--json").stdout)["pairing"]["stopped"]
     windowed = json.loads(report(shop, "--json", "--since", "2026-03-08").stdout)
     assert len(everything) == 3 and len(windowed["pairing"]["stopped"]) == 2
+
+
+# --- more session files than the index reads ----------------------------------------
+
+
+def over_cap_folder(directory, files, cap, monkeypatch):
+    monkeypatch.setattr(index_module, "MAX_FILES", cap)
+    monkeypatch.setattr(report_module, "MAX_FILES", cap)
+    sessions = directory / "sessions"
+    sessions.mkdir()
+    for number in range(files):
+        (sessions / f"s_{number:02d}.jsonl").write_bytes(b"")
+    (sessions / "notes.txt").write_bytes(b"")
+    (sessions / ".jsonl").write_bytes(b"")
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]])
+def test_a_folder_with_more_session_files_than_are_read_says_so_once(tmp_path, monkeypatch, flags):
+    over_cap_folder(tmp_path, 5, 2, monkeypatch)
+    expected = "vetlayer: too many session files; the rest were skipped (5 in the folder, 2 read)\n"
+    built = report(tmp_path, *flags)
+    assert built.exit_code == 0
+    assert built.stderr == expected
+    fresh = report(tmp_path, *flags)
+    assert fresh.stderr == expected
+    assert fresh.stdout == built.stdout
+    if flags:
+        assert json.loads(fresh.stdout)["totals"]["sessions"] == 0
+
+
+def test_a_folder_at_exactly_the_cap_prints_nothing(tmp_path, monkeypatch):
+    over_cap_folder(tmp_path, 2, 2, monkeypatch)
+    assert report(tmp_path).stderr == ""
+    assert report(tmp_path, "--json").stderr == ""
+
+
+def test_a_folder_one_over_the_cap_says_so(tmp_path, monkeypatch):
+    over_cap_folder(tmp_path, 3, 2, monkeypatch)
+    assert report(tmp_path).stderr.endswith("(3 in the folder, 2 read)\n")
