@@ -116,7 +116,8 @@ def parse_since(value: str, now: datetime) -> str:
 
 # Reading the index
 
-_IN_WINDOW = "(?1 IS NULL OR last_event >= ?1)"
+# Each window placeholder pair is bound with the window start twice: `(since, since)`.
+_IN_WINDOW = "(? IS NULL OR last_event >= ?)"
 _SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
 _SESSION_SPAN = (
     "SELECT MIN(started), MAX(started) FROM sessions "
@@ -126,7 +127,7 @@ _SESSION_SPAN = (
 _CALLS = (
     "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash FROM calls AS c "
     "CROSS JOIN sessions AS s ON s.id = c.session "
-    "WHERE (?1 IS NULL OR s.last_event >= ?1) ORDER BY c.session, c.seq"
+    "WHERE (? IS NULL OR s.last_event >= ?) ORDER BY c.session, c.seq"
 )
 _PAIRING = (
     "SELECT id, pairing_stopped_client, pairing_stopped_server, responses, unpaired FROM sessions "
@@ -138,7 +139,7 @@ _ORPHANS = (
 )
 _LISTED = (
     "SELECT DISTINCT t.name FROM session_tools AS t CROSS JOIN sessions AS s ON s.id = t.session "
-    "WHERE (?1 IS NULL OR s.last_event >= ?1)"
+    "WHERE (? IS NULL OR s.last_event >= ?)"
 )
 _ORPHAN_LISTINGS = (
     "SELECT COUNT(*) FROM session_tools AS t "
@@ -205,7 +206,7 @@ class Source:
 
     def rows(self, key: str, sql: str, check: Callable[[tuple[Any, ...]], Any]) -> Iterator[Any]:
         bad = 0
-        for row in self.connection.execute(sql, (self.since,)):
+        for row in self.connection.execute(sql, (self.since, self.since)):
             checked = check(row)
             if checked is None:
                 bad += 1
@@ -364,8 +365,8 @@ def _scan(source: Source) -> Scan:
 
 def totals(source: Source) -> dict[str, Any]:
     """Section 1: sessions, calls, calls that returned an error, calls with no response."""
-    (count,) = source.connection.execute(_SESSION_COUNT, (source.since,)).fetchone()
-    first, last = source.connection.execute(_SESSION_SPAN, (source.since,)).fetchone()
+    (count,) = source.connection.execute(_SESSION_COUNT, (source.since, source.since)).fetchone()
+    first, last = source.connection.execute(_SESSION_SPAN, (source.since, source.since)).fetchone()
     scan = source.result()
     return {
         "sessions": count,

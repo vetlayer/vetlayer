@@ -69,6 +69,11 @@ testpaths = ["tests"]
 markers = [
     "network: talks to a public MCP server; runs only when VETLAYER_NETWORK_TESTS=1",
 ]
+filterwarnings = [
+    # A DeprecationWarning attributed to a module of this package fails the test that raised it;
+    # one attributed to a dependency does not.
+    'error::DeprecationWarning:vetlayer(\.|$)',
+]
 
 [tool.ruff]
 line-length = 100
