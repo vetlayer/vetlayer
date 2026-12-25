@@ -43,6 +43,7 @@ from vetlayer.index import (
     open_index,
     reindex,
 )
+from vetlayer.record import _CROCKFORD
 
 __all__ = [
     "LOCKED",
@@ -129,7 +130,7 @@ _CALLS = (
     "WHERE (?1 IS NULL OR s.last_event >= ?1) ORDER BY c.session, c.seq"
 )
 _PAIRING = (
-    "SELECT pairing_stopped_client, pairing_stopped_server, responses, unpaired FROM sessions "
+    "SELECT id, pairing_stopped_client, pairing_stopped_server, responses, unpaired FROM sessions "
     f"WHERE {_IN_WINDOW}"
 )
 _ORPHANS = (
@@ -222,8 +223,8 @@ class Source:
         return self._scan
 
 
-def _pairing_row(row: tuple[Any, ...]) -> tuple[str | None, str | None, int, int] | None:
-    client, server, responses, unpaired = row
+def _pairing_row(row: tuple[Any, ...]) -> tuple[Any, str | None, str | None, int, int] | None:
+    session, client, server, responses, unpaired = row
     if (
         (client is None or isinstance(client, str))
         and (server is None or isinstance(server, str))
@@ -231,7 +232,18 @@ def _pairing_row(row: tuple[Any, ...]) -> tuple[str | None, str | None, int, int
         and type(unpaired) is int
         and 0 <= unpaired <= responses <= MAX_COUNT
     ):
-        return client, server, responses, unpaired
+        return session, client, server, responses, unpaired
+    return None
+
+
+# The recorder's own form of a session id: "s_" and 26 characters of its Crockford alphabet.
+_SESSION_ID = re.compile(f"s_[{_CROCKFORD}]{{26}}")
+
+
+def _session_id(value: object) -> str | None:
+    """The id when it is in the recorder's format, else None."""
+    if isinstance(value, str) and len(value) == 28 and _SESSION_ID.fullmatch(value):
+        return value
     return None
 
 
@@ -368,22 +380,42 @@ def totals(source: Source) -> dict[str, Any]:
 
 def pairing(source: Source) -> dict[str, Any]:
     """Section 8: of the sessions in scope, how many had pairing stopped for a side, the
-    responses recorded and how many of them are unpaired, and per side and cause the sessions
-    that stopped. A cause outside the index's fixed set is `other`."""
+    responses recorded and how many of them are unpaired, per side and cause the sessions that
+    stopped, and (`stopped`, in id order) each session that stopped with its causes and counts.
+    A cause outside the index's fixed set is `other`. A stopped session whose id is not in the
+    recorder's format is left out of `stopped` and counted as a left-out row; the list holds at
+    most one entry per session row, which the index itself bounds."""
     if source._pairing is None:
         stopped = 0
-        responses = unpaired = sessions = 0
+        responses = unpaired = sessions = bad_ids = 0
         causes: dict[tuple[str, str], int] = {}
-        for client, server, n, lone in source.rows("pairing", _PAIRING, _pairing_row):
+        listed: list[dict[str, Any]] = []
+        for session, client, server, n, lone in source.rows("pairing", _PAIRING, _pairing_row):
             sessions += 1
             responses += n
             unpaired += lone
             sides = (("client", client), ("server", server))
-            stopped += any(word is not None for _, word in sides)
+            if not any(word is not None for _, word in sides):
+                continue
+            stopped += 1
             for side, word in sides:
                 if word is not None:
                     key = (side, _cause(word))
                     causes[key] = causes.get(key, 0) + 1
+            name = _session_id(session)
+            if name is None:
+                bad_ids += 1
+                continue
+            listed.append(
+                {
+                    "session": name,
+                    "client": None if client is None else _cause(client),
+                    "server": None if server is None else _cause(server),
+                    "responses": n,
+                    "unpaired": lone,
+                }
+            )
+        source._bad["pairing_ids"] = bad_ids
         ordered = sorted(causes.items(), key=lambda item: (-item[1], item[0]))
         source._pairing = {
             "sessions": sessions,
@@ -391,6 +423,7 @@ def pairing(source: Source) -> dict[str, Any]:
             "responses": responses,
             "unpaired": unpaired,
             "causes": [{"side": s, "cause": c, "sessions": n} for (s, c), n in ordered],
+            "stopped": sorted(listed, key=lambda row: row["session"]),
         }
     return source._pairing
 
@@ -536,6 +569,7 @@ def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
             "responses": 0,
             "unpaired": 0,
             "causes": [],
+            "stopped": [],
         },
     }
 
