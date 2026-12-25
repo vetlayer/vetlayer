@@ -9,7 +9,9 @@ from index_sessions import initialize
 from recording import Session, tool
 from report_sessions import shop_sessions
 
-from vetlayer.record import Allowlist
+import vetlayer.recorded as recorded_module
+from vetlayer.index import CANNOT_READ, MAX_COUNT, UNUSABLE
+from vetlayer.record import MAX_NAME, Allowlist
 from vetlayer.recorded import read_recordings
 from vetlayer.report import ReportError
 from vetlayer.rules import r8, r12, r14
@@ -59,9 +61,9 @@ def test_the_input_is_the_index_rows_and_nothing_else(committed):
 
 def test_the_rules_over_the_committed_sessions(committed):
     with read_recordings(committed) as loaded:
-        assert r12.check(loaded.recorded) == []
+        assert r12.check(loaded.recorded).findings == []
     with read_recordings(committed) as loaded:
-        assert r14.check(loaded.recorded) == []
+        assert r14.check(loaded.recorded).findings == []
     with read_recordings(committed) as loaded:
         outcome = r8.check(loaded.recorded)
     assert outcome.checked is False and outcome.findings == []
@@ -69,10 +71,10 @@ def test_the_rules_over_the_committed_sessions(committed):
 
 def test_the_limits_move_the_findings_over_the_committed_sessions(committed):
     with read_recordings(committed) as loaded:
-        (found,) = r12.check(loaded.recorded, limit=4)
+        (found,) = r12.check(loaded.recorded, limit=4).findings
     assert "2 of 4 recorded sessions" in found.message
     with read_recordings(committed) as loaded:
-        found_all = r14.check(loaded.recorded, limit=700)
+        found_all = r14.check(loaded.recorded, limit=700).findings
     assert {f.tool for f in found_all} == {
         "get_tickets",
         "put_ticket_by_id",
@@ -129,3 +131,119 @@ def test_a_value_of_the_wrong_type_in_the_index_is_left_out_and_counted(tmp_path
     assert skipped == 2
     assert all(isinstance(a.size, int | None) for a in answers)
     assert all(type(n) is int for n in sessions)
+
+
+# Rows of the index that cannot be used, and the failures of the database
+
+
+def tampered(directory, *statements):
+    shop_sessions(directory)
+    read(directory)
+    database = sqlite3.connect(directory / "index.db")
+    for statement in statements:
+        database.execute(statement)
+    database.commit()
+    database.close()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE sessions SET tool_calls = -1 WHERE rowid = 1",
+        f"UPDATE sessions SET tool_calls = {MAX_COUNT + 1} WHERE rowid = 1",
+        "UPDATE sessions SET tool_calls = 1.5 WHERE rowid = 1",
+        "UPDATE calls SET bytes = -5 WHERE rowid = 1",
+        f"UPDATE calls SET bytes = {MAX_COUNT + 1} WHERE rowid = 1",
+        "UPDATE calls SET tool = 'a' || char(1) || 'b' WHERE rowid = 1",
+        "UPDATE calls SET tool = '' WHERE rowid = 1",
+        f"UPDATE calls SET tool = '{'x' * (MAX_NAME + 1)}' WHERE rowid = 1",
+    ],
+)
+def test_a_row_with_an_unusable_value_is_left_out_and_counted(tmp_path, statement):
+    tampered(tmp_path, statement)
+    sessions, answers, _, skipped = read(tmp_path)
+    assert skipped == 1
+    assert all(type(n) is int and 0 <= n <= MAX_COUNT for n in sessions)
+    for answer in answers:
+        assert answer.tool and answer.tool.isprintable() and len(answer.tool) <= MAX_NAME
+        assert answer.size is None or 0 <= answer.size <= MAX_COUNT
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        f"UPDATE sessions SET tool_calls = {MAX_COUNT} WHERE rowid = 1",
+        "UPDATE calls SET bytes = 0 WHERE rowid = 1",
+        f"UPDATE calls SET bytes = {MAX_COUNT} WHERE rowid = 1",
+        f"UPDATE calls SET tool = '{'x' * MAX_NAME}' WHERE rowid = 1",
+        "UPDATE calls SET bytes = NULL WHERE rowid = 1",
+    ],
+)
+def test_a_value_at_the_edge_of_what_is_usable_is_kept(tmp_path, statement):
+    tampered(tmp_path, statement)
+    assert read(tmp_path)[3] == 0
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "ALTER TABLE calls RENAME COLUMN bytes TO sizes",
+        "ALTER TABLE sessions RENAME COLUMN tool_calls TO many",
+    ],
+)
+def test_a_failure_of_the_database_is_the_fixed_refusal_and_not_a_traceback(tmp_path, statement):
+    tampered(tmp_path, statement)
+    with pytest.raises(ReportError) as refused:
+        read(tmp_path)
+    assert str(refused.value) == UNUSABLE
+
+
+def test_an_error_stream_that_cannot_read_the_folder_is_the_fixed_refusal(tmp_path, monkeypatch):
+    shop_sessions(tmp_path)
+
+    def broken(directory):
+        raise PermissionError("secret path /nowhere")
+        yield
+
+    monkeypatch.setattr("vetlayer.recorded.error_words", broken)
+    with pytest.raises(ReportError) as refused:
+        read(tmp_path)
+    assert str(refused.value) == CANNOT_READ
+
+
+def test_the_connection_is_closed_when_the_block_ends_and_when_it_fails(tmp_path, monkeypatch):
+    shop_sessions(tmp_path)
+    closed = []
+    real = recorded_module.open_recordings_counted
+
+    class Spy:
+        def __init__(self, connection):
+            object.__setattr__(self, "connection", connection)
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def __setattr__(self, name, value):
+            setattr(self.connection, name, value)
+
+        def close(self):
+            closed.append(True)
+            self.connection.close()
+
+    def spy(directory):
+        connection, files = real(directory)
+        return Spy(connection), files
+
+    monkeypatch.setattr(recorded_module, "open_recordings_counted", spy)
+    read(tmp_path)
+    assert closed == [True]
+    with pytest.raises(RuntimeError):
+        with read_recordings(tmp_path):
+            raise RuntimeError("inside the block")
+    assert closed == [True, True]
+
+
+def test_the_number_of_session_files_is_given(tmp_path):
+    shop_sessions(tmp_path)
+    with read_recordings(tmp_path) as loaded:
+        assert loaded.files == len(list((tmp_path / "sessions").iterdir()))

@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from vetlayer.index import MAX_COUNT, UNUSABLE, error_words
+from vetlayer.index import CANNOT_READ, MAX_COUNT, UNUSABLE, error_words
 from vetlayer.record import MAX_NAME
-from vetlayer.report import ReportError, Source, open_recordings
+from vetlayer.report import ReportError, Source, open_recordings_counted
 from vetlayer.rules import r8, r12, r14, sort_findings
 from vetlayer.rules.finding import Finding
 from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
@@ -28,6 +28,8 @@ __all__ = ["SENTENCES", "Loaded", "RecordingRun", "read_recordings", "run_record
 
 # The sentences of `lint --from-recording` that are fixed text: two refusals and two statements.
 SENTENCES = {
+    "empty": "--from-recording needs the name of a directory.",
+    "none_read": "No recorded session was read, so R8, R12 and R14 were not checked.",
     "twice": "--from-recording was given more than once; give it once.",
     "limits_alone": "--max-calls and --max-result-bytes are valid only with --from-recording.",
     "needs_tool_list": "R1 to R7, R9 and R11 need a tool list, which this run did not read.",
@@ -72,8 +74,11 @@ def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
 
 
 def _errors(directory: Path) -> Iterator[ErrorFact]:
-    for tool, words in error_words(directory):
-        yield ErrorFact(tool, words)
+    try:
+        for tool, words in error_words(directory):
+            yield ErrorFact(tool, words)
+    except OSError:
+        raise ReportError(CANNOT_READ) from None
 
 
 @dataclass(frozen=True)
@@ -83,6 +88,7 @@ class Loaded:
 
     recorded: Recorded
     skipped: Callable[[], int]
+    files: int = 0  # how many session files the folder holds; the index reads at most MAX_FILES
 
 
 @contextmanager
@@ -93,7 +99,7 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
     while a stream is read, when the directory or the index cannot be used.
     """
     directory = Path(directory)
-    connection = open_recordings(directory)
+    connection, files = open_recordings_counted(directory)
     if connection is None:
         yield Loaded(Recorded([], [], []), lambda: 0)
         return
@@ -104,28 +110,38 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
             answers=_unusable(source.rows("answers", _ANSWERS, _answer)),
             errors=_errors(directory),
         )
-        yield Loaded(recorded, lambda: source.skipped)
+        yield Loaded(recorded, lambda: source.skipped, files)
     finally:
         connection.close()
 
 
 class RecordingRun(NamedTuple):
-    """What R8, R12 and R14 made of a directory: the findings (sorted), whether R8 had a kept
-    message to read, and how many index rows could not be used."""
+    """What R8, R12 and R14 made of a directory: the findings (sorted), the ids of the rules that
+    could check something, the fixed sentences about those that could not, how many index rows
+    could not be used, and how many session files the folder holds."""
 
     findings: list[Finding]
-    r8_checked: bool
+    ran: frozenset[str]
+    notes: tuple[str, ...]
     skipped: int
+    files: int
 
 
 def run_recording_rules(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
     """R12 with a limit of `max_calls`, R14 with a limit of `max_result_bytes` and R8 over the
-    recordings in `directory`. Raises `ReportError` as `read_recordings` does."""
+    recordings in `directory`. With no session read, none of them is checked. Raises
+    `ReportError` as `read_recordings` does."""
     with read_recordings(directory) as loaded:
         calls = r12.check(loaded.recorded, limit=max_calls)
+        if not calls.checked:
+            return RecordingRun(
+                [], frozenset(), (SENTENCES["none_read"],), loaded.skipped(), loaded.files
+            )
         results = r14.check(loaded.recorded, limit=max_result_bytes)
         errors = r8.check(loaded.recorded)
         skipped = loaded.skipped()
-    return RecordingRun(
-        sort_findings([*calls, *results, *errors.findings]), errors.checked, skipped
-    )
+        files = loaded.files
+    ran = {"R12"} | ({"R14"} if results.checked else set()) | ({"R8"} if errors.checked else set())
+    notes = tuple(c.note for c in (errors, results) if not c.checked and c.note)
+    findings = sort_findings([*calls.findings, *results.findings, *errors.findings])
+    return RecordingRun(findings, frozenset(ran), notes, skipped, files)

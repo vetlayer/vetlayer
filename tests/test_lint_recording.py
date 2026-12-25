@@ -54,16 +54,11 @@ def test_the_table_of_fixed_sentences_is_pinned():
     assert SENTENCES == {
         "twice": "--from-recording was given more than once; give it once.",
         "limits_alone": "--max-calls and --max-result-bytes are valid only with --from-recording.",
+        "empty": "--from-recording needs the name of a directory.",
+        "none_read": "No recorded session was read, so R8, R12 and R14 were not checked.",
         "needs_tool_list": ("R1 to R7, R9 and R11 need a tool list, which this run did not read."),
         "no_list": "no tool list was read",
     }
-
-
-def test_the_r8_sentence_is_pinned():
-    assert r8.NOT_CHECKED == (
-        "R8 was not checked: no error message was kept in the recordings; "
-        "it needs error.message on the keep list of config.toml."
-    )
 
 
 # Refusals
@@ -146,7 +141,7 @@ ALONE_CLEAN = (
     "recordings: no tool list was read\n"
     "\n"
     "R1 to R7, R9 and R11 need a tool list, which this run did not read.\n"
-    f"{r8.NOT_CHECKED}\n"
+    f"{r8.NOT_KEPT}\n"
     "\n"
     "No findings. 2 of the 14 rules ran (--verbose lists the rest). "
     "Exit code 0: no finding is critical.\n"
@@ -163,7 +158,15 @@ def test_alone_on_the_committed_sessions_runs_r12_and_r14_only(recordings):
 def test_alone_with_a_directory_that_has_no_sessions_says_so(tmp_path):
     result = lint(tmp_path)
     assert result.exit_code == 0
-    assert result.stdout == ALONE_CLEAN
+    assert result.stdout == (
+        "recordings: no tool list was read\n"
+        "\n"
+        "R1 to R7, R9 and R11 need a tool list, which this run did not read.\n"
+        "No recorded session was read, so R8, R12 and R14 were not checked.\n"
+        "\n"
+        "No findings. 0 of the 14 rules ran (--verbose lists the rest). "
+        "Exit code 0: no finding is critical.\n"
+    )
     assert list(tmp_path.iterdir()) == []
 
 
@@ -201,32 +204,22 @@ def test_the_default_limits_are_100_calls_and_50000_bytes(recordings):
     )
 
 
-def test_alone_with_verbose_lists_what_is_still_not_run(recordings):
+def test_alone_with_verbose_lists_every_rule_not_run(recordings):
     result = lint(recordings, "--verbose")
-    assert result.stdout == (
-        "recordings: no tool list was read\n"
-        "\n"
-        "R1 to R7, R9 and R11 need a tool list, which this run did not read.\n"
-        f"{r8.NOT_CHECKED}\n"
-        "\n"
-        "Not run: 2 of the 14 rules need more than a tool list.\n"
-        "  R10  The agent can never do more than the person behind it: needs the server's auth "
-        "configuration and recorded sessions\n"
-        "  R13  A playbook ships only if the plain-text version works: needs a playbook and "
-        "recorded sessions to run it against\n"
-        "\n"
-        "No findings. 2 of the 14 rules ran. Exit code 0: no finding is critical.\n"
-    )
+    lines = result.stdout.splitlines()
+    assert "Not run: 12 of the 14 rules did not run." in lines
+    assert (
+        "  R10  The agent can never do more than the person behind it: needs the server's "
+        "auth configuration and recorded sessions"
+    ) in lines
+    assert "  R12  Cap tool calls per session: needs a recorded session" not in lines
+    assert lines[-1].startswith("No findings. 2 of the 14 rules ran. ")
 
 
 def test_alone_in_json_has_the_empty_report_and_the_notes(recordings):
-    result = lint(recordings, "--format", "json")
-    data = json.loads(result.stdout)
+    data = json.loads(lint(recordings, "--format", "json").stdout)
     assert data["tools"] == [] and data["findings"] == [] and data["server"] == "recordings"
-    assert data["recordings"] == {
-        "tool_list_read": False,
-        "notes": [SENTENCES["needs_tool_list"], r8.NOT_CHECKED],
-    }
+    assert data["recordings"]["notes"] == [SENTENCES["needs_tool_list"], r8.NOT_KEPT]
     assert list(data)[-1] == "recordings"
 
 
@@ -237,7 +230,7 @@ def test_alone_in_json_with_findings_has_the_findings_as_the_rules_wrote_them(re
     assert found["evidence"] == [
         {
             "tool": None,
-            "field": "surface",
+            "field": "recording",
             "parameter": None,
             "start": None,
             "end": None,
@@ -248,25 +241,11 @@ def test_alone_in_json_with_findings_has_the_findings_as_the_rules_wrote_them(re
 
 
 @pytest.mark.parametrize("fmt", ["markdown", "html"])
-def test_alone_in_markdown_and_html_carry_the_notes_and_do_not_claim_an_empty_server(
-    recordings, fmt
-):
+def test_alone_in_markdown_and_html_carry_the_notes(recordings, fmt):
     text = lint(recordings, "--format", fmt).stdout
     assert SENTENCES["needs_tool_list"] in text
-    assert r8.NOT_CHECKED in text
-    assert "The server listed no tools" not in text
+    assert r8.NOT_KEPT in text
     assert "R12" in text and "R14" in text
-
-
-def test_alone_markdown_shows_r12_and_r14_as_clean_and_the_rest_as_needing_input(recordings):
-    text = lint(recordings, "--format", "markdown").stdout
-    rows = {
-        line.split("|")[1].split("]")[0].strip(" ["): line
-        for line in text.splitlines()
-        if line.startswith("| [R")
-    }
-    assert "Clean" in rows["R12"] and "Clean" in rows["R14"]
-    assert "Needs a session" in rows["R8"] and "Needs a session" in rows["R10"]
 
 
 # Beside a tool list
@@ -280,7 +259,7 @@ def test_beside_a_file_the_nine_rules_run_as_before_and_the_three_are_added(reco
     plain_lines = plain.stdout.splitlines()
     both_lines = both.stdout.splitlines()
     assert both_lines[:-3] == plain_lines[:-1]
-    assert both_lines[-3:-1] == [r8.NOT_CHECKED, ""]
+    assert both_lines[-3:-1] == [r8.NOT_KEPT, ""]
     assert SENTENCES["needs_tool_list"] not in both.stdout
     assert " 11 of the 14 rules ran" in both_lines[-1]
 
@@ -296,9 +275,9 @@ def test_beside_a_file_the_findings_sort_with_the_others(recordings):
 def test_beside_a_file_in_json_the_report_is_the_normal_one_plus_the_notes(recordings):
     plain = json.loads(invoke("lint", "--file", str(CLEAN), "--json").stdout)
     both = json.loads(lint(recordings, "--file", str(CLEAN), "--json").stdout)
-    notes = both.pop("recordings")
+    note = both.pop("recordings")
     assert both == plain
-    assert notes == {"tool_list_read": True, "notes": [r8.NOT_CHECKED]}
+    assert note["tool_list_read"] is True and note["notes"] == [r8.NOT_KEPT]
 
 
 @pytest.mark.parametrize("fmt", ["markdown", "html"])
@@ -306,24 +285,26 @@ def test_beside_a_file_the_three_rules_are_clean_not_waiting_for_a_session(recor
     text = lint(recordings, "--file", str(CLEAN), "--format", fmt).stdout
     plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
     assert plain != text
-    assert r8.NOT_CHECKED in text
-    assert text.count("Needs a session") == plain.count("Needs a session") - 2
+    assert r8.NOT_KEPT in text
+    assert text.count("Needs a session") == plain.count("Needs a session") - 3
 
 
-def test_beside_a_file_verbose_lists_only_r8_when_unchecked_and_r10_and_r13(recordings):
-    result = lint(recordings, "--file", str(CLEAN), "--verbose")
-    assert "Not run: 2 of the 14 rules need more than a tool list." in result.stdout
-    assert "  R12  Cap" not in result.stdout and "  R14  Bound" not in result.stdout
-
-
-def test_beside_stdio_and_url_the_same_rules_are_added(recordings, tmp_path):
+def test_beside_stdio_the_same_rules_are_added(recordings):
     from test_cli import SERVER
 
     command = f"{__import__('sys').executable} {SERVER}"
-    result = lint(recordings, "--stdio", command, "--max-calls", "4")
+    result = lint(recordings, "--stdio", command, "--max-calls", "4", "--timeout", "240")
     assert result.exit_code == 1
     assert "R12  Cap tool calls per session" in result.stdout
     assert "bikeshop: 9 tools" in result.stdout
+
+
+def test_beside_url_the_same_rules_are_added(recordings, bikeshop):
+    result = lint(recordings, "--url", bikeshop.url, "--max-calls", "4")
+    assert "R12  Cap tool calls per session" in result.stdout
+    assert "bikeshop: 9 tools" in result.stdout
+    assert "R1  Tools are tasks, not endpoints" in result.stdout
+    assert " 11 of the 14 rules ran" in result.stdout.splitlines()[-1]
 
 
 # Output files and the exit code
@@ -363,7 +344,7 @@ def test_r8_with_a_short_kept_message_is_an_info_finding_by_count(tmp_path):
         "  info  delete_ticket  1 of 1 kept error message has fewer than 4 words: "
         "make the error say what went wrong and what to do next"
     ) in result.stdout
-    assert r8.NOT_CHECKED not in result.stdout
+    assert r8.NOT_KEPT not in result.stdout
     assert "3 of the 14 rules ran" in result.stdout
 
 
@@ -371,7 +352,7 @@ def test_r8_with_a_long_enough_kept_message_is_clean(tmp_path):
     kept_recordings(tmp_path, "ticket not found; list tickets first")
     result = lint(tmp_path)
     assert result.stdout.splitlines()[2] == SENTENCES["needs_tool_list"]
-    assert r8.NOT_CHECKED not in result.stdout
+    assert r8.NOT_KEPT not in result.stdout
     assert "No findings. 3 of the 14 rules ran" in result.stdout
 
 

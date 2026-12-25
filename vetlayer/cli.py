@@ -15,13 +15,20 @@ import typer
 from vetlayer import __version__
 from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
-from vetlayer.index import OVER_CAP, ReindexError
+from vetlayer.index import MAX_FILES, OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
 from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
-from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
-from vetlayer.report import ReportError, left_out_line, make_report, render_json, render_text
+from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
+from vetlayer.report import (
+    ReportError,
+    left_out_line,
+    make_report,
+    over_cap_line,
+    render_json,
+    render_text,
+)
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
     NOT_RUN,
@@ -31,7 +38,8 @@ from vetlayer.rules import (
     Finding,
     NotRun,
     exit_code,
-    r8,
+    r12,
+    r14,
     rule_number,
     run,
     sort_findings,
@@ -47,7 +55,6 @@ from vetlayer.scan import (
     scan_servers,
     summary_status_counts,
 )
-from vetlayer.summary import RunNotes
 from vetlayer.surface import (
     Surface,
     SurfaceError,
@@ -130,8 +137,14 @@ class Format(StrEnum):
 
 
 RECORDINGS_NAME = "recordings"
-DEFAULT_MAX_CALLS = 100
-DEFAULT_MAX_RESULT_BYTES = 50_000
+# What each rule not run needs. A rule of the tool list needs one; R8, R12 and R14 need a
+# recording they could read; the rest are those of `NOT_RUN`.
+NEEDS_TOOL_LIST = "a tool list"
+NEEDS_RECORDED = {
+    "R8": "an error message kept in a recording (error.message on the keep list of config.toml)",
+    "R12": "a recorded session",
+    "R14": "a recorded answer with a size",
+}
 
 
 def _positive_count(value: int | None) -> int | None:
@@ -152,37 +165,49 @@ def _recording_directory(
         if max_calls is not None or max_result_bytes is not None:
             raise typer.BadParameter(SENTENCES["limits_alone"])
         return None
+    if not from_recording[0]:
+        raise typer.BadParameter(SENTENCES["empty"])
     return Path(from_recording[0])
 
 
-def _read_recording(
-    directory: Path, max_calls: int | None, max_result_bytes: int | None
-) -> RecordingRun:
+def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
     """R8, R12 and R14 over the recordings; a directory or index that cannot be used prints the
     report's fixed sentence and exits 2."""
     try:
-        result = run_recording_rules(
-            directory,
-            max_calls or DEFAULT_MAX_CALLS,
-            max_result_bytes or DEFAULT_MAX_RESULT_BYTES,
-        )
+        result = run_recording_rules(directory, max_calls, max_result_bytes)
     except ReportError as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
+    if result.files > MAX_FILES:
+        typer.echo(over_cap_line(result.files, MAX_FILES), err=True)
     if result.skipped:
         typer.echo(left_out_line(result.skipped), err=True)
     return result
 
 
-def _run_notes(recorded: RecordingRun, tool_list: bool) -> RunNotes:
-    """The rules that ran and the fixed sentences for the ones that could not."""
-    ran = {"R12", "R14"} | ({"R8"} if recorded.r8_checked else set())
-    sentences: list[str] = [] if tool_list else [SENTENCES["needs_tool_list"]]
-    if not recorded.r8_checked:
-        sentences.append(r8.NOT_CHECKED)
-    if tool_list:
-        ran |= {rule.id for rule in RULES}
-    return RunNotes(frozenset(ran), tuple(sentences), tool_list)
+def _recordings_note(
+    recorded: RecordingRun, tool_list: bool, max_calls: int, max_result_bytes: int
+) -> RecordingsNote:
+    """What the run did: the rules that ran, in rule order, and the fixed sentences."""
+    ran = set(recorded.ran) | ({rule.id for rule in RULES} if tool_list else set())
+    notes = list(recorded.notes)
+    if not tool_list:
+        notes.insert(0, SENTENCES["needs_tool_list"])
+    return RecordingsNote(
+        tool_list_read=tool_list,
+        rules_run=sorted(ran, key=rule_number),
+        max_calls=max_calls,
+        max_result_bytes=max_result_bytes,
+        notes=notes,
+    )
+
+
+def _not_run_rules(rules_run: list[str]) -> tuple[NotRun, ...]:
+    """Every rule of the fourteen that did not run, in rule order, with what it needs."""
+    known = {rule.id: NotRun(rule.id, rule.title, NEEDS_TOOL_LIST) for rule in RULES}
+    for rule in NOT_RUN:
+        known[rule.id] = NotRun(rule.id, rule.title, NEEDS_RECORDED.get(rule.id, rule.needs))
+    return tuple(known[key] for key in sorted(known, key=rule_number) if key not in rules_run)
 
 
 def _finding_line(found: Finding) -> str:
@@ -227,9 +252,11 @@ def _summary_line(
     return f"{head} {ran} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
 
 
-def _not_run_block(not_run: tuple[NotRun, ...] = NOT_RUN) -> list[str]:
+def _not_run_block(
+    not_run: tuple[NotRun, ...] = NOT_RUN, said: str = "need more than a tool list"
+) -> list[str]:
     """The lines that name the rules this run does not apply, then a blank line."""
-    lines = [f"Not run: {len(not_run)} of the {RULE_TOTAL} rules need more than a tool list."]
+    lines = [f"Not run: {len(not_run)} of the {RULE_TOTAL} rules {said}."]
     lines.extend(f"  {rule.id}  {rule.title}: needs {rule.needs}" for rule in not_run)
     return [*lines, ""]
 
@@ -239,13 +266,14 @@ def text_report(
     findings: list[Finding],
     fail_on: str = "critical",
     verbose: bool = False,
-    notes: RunNotes | None = None,
+    recordings: RecordingsNote | None = None,
 ) -> str:
     """The text format: the tool count, one group per rule with findings (in rule order), with
     `verbose` the rules not run, and a closing summary line. Ends in a newline.
 
-    A run that read recordings passes `notes`: the head says when no tool list was read, its
-    fixed sentences follow the groups, and the rules it ran are counted in the summary."""
+    A run that read recordings passes `recordings`: the head says when no tool list was read, its
+    fixed sentences follow the groups, and the rules it ran are counted in the summary and the
+    rules it did not run are the ones `verbose` lists."""
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
@@ -253,27 +281,26 @@ def text_report(
     for found in findings:
         groups.setdefault(found.rule, []).append(found)
 
-    listed = f"{count} {noun}" if notes is None or notes.tool_list else SENTENCES["no_list"]
+    listed = (
+        f"{count} {noun}"
+        if recordings is None or recordings.tool_list_read
+        else SENTENCES["no_list"]
+    )
     lines = [f"{name}: {listed}", ""]
     for rule_id in sorted(groups, key=rule_number):
         lines.append(_group_header(rule_id, groups[rule_id]))
         lines.extend(_finding_line(found) for found in groups[rule_id])
         lines.append("")
-    if notes is not None and notes.sentences:
-        lines.extend([*notes.sentences, ""])
+    if recordings is not None and recordings.notes:
+        lines.extend([*recordings.notes, ""])
     if verbose:
-        lines.extend(_not_run_block(NOT_RUN if notes is None else NOT_RUN_BESIDE_RECORDINGS))
-    ran = len(RULES) if notes is None else len(notes.ran)
+        if recordings is None:
+            lines.extend(_not_run_block())
+        else:
+            lines.extend(_not_run_block(_not_run_rules(recordings.rules_run), "did not run"))
+    ran = len(RULES) if recordings is None else len(recordings.rules_run)
     lines.append(_summary_line(findings, fail_on, verbose, ran))
     return "\n".join(lines) + "\n"
-
-
-# R8, R12 and R14 are the rules that read recordings; a run that reads them either ran them or
-# says so in its own sentence, so they are not listed again among the rules not run.
-RECORDING_RULES = frozenset({"R8", "R12", "R14"})
-NOT_RUN_BESIDE_RECORDINGS: tuple[NotRun, ...] = tuple(
-    rule for rule in NOT_RUN if rule.id not in RECORDING_RULES
-)
 
 
 def _check_sources(
@@ -439,18 +466,20 @@ def lint(
     if verbose and shown_format is not Format.text:
         raise typer.BadParameter("--verbose applies to the text format only.")
     recorded = None
+    calls_limit = r12.DEFAULT_LIMIT if max_calls is None else max_calls
+    bytes_limit = r14.DEFAULT_LIMIT if max_result_bytes is None else max_result_bytes
     if recording is not None:
-        recorded = _read_recording(recording, max_calls, max_result_bytes)
+        recorded = _read_recording(recording, calls_limit, bytes_limit)
     if stdio or file or url:
         surface, headers = _load_surface(stdio, file, url, header, timeout)
         findings = run(surface)
     else:
         surface, headers, findings = Surface(server_name=RECORDINGS_NAME, tools=[]), [], []
-    notes = None
+    note = None
     if recorded is not None:
         findings = sort_findings([*findings, *recorded.findings])
-        notes = _run_notes(recorded, bool(stdio or file or url))
-    report = _report(shown_format, surface, findings, fail_on.value, verbose, notes)
+        note = _recordings_note(recorded, bool(stdio or file or url), calls_limit, bytes_limit)
+    report = _report(shown_format, surface, findings, fail_on.value, verbose, note)
     if _repeats_header(headers, surface_json(surface), report):
         typer.echo(ECHOED_HEADER_MESSAGE, err=True)
         raise typer.Exit(2)
@@ -477,21 +506,17 @@ def _report(
     findings: list[Finding],
     fail_on: str = "critical",
     verbose: bool = False,
-    notes: RunNotes | None = None,
+    recordings: RecordingsNote | None = None,
 ) -> str:
     """The whole report in one format, ending in a newline."""
     if fmt is not Format.text:
-        report = build_report(surface, findings)
+        report = build_report(surface, findings, recordings)
         if fmt is Format.markdown:
-            return to_markdown(report, notes)
+            return to_markdown(report)
         if fmt is Format.html:
-            return to_html(report, notes)
-        if notes is None:
-            return report_json(report)
-        data = report.model_dump()
-        data["recordings"] = {"tool_list_read": notes.tool_list, "notes": list(notes.sentences)}
-        return json.dumps(data, indent=2, ensure_ascii=True) + "\n"
-    return text_report(surface, findings, fail_on, verbose, notes)
+            return to_html(report)
+        return report_json(report)
+    return text_report(surface, findings, fail_on, verbose, recordings)
 
 
 def _result_line(result: Result) -> str:
@@ -736,8 +761,7 @@ def report(
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
     if result.session_files > result.session_files_read:
-        counts = f"{result.session_files} in the folder, {result.session_files_read} read"
-        typer.echo(f"vetlayer: {OVER_CAP} ({counts})", err=True)
+        typer.echo(over_cap_line(result.session_files, result.session_files_read), err=True)
     left_out = result.skipped + (result.ids_left_out if as_json else 0)
     if left_out:
         typer.echo(left_out_line(left_out), err=True)

@@ -164,6 +164,8 @@ def to_markdown(report: "Report") -> str:
             blocks += _section(rule)
         if summary.clean_line:
             blocks.append(summary.clean_line)
+    if summary.recording_notes:
+        blocks += ["## Recordings", *summary.recording_notes]
     return "\n\n".join(blocks) + "\n"
 
 

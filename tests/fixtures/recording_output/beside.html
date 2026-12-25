@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>VetLayer report: bikeshop</title>
+<style>
+:root {
+  color-scheme: light;
+  --ground: #D3E6D9;
+  --ground2: #C7DDCF;
+  --sheet: #F3F8F3;
+  --sheet2: #E4EFE7;
+  --field: #FAFCFA;
+  --ink: #10231C;
+  --soft: #394E45;
+  --faint: #55695F;
+  --line: #A9C7B5;
+  --line2: #86AD98;
+  --accent: #0A5A42;
+  --on-accent: #FFFFFF;
+  --link: #0A5A42;
+  --crit: #8A2A23;
+  --crit-tint: #F1D8D0;
+  --warn: #644A00;
+  --warn-tint: #F0E3B0;
+  --ok: #0A5A42;
+  --ok-tint: #CDE4D5;
+  --need: #4A6157;
+  --code-bg: #0B2A21;
+  --code-ink: #DCEBE1;
+  --code-dim: #8FB3A1;
+  --mast-bg: #0B382B;
+  --mast-ink: #E4F1E8;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* base */
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--ground); }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 400 17px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+:where(h1, h2, h3, p, dl, dd, ol, ul) { margin: 0; padding: 0; }
+:where(a) { color: var(--link); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+:where(code) { font-family: var(--mono); font-size: .88em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, .lead, .sub, p, li, td, th, dd, dt, .tn, .rid, summary, .chip, .meta, .names code { overflow-wrap: anywhere; }
+mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.wrap { width: min(1180px, 100% - clamp(40px, 20vw - 128px, 128px)); margin-inline: auto; }
+.vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.soft { color: var(--soft); }
+
+/* type */
+.h1 { font-weight: 800; text-wrap: balance; }
+.h1.sm { font-size: 46px; line-height: 1; letter-spacing: -.018em; }
+.h2 { font-weight: 700; font-size: 34px; line-height: 1.12; letter-spacing: -.012em; text-wrap: balance; }
+.h3 { font-weight: 700; font-size: 20px; line-height: 1.25; }
+.lead { font-size: 38px; font-weight: 700; line-height: 1.1; letter-spacing: -.014em; text-wrap: balance; max-width: 22ch; margin-top: 10px; }
+.lead.long { max-width: 30ch; }
+.sub { color: var(--soft); max-width: 62ch; margin-top: 12px; }
+.k { font-size: 14.5px; font-weight: 700; color: var(--soft); }
+.note { font-size: 15px; color: var(--soft); margin-top: 14px; }
+
+/* buttons, status signs and chips */
+a.btn.ghost { display: inline-block; border: 1.5px solid var(--line2); border-radius: 6px; background: transparent; color: var(--ink); font: 500 15px/1 var(--sans); padding: 9.5px 12.5px; text-decoration: none; white-space: nowrap; }
+.g { width: 16px; height: 16px; flex: none; display: block; }
+.chip { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; line-height: 1; padding: 5px 9px; border-radius: 5px; white-space: nowrap; }
+.c-crit { color: var(--crit); background: var(--crit-tint); }
+.c-warn { color: var(--warn); background: var(--warn-tint); }
+.c-info { color: var(--soft); background: var(--sheet2); }
+.s-crit { color: var(--crit); }
+.s-warn { color: var(--warn); }
+.s-ok { color: var(--ok); }
+.s-info { color: var(--soft); }
+.s-need { color: var(--need); }
+
+/* the report head */
+.rhead { padding: 56px 0 36px; }
+.rhead .wrap { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; }
+.rhead .narrow { max-width: 860px; min-width: 0; }
+.rhead .meta { color: var(--soft); margin-top: 10px; }
+.acts { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* the panel */
+.panel { background: var(--sheet); border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; }
+.digest { display: grid; grid-template-columns: repeat(3, minmax(90px, 150px)) minmax(220px, 1fr); }
+.digest.five { grid-template-columns: repeat(4, minmax(90px, 150px)) minmax(220px, 1fr); }
+.digest > div { padding: 18px 22px; }
+.digest > div + div { border-left: 1px solid var(--line); }
+.digest dt { font-size: 14px; color: var(--soft); white-space: nowrap; }
+.digest dd { font-family: var(--mono); font-size: 32px; line-height: 1.15; margin-top: 2px; }
+.digest .wide dd { font-family: var(--sans); font-size: 15px; line-height: 1.4; color: var(--soft); margin-top: 8px; }
+.strip { display: grid; grid-template-columns: 4fr 4fr 4fr minmax(clamp(96px, 19vw - 72px, 170px), 2fr); gap: 0 clamp(10px, 4vw - 22px, 28px); margin: 0; padding: 18px clamp(14px, 3vw - 16px, 22px) 22px; border-top: 1px solid var(--line); }
+.strip > div { min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.strip h3 { font-size: 14.5px; font-weight: 700; color: var(--soft); padding-bottom: 8px; }
+.tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+a.tile { display: grid; gap: 10px; padding: 11px clamp(4px, 1.2vw - 4px, 11px) 12px; background: var(--sheet2); border: 1.5px solid var(--sheet2); border-radius: 8px; color: var(--ink); text-decoration: none; font-family: var(--mono); font-size: 14.5px; line-height: 1; min-width: 0; }
+a.tile .g { width: 20px; height: 20px; }
+a.tile > span:first-child { color: var(--ink); }
+a.tile.t-crit { background: var(--crit-tint); border-color: var(--crit-tint); }
+a.tile.t-warn { background: var(--warn-tint); border-color: var(--warn-tint); }
+a.tile.t-ok { background: var(--ok-tint); border-color: var(--ok-tint); }
+a.tile.t-need { background: transparent; border: 1.5px dashed var(--line2); }
+
+/* where to start */
+.block { padding: 56px 0 0; }
+.block:last-of-type { padding-bottom: 72px; }
+.steps { list-style: none; counter-reset: s; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 26px; }
+.steps li { counter-increment: s; border-top: 2px solid var(--ink); padding-top: 14px; min-width: 0; }
+.steps li::before { content: counter(s); font-family: var(--mono); font-size: 14px; color: var(--faint); display: block; margin-bottom: 6px; }
+.steps p { font-size: 15.5px; color: var(--soft); margin-top: 8px; line-height: 1.45; }
+.steps .chip { margin-top: 12px; }
+.cmd { display: flex; align-items: center; gap: 16px; background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 8px 20px; margin-top: 18px; max-width: 820px; }
+.cmd pre { margin: 0; flex: 1; min-width: 0; font: 400 15.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 0; }
+.cmd code { font: inherit; user-select: all; }
+.cmd .p { color: var(--code-dim); user-select: none; }
+
+/* findings, the switch and the two lists */
+.views-head { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.seg { display: none; background: var(--sheet2); border: 1.5px solid var(--line); border-radius: 8px; padding: 3px; }
+.seg label { cursor: pointer; position: relative; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; padding: 9px 16px; border-radius: 5px; font-size: 15px; font-weight: 500; }
+.seg input:checked + span { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+/* a transparent outline is drawn in forced-colors mode, which marks the chosen side there and
+   nothing else; the focused side keeps its own ring */
+.seg input:checked:not(:focus-visible) + span { outline: 2px solid transparent; outline-offset: -2px; }
+.seg input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* without :has() both lists show, one after the other, and there is no switch */
+.view + .view { margin-top: 44px; }
+@supports selector(:has(*)) {
+  .seg { display: inline-flex; }
+  .view { display: none; }
+  .view + .view { margin-top: 0; }
+  .views:has(.v-r:checked) .view-rule, .views:has(.v-t:checked) .view-tool { display: block; }
+}
+.more-rows { margin-top: 12px; font-size: 15px; }
+.more-rows summary { cursor: pointer; font-weight: 700; color: var(--link); }
+.rec { background: var(--sheet); border: 1.5px solid var(--line); border-radius: 12px; margin-top: 22px; }
+.rec-head, .rec-row > summary { display: grid; grid-template-columns: 56px minmax(0, 1fr) minmax(120px, 196px) minmax(90px, 150px) 28px; gap: 0 16px; align-items: center; padding: 13px 22px; }
+.rec-head { font-size: 14px; color: var(--soft); border-bottom: 2px solid var(--ink); padding-top: 16px; padding-bottom: 10px; }
+.rec-row { border-bottom: 1px solid var(--line); }
+.rec-row:last-child { border-bottom: 0; }
+.rec-row > summary { cursor: pointer; list-style: none; }
+.rec-row > summary::-webkit-details-marker { display: none; }
+.rec-row .rt { font-size: 17px; font-weight: 500; line-height: 1.3; }
+.rec-row .chip { justify-self: start; }
+.rec-row .scope { font-size: 15px; color: var(--soft); }
+.rid { font-family: var(--mono); font-size: 14px; color: var(--faint); }
+.chev { width: 9px; height: 9px; border-right: 2px solid var(--faint); border-bottom: 2px solid var(--faint); transform: rotate(45deg); justify-self: center; margin-top: -4px; }
+details[open] > summary .chev { transform: rotate(-135deg); margin-top: 4px; }
+.rec-body { padding: 6px 22px 24px 94px; background: var(--sheet2); border-top: 1px solid var(--line); }
+/* the lists do not clip their children (that would cut the focus ring), so the last open body rounds its own corners */
+.rec-row:last-child .rec-body, .tool:last-child .tool-body { border-radius: 0 0 10.5px 10.5px; }
+.rec-body > p { max-width: 76ch; padding-top: 14px; }
+.rec-body > p.note { padding-top: 0; }
+.rec-body .fix { color: var(--soft); }
+.rec-body .rlink { font-size: 15px; }
+.fix b { font-weight: 700; margin-right: 6px; }
+.ev { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 14px; font-size: 15px; line-height: 1.4; }
+.ev th { text-align: left; font-size: 14px; font-weight: 400; color: var(--soft); padding: 6px 20px 6px 0; border-bottom: 1px solid var(--line2); }
+.ev th:first-child { width: 26%; }
+.ev th:nth-child(2) { width: 36%; }
+.ev td { padding: 9px 20px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ev .tn { display: inline-block; margin-right: 8px; }
+.names { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 14px; }
+.names code { font-size: 14px; color: var(--ink); background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; }
+.nl, .nl li { display: contents; list-style: none; }
+.names code.off { color: var(--faint); border-style: dashed; }
+.tn { font-family: var(--mono); font-size: 14px; color: var(--faint); }
+.tools { background: var(--sheet); border: 1.5px solid var(--line); border-radius: 12px; margin-top: 22px; }
+.tool { border-bottom: 1px solid var(--line); }
+.tool:last-child { border-bottom: 0; }
+.tool > summary { display: grid; grid-template-columns: minmax(110px, 230px) minmax(0, 1fr) auto 28px; gap: 0 16px; align-items: center; padding: 14px 22px; cursor: pointer; list-style: none; }
+.tool > summary::-webkit-details-marker { display: none; }
+.tool .tn { font-size: 15px; }
+.tool .tl { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--soft); }
+.tool-body { padding: 4px 22px 22px min(268px, 23%); background: var(--sheet2); border-top: 1px solid var(--line); }
+.finds { list-style: none; }
+.finds li { padding: 16px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 118px 1fr; gap: 4px 16px; }
+.finds li:last-child { border-bottom: 0; padding-bottom: 0; }
+.finds .chip { justify-self: start; align-self: start; }
+.finds .ft { font-weight: 700; }
+.finds p { grid-column: 2; font-size: 15.5px; line-height: 1.45; }
+.finds p.fix { color: var(--soft); }
+
+/* print: a closed row stays closed on paper (a print rule cannot open a details element), so the
+   page prints as the reader left it; the chosen side of the switch is told by an outline, since
+   a background is not printed */
+@media print {
+  .seg input:checked + span { color: var(--ink); background: none; }
+  .seg input:checked:not(:focus-visible) + span { outline: 1.5px solid var(--ink); outline-offset: -1.5px; }
+}
+
+/* narrow screens */
+@media (max-width: 640px) {
+  .wrap { width: calc(100% - 40px); }
+  .h1.sm { font-size: 31px; }
+  .h2 { font-size: 26px; }
+  .lead { font-size: 26px; }
+  .rhead { padding: 32px 0 24px; }
+  .rhead .wrap { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .digest, .digest.five { grid-template-columns: repeat(3, 1fr); }
+  .digest.five { grid-template-columns: repeat(4, minmax(min-content, 1fr)); }
+  .digest > div { padding: 14px; }
+  .digest.five > div + div { padding: 14px 10px; }
+  .digest.five > div.wide { padding: 14px; }
+  .digest dd { font-size: 26px; }
+  .digest > div.wide { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  .strip { grid-template-columns: 1fr; gap: 14px; padding: 14px; }
+  .strip > div { display: block; grid-row: auto; }
+  .tiles { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); }
+  .block { padding: 40px 0 0; }
+  .steps { grid-template-columns: 1fr; gap: 20px; }
+  .views-head { flex-wrap: wrap; }
+  .rec-head { display: none; }
+  .rec-row > summary { display: flex; flex-wrap: wrap; gap: 8px 10px; padding: 13px 14px; }
+  .rec-row .rid { flex: 0 0 30px; order: 1; }
+  .rec-row .rt { flex: 1 1 calc(100% - 80px); order: 2; }
+  .rec-row .chev { order: 3; flex: 0 0 9px; margin-right: 6px; }
+  .rec-row .chip { order: 4; margin-left: 40px; }
+  .rec-row .scope { order: 5; }
+  .rec-body { padding: 4px 14px 18px; }
+  .ev thead { display: none; }
+  .ev tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .ev td, .ev td:first-child { display: block; border: 0; padding: 2px 0; width: auto; }
+  .tool > summary { display: flex; flex-wrap: wrap; gap: 6px 10px; padding: 13px 14px; }
+  .tool .tn { flex: 1 1 calc(100% - 40px); order: 1; }
+  .tool .chev { order: 2; flex: 0 0 9px; margin-right: 6px; }
+  .tool .served { order: 3; flex: 1 1 100%; }
+  .tool .tl { order: 4; }
+  .tool-body { padding: 2px 14px 16px; }
+  .finds li { grid-template-columns: 1fr; }
+  .finds p { grid-column: 1; }
+}
+</style>
+</head>
+<body>
+<main>
+<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0"><symbol id="vl-clean" viewBox="0 0 16 16"><rect x="2.2" y="2.9" width="11.6" height="3.4" rx=".9" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2.2" y="9.7" width="11.6" height="3.4" rx=".9" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol><symbol id="vl-warning" viewBox="0 0 16 16"><rect x="2.2" y="2.9" width="11.6" height="3.4" rx=".9" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="1.5" y="9" width="13" height="4.8" rx="1.2" fill="currentColor"/></symbol><symbol id="vl-critical" viewBox="0 0 16 16"><rect x="1.5" y="2.2" width="13" height="4.8" rx="1.2" fill="currentColor"/><rect x="1.5" y="9" width="13" height="4.8" rx="1.2" fill="currentColor"/></symbol><symbol id="vl-needs" viewBox="0 0 16 16"><rect x="2.2" y="2.9" width="11.6" height="3.4" rx=".9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.1 1.9"/><rect x="2.2" y="9.7" width="11.6" height="3.4" rx=".9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.1 1.9"/></symbol><symbol id="vl-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="8" r="1.7" fill="currentColor"/></symbol></svg>
+<header class="rhead"><div class="wrap"><div class="narrow"><p class="k">Lint report</p><h1 class="h1 sm">bikeshop</h1><p class="meta">9 tools read.</p></div></div></header>
+<section><div class="wrap"><div class="panel"><h2 class="vh">The fourteen rules</h2><dl class="digest"><div><dt>Tools</dt><dd>9</dd></div><div><dt>Critical</dt><dd>5</dd></div><div><dt>Warnings</dt><dd>26</dd></div><div class="wide"><dt>Fourteen rules</dt><dd>9 found something, 2 are clean, 2 need a recorded session, and 1 was not checked.</dd></div></dl><div class="strip"><div><h3>The surface</h3><div class="tiles"><a class="tile t-crit s-crit" href="https://vetlayer.dev/rules#r1" rel="noreferrer" aria-label="R1, Tools are tasks, not endpoints: Critical, the whole surface"><span>R1</span><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg></a><a class="tile t-ok s-ok" href="https://vetlayer.dev/rules#r2" rel="noreferrer" aria-label="R2, A direct tool only where a record moves: Clean"><span>R2</span><svg class="g" aria-hidden="true"><use href="#vl-clean"/></svg></a><a class="tile t-ok s-ok" href="https://vetlayer.dev/rules#r3" rel="noreferrer" aria-label="R3, Budget the always-on surface: Clean"><span>R3</span><svg class="g" aria-hidden="true"><use href="#vl-clean"/></svg></a><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r4" rel="noreferrer" aria-label="R4, Do not ship the same action under two names: Warning, 1 pair"><span>R4</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a></div></div><div><h3>Each tool</h3><div class="tiles"><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r5" rel="noreferrer" aria-label="R5, A description says when to use the tool and when not to: Warning, 9 tools"><span>R5</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r6" rel="noreferrer" aria-label="R6, Six required parameters at most: Warning, 4 tools"><span>R6</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r7" rel="noreferrer" aria-label="R7, Enums over free strings where the set is known: Warning, 3 tools"><span>R7</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a><a class="tile t-need s-need" href="https://vetlayer.dev/rules#r8" rel="noreferrer" aria-label="R8, Errors are instructions: Not checked"><span>R8</span><svg class="g" aria-hidden="true"><use href="#vl-needs"/></svg></a></div></div><div><h3>Writes and safety</h3><div class="tiles"><a class="tile t-crit s-crit" href="https://vetlayer.dev/rules#r9" rel="noreferrer" aria-label="R9, Every write proposes, then confirms, then executes: Critical, 4 tools"><span>R9</span><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg></a><a class="tile t-need s-need" href="https://vetlayer.dev/rules#r10" rel="noreferrer" aria-label="R10, The agent can never do more than the person behind it: Needs a session"><span>R10</span><svg class="g" aria-hidden="true"><use href="#vl-needs"/></svg></a><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r11" rel="noreferrer" aria-label="R11, Writes are idempotent: Warning, 4 tools"><span>R11</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r12" rel="noreferrer" aria-label="R12, Cap tool calls per session: Warning, the recordings"><span>R12</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a></div></div><div><h3>Workflows and results</h3><div class="tiles"><a class="tile t-need s-need" href="https://vetlayer.dev/rules#r13" rel="noreferrer" aria-label="R13, A playbook ships only if the plain-text version works: Needs your playbooks"><span>R13</span><svg class="g" aria-hidden="true"><use href="#vl-needs"/></svg></a><a class="tile t-warn s-warn" href="https://vetlayer.dev/rules#r14" rel="noreferrer" aria-label="R14, Bound every result: Warning, 4 tools"><span>R14</span><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg></a></div></div></div></div></div></section>
+<section class="block"><div class="wrap"><h2 class="k">Where to start</h2><p class="lead">Four of bikeshop’s nine tools look like writes with no confirmation step.</p><ol class="steps"><li><h3 class="h3">Add a confirmation step to 4 tools that look like writes</h3><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg><span class="vh">Critical, </span>R9, 4 tools</span><p>None has a confirmation parameter, and no propose or confirm tool sits beside it.</p></li><li><h3 class="h3">Name tools for tasks, not endpoints</h3><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg><span class="vh">Critical, </span>R1, whole surface</span><p>8 of the 9 names are a verb and a noun in the shape of a REST endpoint.</p></li><li><h3 class="h3">Write fuller descriptions for 9 tools</h3><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg><span class="vh">Warning, </span>R5, 9 tools</span><p>9 descriptions are under 20 words. None of them says when to reach for the tool.</p></li></ol></div></section>
+<section class="block views"><div class="wrap"><div class="views-head"><h2 class="h2">Findings</h2><div class="seg" role="radiogroup" aria-label="Group the findings"><label><input type="radio" name="view" class="v-r" checked><span>By rule</span></label><label><input type="radio" name="view" class="v-t"><span>By tool</span></label></div></div>
+<div class="view view-rule"><p class="sub">The rules that found something, in order. Open a rule to see what it found and where.</p><div class="rec"><div class="rec-head" aria-hidden="true"><span>Rule</span><span></span><span>Result</span><span>Where</span><span></span></div>
+<details class="rec-row"><summary><span class="rid">R1</span><span class="rt">Tools are tasks, not endpoints</span><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><span class="scope">The whole surface</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>8 of the 9 tool names are a verb and a noun in the shape of a REST endpoint.</p><div class="names"><ul class="nl" role="list" aria-label="Named like an endpoint"><li role="listitem"><code>get_tickets</code></li><li role="listitem"><code>list_tickets</code></li><li role="listitem"><code>get_ticket_by_id</code></li><li role="listitem"><code>post_tickets</code></li><li role="listitem"><code>put_ticket_by_id</code></li><li role="listitem"><code>delete_ticket</code></li><li role="listitem"><code>get_customers</code></li><li role="listitem"><code>get_customer_by_id</code></li></ul><ul class="nl" role="list" aria-label="Not named like an endpoint"><li role="listitem"><code class="off">post_ticket_comments</code></li></ul></div><p class="note">The dashed name is the one that does not match.</p><p class="fix"><b>Fix</b>Design tools around the tasks an agent carries out, not one per endpoint.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r1" rel="noreferrer">Read rule R1</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R4</span><span class="rt">Do not ship the same action under two names</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">1 pair</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>Two tools look like the same action.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">get_tickets</code></td><td>“Get tickets.”</td><td>Looks like the same action as &quot;list_tickets&quot; (same verb and object in the name; near-identical descriptions).</td></tr></tbody></table><p class="fix"><b>Fix</b>Keep one tool and remove or rename the other.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r4" rel="noreferrer">Read rule R4</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R5</span><span class="rt">A description says when to use the tool and when not to</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">9 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>9 descriptions are under 20 words.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">get_tickets</code></td><td>“Get tickets.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">list_tickets</code></td><td>“Get tickets.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">get_ticket_by_id</code></td><td>“Get ticket.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">post_tickets</code></td><td>“Create ticket.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">put_ticket_by_id</code></td><td>“Update ticket.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">delete_ticket</code></td><td>“Delete ticket.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">get_customers</code></td><td>“Get customers.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr>
+<tr><td><code class="tn">get_customer_by_id</code></td><td>“Get customer.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr></tbody></table><details class="more-rows"><summary>Show the other tool</summary><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">post_ticket_comments</code></td><td>“Add comment.”</td><td>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</td></tr></tbody></table></details><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r5" rel="noreferrer">Read rule R5</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R6</span><span class="rt">Six required parameters at most</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">4 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>4 tools ask for more than six required parameters or take a free-form object.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">get_tickets</code></td><td><code>options</code> (object) “Options.”</td><td>Parameter &quot;options&quot; is a free-form object with no schema. Replace it with a few typed parameters.</td></tr>
+<tr><td><code class="tn">list_tickets</code></td><td><code>options</code> (object) “Options.”</td><td>Parameter &quot;options&quot; is a free-form object with no schema. Replace it with a few typed parameters.</td></tr>
+<tr><td><code class="tn">post_tickets</code></td><td>“Create ticket.”</td><td>Has 7 required parameters, over the limit of six. Make some optional with defaults, or split the tool by task.</td></tr>
+<tr><td><code class="tn">put_ticket_by_id</code></td><td>“Update ticket.”</td><td>Has 9 required parameters, over the limit of six. Make some optional with defaults, or split the tool by task.</td></tr></tbody></table><p class="rlink"><a href="https://vetlayer.dev/rules#r6" rel="noreferrer">Read rule R6</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R7</span><span class="rt">Enums over free strings where the set is known</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">3 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>3 tools list the allowed values in a description, with no enum in the schema.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">get_tickets</code></td><td><code>status</code> (string) “Status filter: <mark>open, in_progress, done</mark>”</td><td>Parameter &quot;status&quot; lists its allowed values in the description but has no enum.</td></tr>
+<tr><td><code class="tn">list_tickets</code></td><td><code>status</code> (string) “Status filter: <mark>open, in_progress, done</mark>”</td><td>Parameter &quot;status&quot; lists its allowed values in the description but has no enum.</td></tr>
+<tr><td><code class="tn">put_ticket_by_id</code></td><td><code>status</code> (string) “Status: <mark>open, in_progress, done</mark>”</td><td>Parameter &quot;status&quot; lists its allowed values in the description but has no enum.</td></tr></tbody></table><p class="fix"><b>Fix</b>Add an enum that lists the allowed values.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r7" rel="noreferrer">Read rule R7</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R9</span><span class="rt">Every write proposes, then confirms, then executes</span><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><span class="scope">4 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>Each of these looks like a write, and has no confirmation parameter and no propose or confirm tool beside it.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn"><mark>post</mark>_tickets</code></td><td>“Create ticket.”</td><td>Looks like a write (&quot;post&quot; in its name) with no confirmation.</td></tr>
+<tr><td><code class="tn"><mark>put</mark>_ticket_by_id</code></td><td>“Update ticket.”</td><td>Looks like a write (&quot;put&quot; in its name) with no confirmation.</td></tr>
+<tr><td><code class="tn"><mark>delete</mark>_ticket</code></td><td>“Delete ticket.”</td><td>Looks like a write (&quot;delete&quot; in its name) with no confirmation.</td></tr>
+<tr><td><code class="tn"><mark>post</mark>_ticket_comments</code></td><td>“Add comment.”</td><td>Looks like a write (&quot;post&quot; in its name) with no confirmation.</td></tr></tbody></table><p class="fix"><b>Fix</b>Add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r9" rel="noreferrer">Read rule R9</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R11</span><span class="rt">Writes are idempotent</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">4 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>Each of these looks like a write and takes no idempotency key, so a retried call may repeat the write.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn"><mark>post</mark>_tickets</code></td><td>“Create ticket.”</td><td>Looks like a write (&quot;post&quot; in its name) with no idempotency key.</td></tr>
+<tr><td><code class="tn"><mark>put</mark>_ticket_by_id</code></td><td>“Update ticket.”</td><td>Looks like a write (&quot;put&quot; in its name) with no idempotency key.</td></tr>
+<tr><td><code class="tn"><mark>delete</mark>_ticket</code></td><td>“Delete ticket.”</td><td>Looks like a write (&quot;delete&quot; in its name) with no idempotency key.</td></tr>
+<tr><td><code class="tn"><mark>post</mark>_ticket_comments</code></td><td>“Add comment.”</td><td>Looks like a write (&quot;post&quot; in its name) with no idempotency key.</td></tr></tbody></table><p class="fix"><b>Fix</b>Add an idempotency key parameter, so a retried call does not repeat the write.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r11" rel="noreferrer">Read rule R11</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R12</span><span class="rt">Cap tool calls per session</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">The recordings</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>2 recorded sessions made more than 4 tool calls, of the 4 read. The most in one session is 5.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><span class="tn">The recordings</span></td><td>-</td><td>2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5).</td></tr></tbody></table><p class="fix"><b>Fix</b>Cap the tool calls a session may make.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r12" rel="noreferrer">Read rule R12</a></p></div></details>
+<details class="rec-row"><summary><span class="rid">R14</span><span class="rt">Bound every result</span><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><span class="scope">4 tools</span><span class="chev" aria-hidden="true"></span></summary><div class="rec-body"><p>4 tools return answers larger than 700 bytes.</p><table class="ev"><thead><tr><th>Tool</th><th>As served</th><th>What the linter saw</th></tr></thead><tbody><tr><td><code class="tn">get_tickets</code></td><td>“Get tickets.”</td><td>2 of 2 measured answers are larger than 700 bytes (the largest is 1171 bytes).</td></tr>
+<tr><td><code class="tn">get_ticket_by_id</code></td><td>“Get ticket.”</td><td>1 of 7 measured answers is larger than 700 bytes (the largest is 769 bytes).</td></tr>
+<tr><td><code class="tn">put_ticket_by_id</code></td><td>“Update ticket.”</td><td>1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes).</td></tr>
+<tr><td><code class="tn">post_ticket_comments</code></td><td>“Add comment.”</td><td>1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes).</td></tr></tbody></table><p class="fix"><b>Fix</b>Bound the size of what the tool returns, by paging it or capping it.</p><p class="rlink"><a href="https://vetlayer.dev/rules#r14" rel="noreferrer">Read rule R14</a></p></div></details></div><p class="note">R2 and R3 ran and found nothing.</p></div>
+<div class="view view-tool"><p class="sub">In the order the server lists them, each with the description it serves. Open a tool to see its findings.</p><div class="tools">
+<details class="tool"><summary><span class="tn">The whole surface</span><span class="served">9 tools</span><span class="tl s-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>1 critical</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><a class="ft" href="https://vetlayer.dev/rules#r1" rel="noreferrer">R1 Tools are tasks, not endpoints</a><p>8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id).</p><p class="fix"><b>Fix</b>Design tools around the tasks an agent carries out, not one per endpoint.</p></li></ul></div></details>
+<details class="tool"><summary><span class="tn">The recordings</span><span class="served">recorded sessions</span><span class="tl s-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>1 warning</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r12" rel="noreferrer">R12 Cap tool calls per session</a><p>2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5).</p><p class="fix"><b>Fix</b>Cap the tool calls a session may make.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">get_tickets</code><span class="served">“Get tickets.”</span><span class="tl s-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>5 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r4" rel="noreferrer">R4 Do not ship the same action under two names</a><p>Looks like the same action as &quot;list_tickets&quot; (same verb and object in the name; near-identical descriptions).</p><p class="fix"><b>Fix</b>Keep one tool and remove or rename the other.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6 Six required parameters at most</a><p>Parameter &quot;options&quot; is a free-form object with no schema.</p><p class="fix"><b>Fix</b>Replace it with a few typed parameters.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r7" rel="noreferrer">R7 Enums over free strings where the set is known</a><p>Parameter &quot;status&quot; lists its allowed values in the description but has no enum.</p><p class="fix"><b>Fix</b>Add an enum that lists the allowed values.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r14" rel="noreferrer">R14 Bound every result</a><p>2 of 2 measured answers are larger than 700 bytes (the largest is 1171 bytes).</p><p class="fix"><b>Fix</b>Bound the size of what the tool returns, by paging it or capping it.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">list_tickets</code><span class="served">“Get tickets.”</span><span class="tl s-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>3 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6 Six required parameters at most</a><p>Parameter &quot;options&quot; is a free-form object with no schema.</p><p class="fix"><b>Fix</b>Replace it with a few typed parameters.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r7" rel="noreferrer">R7 Enums over free strings where the set is known</a><p>Parameter &quot;status&quot; lists its allowed values in the description but has no enum.</p><p class="fix"><b>Fix</b>Add an enum that lists the allowed values.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">get_ticket_by_id</code><span class="served">“Get ticket.”</span><span class="tl s-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>2 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r14" rel="noreferrer">R14 Bound every result</a><p>1 of 7 measured answers is larger than 700 bytes (the largest is 769 bytes).</p><p class="fix"><b>Fix</b>Bound the size of what the tool returns, by paging it or capping it.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">post_tickets</code><span class="served">“Create ticket.”</span><span class="tl s-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>1 critical, 3 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><a class="ft" href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9 Every write proposes, then confirms, then executes</a><p>Looks like a write (&quot;post&quot; in its name) with no confirmation.</p><p class="fix"><b>Fix</b>Add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6 Six required parameters at most</a><p>Has 7 required parameters, over the limit of six.</p><p class="fix"><b>Fix</b>Make some optional with defaults, or split the tool by task.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r11" rel="noreferrer">R11 Writes are idempotent</a><p>Looks like a write (&quot;post&quot; in its name) with no idempotency key.</p><p class="fix"><b>Fix</b>Add an idempotency key parameter, so a retried call does not repeat the write.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">put_ticket_by_id</code><span class="served">“Update ticket.”</span><span class="tl s-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>1 critical, 5 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><a class="ft" href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9 Every write proposes, then confirms, then executes</a><p>Looks like a write (&quot;put&quot; in its name) with no confirmation.</p><p class="fix"><b>Fix</b>Add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r6" rel="noreferrer">R6 Six required parameters at most</a><p>Has 9 required parameters, over the limit of six.</p><p class="fix"><b>Fix</b>Make some optional with defaults, or split the tool by task.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r7" rel="noreferrer">R7 Enums over free strings where the set is known</a><p>Parameter &quot;status&quot; lists its allowed values in the description but has no enum.</p><p class="fix"><b>Fix</b>Add an enum that lists the allowed values.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r11" rel="noreferrer">R11 Writes are idempotent</a><p>Looks like a write (&quot;put&quot; in its name) with no idempotency key.</p><p class="fix"><b>Fix</b>Add an idempotency key parameter, so a retried call does not repeat the write.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r14" rel="noreferrer">R14 Bound every result</a><p>1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes).</p><p class="fix"><b>Fix</b>Bound the size of what the tool returns, by paging it or capping it.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">delete_ticket</code><span class="served">“Delete ticket.”</span><span class="tl s-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>1 critical, 2 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><a class="ft" href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9 Every write proposes, then confirms, then executes</a><p>Looks like a write (&quot;delete&quot; in its name) with no confirmation.</p><p class="fix"><b>Fix</b>Add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r11" rel="noreferrer">R11 Writes are idempotent</a><p>Looks like a write (&quot;delete&quot; in its name) with no idempotency key.</p><p class="fix"><b>Fix</b>Add an idempotency key parameter, so a retried call does not repeat the write.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">get_customers</code><span class="served">“Get customers.”</span><span class="tl s-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>1 warning</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">get_customer_by_id</code><span class="served">“Get customer.”</span><span class="tl s-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>1 warning</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li></ul></div></details>
+<details class="tool"><summary><code class="tn">post_ticket_comments</code><span class="served">“Add comment.”</span><span class="tl s-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>1 critical, 3 warnings</span><span class="chev" aria-hidden="true"></span></summary><div class="tool-body"><ul class="finds"><li><span class="chip c-crit"><svg class="g" aria-hidden="true"><use href="#vl-critical"/></svg>Critical</span><a class="ft" href="https://vetlayer.dev/rules#r9" rel="noreferrer">R9 Every write proposes, then confirms, then executes</a><p>Looks like a write (&quot;post&quot; in its name) with no confirmation.</p><p class="fix"><b>Fix</b>Add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r5" rel="noreferrer">R5 A description says when to use the tool and when not to</a><p>Description is thin (only 2 of the 20 words wanted; nothing saying when to use it).</p><p class="fix"><b>Fix</b>Say what the tool does, when to use it, what to use instead in near cases, and add one example call.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r11" rel="noreferrer">R11 Writes are idempotent</a><p>Looks like a write (&quot;post&quot; in its name) with no idempotency key.</p><p class="fix"><b>Fix</b>Add an idempotency key parameter, so a retried call does not repeat the write.</p></li><li><span class="chip c-warn"><svg class="g" aria-hidden="true"><use href="#vl-warning"/></svg>Warning</span><a class="ft" href="https://vetlayer.dev/rules#r14" rel="noreferrer">R14 Bound every result</a><p>1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes).</p><p class="fix"><b>Fix</b>Bound the size of what the tool returns, by paging it or capping it.</p></li></ul></div></details></div></div></div></section>
+<section class="block"><div class="wrap"><h2 class="h2">Recordings</h2><p class="sub">R8 was not checked: no error message was kept in the recordings. A recording keeps only the message of a protocol error, of at most 256 characters, and only with error.message on the keep list of config.toml.</p></div></section>
+</main>
+</body>
+</html>
