@@ -670,13 +670,10 @@ def proxy(
             raise _refuse("usage")
         where = Path(directory[0]) if directory else Path(".vetlayer")
         # The config is read before the upstream is started and before anything is recorded,
-        # and a config the proxy cannot honour stops it even when --stdio is given. A [guard]
-        # table is one: the relay below does not hold calls, so it is not started with a file
-        # that asks for a guard.
+        # and a config the proxy cannot honour stops it even when --stdio is given. A file with
+        # a [guard] table gives `config.guard`, and the relay below then guards the session.
         try:
             config = load_config(where)
-            if config.guard is not None:
-                raise ConfigError("guard_not_enforced")
         except ConfigError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(2) from None
@@ -690,7 +687,13 @@ def proxy(
         if not (_open(0) and _open(1)):
             raise _refuse("streams_closed")
         outcome = proxy_stdio.relay_stdio(
-            argv, 0, 1, where, allowlist=config.allowlist, max_file_bytes=config.max_file_bytes
+            argv,
+            0,
+            1,
+            where,
+            allowlist=config.allowlist,
+            max_file_bytes=config.max_file_bytes,
+            guard=config.guard,
         )
         raise typer.Exit(outcome.code)
     except KeyboardInterrupt:

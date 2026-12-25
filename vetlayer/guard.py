@@ -1074,6 +1074,33 @@ def _new_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+TOKEN_PARAM_SENTENCE = (
+    "The confirmation token from the proposal for this call. Leave it out on the first call."
+)
+GUARDED_TOOL_SENTENCE = (
+    "VetLayer guards this tool: a call without a confirmation token does nothing and returns a "
+    "proposal to show the user and a token; calling again with the same arguments and that "
+    "token runs it."
+)
+# Top-level keys of a tool's input schema beside which an added property can be invalid or
+# mean nothing.
+_UNSAFE_SCHEMA_KEYS = (
+    "oneOf",
+    "anyOf",
+    "allOf",
+    "not",
+    "$ref",
+    "if",
+    "then",
+    "else",
+    "patternProperties",
+    "propertyNames",
+    "maxProperties",
+    "unevaluatedProperties",
+    "dependentSchemas",
+)
+
+
 class Guard:
     """One session's guard. `decide` is given every client line, in order, by one caller.
 
@@ -1100,6 +1127,9 @@ class Guard:
         self._serial = 0
         self._forwarded_calls = 0
         self._dropped = 0
+        self._lists_extended = 0
+        self._tools_left = 0
+        self._lists_unreadable = 0
 
     def __repr__(self) -> str:
         return (
@@ -1123,6 +1153,125 @@ class Guard:
         cause `token_param_taken`. A name that is not exactly a guarded one changes nothing."""
         if type(tool) is str and tool in self._config.tools:
             self._taken.add(tool)
+
+    @property
+    def lists_extended(self) -> int:
+        """How many `tools/list` answers `tool_list_answer` gave a changed message for."""
+        return self._lists_extended
+
+    @property
+    def tools_left(self) -> int:
+        """How many entries of guarded tools `tool_list_answer` left as the server sent them."""
+        return self._tools_left
+
+    @property
+    def lists_unreadable(self) -> int:
+        """How many answers `tool_list_answer` could not read."""
+        return self._lists_unreadable
+
+    def tool_list_answer(self, message: object) -> dict[Any, Any] | None:
+        """What the client is to get in place of the server's answer to a `tools/list`, or None
+        when the answer is to be relayed as the server sent it. It never raises.
+
+        The answer is read only when `message` is exactly a dict whose `result` is exactly a
+        dict whose `tools` is exactly a list. Any other answer, and one this method fails on,
+        cannot be read: it gives None and is counted in `lists_unreadable`.
+
+        An element of `tools` is looked at when it is exactly a dict whose `name` is exactly a
+        str and a guarded name; a name that only looks like a guarded one is not. For such an
+        entry:
+
+        - When `inputSchema` is exactly a dict whose `properties` is exactly a dict with a key
+          that is the token parameter or looks like it (`names_token_param`), the tool is
+          marked (`mark_token_param_taken`), and the entry is left as it is and counted in
+          `tools_left`.
+        - Otherwise the entry is left as it is and counted in `tools_left` unless `inputSchema`
+          is exactly a dict, its `type` is exactly `"object"`, its `properties` is exactly a
+          dict, it has none of the keys `oneOf`, `anyOf`, `allOf`, `not`, `$ref`, `if`, `then`,
+          `else`, `patternProperties`, `propertyNames`, `maxProperties`,
+          `unevaluatedProperties` and `dependentSchemas`, and `description` is absent or
+          exactly a str. A tool whose entry is left is held all the same.
+        - Otherwise the entry is extended: `properties` gets the token parameter, last, with
+          the value `{"type": "string", "description": TOKEN_PARAM_SENTENCE}`, and
+          `description` becomes the server's text, one space and `GUARDED_TOOL_SENTENCE`, or
+          that sentence alone when the server gave no text. `required` is not touched.
+
+        When no entry was extended the result is None. Otherwise it is the server's message
+        with the extended entries in place of the server's, counted in `lists_extended`:
+        every other key and value is the server's, in the server's order, and the message
+        given is not changed, because what differs is made of new dicts and a new list. The
+        result is one `serialise` can write.
+        """
+        try:
+            result = _member(message, "result")
+            tools = _member(result, "tools")
+            if type(tools) is not list:
+                self._lists_unreadable += 1
+                return None
+            left = 0
+            extended = 0
+            entries: list[object] = []
+            for entry in tools:
+                given, kept = self._tool_entry(entry)
+                entries.append(given)
+                left += kept
+                if given is not entry:
+                    extended += 1
+            answer = None
+            if extended:
+                changed = {
+                    key: (entries if key == "tools" else value) for key, value in result.items()
+                }
+                answer = {
+                    key: (changed if key == "result" else value) for key, value in message.items()
+                }
+                serialise(answer)
+        except Exception:
+            self._lists_unreadable += 1
+            return None
+        self._tools_left += left
+        if answer is not None:
+            self._lists_extended += 1
+        return answer
+
+    def _tool_entry(self, entry: object) -> tuple[object, int]:
+        """One element of `tools` as the client is to get it, and how many entries of guarded
+        tools were left as they are in it: the element itself and 0 when it is not the entry of
+        a guarded tool, the element itself and 1 when it is one that is left, a new dict and 0
+        when it is one that is extended."""
+        name = _member(entry, "name")
+        if type(name) is not str or name not in self._config.tools:
+            return entry, 0
+        schema = _member(entry, "inputSchema")
+        properties = _member(schema, "properties")
+        if type(properties) is dict:
+            for key in properties:
+                if names_token_param(self._config, key):
+                    self.mark_token_param_taken(name)
+                    return entry, 1
+        kind = _member(schema, "type")
+        description = _member(entry, "description")
+        if not (
+            type(properties) is dict
+            and type(kind) is str
+            and kind == "object"
+            and not any(key in schema for key in _UNSAFE_SCHEMA_KEYS)
+            and (description is _ABSENT or type(description) is str)
+        ):
+            return entry, 1
+        token_property = {"type": "string", "description": TOKEN_PARAM_SENTENCE}
+        new_properties = {**properties, self._config.token_param: token_property}
+        new_schema = {
+            key: (new_properties if key == "properties" else value) for key, value in schema.items()
+        }
+        extended = {
+            key: (new_schema if key == "inputSchema" else value) for key, value in entry.items()
+        }
+        if description is _ABSENT or description == "":
+            extended["description"] = GUARDED_TOOL_SENTENCE
+        else:
+            extended["description"] = description + " " + GUARDED_TOOL_SENTENCE
+        return extended, 0
 
     def decide_line(self, line: bytes, max_line: int) -> Decision:
         """The decision for one line of bytes: `OVERSIZE` when it is longer than `max_line`

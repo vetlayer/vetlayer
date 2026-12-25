@@ -76,9 +76,6 @@ GUARD_SENTENCES = {
     "line_separator": PREFIX
     + "config.toml has a line separator that TOML does not read as the end of a line "
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
-    "guard_not_enforced": PREFIX
-    + "config.toml has a [guard] table and this command does not enforce the guard, so it did "
-    "not start; remove the table to relay without a guard.",
 }
 ALL_SENTENCES = {**SENTENCES, **GUARD_SENTENCES}
 
@@ -477,10 +474,8 @@ def test_a_guard_table_that_is_not_in_the_format_is_refused_with_its_fixed_sente
         assert mark not in str(error) and mark not in repr(error)
 
 
-def test_every_guard_sentence_but_the_commands_own_has_a_refused_file():
-    assert {key for _, key, _ in GUARD_REFUSED} | {"tools_many", "guard_not_enforced"} == set(
-        GUARD_SENTENCES
-    )
+def test_every_guard_sentence_has_a_refused_file():
+    assert {key for _, key, _ in GUARD_REFUSED} | {"tools_many"} == set(GUARD_SENTENCES)
 
 
 def test_more_than_a_thousand_tools_are_refused_before_any_is_looked_at(tmp_path):

@@ -1,9 +1,11 @@
-"""The `proxy` command and a config file with a `[guard]` table: it never starts the upstream."""
+"""The `proxy` command and a config file with a `[guard]` table: a table that is refused starts
+nothing, and one that is in the format starts a guarded session."""
 
 import subprocess
 import sys
 
 import pytest
+from guard_proxy_support import held_token
 from proxy_support import WAIT
 from test_config import SECRET
 from test_config_guard import (
@@ -22,9 +24,17 @@ from test_config_guard import (
     sentence,
     under,
 )
-from test_proxy_config import LINE, USAGE, Ran, assert_refused, command_for, run, run_here
+from test_proxy_config import CLOSED, LINE, USAGE, Ran, assert_refused, command_for, run, run_here
 
-NOT_ENFORCED = GUARD_SENTENCES["guard_not_enforced"]
+from vetlayer.proxy.stdio import DIAGNOSTICS
+
+# A line no strict reader reads: relayed without the guard, dropped with it, with one sentence.
+NOT_JSON = b"this is not json\n"
+DROPPED = DIAGNOSTICS["guard_dropped"] + "\n"
+HELD = (
+    b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
+    b'"params":{"name":"delete_ticket","arguments":{"ticket_id":7}}}\n'
+)
 
 IN_THE_FORMAT = [
     "[guard]\n",
@@ -67,9 +77,7 @@ WITHOUT_STDIO = some_for_each_key(GUARD_REFUSED, 1)[::4]
 
 
 def test_every_guard_sentence_goes_through_the_command():
-    assert {key for _, key, _ in THROUGH_THE_COMMAND} | {"tools_many", "guard_not_enforced"} == set(
-        GUARD_SENTENCES
-    )
+    assert {key for _, key, _ in THROUGH_THE_COMMAND} | {"tools_many"} == set(GUARD_SENTENCES)
 
 
 @pytest.mark.parametrize(("text", "key", "position"), THROUGH_THE_COMMAND)
@@ -136,14 +144,41 @@ def test_no_refusal_of_the_command_repeats_a_value_whatever_position_it_stands_i
     assert_no_mark(ran)
 
 
+# A table in the format: the session is guarded
+
+
+def assert_guarded(code: int, out: bytes, err: bytes) -> None:
+    """Three lines went in, the middle one not JSON: the guard dropped it and said so once."""
+    assert code == 0
+    assert out == LINE + LINE
+    assert err.decode() == DROPPED
+
+
 @pytest.mark.parametrize("text", IN_THE_FORMAT)
-@pytest.mark.parametrize("with_stdio", [True, False])
-def test_a_file_with_a_guard_table_never_starts_the_proxy(tmp_path, text, with_stdio):
-    args = ["--stdio", command_for("echo", MARK)] if with_stdio else []
-    ran = run(tmp_path, text, *args, data=LINE)
-    assert_refused(ran, NOT_ENFORCED)
+def test_a_file_with_a_guard_table_starts_a_guarded_session(tmp_path, text):
+    ran = run(tmp_path, text, "--stdio", command_for("echo", MARK), data=LINE + NOT_JSON + LINE)
+    assert ran.started
+    assert_guarded(ran.code, ran.out, ran.err)
+    assert_no_mark(ran)
+    assert (ran.directory / "sessions").is_dir()
+
+
+@pytest.mark.parametrize("text", IN_THE_FORMAT)
+def test_a_file_with_a_guard_table_and_no_stdio_is_refused_with_the_usage_sentence(tmp_path, text):
+    ran = run(tmp_path, text, data=LINE)
+    assert_refused(ran, USAGE.rstrip("\n"))
     assert_no_mark(ran)
     assert sorted(path.name for path in ran.directory.iterdir()) == ["config.toml"]
+
+
+def test_the_bike_shop_file_holds_a_call_of_a_guarded_tool(tmp_path):
+    ran = run(tmp_path, BIKE_SHOP, "--stdio", command_for("echo"), data=LINE + HELD + LINE)
+    assert ran.code == 0 and ran.err == b""
+    lines = ran.out.splitlines(keepends=True)
+    assert sorted(lines, key=lambda line: line != LINE)[:2] == [LINE, LINE]
+    (answer,) = [line for line in lines if line != LINE]
+    held_token(answer, 1)
+    assert ran.out.endswith(b"\n") and len(lines) == 3
 
 
 def test_the_usage_refusal_comes_before_the_guard_table_is_read(tmp_path):
@@ -152,14 +187,17 @@ def test_the_usage_refusal_comes_before_the_guard_table_is_read(tmp_path):
     assert not ran.started
 
 
-def test_the_guard_refusal_comes_before_the_stdio_command_is_parsed(tmp_path):
-    ran = run(tmp_path, marked(), "--stdio", f"TOKEN={SECRET} python")
-    assert_refused(ran, NOT_ENFORCED)
-    ran = run(tmp_path, marked(), "--stdio", "")
-    assert_refused(ran, NOT_ENFORCED)
+@pytest.mark.parametrize("command", [f"TOKEN={SECRET} python", ""])
+def test_with_a_guard_table_a_stdio_command_that_is_refused_starts_nothing(tmp_path, command):
+    ran = run(tmp_path, marked(), "--stdio", command)
+    assert ran.code == 2 and ran.out == b""
+    assert ran.err.startswith(b"vetlayer proxy: ") and ran.err.count(b"\n") == 1
+    assert not ran.started
+    assert_no_mark(ran)
+    assert sorted(path.name for path in ran.directory.iterdir()) == ["config.toml"]
 
 
-def test_the_guard_refusal_comes_before_the_streams_are_checked(tmp_path):
+def test_with_a_guard_table_the_streams_must_be_open_too(tmp_path):
     directory = tmp_path / f"dir-{SECRET}"
     directory.mkdir()
     (directory / "config.toml").write_text(marked())
@@ -170,33 +208,41 @@ def test_the_guard_refusal_comes_before_the_streams_are_checked(tmp_path):
         timeout=WAIT,
     )
     assert done.returncode == 2
-    assert done.stderr.decode() == NOT_ENFORCED + "\n"
+    assert done.stderr.decode() == CLOSED
     assert done.stdout == b""
+    assert sorted(path.name for path in directory.iterdir()) == ["config.toml"]
 
 
-@pytest.mark.parametrize("with_stdio", [True, False])
-def test_a_guard_table_in_the_default_folder_is_refused_and_nothing_is_run(tmp_path, with_stdio):
+def test_a_guard_table_in_the_default_folder_guards_the_session(tmp_path):
     folder = tmp_path / ".vetlayer"
     folder.mkdir()
     (folder / "config.toml").write_text(BIKE_SHOP)
-    args = ["--stdio", command_for("echo")] if with_stdio else []
-    done, started = run_here(tmp_path, *args, data=LINE)
+    done, started = run_here(tmp_path, "--stdio", command_for("echo"), data=LINE + NOT_JSON + LINE)
+    assert started
+    assert_guarded(done.returncode, done.stdout, done.stderr)
+
+
+def test_a_guard_table_in_the_default_folder_and_no_stdio_is_refused_and_nothing_is_run(tmp_path):
+    folder = tmp_path / ".vetlayer"
+    folder.mkdir()
+    (folder / "config.toml").write_text(BIKE_SHOP)
+    done, started = run_here(tmp_path, data=LINE)
     assert done.returncode == 2
-    assert done.stderr.decode() == NOT_ENFORCED + "\n"
+    assert done.stderr.decode() == USAGE
     assert done.stdout == b""
     assert not started
     assert sorted(path.name for path in folder.iterdir()) == ["config.toml"]
 
 
-def test_the_refusal_does_not_write_or_change_the_config_file(tmp_path):
+def test_a_guarded_session_leaves_the_config_file_as_it_was(tmp_path):
     directory = tmp_path / f"dir-{SECRET}"
     directory.mkdir()
     path = directory / "config.toml"
     path.write_text(BIKE_SHOP)
     path.chmod(0o640)
     before = path.stat()
-    ran = run(tmp_path, None, "--stdio", command_for("echo"), data=LINE)
-    assert_refused(ran, NOT_ENFORCED)
+    ran = run(tmp_path, None, "--stdio", command_for("echo"), data=LINE + NOT_JSON + LINE)
+    assert_guarded(ran.code, ran.out, ran.err)
     after = path.stat()
     assert path.read_text() == BIKE_SHOP
     assert (after.st_mode, after.st_mtime_ns, after.st_size) == (
@@ -220,3 +266,9 @@ def test_a_file_without_a_guard_table_relays(tmp_path, text):
     ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
     assert ran.code == 0 and ran.out == LINE and ran.err == b""
     assert ran.started
+
+
+def test_without_a_guard_table_a_line_that_is_not_json_is_relayed_and_nothing_is_said(tmp_path):
+    data = LINE + NOT_JSON + HELD + LINE
+    ran = run(tmp_path, "[record]\nmax_file_mb = 8\n", "--stdio", command_for("echo"), data=data)
+    assert ran.code == 0 and ran.out == data and ran.err == b""

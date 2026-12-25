@@ -56,10 +56,10 @@ at either end, and is neither the token parameter nor a look-alike of it
 path starts at `args.<key>`, for any tool or `*`, is refused when `<key>` is the token parameter
 or a look-alike of it; without the table `keep` is read as above.
 
-`vetlayer proxy` does not enforce the guard. Given a file with a `[guard]` table it refuses to
-start, with exit code 2 and before it starts the upstream or records anything, so a file that
-asks for a guard never gets a relay without one. `load_config` reads such a file and gives the
-guard's settings in `Config.guard`; the refusal is the command's.
+`load_config` gives the guard's settings in `Config.guard`, and `vetlayer proxy` hands them to
+the relay, which enforces them: see "With the guard on" in `vetlayer.proxy.stdio`. A `[guard]`
+table that is refused stops the proxy as every refusal below does, so a file that asks for a
+guard never gets a relay without one.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
@@ -217,9 +217,6 @@ GUARD_CONFIG_ERRORS: Final = {
     "line_separator": _PREFIX
     + "config.toml has a line separator that TOML does not read as the end of a line "
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
-    "guard_not_enforced": _PREFIX
-    + "config.toml has a [guard] table and this command does not enforce the guard, so it did "
-    "not start; remove the table to relay without a guard.",
 }
 
 
