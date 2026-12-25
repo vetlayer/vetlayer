@@ -168,7 +168,7 @@ def test_r12_markdown_sentence_counts_sessions(recordings):
 def test_r8_markdown_sentence_is_its_own(tmp_path):
     kept(tmp_path, "denied")
     text = lint(tmp_path, "--format", "markdown").stdout
-    assert "1 tool has kept error messages of fewer than 4 words." in text
+    assert "1 tool has kept error messages of fewer than 15 words." in text
     assert "R8" in tiles(text) and tiles(text)["R8"] == "Info"
 
 

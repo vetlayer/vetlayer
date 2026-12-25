@@ -25,6 +25,9 @@ GOOD = (
     "Get one ticket by its id. Use this when you already know the id; use a search tool "
     "otherwise, and do not use it to list tickets. Example: get_ticket with id 12."
 )
+GOOD_ERROR = (
+    "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
+)
 KEEP = Allowlist.parse(["*:error.message"])
 
 
@@ -96,7 +99,7 @@ def test_session_files_gone_with_errors_in_the_index_do_not_give_the_no_errors_s
 
 def test_one_of_two_unreadable_files_runs_r8_on_the_other_and_says_so(tmp_path):
     first = erred(tmp_path, "denied")
-    second = erred(tmp_path, "long enough message here")
+    second = erred(tmp_path, GOOD_ERROR)
     invoke("report", "--dir", str(tmp_path))
     path = first.recorder.path
     path.chmod(0)
@@ -141,9 +144,9 @@ def test_r8_compares_what_it_read_with_what_the_index_counts():
 
 
 def test_has_and_have_follow_the_messages_that_are_short_not_the_ones_kept():
-    errors = [ErrorFact("t", 1), ErrorFact("t", 9)]
+    errors = [ErrorFact("t", 1), ErrorFact("t", 15)]
     (found,) = r8.check(Recorded(sessions=[], answers=[], errors=errors)).findings
-    assert "1 of 2 kept error messages has fewer than 4 words" in found.message
+    assert "1 of 2 kept error messages has fewer than 15 words" in found.message
 
 
 # 3. The lead of R8, R12 and R14 does not depend on how many tools the server lists
@@ -283,7 +286,7 @@ def _gone(tmp_path):
 
 def _one_unreadable(tmp_path):
     first = erred(tmp_path, "denied")
-    erred(tmp_path, "long enough message here")
+    erred(tmp_path, GOOD_ERROR)
     invoke("report", "--dir", str(tmp_path))
     return first.recorder.path
 

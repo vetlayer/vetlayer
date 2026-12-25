@@ -345,15 +345,28 @@ def test_r8_with_a_short_kept_message_is_an_info_finding_by_count(tmp_path):
     result = lint(tmp_path)
     assert "R8  Errors are instructions  (1 info)" in result.stdout
     assert (
-        "  info  delete_ticket  1 of 1 kept error message has fewer than 4 words: "
+        "  info  delete_ticket  1 of 1 kept error message has fewer than 15 words: "
         "make the error say what went wrong and what to do next"
     ) in result.stdout
     assert r8.NOT_KEPT not in result.stdout
     assert "3 of the 14 rules ran" in result.stdout
 
 
-def test_r8_with_a_long_enough_kept_message_is_clean(tmp_path):
-    kept_recordings(tmp_path, "ticket not found; list tickets first")
+FIFTEEN_WORDS = (
+    "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
+)
+FOURTEEN_WORDS = FIFTEEN_WORDS.replace("open ", "")
+
+
+def test_r8_with_a_kept_message_of_fourteen_words_is_an_info_finding(tmp_path):
+    assert len(FOURTEEN_WORDS.split()) == 14
+    kept_recordings(tmp_path, FOURTEEN_WORDS)
+    assert "1 of 1 kept error message has fewer than 15 words" in lint(tmp_path).stdout
+
+
+def test_r8_with_a_kept_message_of_fifteen_words_is_clean(tmp_path):
+    assert len(FIFTEEN_WORDS.split()) == 15
+    kept_recordings(tmp_path, FIFTEEN_WORDS)
     result = lint(tmp_path)
     assert result.stdout.splitlines()[2] == SENTENCES["needs_tool_list"]
     assert r8.NOT_KEPT not in result.stdout

@@ -1,5 +1,7 @@
 """R8, R12 and R14 read counts taken from recordings: fixture pairs, limits and evidence."""
 
+import json
+
 import pytest
 from recorded_fixtures import FIXTURES, load
 
@@ -118,19 +120,34 @@ def test_r8_counts_short_kept_messages_per_tool_as_info():
     first, second = outcome.findings
     assert first.rule == "R8" and first.severity == "info" and first.doc == doc_url("R8")
     assert "2 of 3 kept error messages" in first.message
-    assert "have fewer than 4 words" in first.message
-    assert "1 of 1 kept error message has fewer than 4 words" in second.message
+    assert "have fewer than 15 words" in first.message
+    assert "1 of 1 kept error message has fewer than 15 words" in second.message
     assert first.message.endswith(first.fix) and first.fix
     (item,) = first.evidence
     assert item.field == "recording"
-    assert item.note == "2 of 3 kept error messages; fewer than 4 words"
+    assert item.note == "2 of 3 kept error messages; fewer than 15 words"
 
 
-@pytest.mark.parametrize(("words", "short"), [(0, 1), (3, 1), (4, 0), (5, 0)])
-def test_r8_four_words_is_the_boundary(words, short):
+@pytest.mark.parametrize(("words", "short"), [(0, 1), (4, 1), (14, 1), (15, 0), (16, 0)])
+def test_r8_fifteen_words_is_the_boundary(words, short):
     outcome = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", words)]))
     assert outcome.checked is True
     assert len(outcome.findings) == short
+
+
+def test_the_messages_of_the_r8_fixtures_have_the_words_the_fixtures_count():
+    for name in ("bad", "clean"):
+        errors = json.loads((FIXTURES / "r8" / f"{name}.json").read_text("utf-8"))["errors"]
+        assert any("message" in e for e in errors)
+        for error in errors:
+            if "message" in error:
+                assert len(error["message"].split()) == error["words"]
+                assert len(error["message"]) <= 256  # a longer one is not kept
+
+
+def test_the_r8_clean_fixture_holds_a_message_of_exactly_the_minimum():
+    errors = json.loads((FIXTURES / "r8" / "clean.json").read_text("utf-8"))["errors"]
+    assert min(e["words"] for e in errors if e["words"] is not None) == r8.MIN_WORDS == 15
 
 
 def test_r8_with_no_kept_message_is_not_checked_and_says_so():

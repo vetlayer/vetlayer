@@ -7,23 +7,26 @@ in the response; a result with `isError` true has no message to keep), only for 
 characters. A longer message is not kept at all: it is not cut, it becomes a marker. Every other
 message is a marker too.
 
+The published rule fires for an error of fewer than 15 words, or one that names no tool and no
+parameter. This checks the first part only, on the messages that were kept: per tool, how many
+have fewer than `MIN_WORDS` words. Whether a message names a tool or a parameter is not checked.
+Words are counted by white space, so a message in a language written without spaces between words
+counts as short. A finding is info, its evidence is counts and the tool name, and no character
+of a message leaves the counting.
+
 With no kept message in the recording the rule has nothing to read: it finds nothing and is
 reported as not checked, with `NO_ERRORS` when no recorded tool call returned an error and
 `NOT_KEPT` when some did and none had a message kept. When the index counts more calls that
 returned an error than the session files that could be read hold, the rule says so: `NOT_READ`
 in place of the other two when no kept message was read (the rule is not checked), `DID_NOT_SEE`
-beside its findings when some were (the rule ran on part of the errors). With some, it makes
-the smallest check the kept text allows: per tool, how many kept messages have fewer than
-`MIN_WORDS` words. Words are counted by white space, so a message in a language written without
-spaces between words counts as short. A finding is info, its evidence is counts and the tool
-name, and no character of a message leaves the counting.
+beside its findings when some were (the rule ran on part of the errors).
 """
 
 from vetlayer.rules.evidence import counted, recording_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.recorded import Checked, Recorded
 
-MIN_WORDS = 4
+MIN_WORDS = 15
 FIX = "make the error say what went wrong and what to do next"
 ID = "R8"
 TITLE = "Errors are instructions"
