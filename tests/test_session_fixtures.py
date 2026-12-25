@@ -10,7 +10,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import socket
+import sqlite3
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -19,7 +21,9 @@ from typing import Any
 
 import anyio
 import pytest
+from test_cli import invoke
 
+from vetlayer.index import open_index, reindex
 from vetlayer.record import Allowlist
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +31,7 @@ SESSIONS = ROOT / "tests" / "fixtures" / "sessions"
 COMMITTED = SESSIONS / "bikeshop"
 SERVER_PATH = ROOT / "examples" / "bikeshop" / "server.py"
 SCRIPT_PATH = SESSIONS / "record_bikeshop.py"
+EXPECTED_INDEX = COMMITTED / "expected_index.json"
 
 # The fields that legitimately differ between two recordings of the same script, and why. A
 # recording is compared with the committed one after each of these is replaced by a constant;
@@ -146,6 +151,7 @@ def test_the_committed_folder_holds_what_a_recording_directory_holds_and_a_readm
     assert sorted(p.name for p in COMMITTED.iterdir()) == [
         "README.md",
         "config.toml",
+        "expected_index.json",
         "sessions",
     ]
     assert len(committed_paths()) == 3
@@ -347,3 +353,165 @@ def test_nothing_of_this_machine_is_in_the_files(script, recorded):
 def test_the_salt_is_not_among_the_committed_files():
     assert not list(COMMITTED.rglob("salt"))
     assert not list(SESSIONS.rglob("*.db"))
+
+
+# The index
+
+
+def recording_directory(tmp_path: Path) -> Path:
+    """A writable copy of the committed sessions, laid out as a `.vetlayer` directory."""
+    where = tmp_path / "dir"
+    where.mkdir()
+    shutil.copy(COMMITTED / "config.toml", where)
+    shutil.copytree(COMMITTED / "sessions", where / "sessions")
+    return where
+
+
+def index_snapshot(directory: Path, script, server) -> dict[str, Any]:
+    """The four tables of `<directory>/index.db` without the fields that vary between
+    recordings (ids, timestamps, durations), the sessions named by the script that made them.
+
+    `args_hash_repeats` is true for a call whose tool and arguments occur more than once in its
+    session; the hash covers the arguments only, so the tool belongs to the identity of a call.
+    """
+    name_of = {
+        path.stem: script_of(read_events(path), script, server)
+        for path in (directory / "sessions").glob("*.jsonl")
+    }
+    connection = open_index(directory / "index.db")
+    connection.row_factory = sqlite3.Row
+    try:
+
+        def rows(sql: str) -> list[sqlite3.Row]:
+            return connection.execute(sql).fetchall()
+
+        sessions, calls, session_tools = {}, {}, {}
+        for row in rows("SELECT * FROM sessions"):
+            sessions[name_of[row["id"]]] = {
+                key: row[key]
+                for key in (
+                    "client",
+                    "client_version",
+                    "protocol",
+                    "tool_calls",
+                    "errors",
+                    "end_reason",
+                )
+            }
+        for name in sorted(sessions):
+            session = next(i for i, n in name_of.items() if n == name)
+            found = rows(f"SELECT * FROM calls WHERE session = '{session}' ORDER BY seq")
+            identity = [(row["tool"], row["args_hash"]) for row in found]
+            calls[name] = [
+                {
+                    "tool": row["tool"],
+                    "ok": row["ok"],
+                    "is_write": row["is_write"],
+                    "error_code": row["error_code"],
+                    "args_hash_repeats": identity.count(key) > 1,
+                }
+                for row, key in zip(found, identity, strict=True)
+            ]
+            session_tools[name] = [
+                row["name"]
+                for row in rows(
+                    f"SELECT name FROM session_tools WHERE session = '{session}' ORDER BY name"
+                )
+            ]
+        tools_seen = {
+            row["name"]: {key: row[key] for key in ("calls", "errors", "listed", "is_write")}
+            for row in rows("SELECT * FROM tools_seen ORDER BY name")
+        }
+    finally:
+        connection.close()
+    return {
+        "sessions": {name: sessions[name] for name in sorted(sessions)},
+        "calls": calls,
+        "tools_seen": tools_seen,
+        "session_tools": session_tools,
+    }
+
+
+def write_expected_index(script, server) -> None:
+    """Regenerate `expected_index.json` from the committed sessions.
+
+    Run `uv run python tests/test_session_fixtures.py` after the sessions were recorded again,
+    then read the diff: the file is reviewed by reading, not trusted because it was generated.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = recording_directory(Path(scratch))
+        reindex(directory)
+        snap = index_snapshot(directory, script, server)
+    EXPECTED_INDEX.write_text(json.dumps(snap, indent=2) + "\n")
+
+
+def test_reindex_of_the_committed_sessions_gives_the_expected_tables(script, server, tmp_path):
+    directory = recording_directory(tmp_path)
+    result = reindex(directory)
+    assert (result.sessions, result.files_skipped, result.lines_skipped) == (3, 0, 0)
+    expected = json.loads(EXPECTED_INDEX.read_text())
+    assert index_snapshot(directory, script, server) == expected
+
+
+def test_the_reindex_command_gives_the_same_tables(script, server, tmp_path):
+    directory = recording_directory(tmp_path)
+    result = invoke("reindex", "--dir", str(directory))
+    assert result.exit_code == 0
+    assert result.stdout == (
+        "sessions indexed: 3\nfiles skipped: 0\nlines skipped: 0\ncalls: 13\ndistinct tools: 10\n"
+    )
+    assert index_snapshot(directory, script, server) == json.loads(EXPECTED_INDEX.read_text())
+
+
+def test_the_expected_index_shows_what_each_report_section_counts(script):
+    """The expected tables read the way the report will read them, against the scripts."""
+    expected = json.loads(EXPECTED_INDEX.read_text())
+    calls = expected["calls"]
+    assert sorted(calls) == sorted(script.SCRIPTS)
+    for name, steps in script.SCRIPTS.items():
+        sent = [s.tool for s in steps if hasattr(s, "tool")]
+        listed = expected["tools_seen"]
+        assert [c["tool"] for c in calls[name]] == [
+            t if t in listed else "<unlisted>" for t in sent
+        ]
+        assert expected["sessions"][name]["tool_calls"] == len(sent)
+    # calls and errors per tool
+    assert {t: (v["calls"], v["errors"]) for t, v in expected["tools_seen"].items()} == {
+        "<unlisted>": (1, 1),
+        "delete_ticket": (1, 0),
+        "get_customer_by_id": (1, 0),
+        "get_customers": (0, 0),
+        "get_ticket_by_id": (6, 1),
+        "get_tickets": (1, 0),
+        "list_tickets": (0, 0),
+        "post_ticket_comments": (1, 0),
+        "post_tickets": (1, 0),
+        "put_ticket_by_id": (1, 0),
+    }
+    # sessions that end after an error
+    assert [n for n, rows in calls.items() if rows[-1]["ok"] == 0] == ["retry"]
+    # writes with no read before them in the session
+    blind = {
+        n: [
+            row["tool"]
+            for i, row in enumerate(rows)
+            if row["is_write"] == 1 and all(r["is_write"] != 0 for r in rows[:i])
+        ]
+        for n, rows in calls.items()
+    }
+    assert blind == {"blind_write": ["post_tickets", "delete_ticket"], "retry": [], "triage": []}
+    # tools listed and never called
+    never = sorted(n for n, t in expected["tools_seen"].items() if t["listed"] and not t["calls"])
+    assert never == ["get_customers", "list_tickets"]
+    # repeated identical calls
+    repeats = {n: [r["args_hash_repeats"] for r in rows] for n, rows in calls.items()}
+    assert repeats["retry"] == [True, True, True, False, False]
+    assert not any(repeats["triage"]) and not any(repeats["blind_write"])
+
+
+if __name__ == "__main__":
+    write_expected_index(
+        load_module("record_bikeshop", SCRIPT_PATH), load_module("srv", SERVER_PATH)
+    )
