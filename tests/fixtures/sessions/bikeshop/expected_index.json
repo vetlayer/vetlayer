@@ -1,0 +1,236 @@
+{
+  "sessions": {
+    "blind_write": {
+      "client": "bikeshop-script",
+      "client_version": "1.0",
+      "protocol": "2025-11-25",
+      "tool_calls": 3,
+      "errors": 1,
+      "end_reason": "close",
+      "pairing_stopped_client": null,
+      "pairing_stopped_server": null,
+      "responses": 6,
+      "unpaired": 0
+    },
+    "retry": {
+      "client": "bikeshop-script",
+      "client_version": "1.0",
+      "protocol": "2025-11-25",
+      "tool_calls": 5,
+      "errors": 1,
+      "end_reason": "close",
+      "pairing_stopped_client": null,
+      "pairing_stopped_server": null,
+      "responses": 7,
+      "unpaired": 0
+    },
+    "triage": {
+      "client": "bikeshop-script",
+      "client_version": "1.0",
+      "protocol": "2025-11-25",
+      "tool_calls": 5,
+      "errors": 0,
+      "end_reason": "close",
+      "pairing_stopped_client": null,
+      "pairing_stopped_server": null,
+      "responses": 7,
+      "unpaired": 0
+    }
+  },
+  "calls": {
+    "blind_write": [
+      {
+        "tool": "post_tickets",
+        "ok": 1,
+        "is_write": 1,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "<unlisted>",
+        "ok": 0,
+        "is_write": null,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "delete_ticket",
+        "ok": 1,
+        "is_write": 1,
+        "error_code": null,
+        "args_hash_repeats": false
+      }
+    ],
+    "retry": [
+      {
+        "tool": "get_ticket_by_id",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": true
+      },
+      {
+        "tool": "get_ticket_by_id",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": true
+      },
+      {
+        "tool": "get_ticket_by_id",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": true
+      },
+      {
+        "tool": "get_ticket_by_id",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "get_ticket_by_id",
+        "ok": 0,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": false
+      }
+    ],
+    "triage": [
+      {
+        "tool": "get_tickets",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "get_ticket_by_id",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "get_customer_by_id",
+        "ok": 1,
+        "is_write": 0,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "post_ticket_comments",
+        "ok": 1,
+        "is_write": 1,
+        "error_code": null,
+        "args_hash_repeats": false
+      },
+      {
+        "tool": "put_ticket_by_id",
+        "ok": 1,
+        "is_write": 1,
+        "error_code": null,
+        "args_hash_repeats": false
+      }
+    ]
+  },
+  "tools_seen": {
+    "<unlisted>": {
+      "calls": 1,
+      "errors": 1,
+      "listed": 0,
+      "is_write": null
+    },
+    "delete_ticket": {
+      "calls": 1,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 1
+    },
+    "get_customer_by_id": {
+      "calls": 1,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 0
+    },
+    "get_customers": {
+      "calls": 0,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 0
+    },
+    "get_ticket_by_id": {
+      "calls": 6,
+      "errors": 1,
+      "listed": 1,
+      "is_write": 0
+    },
+    "get_tickets": {
+      "calls": 1,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 0
+    },
+    "list_tickets": {
+      "calls": 0,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 0
+    },
+    "post_ticket_comments": {
+      "calls": 1,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 1
+    },
+    "post_tickets": {
+      "calls": 1,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 1
+    },
+    "put_ticket_by_id": {
+      "calls": 1,
+      "errors": 0,
+      "listed": 1,
+      "is_write": 1
+    }
+  },
+  "session_tools": {
+    "blind_write": [
+      "delete_ticket",
+      "get_customer_by_id",
+      "get_customers",
+      "get_ticket_by_id",
+      "get_tickets",
+      "list_tickets",
+      "post_ticket_comments",
+      "post_tickets",
+      "put_ticket_by_id"
+    ],
+    "retry": [
+      "delete_ticket",
+      "get_customer_by_id",
+      "get_customers",
+      "get_ticket_by_id",
+      "get_tickets",
+      "list_tickets",
+      "post_ticket_comments",
+      "post_tickets",
+      "put_ticket_by_id"
+    ],
+    "triage": [
+      "delete_ticket",
+      "get_customer_by_id",
+      "get_customers",
+      "get_ticket_by_id",
+      "get_tickets",
+      "list_tickets",
+      "post_ticket_comments",
+      "post_tickets",
+      "put_ticket_by_id"
+    ]
+  }
+}

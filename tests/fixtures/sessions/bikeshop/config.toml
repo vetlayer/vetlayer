@@ -1,0 +1,6 @@
+[record]
+keep = [
+    "get_tickets:args.status",
+    "put_ticket_by_id:args.status",
+    "post_tickets:args.priority",
+]
