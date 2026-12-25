@@ -710,8 +710,8 @@ SENTENCES = {
     "pairing": (
         "The recorder pairs a response with its request until, on the requesting side, a line is "
         "not plain, a line is reported lost, or more requests are outstanding than it tracks. A "
-        "response it did not pair is recorded as unpaired; a single response can also be unpaired "
-        "while pairing runs: when it matches no single outstanding request, or its result has a "
+        "response it did not pair is recorded as unpaired. While pairing runs, a single response "
+        "is unpaired too when it matches no single outstanding request, or when its result has a "
         "key that looks like one the recorder reads. A tool call whose response was not paired "
         "is counted above as a call with no recorded response: whether it returned an error is "
         "not known."
@@ -741,7 +741,7 @@ CAUSE_MEANINGS = {
     "shape": "a message did not have the shape of a request, a notification or a response",
     "id": (
         "a request had an id that is not an integer from 0 to 2147483647 or a string of 1 to "
-        "128 printable characters with no space at either end"
+        "128 printable ASCII characters with no space at either end"
     ),
     "kind": "a request id was of the other kind (integer or string) than the side's first",
     "limit": "more requests were outstanding than the recorder tracks",

@@ -498,8 +498,9 @@ def test_a_response_after_a_stop_is_unpaired_and_its_call_has_no_recorded_respon
 def test_the_single_response_clause_covers_all_three_ways_a_response_goes_unpaired(shop):
     section = pairing_section(report(shop).stdout)
     assert (
-        "a single response can also be unpaired while pairing runs: when it matches no single "
-        "outstanding request, or its result has a key that looks like one the recorder reads."
+        "A response it did not pair is recorded as unpaired. While pairing runs, a single response "
+        "is unpaired too when it matches no single outstanding request, or when its result has a "
+        "key that looks like one the recorder reads."
     ) in section
 
 
@@ -514,7 +515,7 @@ def test_the_meanings_of_id_and_lookalike_say_what_the_recorder_refuses(tmp_path
     text = " ".join(report(tmp_path).stdout.split())
     assert (
         "id: a request had an id that is not an integer from 0 to 2147483647 or a string of 1 to "
-        "128 printable characters with no space at either end"
+        "128 printable ASCII characters with no space at either end"
     ) in text
     assert (
         "lookalike: a client tools/call or initialize request had a key in params or clientInfo "

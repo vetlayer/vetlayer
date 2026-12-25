@@ -75,8 +75,8 @@ Window: sessions whose last recorded event is at or after 2026-03-05T00:00:00.00
 8. Pairing of responses with requests
   The recorder pairs a response with its request until, on the requesting side, a line is not
   plain, a line is reported lost, or more requests are outstanding than it tracks. A response it
-  did not pair is recorded as unpaired; a single response can also be unpaired while pairing runs:
-  when it matches no single outstanding request, or its result has a key that looks like one the
+  did not pair is recorded as unpaired. While pairing runs, a single response is unpaired too when
+  it matches no single outstanding request, or when its result has a key that looks like one the
   recorder reads. A tool call whose response was not paired is counted above as a call with no
   recorded response: whether it returned an error is not known.
 
