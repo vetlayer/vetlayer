@@ -21,15 +21,16 @@ LOOSE = (
 )
 
 
-def write(path, sessions=(), calls=(), tools=(), listings=(), version=SCHEMA_VERSION):
+def write(path, sessions=(), calls=(), tools=(), listings=(), pairing=(), version=SCHEMA_VERSION):
     """A database with no constraints, so that it can hold what a hand edit would put there."""
     connection = sqlite3.connect(path)
     for statement in LOOSE:
         connection.execute(statement)
     for sid, begun in sessions:
         connection.execute(
-            "INSERT INTO sessions (id, started, last_event, tool_calls, errors)"
-            " VALUES (?, ?, ?, 0, 0)",
+            "INSERT INTO sessions"
+            " (id, started, last_event, tool_calls, errors, responses, unpaired)"
+            " VALUES (?, ?, ?, 0, 0, 0, 0)",
             (sid, begun, begun),
         )
     for sid, seq, name, ok, is_write, args in calls:
@@ -43,6 +44,12 @@ def write(path, sessions=(), calls=(), tools=(), listings=(), version=SCHEMA_VER
             "INSERT INTO tools_seen (name, last_seen, calls, errors, listed)"
             " VALUES (?, ?, 0, 0, ?)",
             (name, "2026-03-01T00:00:00.000Z", listed),
+        )
+    for sid, client, server, responses, unpaired in pairing:
+        connection.execute(
+            "UPDATE sessions SET pairing_stopped_client = ?, pairing_stopped_server = ?,"
+            " responses = ?, unpaired = ? WHERE id = ?",
+            (client, server, responses, unpaired, sid),
         )
     for sid, name in listings:
         connection.execute("INSERT INTO session_tools VALUES (?, ?)", (sid, name))
@@ -166,3 +173,38 @@ def test_names_that_are_cut_to_the_same_text_print_in_full_and_the_others_are_cu
     assert lone not in out and "b" * 57 + "..." in out
     shown = [line.split()[0] for line in out.splitlines() if line.startswith("  aaa")]
     assert len(set(shown)) == len(shown) >= 2
+
+
+PLANTED = "PLANTEDCAUSE\x1b[31m\nmore"
+
+
+def test_a_cause_outside_the_fixed_set_is_printed_as_other_and_never_as_stored(tmp_path):
+    write(
+        tmp_path / "index.db",
+        sessions=[("s1", "2026-03-01T00:00:00.000Z"), ("s2", "2026-03-02T00:00:00.000Z")],
+        pairing=[("s1", PLANTED, "lost", 4, 1), ("s2", None, PLANTED, 1, 0)],
+    )
+    text = invoke("report", "--dir", str(tmp_path))
+    data = invoke("report", "--dir", str(tmp_path), "--json")
+    assert "PLANTED" not in text.stdout + text.stderr + data.stdout + data.stderr
+    causes = json.loads(data.stdout)["pairing"]["causes"]
+    assert causes == [
+        {"side": "client", "cause": "other", "sessions": 1},
+        {"side": "server", "cause": "lost", "sessions": 1},
+        {"side": "server", "cause": "other", "sessions": 1},
+    ]
+    assert "a cause this version does not know" in text.stdout
+
+
+def test_pairing_columns_of_the_wrong_type_leave_the_row_out_and_count_it(tmp_path):
+    write(
+        tmp_path / "index.db",
+        sessions=[("s1", "2026-03-01T00:00:00.000Z"), ("s2", "2026-03-02T00:00:00.000Z")],
+        pairing=[("s1", None, None, "many", 0), ("s2", None, None, -3, 0)],
+    )
+    result = invoke("report", "--dir", str(tmp_path), "--json")
+    assert result.exit_code == 0
+    assert (
+        result.stderr == "vetlayer: Rows of the index left out because a value cannot be used: 2.\n"
+    )
+    assert json.loads(result.stdout)["pairing"]["sessions"] == 0

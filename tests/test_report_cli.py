@@ -71,6 +71,7 @@ def test_the_json_has_the_pinned_keys_in_order(shop):
         "writes_without_prior_read",
         "never_called",
         "repeated_calls",
+        "pairing",
     ]
     assert data["schema"] == 1 and data["since"] is None
     assert list(data["totals"]) == [
@@ -78,6 +79,7 @@ def test_the_json_has_the_pinned_keys_in_order(shop):
         "tool_calls",
         "errors",
         "no_response",
+        "unpaired",
         "first_session_start",
         "last_session_start",
     ]
@@ -199,12 +201,12 @@ def test_since_takes_a_day_a_moment_and_a_span(shop):
     def sessions(*args):
         return json.loads(report(shop, "--json", *args).stdout)["totals"]["sessions"]
 
-    assert sessions("--since", "2026-03-03") == 4
-    assert sessions("--since", "2026-03-03T09:30:00Z") == 4
-    assert sessions("--since", "2026-03-03T09:30:01Z") == 3
-    assert sessions("--since", "2d") == 5
-    assert sessions("--since", "24h") == 4
-    assert sessions("--since", "1h") == 3
+    assert sessions("--since", "2026-03-03") == 8
+    assert sessions("--since", "2026-03-03T09:30:00Z") == 8
+    assert sessions("--since", "2026-03-03T09:30:01Z") == 7
+    assert sessions("--since", "2d") == 9
+    assert sessions("--since", "24h") == 8
+    assert sessions("--since", "1h") == 7
 
 
 def test_the_window_start_is_printed_when_there_is_one(shop):
@@ -254,7 +256,7 @@ def test_an_index_older_than_a_new_session_file_is_rebuilt(shop):
     run(session, "get_customers", {})
     session.close("close")
     data = json.loads(report(shop, "--json").stdout)
-    assert data["totals"]["sessions"] == 7
+    assert data["totals"]["sessions"] == 11
 
 
 def test_an_index_older_than_an_edited_session_file_is_rebuilt(shop):
@@ -415,7 +417,7 @@ def test_a_deleted_session_file_makes_the_index_stale_through_the_directory(shop
     age(shop)
     next((shop / "sessions").glob("*.jsonl")).unlink()
     data = json.loads(report(shop, "--json").stdout)
-    assert data["totals"]["sessions"] == 5
+    assert data["totals"]["sessions"] == 9
 
 
 def test_the_index_is_opened_read_only(shop, monkeypatch):

@@ -3,26 +3,27 @@
   "since": null,
   "directory": "<directory>",
   "totals": {
-    "sessions": 6,
-    "tool_calls": 23,
+    "sessions": 10,
+    "tool_calls": 32,
     "errors": 2,
-    "no_response": 1,
+    "no_response": 4,
+    "unpaired": 4,
     "first_session_start": "2026-03-01T09:30:00.001Z",
-    "last_session_start": "2026-03-06T09:30:00.001Z"
+    "last_session_start": "2026-03-10T09:30:00.001Z"
   },
   "tools": [
     {
       "tool": "get_ticket_by_id",
-      "calls": 6,
+      "calls": 8,
       "errors": 1,
-      "no_response": 1,
-      "error_rate_percent": 20.0
+      "no_response": 2,
+      "error_rate_percent": 16.7
     },
     {
       "tool": "list_tickets",
-      "calls": 5,
+      "calls": 8,
       "errors": 0,
-      "no_response": 0,
+      "no_response": 1,
       "error_rate_percent": 0.0
     },
     {
@@ -34,7 +35,14 @@
     },
     {
       "tool": "get_customer_by_id",
-      "calls": 2,
+      "calls": 3,
+      "errors": 0,
+      "no_response": 1,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "get_customers",
+      "calls": 3,
       "errors": 0,
       "no_response": 0,
       "error_rate_percent": 0.0
@@ -74,7 +82,14 @@
         "list_tickets",
         "get_ticket_by_id"
       ],
-      "count": 3
+      "count": 5
+    },
+    {
+      "tools": [
+        "get_customers",
+        "list_tickets"
+      ],
+      "count": 2
     },
     {
       "tools": [
@@ -120,22 +135,15 @@
     },
     {
       "tools": [
+        "get_customers",
+        "get_customer_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
         "get_ticket_by_id",
         "list_tickets"
-      ],
-      "count": 1
-    },
-    {
-      "tools": [
-        "get_ticket_by_id",
-        "put_ticket_by_id"
-      ],
-      "count": 1
-    },
-    {
-      "tools": [
-        "list_tickets",
-        "post_ticket_comments"
       ],
       "count": 1
     }
@@ -170,6 +178,14 @@
         "get_customer_by_id",
         "post_tickets",
         "delete_ticket"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customers",
+        "list_tickets",
+        "get_ticket_by_id"
       ],
       "count": 1
     },
@@ -212,19 +228,11 @@
         "get_ticket_by_id"
       ],
       "count": 1
-    },
-    {
-      "tools": [
-        "list_tickets",
-        "get_ticket_by_id",
-        "list_tickets"
-      ],
-      "count": 1
     }
   ],
   "sequence_limit_reached": false,
   "sessions_ending_in_error": {
-    "sessions_with_calls": 6,
+    "sessions_with_calls": 10,
     "ending_in_error": 2,
     "tools": [
       {
@@ -252,7 +260,6 @@
   "never_called": {
     "listed": 9,
     "tools": [
-      "get_customers",
       "get_tickets"
     ]
   },
@@ -275,5 +282,33 @@
       "sessions": 1,
       "longest_run": 1
     }
-  ]
+  ],
+  "pairing": {
+    "sessions": 10,
+    "sessions_stopped": 3,
+    "responses": 52,
+    "unpaired": 4,
+    "causes": [
+      {
+        "side": "client",
+        "cause": "keys",
+        "sessions": 1
+      },
+      {
+        "side": "client",
+        "cause": "lost",
+        "sessions": 1
+      },
+      {
+        "side": "server",
+        "cause": "batch",
+        "sessions": 1
+      },
+      {
+        "side": "server",
+        "cause": "lost",
+        "sessions": 1
+      }
+    ]
+  }
 }

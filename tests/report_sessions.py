@@ -96,6 +96,37 @@ def shop_sessions(directory: Path) -> None:
     run(six, "delete_ticket", {"ticket_id": 3})
     run(six, "delete_ticket", {"ticket_id": 3})
     six.close("close")
+    stopped_sessions(directory)
+
+
+def stopped_sessions(directory: Path) -> None:
+    """Four sessions on days 7 to 10: pairing stopped for the client, for the server, for both,
+    and a response that pairs with nothing while pairing runs."""
+    client = started(directory, day(7))
+    run(client, "get_customers", {})
+    client.client({"jsonrpc": "2.0", "id": 90, "method": "tools/list", "extra": 1})
+    run(client, "list_tickets", {"status": "open"})
+    run(client, "get_ticket_by_id", {"ticket_id": 7})
+    client.close("close")
+
+    server = started(directory, day(8))
+    run(server, "list_tickets", {"status": "open"})
+    server.server([1, 2])
+    run(server, "get_ticket_by_id", {"ticket_id": 8})
+    server.close("close")
+
+    both = started(directory, day(9))
+    run(both, "get_customers", {})
+    both.recorder.lost("client")
+    both.recorder.lost("server")
+    run(both, "get_customer_by_id", {"customer_id": 9})
+    both.close("close")
+
+    loose = started(directory, day(10))
+    run(loose, "get_customers", {})
+    loose.server({"jsonrpc": "2.0", "id": 77, "result": {}})
+    run(loose, "list_tickets", {"status": "open"})
+    loose.close("close")
 
 
 def hand_index(
@@ -111,8 +142,8 @@ def hand_index(
 
     A session is `(id, started)` or `(id, started, last_event)` (the last event defaults to the
     start), a call `(session, seq, tool, ok, is_write, args_hash)` and a
-    tool `(name, last_seen, calls, listed)`; a listing is `(session, name)`. `pairing` maps a session id to `(client cause, server cause,
-    responses, unpaired)`.
+    tool `(name, last_seen, calls, listed)`; a listing is `(session, name)`. `pairing` maps a
+    session id to `(client cause, server cause, responses, unpaired)`.
     """
     connection = sqlite3.connect(path)
     try:
@@ -124,7 +155,8 @@ def hand_index(
             connection.execute("ALTER TABLE sessions ADD COLUMN last_event TEXT")
         for sid, begun, *last in sessions:
             connection.execute(
-                "INSERT INTO sessions (id, started, tool_calls, errors, last_event, responses, unpaired)"
+                "INSERT INTO sessions"
+                " (id, started, tool_calls, errors, last_event, responses, unpaired)"
                 " VALUES (?, ?, 0, 0, ?, 0, 0)",
                 (sid, begun, last[0] if last else begun),
             )

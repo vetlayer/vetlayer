@@ -31,8 +31,10 @@ from typing import Any, NamedTuple
 
 from vetlayer.index import (
     CANNOT_READ,
+    CAUSES,
     LOCKED,
     MAX_FILES,
+    OTHER,
     UNUSABLE,
     IndexLocked,
     IndexUnavailable,
@@ -52,6 +54,7 @@ __all__ = [
     "last_call_errors",
     "make_report",
     "never_called",
+    "pairing",
     "parse_since",
     "render_json",
     "render_text",
@@ -124,6 +127,10 @@ _CALLS = (
     "CROSS JOIN sessions AS s ON s.id = c.session "
     "WHERE (?1 IS NULL OR s.last_event >= ?1) ORDER BY c.session, c.seq"
 )
+_PAIRING = (
+    "SELECT pairing_stopped_client, pairing_stopped_server, responses, unpaired FROM sessions "
+    f"WHERE {_IN_WINDOW}"
+)
 _ORPHANS = (
     "SELECT COUNT(*) FROM calls AS c "
     "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = c.session)"
@@ -187,6 +194,7 @@ class Source:
         self.since = since
         self._bad: dict[str, int] = {}
         self._scan: Scan | None = None
+        self._pairing: dict[str, Any] | None = None
 
     @property
     def skipped(self) -> int:
@@ -211,6 +219,25 @@ class Source:
         if self._scan is None:
             self._scan = _scan(self)
         return self._scan
+
+
+def _pairing_row(row: tuple[Any, ...]) -> tuple[str | None, str | None, int, int] | None:
+    client, server, responses, unpaired = row
+    if (
+        (client is None or isinstance(client, str))
+        and (server is None or isinstance(server, str))
+        and type(responses) is int
+        and type(unpaired) is int
+        and responses >= 0
+        and unpaired >= 0
+    ):
+        return client, server, responses, unpaired
+    return None
+
+
+def _cause(word: str) -> str:
+    """The cause as printed: one of the index's fixed words, else `other`."""
+    return word if word in CAUSES else OTHER
 
 
 # One pass over the calls
@@ -332,9 +359,39 @@ def totals(source: Source) -> dict[str, Any]:
         "tool_calls": scan.calls,
         "errors": scan.errors,
         "no_response": scan.no_response,
+        "unpaired": pairing(source)["unpaired"],
         "first_session_start": first if isinstance(first, str) else None,
         "last_session_start": last if isinstance(last, str) else None,
     }
+
+
+def pairing(source: Source) -> dict[str, Any]:
+    """Section 8: of the sessions in scope, how many had pairing stopped for a side, the
+    responses recorded and how many of them are unpaired, and per side and cause the sessions
+    that stopped. A cause outside the index's fixed set is `other`."""
+    if source._pairing is None:
+        stopped = 0
+        responses = unpaired = sessions = 0
+        causes: dict[tuple[str, str], int] = {}
+        for client, server, n, lone in source.rows("pairing", _PAIRING, _pairing_row):
+            sessions += 1
+            responses += n
+            unpaired += lone
+            sides = (("client", client), ("server", server))
+            stopped += any(word is not None for _, word in sides)
+            for side, word in sides:
+                if word is not None:
+                    key = (side, _cause(word))
+                    causes[key] = causes.get(key, 0) + 1
+        ordered = sorted(causes.items(), key=lambda item: (-item[1], item[0]))
+        source._pairing = {
+            "sessions": sessions,
+            "sessions_stopped": stopped,
+            "responses": responses,
+            "unpaired": unpaired,
+            "causes": [{"side": s, "cause": c, "sessions": n} for (s, c), n in ordered],
+        }
+    return source._pairing
 
 
 def _tenths(errors: int, answered: int) -> float | None:
@@ -459,6 +516,7 @@ def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
             "tool_calls": 0,
             "errors": 0,
             "no_response": 0,
+            "unpaired": 0,
             "first_session_start": None,
             "last_session_start": None,
         },
@@ -470,6 +528,13 @@ def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
         "writes_without_prior_read": [],
         "never_called": {"listed": 0, "tools": []},
         "repeated_calls": [],
+        "pairing": {
+            "sessions": 0,
+            "sessions_stopped": 0,
+            "responses": 0,
+            "unpaired": 0,
+            "causes": [],
+        },
     }
 
 
@@ -499,6 +564,7 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
         "writes_without_prior_read": writes_without_read(source),
         "never_called": never_called(source),
         "repeated_calls": repeated_calls(source),
+        "pairing": pairing(source),
     }
 
 
@@ -639,6 +705,13 @@ SENTENCES = {
         "the first of its group in a session; Longest run is the most identical calls directly "
         "one after another."
     ),
+    "pairing": (
+        "The recorder pairs a response with its request while every line of the requesting side "
+        "was plain and none was reported lost. A response it did not pair is recorded as "
+        "unpaired, and the call it answers is counted above as a call with no recorded response."
+    ),
+    "pairing_none": "No session records a stop of pairing.",
+    "causes": "Meaning of the causes shown:",
     "repeats_empty": "No call was repeated with the same tool and the same arguments in a session.",
 }
 HEADINGS = (
@@ -649,7 +722,20 @@ HEADINGS = (
     "Calls to write tools with no earlier read call",
     "Tools listed and never called",
     "Repeated identical calls",
+    "Pairing of responses with requests",
 )
+CAUSE_MEANINGS = {
+    "parse": "a line was not one unambiguous JSON value",
+    "keys": "a message had a top-level key outside jsonrpc, id, method, params, result, error",
+    "shape": "a message did not have the shape of a request, a notification or a response",
+    "id": "a request had an id that is not a plain integer or a short printable string",
+    "kind": "a request id was of the other kind (integer or string) than the side's first",
+    "limit": "more requests were outstanding than the recorder tracks",
+    "batch": "a batch had an item that is not an object, or items past the batch limit",
+    "lookalike": "a message had a key that looks like a known key but is not exactly it",
+    "lost": "a line was reported as lost before it could be recorded",
+    OTHER: "a cause this version does not know",
+}
 
 
 def _ascii(value: object) -> str:
@@ -673,15 +759,17 @@ def _namer(names: list[str]) -> Callable[[str], str]:
     return lambda name: _ascii(name) if name in clashing else _show(name)
 
 
-def _table(headers: list[str], rows: list[list[str]]) -> list[str]:
-    """Indented lines: the first column left-aligned, the others right-aligned, padded to the
-    longest value."""
+def _table(headers: list[str], rows: list[list[str]], text: int = 1) -> list[str]:
+    """Indented lines padded to the longest value: the first `text` columns left-aligned, the
+    others right-aligned."""
     cells = [headers, *rows]
     widths = [max(len(cell[i]) for cell in cells) for i in range(len(headers))]
     lines = []
     for cell in cells:
-        parts = [cell[0].ljust(widths[0])]
-        parts += [text.rjust(width) for text, width in zip(cell[1:], widths[1:], strict=True)]
+        parts = [
+            value.ljust(width) if place < text else value.rjust(width)
+            for place, (value, width) in enumerate(zip(cell, widths, strict=True))
+        ]
         lines.append(("  " + "  ".join(parts)).rstrip())
     return lines
 
@@ -725,6 +813,28 @@ def _empty_sentence(data: dict[str, Any]) -> str:
     )
 
 
+def _pairing_body(found: dict[str, Any]) -> list[str]:
+    body = [
+        *_paragraph(SENTENCES["pairing"]),
+        "",
+        f"  Sessions in which pairing stopped: {found['sessions_stopped']} of {found['sessions']}",
+        f"  Responses recorded: {found['responses']}",
+        f"  Responses recorded as unpaired: {found['unpaired']}",
+        "",
+    ]
+    if not found["causes"]:
+        return [*body, *_paragraph(SENTENCES["pairing_none"])]
+    rows = [[row["side"], row["cause"], str(row["sessions"])] for row in found["causes"]]
+    body += [*_table(["Side", "Cause", "Sessions"], rows, 2), "", f"  {SENTENCES['causes']}"]
+    shown = {row["cause"] for row in found["causes"]}
+    for cause, meaning in CAUSE_MEANINGS.items():
+        if cause in shown:
+            body += textwrap.wrap(
+                f"{cause}: {meaning}", WIDTH - 4, initial_indent="    ", subsequent_indent="      "
+            )
+    return body
+
+
 def render_text(data: dict[str, Any]) -> str:
     """The report as plain ASCII text ending in a newline."""
     head = data["totals"]
@@ -744,6 +854,7 @@ def render_text(data: dict[str, Any]) -> str:
             f"  Tool calls: {head['tool_calls']}",
             f"  Calls that returned an error: {head['errors']}",
             f"  Calls with no recorded response: {head['no_response']}",
+            f"  Responses recorded as unpaired: {head['unpaired']}",
             f"  First session start: {_show(head['first_session_start'] or 'none')}",
             f"  Last session start: {_show(head['last_session_start'] or 'none')}",
         ],
@@ -843,6 +954,7 @@ def render_text(data: dict[str, Any]) -> str:
     else:
         body = _paragraph(SENTENCES["repeats_empty"])
     lines += _section(7, body)
+    lines += _section(8, _pairing_body(data["pairing"]))
     return "\n".join(lines[:-1]) + "\n"
 
 

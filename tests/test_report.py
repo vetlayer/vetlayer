@@ -14,6 +14,7 @@ from vetlayer.report import (
     build_data,
     last_call_errors,
     never_called,
+    pairing,
     parse_since,
     repeated_calls,
     sequences,
@@ -84,6 +85,7 @@ def test_totals_count_sessions_calls_errors_and_missing_responses(tmp_path):
         "tool_calls": 4,
         "errors": 2,
         "no_response": 1,
+        "unpaired": 0,
         "first_session_start": "2026-03-01T00:00:00.000Z",
         "last_session_start": "2026-03-02T00:00:00.000Z",
     }
@@ -95,6 +97,7 @@ def test_totals_of_nothing_are_zero_and_null(tmp_path):
         "tool_calls": 0,
         "errors": 0,
         "no_response": 0,
+        "unpaired": 0,
         "first_session_start": None,
         "last_session_start": None,
     }
@@ -368,6 +371,9 @@ BANNED = (
 )  # fmt: skip
 
 
+SIDES = ("client", "server")  # labels of the side a stop of pairing is recorded for
+
+
 def banned_in(text):
     """The banned words that start a word of `text`."""
     return [word for word in BANNED if re.search(r"\b" + re.escape(word), text.lower())]
@@ -396,6 +402,7 @@ def fixed_strings():
         and isinstance(node.value, str)
         and id(node) not in docstrings
         and not node.value.startswith(("SELECT", "PRAGMA", "(?1"))  # SQL is never printed
+        and node.value not in SIDES
     ]
 
 
@@ -415,8 +422,66 @@ def test_the_report_says_only_what_the_recordings_show():
     from pathlib import Path
 
     golden = Path(__file__).parent / "fixtures" / "report"
-    texts = [*fixed_strings(), (golden / "expected.txt").read_text()]
-    texts.append((golden / "expected.json").read_text())
+    texts = [*fixed_strings()]
+    for name in ("expected.txt", "expected_since.txt", "expected.json"):
+        text = (golden / name).read_text()
+        texts.append(re.sub(r'(?m)^  (client|server)\b|"side": "(client|server)"', "", text))
     assert len(texts) > 50
     for text in texts:
         assert banned_in(text) == [], text
+
+
+def test_pairing_counts_stopped_sessions_responses_and_causes(tmp_path):
+    stops = {
+        "a": ("keys", None, 5, 2),
+        "b": ("lost", "lost", 3, 1),
+        "c": (None, None, 2, 0),
+    }
+    found = pairing(source(tmp_path, sessions=s("a", "b", "c"), pairing=stops))
+    assert found == {
+        "sessions": 3,
+        "sessions_stopped": 2,
+        "responses": 10,
+        "unpaired": 3,
+        "causes": [
+            {"side": "client", "cause": "keys", "sessions": 1},
+            {"side": "client", "cause": "lost", "sessions": 1},
+            {"side": "server", "cause": "lost", "sessions": 1},
+        ],
+    }
+
+
+def test_causes_are_ordered_by_sessions_then_side_then_cause(tmp_path):
+    stops = {"a": ("lost", "parse", 1, 0), "b": ("lost", None, 1, 0), "c": (None, "lost", 1, 0)}
+    found = pairing(source(tmp_path, sessions=s("a", "b", "c"), pairing=stops))["causes"]
+    assert [(row["side"], row["cause"], row["sessions"]) for row in found] == [
+        ("client", "lost", 2),
+        ("server", "lost", 1),
+        ("server", "parse", 1),
+    ]
+
+
+def test_pairing_of_nothing_and_of_a_window_covers_the_chosen_sessions_only(tmp_path):
+    empty = pairing(source(tmp_path))
+    assert empty == {
+        "sessions": 0, "sessions_stopped": 0, "responses": 0, "unpaired": 0, "causes": []
+    }  # fmt: skip
+    stops = {"a": ("lost", None, 4, 4), "b": (None, "keys", 6, 0)}
+    window = "2026-03-02T00:00:00.000Z"
+    found = pairing(source(tmp_path, window, sessions=s("a", "b"), pairing=stops))
+    assert found["sessions"] == 1 and found["responses"] == 6 and found["unpaired"] == 0
+    assert found["causes"] == [{"side": "server", "cause": "keys", "sessions": 1}]
+
+
+def test_a_cause_outside_the_fixed_set_is_reported_as_other(tmp_path):
+    stops = {"a": ("planted-text", None, 1, 0), "b": (None, "other", 1, 0)}
+    found = pairing(source(tmp_path, sessions=s("a", "b"), pairing=stops))["causes"]
+    assert found == [
+        {"side": "client", "cause": "other", "sessions": 1},
+        {"side": "server", "cause": "other", "sessions": 1},
+    ]
+
+
+def test_totals_carry_the_unpaired_count(tmp_path):
+    stops = {"a": (None, None, 4, 3), "b": (None, None, 1, 1)}
+    assert totals(source(tmp_path, sessions=s("a", "b"), pairing=stops))["unpaired"] == 4
