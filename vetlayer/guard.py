@@ -66,10 +66,11 @@ flag, option or setting turns a check off. The rows, in order:
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
    is named before a `name` that is missing or of another type. Absent arguments are `{}`.
-8. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. A
-   tool name is compared more widely than a key (see "Tool names" below). A name that is
-   exactly a guarded one is matched before anything is folded, so two guarded names that look
-   like each other are two tools and both work.
+8. A `name` that is not exactly a guarded one is refused, cause `lookalike`, when it has a
+   character outside printable ASCII or looks like a guarded one. A tool name is compared more
+   widely than a key (see "Tool names" below). A name that is exactly a guarded one is matched
+   before anything is folded, so two guarded names that look like each other are two tools and
+   both work.
 9. A call that names a guarded tool exactly is refused, cause `unreadable`, when a value
    anywhere in the message, at any depth, is not exactly a dict with keys that are exactly
    str, a list, a str, an int, a float, a bool or None, or when a dict or list is met twice.
@@ -115,62 +116,72 @@ between the two the token confirms nothing, and a later call that presents it re
 is not forwarded, and a token that was left outstanding confirms what it always could: the
 call it was issued for, once.
 
+Tool names. A tool whose name has a character outside printable ASCII cannot be called while the
+guard is on, unless it is guarded by exactly that name. Printable ASCII is U+0020 to U+007E, so a
+control character is outside it, U+0000 and U+007F included. The reason is that a server may drop
+or replace such a character before it matches the name, or stop reading at it, and which ones
+depends on the server: the guard would let pass another name and the server would run the guarded
+tool.
+
+A name in printable ASCII is compared more widely than a key: in row 8 the underscore folds away
+too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
+`delete_ticket` guarded, `deleteticket`, `delete-ticket`, `deleteTicket` and `delete__ticket`
+are look-alikes of it. The reason is that a server may match names loosely: one that takes
+`delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
+The cost is that an unguarded tool whose name differs from a guarded one only that way cannot be
+called while the guard is on, however exactly a client spells it. So it is with one of `c++_run`
+and `c#_run` when the other is guarded, and with `cafe_run` when `caf\u00e9_run` is. It can be
+called again only when it is on the list of guarded tools itself, where its name is matched
+exactly and its calls are held. A guarded name with no letter and no digit, such as `___`, folds
+to nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
+
 "Looks like" is `fold_shown`, the one fold of the guard, for the method, the keys, the token
 parameter and the tool names. It folds a name one character at a time: the character is taken
 apart into its letters and marks (NFKD), the marks and the characters for which
 `cannot_be_shown` is true are dropped, and what is left goes through the recorder's fold,
 `vetlayer.record.fold`, in which case, white space, symbols and punctuation other than the
-underscore fold away. The fold of a name is the folds of its characters, one after another. So a
-server may compose or take apart (NFC, NFD, NFKC, NFKD), change case and drop characters nobody
-sees, each as often as it likes and in any order: a name it then reads as one the guard knows is
-that name or a look-alike of it. The Greek iota folds away with the marks: one of them, the iota
-subscript, is an iota to a server that changes case first and nothing to one that drops marks
-first.
+underscore fold away. The Greek iota folds away with the marks: one of them, the iota subscript, is
+an iota to a server that changes case first and nothing to one that drops marks first. Keys, the
+method and the token parameter keep the underscore.
 
-The cost is that names which differ only by what folds away look alike: `caf\u00e9_run` and
-`cafe_run`, `c++_run` and `c#_run`, two names in Thai or an Indic script that differ only in a
-vowel sign or a tone mark, two Greek names that differ only in an iota. An unguarded tool whose
-name differs from a guarded one only that way cannot be called while the guard is on; it can be
-guarded too, and is then matched exactly.
+What characters outside ASCII fold to matters for the two names that may hold them: a guarded name
+and an argument name. The fold of a name is the folds of its characters, one after another, so a
+server may compose or take apart (NFC, NFD, NFKC, NFKD), change case and drop marks and characters
+nobody sees, each as often as it likes and in any order: an argument name it then reads as the
+token parameter is that name or a look-alike of it, and so is a tool name it then reads as a
+guarded one.
 
 A name of nothing but characters that fold away folds to nothing and looks like none of the
 names of rows 5, 6, 7 and 10. In rows 5, 7 and 10 a key that is not exactly a str is taken for
 a look-alike. Every value read from a message is judged by its exact type, never as an instance
 of a subclass.
 
-Tool names. A tool name is compared more widely than a key: in row 8 the underscore folds away
-too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
-`delete_ticket` guarded, `deleteticket`, `delete-ticket`, `deleteTicket` and `delete__ticket`
-are look-alikes of it. The reason is that a server may match names loosely: one that takes
-`delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
-The cost is that an unguarded tool whose name differs from a guarded one only that way cannot
-be called while the guard is on, however exactly a client spells it. It can be called again only
-when it is on the list of guarded tools itself, where its name is matched exactly and its calls
-are held. Keys, the method and the token parameter keep the
-underscore of the fold. A guarded name with no letter and no digit, such as `___`, folds to
-nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
-
-Two kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
+Three kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
 with, after an exact match is decided:
 
+- A tool name, a `method`, a top-level key or a key of `params` with a character outside printable
+  ASCII (`_check_plain`). MCP has no such method and no such key, and a server that reads
+  `tools/call` in a longer `method` runs the same tool as one that reads a guarded name in a longer
+  name.
 - A string of more than `MAX_FOLDED` (256) characters (`_check_fold_cap`), so that no name costs
   more than a short one. The guard's own names and the token parameter are shorter.
-- A string with a character that this Python's Unicode data does not know, category `Cn`
-  (`_check_fold_known`). In a later version of Unicode it may be another form of a letter, as
-  U+1CCD9 is of `D`, and a server with that version may read it so. The noncharacters are in the
-  same category and are treated the same. A character for private use is not: no version of
-  Unicode gives it another form, so it folds away like any character nobody sees.
+- An argument name, a property of a tool or a name of the config with a character that this
+  Python's Unicode data does not know, category `Cn` (`_check_fold_known`). In a later version of
+  Unicode it may be another form of a letter, as U+1CCD9 is of `D`, and a server with that version
+  may read it so. The noncharacters are in the same category and are treated the same. A character
+  for private use is not: no version of Unicode gives it another form, so it folds away like any
+  character nobody sees.
 
 So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a
 batch: the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or
-argument name. The cost: an unguarded tool with a name or an argument name of more than 256
-characters, or with a character newer than the Python that runs the guard cannot be called while
-the guard is on. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
+argument name. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
 the token parameter, so a token that stands under it is spent.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
-it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured took about
-five seconds of CPU, and it holds up only the client that sent it, in its own session.
+it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
+names that run through all of Unicode, took about ten seconds of CPU. A caller that serves one
+session holds up only the client that sent the line; one that serves several sessions on one event
+loop holds up all of them for that time.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
@@ -281,12 +292,13 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
-- It does not follow a server that throws characters away before it reads what they stand for. The
-  trademark sign stands for the letters `tm`: with `delete_ticket` guarded, `delete_ticket` with
-  that sign behind it is another name to the guard, and so is one with a letter of another
-  alphabet that a server drops.
-- It does not compare letters by their shape: a name written with look-alike letters of another
-  alphabet, such as a Cyrillic letter in `delete_ticket`, is a different name to the guard.
+- It does not follow a server that decodes percent signs or paths in a name: `delete%5Fticket` and
+  `x/../delete_ticket` are names of other tools to the guard.
+- A guarded name that is itself outside printable ASCII, on a server that drops such characters,
+  can be reached by what is left of the name: `caf_run` when `caf\u00e9_run` is guarded.
+- An argument name may be in any script, and one that only a server which drops letters, or a
+  person who goes by their shape, reads as the token parameter is another name to the guard. It is
+  bound and shown like any argument, and a token under it is neither a confirmation nor spent.
 - It does not bind or show `_meta`, the id, `jsonrpc`, or any other key of the message beside
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided

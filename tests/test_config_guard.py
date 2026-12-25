@@ -655,6 +655,14 @@ def test_a_keep_entry_that_reads_as_the_token_parameter_is_refused(tmp_path, pla
         assert load_config(put(tmp_path, text)).guard is None
 
 
+def test_the_format_says_that_a_tool_outside_ascii_must_be_guarded_by_its_exact_name():
+    text = " ".join(config_module.__doc__.split())
+    assert (
+        "A tool whose name has a character outside printable ASCII cannot be called while the "
+        "guard is on, unless it is guarded by exactly that name."
+    ) in text
+
+
 def test_a_keep_entry_the_guard_cannot_fold_is_refused_with_a_guard_table(tmp_path):
     """A name too long to fold, or with a character not known here, looks like the token
     parameter to the guard, so no call under it is ever forwarded."""

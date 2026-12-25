@@ -1489,6 +1489,16 @@ def test_an_argument_name_outside_ascii_is_an_argument_like_any_other(name):
     assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", {name: 7}, 2))
 
 
+def test_what_the_module_says_the_guard_does_not_follow_is_so():
+    made = make()
+    for name in ("delete%5Fticket", "x/../delete_ticket", "delete_tickets"):
+        assert_forwarded(made.decide(call(name, ARGS)))
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token\u0436": 1})))
+    accent = make(tools=frozenset({"caf\u00e9_run"}))
+    assert_forwarded(accent.decide(call("caf_run", ARGS)))
+    assert_refused(accent.decide(call("cafe_run", ARGS)), "lookalike")
+
+
 def test_a_key_inside_meta_is_compared_with_nothing():
     meta = {"_meta": {"caf\u00e9": 1, "name\0": "delete_ticket"}}
     assert_forwarded(make().decide(call("get_tickets", ARGS, **meta)))
@@ -3378,17 +3388,20 @@ def test_the_specification_states_its_limits():
         "a fault before row 4 leaves every token of the message outstanding",
         "a fault in row 4 leaves those it had not come to",
         "reads `unknown_token`, not `used`",
-        "Two kinds of string are not folded",
+        "A tool whose name has a character outside printable ASCII cannot be called while the "
+        "guard is on, unless it is guarded by exactly that name.",
+        "which ones depends on the server",
+        "Three kinds of string are not folded",
+        "can be reached by what is left of the name",
+        "decodes percent signs or paths",
+        "on one event loop holds up all of them",
         "A tool name is compared more widely than a key",
         "a server may match names loosely",
-        "a name written with look-alike letters of another alphabet",
+        "An argument name may be in any script",
         "`c++_run` and `c#_run`",
         "It can be called again only when it is on the list of guarded tools itself",
-        "differ only in a vowel sign",
-        "newer than the Python that runs the guard cannot be called",
         "What bounds the time of a decision is the length of the line",
         "each as often as it likes and in any order",
-        "is a different name to the guard",
         "an unguarded tool whose name differs from a guarded one only that way cannot be called",
         "A guarded name with no letter and no digit",
         "A strong right-to-left letter in a value is kept",

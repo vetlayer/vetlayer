@@ -33,10 +33,11 @@ reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key
 
 The guard. The guard is on when the file has a `[guard]` table, also when `tools` is empty or
 left out; it is off without the table, and nothing but the table turns it on. What the
-settings mean is in `vetlayer.guard`. `tools` holds at most 1,000 names, each 1 to 200
-characters, none twice. A name is compared exactly, so the file must show the name that is
-guarded: a name with white space at either end, or with a control or invisible character, is
-refused. Those characters are the ones a proposal shows replaced, and
+settings mean is in `vetlayer.guard`. A tool whose name has a character outside printable ASCII
+cannot be called while the guard is on, unless it is guarded by exactly that name. `tools` holds
+at most 1,000 names, each 1 to 200 characters, none twice. A name is compared exactly, so the file
+must show the name that is guarded: a name with white space at either end, or with a control or
+invisible character, is refused. Those characters are the ones a proposal shows replaced, and
 `vetlayer.guard.cannot_be_shown` is the one definition of both: every character whose Unicode
 category starts with `C` (controls, format characters such as zero-width characters and
 directional overrides, private use, unassigned), the line and paragraph separators, and the
