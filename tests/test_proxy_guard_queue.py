@@ -251,3 +251,20 @@ def test_the_waiting_bytes_are_exact_after_a_session(tmp_path, monkeypatch):
     assert outcome.dropped == 0 and outcome.guard == GuardCounts(held=40, dropped=1)
     (relay,) = relays
     assert relay.waiting == 0 and relay.queue.qsize() == 0
+
+
+def test_a_fault_while_handing_a_line_over_does_not_stop_or_change_the_relay(tmp_path, monkeypatch):
+    """The recorder's side fails open: the guard's decisions are carried out all the same."""
+
+    def boom(self, sender, line, guard, cause):
+        raise RuntimeError("the queue is broken")
+
+    monkeypatch.setattr(stdio._GuardedRelay, "_queue_line", boom)
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        session.held(line(call("delete_ticket", ARGS, 3)), 3)
+        session.dropped(b"not json\n")
+        session.works(101)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, dropped=1)
+    assert outcome.failures == 4 and outcome.dropped == 4

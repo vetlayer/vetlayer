@@ -1078,14 +1078,18 @@ class _GuardedRelay(_Relay):
     def _hand_over(self, line: object, target: str, data: bytes) -> None:
         """Queue a decided client line for the worker with its `verdict`, and after it the
         proxy's own answer when `target` is the client. A line the queue does not take is
-        counted as a dropped chunk is, and its answer is not queued."""
+        counted as a dropped chunk is, and its answer is not queued. It never raises: a fault
+        here is counted in `failures` and the line is carried out as it was decided."""
         if self.worker is None:
             return
-        guard, cause = self.verdict
-        if not self._queue_line("client", line, guard, cause):
-            self.drops["client"] += 1
-        elif target == "client":
-            self._queue_line("proxy", data, None, None)
+        try:
+            guard, cause = self.verdict
+            if not self._queue_line("client", line, guard, cause):
+                self.drops["client"] += 1
+            elif target == "client":
+                self._queue_line("proxy", data, None, None)
+        except Exception:
+            self.failures += 1
 
     def _queue_line(self, sender: str, line: object, guard: str | None, cause: str | None) -> bool:
         """Queue one line for the worker; False when the queue does not take it.
