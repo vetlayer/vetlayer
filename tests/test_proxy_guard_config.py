@@ -172,7 +172,7 @@ def test_a_guard_table_in_the_default_folder_is_refused_and_nothing_is_run(tmp_p
     assert sorted(path.name for path in folder.iterdir()) == ["config.toml"]
 
 
-def test_the_refusal_leaves_the_config_file_as_it_was(tmp_path):
+def test_the_refusal_does_not_write_or_change_the_config_file(tmp_path):
     directory = tmp_path / f"dir-{SECRET}"
     directory.mkdir()
     path = directory / "config.toml"
@@ -190,7 +190,7 @@ def test_the_refusal_leaves_the_config_file_as_it_was(tmp_path):
     )
 
 
-# Without the table the proxy relays as it did
+# Without the table the proxy relays
 
 
 @pytest.mark.parametrize(

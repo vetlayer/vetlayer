@@ -981,7 +981,7 @@ def test_the_loader_and_the_constructor_agree_on_an_idempotency_parameter(tmp_pa
         assert key in ("idempotency_token_param", "idempotency_name")
 
 
-# A file without the table is read as it was
+# Without the table the guard is off and a keep entry names any argument
 
 
 def test_without_a_guard_table_a_keep_entry_may_name_any_argument(tmp_path):
@@ -1058,7 +1058,7 @@ def test_no_file_gives_no_guard(tmp_path):
         '[record]\nkeep = ["list_tickets:args.status", "*:args.confirm_token"]\nmax_file_mb = 8\n',
     ],
 )
-def test_a_file_without_the_table_gives_the_config_it_gave_and_no_guard(tmp_path, text):
+def test_a_file_without_the_table_gives_its_record_settings_and_no_guard(tmp_path, text):
     found = load_config(put(tmp_path, text))
     assert found.guard is None
     assert found == Config(found.allowlist, found.max_file_bytes)

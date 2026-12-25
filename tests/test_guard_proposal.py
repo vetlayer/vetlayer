@@ -412,7 +412,7 @@ TEMPLATES = [
     "",
     "Delete a ticket.",
     "Delete ticket {ticket_id}",
-    "{a}{b_2} and {" + "c" * 64 + "}\nplain",
+    "{a} {b_2} and {" + "c" * 64 + "}\nplain",
     "{0}",
     "%s ${x} %(a)s",
     "t\u00efcket {ticket_id}",
