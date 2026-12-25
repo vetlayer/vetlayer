@@ -873,6 +873,18 @@ def test_a_name_lookalike_without_a_readable_id_is_dropped():
 
 
 @pytest.mark.parametrize(
+    "name", ["deleteticket", "delete-ticket", "delete ticket", "delete.ticket", "delete__ticket"]
+)
+def test_the_reach_of_the_fold_a_name_that_differs_by_its_underscore_is_another_tool(name):
+    """The fold keeps the underscore, on purpose: with `delete_ticket` guarded these names are
+    not look-alikes of it. They are calls of tools that are not guarded, and are forwarded."""
+    assert record.fold(name) != record.fold("delete_ticket")
+    made = make()
+    assert_forwarded(made.decide(call(name, {"ticket_id": 7})))
+    assert made.forwarded_calls == 1
+
+
+@pytest.mark.parametrize(
     "request_id",
     [
         None,
@@ -1285,6 +1297,26 @@ def test_arguments_the_guard_cannot_bind_are_the_internal_refusal():
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
 
 
+def test_a_hold_whose_proposal_cannot_be_built_leaves_no_proposal_outstanding(monkeypatch):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+
+    def broken(*args: object, **more: object) -> str:
+        raise Fault(MARK)
+
+    monkeypatch.setattr(guard_module, "proposal", broken)
+    decision = made.decide(call("delete_ticket", {"ticket_id": 7}))
+    monkeypatch.undo()
+    assert_refused(decision, "internal")
+    assert MARK not in repr(decision.message)
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+    # The token that was made for it names nothing.
+    assert tokens.made == 1
+    unknown = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
+    assert_refused(unknown, "unknown_token", 2)
+    hold(made)
+
+
 # Row 9: a guarded tool, a token presented: the refusals
 
 ARGS = {"ticket_id": 7}
@@ -1341,6 +1373,21 @@ def test_a_token_of_another_tool_is_refused_and_spent():
     again = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
     assert_refused(again, "used", 2)
     assert made.forwarded_calls == 0
+
+
+def test_two_guarded_names_that_look_alike_are_two_tools():
+    """A token is bound to the exact name: the proposal of one tool confirms no call of a
+    tool whose name only folds to the same."""
+    tokens = Tokens()
+    made = make(tokens=tokens, tools=frozenset({"delete_ticket", "Delete_Ticket"}))
+    hold(made, "delete_ticket", ARGS)
+    decision = made.decide(confirming("Delete_Ticket", ARGS, tokens.token(0)))
+    assert_refused(decision, "other_tool", 2)
+    assert decision.tool == "Delete_Ticket"
+    hold(made, "Delete_Ticket", ARGS)
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(1))), "other_tool", 2)
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=2, forwarded_calls=0, dropped=0)"
 
 
 CHANGED = [
