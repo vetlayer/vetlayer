@@ -658,3 +658,73 @@ def test_the_input_is_not_changed():
     shown(arguments, "Delete {ticket_id}")
     assert json.dumps(arguments) == before
     assert list(arguments) == ["ticket_id", "note"]
+
+
+# The question a loader asks before it builds a config
+
+NOT_TEMPLATES = [
+    "Delete {ticket_id",
+    "Delete ticket_id}",
+    "{",
+    "}",
+    "Delete {}",
+    "Delete {{ticket_id}}",
+    "{{",
+    "}}",
+    "Delete {ticket_id!r}",
+    "Delete {ticket_id:>10}",
+    "Delete {ticket.id}",
+    "Delete {ticket[0]}",
+    "Delete {0.__class__}",
+    "Delete {ticket id}",
+    "Delete {t\u00efcket}",
+    "Delete {" + "a" * 65 + "}",
+    "Delete {a{b}}",
+    "Delete {ticket_id}}",
+    "Delete {ticket_id\n}",
+]
+
+TEMPLATES = [
+    "",
+    "Delete a ticket.",
+    "Delete ticket {ticket_id}",
+    "{a} {b_2} and {" + "c" * 64 + "}\nplain",
+    "{0}",
+    "%s ${x} %(a)s",
+    "t\u00efcket {ticket_id}",
+]
+
+
+@pytest.mark.parametrize("text", NOT_TEMPLATES)
+def test_a_text_with_a_brace_outside_a_placeholder_is_not_a_template(text):
+    assert guard_module.is_template(text) is False
+    with pytest.raises(ValueError):
+        config(text)
+
+
+@pytest.mark.parametrize("text", TEMPLATES)
+def test_a_text_of_text_and_placeholders_is_a_template(text):
+    assert guard_module.is_template(text) is True
+    assert config(text).proposals["delete_ticket"] == text
+
+
+class Text(str):
+    pass
+
+
+@pytest.mark.parametrize("value", [None, 5, True, b"Delete", ["Delete"], {"a": "b"}, Text("x")])
+def test_a_value_that_is_not_exactly_a_string_is_not_a_template(value):
+    assert guard_module.is_template(value) is False
+
+
+def test_the_question_is_public_and_agrees_with_the_config_on_every_hostile_piece():
+    assert "is_template" in guard_module.__all__
+    for piece in PIECES:
+        for text in (piece, "Delete {" + piece + "}", "{ticket_id}" + piece):
+            try:
+                config(text)
+            except ValueError:
+                accepted = False
+            else:
+                accepted = True
+            assert guard_module.is_template(text) is accepted

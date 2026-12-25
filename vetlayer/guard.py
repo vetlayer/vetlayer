@@ -262,6 +262,7 @@ __all__ = [
     "Decision",
     "Guard",
     "GuardConfig",
+    "is_template",
     "names_token_param",
     "proposal",
     "serialise",
@@ -850,6 +851,18 @@ def names_token_param(config: GuardConfig, property_name: object) -> bool:
     if type(property_name) is not str:
         return True
     return _looks_like(property_name, _folds((config.token_param,)))
+
+
+def is_template(text: object) -> bool:
+    """True when `text` is exactly a str that `GuardConfig` takes as a template: text and
+    `{name}` placeholders, a name being 1 to 64 of `[A-Za-z0-9_]`, and no other brace."""
+    if type(text) is not str:
+        return False
+    try:
+        _scan(text)
+    except ValueError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
