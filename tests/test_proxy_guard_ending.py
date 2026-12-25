@@ -475,7 +475,12 @@ def guard_the_command(tmp_path: Path, monkeypatch) -> list[int]:
     def running(*args, **options) -> Iterator[subprocess.Popen[bytes]]:
         with running_proxy(*args, **options) as proc:
             started.append(proc)
-            yield proc
+            try:
+                yield proc
+            except BaseException:
+                # Only when the test has failed: that the server is gone is what it checks.
+                kill_pid_file(tmp_path / "gpid", "server.py")
+                raise
 
     def read_first_line(stream) -> bytes:
         first = read_line(stream)
