@@ -655,6 +655,24 @@ def test_a_keep_entry_that_reads_as_the_token_parameter_is_refused(tmp_path, pla
         assert load_config(put(tmp_path, text)).guard is None
 
 
+def test_what_the_refusal_of_a_lookalike_says_of_the_list_of_guarded_tools_is_so(tmp_path):
+    """Each of these names is refused while another tool is guarded. The list takes those the
+    text says it takes, and with it the call is held."""
+    guarded = GuardConfig(tools=frozenset({"delete_ticket"}))
+    takes = ["delete-ticket", "\u524a\u9664", "caf\u00e9_list", "\u5220" * 200, "a\u3000\u524a"]
+    refuses = ["k" * 257, "\u5220" * 201, "delete_ticket ", "delete_ticket\u200b", "\u524a\x7f"]
+    for name in (*takes, *refuses):
+        params = {"name": name, "arguments": {}}
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+        assert Guard(guarded, lambda: 0.0).decide(message).cause == "lookalike"
+        text = guard(f"tools = [{q(name)}]")
+        if name in refuses:
+            assert refusal(put(tmp_path, text)).key == "tools_entry"
+        else:
+            made = Guard(loaded(tmp_path, text), lambda: 0.0)
+            assert made.decide(message).guard == "held"
+
+
 def test_the_format_says_that_a_tool_outside_ascii_must_be_guarded_by_its_exact_name():
     text = " ".join(config_module.__doc__.split())
     assert (

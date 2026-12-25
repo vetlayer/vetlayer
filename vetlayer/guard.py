@@ -151,10 +151,10 @@ nobody sees, each as often as it likes and in any order: an argument name it the
 token parameter is that name or a look-alike of it, and so is a tool name it then reads as a
 guarded one.
 
-A name of nothing but characters that fold away folds to nothing and looks like none of the
-names of rows 5, 6, 7 and 10. In rows 5, 7 and 10 a key that is not exactly a str is taken for
-a look-alike. Every value read from a message is judged by its exact type, never as an instance
-of a subclass.
+An argument name, or a name in printable ASCII, of nothing but characters that fold away folds to
+nothing and looks like none of the names of rows 5, 6, 7 and 10. In rows 5, 7 and 10 a key that is
+not exactly a str is taken for a look-alike. Every value read from a message is judged by its exact
+type, never as an instance of a subclass.
 
 Three kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
 with, after an exact match is decided:
@@ -175,7 +175,9 @@ with, after an exact match is decided:
 So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a
 batch: the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or
 argument name. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
-the token parameter, so a token that stands under it is spent.
+the token parameter, so a token that stands under it is spent. The cost of the first kind is that a
+message of any method, a response included, with a top-level key outside printable ASCII is refused,
+or dropped when it has no `method` or no readable id or stands in a batch.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
 it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
@@ -294,8 +296,9 @@ What the guard does not do
   `delete_tickets` and `ticket_delete` are names of other tools.
 - It does not follow a server that decodes percent signs or paths in a name: `delete%5Fticket` and
   `x/../delete_ticket` are names of other tools to the guard.
-- A guarded name that is itself outside printable ASCII, on a server that drops such characters,
-  can be reached by what is left of the name: `caf_run` when `caf\u00e9_run` is guarded.
+- A guarded name that is itself outside printable ASCII, on a server that drops or replaces such
+  characters, can be reached by what is left of the name: `caf_run` or `caf?_run` when
+  `caf\u00e9_run` is guarded.
 - An argument name may be in any script, and one that only a server which drops letters, or a
   person who goes by their shape, reads as the token parameter is another name to the guard. It is
   bound and shown like any argument, and a token under it is neither a confirmation nor spent.
@@ -387,10 +390,13 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
             "with every key and name spelled exactly. If they already are, this request cannot "
             "be made here: a name in it is too close to that of a guarded tool or to a name "
             "VetLayer uses, is longer than 256 characters, or has a character that servers do "
-            "not all read in the same way, which for a tool name is any character outside "
-            "printable ASCII. Tell the user that a tool with such a name can be called only "
-            "when it is on the list of guarded tools by exactly that name, and do not try "
-            "again."
+            "not all read in the same way, which for any name but that of an argument is any "
+            "character outside printable ASCII. A tool with such a name can be called only when "
+            "it is on the list of guarded tools by exactly that name, and that list takes no "
+            "name of more than 200 characters, with white space at either end, or with a "
+            "control or invisible character. An argument whose name is too close to that of the "
+            "token parameter can be sent only when the guard settings give the token parameter "
+            "another name. Tell the user, and do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
@@ -537,8 +543,9 @@ def looks_like(text: str, name: str) -> bool:
     guard does not fold, because it is too long or has a character not known here.
 
     This is for the places that have no session: a property of a tool, a name of the config and
-    an entry of the config file. What a client sends goes through `Guard._looks_like`, where
-    the same rules are checks of the guard.
+    an entry of the config file. What a client sends goes through `Guard._looks_like` (an argument
+    name), `Guard._looks_like_protocol` (the method or a key) or `Guard._check_lookalike_name` (a
+    tool name), where the rules are checks of the guard.
     """
     return not (_short(text) and _known(text)) or fold_shown(text) == fold_shown(name)
 
@@ -1210,10 +1217,10 @@ class Guard:
         return spent
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
-        """True when `text`, a string out of a message, looks like a name whose fold is in
-        `folded`. The guard folds what a client sent here and, for a tool name, in
-        `_check_lookalike_name`, each behind the checks of what can be folded: a string
-        that cannot looks like every name."""
+        """True when `text`, an argument name out of a message, looks like a name whose fold is
+        in `folded`. The guard folds what a client sent here, for the method and the keys in
+        `_looks_like_protocol` and for a tool name in `_check_lookalike_name`, each behind the
+        checks of what can be folded: a string that cannot looks like every name."""
         if not self._check_fold_cap(text) or not self._check_fold_known(text):
             return True
         return fold_shown(text) in folded

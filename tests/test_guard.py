@@ -282,10 +282,13 @@ def test_the_ten_refusals_are_these_sentences():
             "with every key and name spelled exactly. If they already are, this request cannot "
             "be made here: a name in it is too close to that of a guarded tool or to a name "
             "VetLayer uses, is longer than 256 characters, or has a character that servers do "
-            "not all read in the same way, which for a tool name is any character outside "
-            "printable ASCII. Tell the user that a tool with such a name can be called only "
-            "when it is on the list of guarded tools by exactly that name, and do not try "
-            "again."
+            "not all read in the same way, which for any name but that of an argument is any "
+            "character outside printable ASCII. A tool with such a name can be called only when "
+            "it is on the list of guarded tools by exactly that name, and that list takes no "
+            "name of more than 200 characters, with white space at either end, or with a "
+            "control or invisible character. An argument whose name is too close to that of the "
+            "token parameter can be sent only when the guard settings give the token parameter "
+            "another name. Tell the user, and do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
@@ -1127,10 +1130,8 @@ def test_a_tool_the_server_lists_under_a_name_too_close_is_told_what_to_do(name)
         assert_refused(decision, "lookalike")
         text = decision.message["result"]["content"][0]["text"]
         assert "If they already are, this request cannot be made here: a name in it is" in text
-        assert text.endswith(
-            "Tell the user that a tool with such a name can be called only when it is on the list "
-            "of guarded tools by exactly that name, and do not try again."
-        )
+        assert "only when it is on the list of guarded tools by exactly that name, and that" in text
+        assert text.endswith("Tell the user, and do not try again.")
         assert name not in text and "delete_ticket" not in text and MARK not in text
 
 
@@ -1505,7 +1506,36 @@ def test_what_the_module_says_the_guard_does_not_follow_is_so():
     assert_forwarded(made.decide(call("get_tickets", {"confirm_token\u0436": 1})))
     accent = make(tools=frozenset({"caf\u00e9_run"}))
     assert_forwarded(accent.decide(call("caf_run", ARGS)))
+    assert_forwarded(accent.decide(call("caf?_run", ARGS)))
     assert_refused(accent.decide(call("cafe_run", ARGS)), "lookalike")
+
+
+def test_what_the_refusal_says_of_an_argument_name_is_so():
+    """Another name for the token parameter helps when the names are too close, and not when
+    the name of the argument is one the guard cannot compare."""
+    for name in ("Confirm_Token", "confirm_tok\u00e9n", "confirm_token "):
+        message = call("get_tickets", {name: 1})
+        assert_refused(make().decide(message), "lookalike")
+        assert_forwarded(make(token_param="vl_token").decide(message))
+    for name in ("k" * 257, NEWER):
+        assert_refused(
+            make(token_param="vl_token").decide(call("get_tickets", {name: 1})), "lookalike"
+        )
+
+
+@pytest.mark.parametrize("key", ["caf\u00e9", "x\0", "\u524a"])
+def test_a_message_of_any_method_with_a_top_level_key_outside_ascii_does_not_pass(key):
+    made = make()
+    asked = made.decide({"jsonrpc": "2.0", "id": 1, "method": "ping", key: 1})
+    assert (asked.kind, asked.cause) == ("answer", "lookalike")
+    assert asked.message["error"]["code"] == -32600
+    for message in (
+        {"jsonrpc": "2.0", "method": "notifications/initialized", key: 1},
+        {"jsonrpc": "2.0", "id": 1, "result": {}, key: 1},
+    ):
+        decision = made.decide(message)
+        assert (decision.kind, decision.cause) == ("drop", "lookalike")
+    assert made.dropped == 2
 
 
 def test_a_key_inside_meta_is_compared_with_nothing():
@@ -3383,7 +3413,9 @@ def test_the_specification_states_its_limits():
         "guard is on, unless it is guarded by exactly that name.",
         "which ones depends on the server",
         "Three kinds of string are not folded",
-        "can be reached by what is left of the name",
+        "can be reached by what is left of the name: `caf_run` or `caf?_run`",
+        "An argument name, or a name in printable ASCII, of nothing but characters that fold away",
+        "a message of any method, a response included, with a top-level key outside printable",
         "decodes percent signs or paths",
         "on one event loop holds up all of them",
         "A tool name is compared more widely than a key",
