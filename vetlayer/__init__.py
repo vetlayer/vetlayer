@@ -1,4 +1,4 @@
-"""VetLayer vets the MCP server your customers' AI agents use."""
+"""The vetting layer for MCP servers."""
 
 from importlib.metadata import version
 
