@@ -154,12 +154,9 @@ def test_every_scenario_but_the_happy_path_catches_a_row():
 def test_a_mutant_changes_one_method_and_nothing_else():
     for name in TABLE:
         mutant = without(name)
-        assert list(vars(mutant)) == ["_check_" + name, "__module__", "__doc__"] or set(
-            vars(mutant)
-        ) - {"__module__", "__doc__", "__firstlineno__", "__static_attributes__"} == {
-            "_check_" + name
-        }
-        assert mutant.__mro__[1] is Guard
+        own = {key for key in vars(mutant) if not (key.startswith("__") and key.endswith("__"))}
+        assert own == {"_check_" + name}
+        assert mutant.__bases__ == (Guard,)
 
 
 def test_the_checker_is_given_no_guard():
