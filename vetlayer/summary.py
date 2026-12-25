@@ -310,6 +310,9 @@ CI_COMMAND = "vetlayer lint --url https://mcp.example.com/mcp --fail-on warning"
 SENTENCE_FOUND = "{a} found something"
 SENTENCE_CLEAN = "{b} are clean"
 SENTENCE_CLEAN_ONE = "{b} is clean"
+# R8 reads the length of an error message only, so it is never called clean without saying so.
+RESULT_WORD_LENGTH = "Clean on length only"
+SENTENCE_LENGTH = "1 is clean on length only"
 SENTENCE_NEEDS = "{c} need a recorded session"
 SENTENCE_NEEDS_ONE = "{c} needs a recorded session"
 SENTENCE_OTHER = "{c} need more than a tool list or recordings"
@@ -394,6 +397,8 @@ def _collect_wording() -> tuple[str, ...]:
             SENTENCE_FOUND,
             SENTENCE_CLEAN,
             SENTENCE_CLEAN_ONE,
+            RESULT_WORD_LENGTH,
+            SENTENCE_LENGTH,
             SENTENCE_NEEDS,
             SENTENCE_NEEDS_ONE,
             CLEAN_LINE,
@@ -1227,18 +1232,24 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     groups: list[Group] = []
     counts = {"found": 0, "clean": 0, "needs": 0, "list": 0, "unchecked": 0, "other": 0}
     clean_ids: list[str] = []
+    length_only = False
     for title, ids in GROUPS:
         tiles: list[RuleResult] = []
         for rule_id in ids:
             f = facts.get(rule_id)
             result: Result
+            word: str | None = None
             if f is not None:
                 result = f.worst
                 counts["found"] += 1
             elif rule_id in ran:
                 result = "clean"
-                counts["clean"] += 1
-                clean_ids.append(rule_id)
+                if rule_id == "R8":
+                    length_only = True
+                    word = RESULT_WORD_LENGTH
+                else:
+                    counts["clean"] += 1
+                    clean_ids.append(rule_id)
             else:
                 result = "needs"
                 if not listed and rule_id in REGISTERED:
@@ -1252,9 +1263,6 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
                     word = RESULT_WORD_AUTH if rule_id == "R10" else None
                 else:
                     counts["needs"] += 1
-                    word = None
-            if result != "needs":
-                word = None
             word = RESULT_WORD_R13 if result == "needs" and rule_id == "R13" else word
             tiles.append(
                 RuleResult(
@@ -1272,6 +1280,8 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     if counts["clean"]:
         row = SENTENCE_CLEAN_ONE if counts["clean"] == 1 else SENTENCE_CLEAN
         parts.append(row.format(b=counts["clean"]))
+    if length_only:
+        parts.append(SENTENCE_LENGTH)
     for key, many, one in (
         ("needs", SENTENCE_NEEDS, SENTENCE_NEEDS_ONE),
         ("list", SENTENCE_LIST, SENTENCE_LIST_ONE),
