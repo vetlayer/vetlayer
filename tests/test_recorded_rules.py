@@ -180,13 +180,25 @@ def test_r8_the_no_errors_sentence_is_pinned():
     assert r8.NO_ERRORS == "R8 was not checked: no recorded tool call returned an error."
 
 
+def test_r8_the_length_only_sentence_is_pinned():
+    assert r8.LENGTH_ONLY == (
+        "R8 checked only the length of the kept error messages, not whether they name a tool "
+        "or a parameter."
+    )
+
+
+@pytest.mark.parametrize("name", ["bad", "clean"])
+def test_r8_says_only_the_length_was_checked_with_findings_and_without(name):
+    assert r8.check(load("r8", name)).notes == (r8.LENGTH_ONLY,)
+
+
 def test_r8_says_why_it_was_not_checked():
     none = r8.check(Recorded(sessions=[], answers=[], errors=[]))
     marked = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", None)]))
     kept = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)]))
-    assert (none.checked, none.note) == (False, r8.NO_ERRORS)
-    assert (marked.checked, marked.note) == (False, r8.NOT_KEPT)
-    assert (kept.checked, kept.note) == (True, None)
+    assert (none.checked, none.notes) == (False, (r8.NO_ERRORS,))
+    assert (marked.checked, marked.notes) == (False, (r8.NOT_KEPT,))
+    assert (kept.checked, kept.notes) == (True, (r8.LENGTH_ONLY,))
 
 
 def test_r8_findings_come_in_tool_name_order_whatever_the_order_read():
@@ -204,7 +216,7 @@ def test_r14_with_no_measured_answer_is_not_checked_and_says_so():
     answers = [Answer("t", None)]
     outcome = r14.check(Recorded(sessions=[], answers=answers, errors=[]))
     assert outcome.checked is False and outcome.findings == []
-    assert outcome.note == r14.NO_ANSWERS
+    assert outcome.notes == (r14.NO_ANSWERS,)
     assert r14.NO_ANSWERS == "R14 was not checked: no recorded tool call has an answer with a size."
     assert r14.check(Recorded(sessions=[], answers=[Answer("t", 0)], errors=[])).checked is True
 

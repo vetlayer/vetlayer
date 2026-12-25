@@ -34,7 +34,7 @@ def check(recorded: Recorded, limit: int = DEFAULT_LIMIT) -> Checked:
         if answer.size > limit:
             over[answer.tool] = over.get(answer.tool, 0) + 1
     if not measured:
-        return Checked(False, [], NO_ANSWERS)
+        return Checked(False, [], (NO_ANSWERS,))
     findings = [
         Finding(
             rule=ID,

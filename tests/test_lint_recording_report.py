@@ -172,6 +172,33 @@ def test_r8_markdown_sentence_is_its_own(tmp_path):
     assert "R8" in tiles(text) and tiles(text)["R8"] == "Info"
 
 
+GOOD_ERROR = (
+    "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
+)
+
+
+@pytest.mark.parametrize("message", ["denied", GOOD_ERROR], ids=["short", "good"])
+@pytest.mark.parametrize("beside", [[], ["--file", str(CLEAN)]])
+@pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
+def test_when_r8_ran_every_format_says_once_that_only_the_length_was_checked(
+    tmp_path, fmt, beside, message
+):
+    kept(tmp_path, message)
+    out = lint(tmp_path, *beside, "--format", fmt).stdout
+    assert out.count(r8.LENGTH_ONLY) == 1
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
+def test_when_r8_did_not_run_no_format_says_the_length_was_checked(recordings, tmp_path, fmt):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for directory in (recordings, empty):
+        out = lint(directory, "--format", fmt).stdout
+        assert "R8" in out and "only the length" not in out
+    plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
+    assert "only the length" not in plain
+
+
 # Beside a tool list
 
 

@@ -132,15 +132,15 @@ def test_one_of_two_unreadable_files_without_a_kept_message_is_not_checked(tmp_p
 
 def test_r8_compares_what_it_read_with_what_the_index_counts():
     short = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", None)])
-    assert r8.check(short, indexed=1).note == r8.NOT_KEPT
+    assert r8.check(short, indexed=1).notes == (r8.NOT_KEPT,)
     missing = r8.check(short, indexed=2)
-    assert (missing.checked, missing.note) == (False, r8.NOT_READ)
+    assert (missing.checked, missing.notes) == (False, (r8.NOT_READ,))
     none = r8.check(Recorded(sessions=[], answers=[], errors=[]), indexed=1)
-    assert (none.checked, none.note) == (False, r8.NOT_READ)
+    assert (none.checked, none.notes) == (False, (r8.NOT_READ,))
     some = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)])
     beside = r8.check(some, indexed=3)
-    assert (beside.checked, beside.note) == (True, r8.DID_NOT_SEE)
-    assert r8.check(some, indexed=1).note is None
+    assert (beside.checked, beside.notes) == (True, (r8.LENGTH_ONLY, r8.DID_NOT_SEE))
+    assert r8.check(some, indexed=1).notes == (r8.LENGTH_ONLY,)
 
 
 def test_has_and_have_follow_the_messages_that_are_short_not_the_ones_kept():
@@ -196,10 +196,10 @@ def test_the_summary_sentence_alone_is_one_exact_sentence(recordings):
 # 5. Mutants
 
 
-def test_the_json_keeps_recordings_when_there_are_no_notes(tmp_path):
+def test_the_json_keeps_recordings_when_every_recording_rule_ran(tmp_path):
     erred(tmp_path, "one two three four five")
     data = json.loads(lint(tmp_path, "--file", str(CLEAN), "--json").stdout)
-    assert data["recordings"]["notes"] == []
+    assert data["recordings"]["notes"] == [r8.LENGTH_ONLY]
     assert (
         data["recordings"]["rules_run"][-3:] == ["R8", "R12", "R14"]
         or "R8" in data["recordings"]["rules_run"]
@@ -310,5 +310,6 @@ def test_r8_ran_sentence_in_text_and_json(tmp_path):
     finally:
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)
     assert RAN_SENTENCE in text and NOT_CHECKED_SENTENCE not in text
-    assert RAN_SENTENCE in data["recordings"]["notes"]
+    assert data["recordings"]["notes"][-2:] == [r8.LENGTH_ONLY, RAN_SENTENCE]
+    assert text.count(r8.LENGTH_ONLY) == 1
     assert NOT_CHECKED_SENTENCE not in data["recordings"]["notes"]
