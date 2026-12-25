@@ -1,0 +1,179 @@
+"""Record the three bike-shop sessions that `tests/fixtures/sessions/bikeshop/` holds.
+
+    uv run python tests/fixtures/sessions/record_bikeshop.py OUT_DIR
+
+OUT_DIR ends up holding what a user's `.vetlayer` directory holds: `config.toml`, `salt` and
+`sessions/<id>.jsonl`. Each of the three scripts below starts `vetlayer proxy` as a child
+through the `mcp` SDK's stdio client, runs `initialize`, `tools/list` and its calls against
+`examples/bikeshop/server.py`, and closes cleanly. No model is involved and nothing leaves this
+machine: client, proxy and server talk over pipes.
+
+The salt is fixed so that `args_hash` is the same on every recording. It is a sentence, not a
+secret, and it is never committed. The upstream command line (this interpreter and the path of
+the server) is given to the proxy with `--stdio` and the recorder never writes it.
+"""
+
+import os
+import shlex
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import anyio
+from mcp import Client, StdioServerParameters, types
+from mcp.shared.exceptions import MCPError
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVER = ROOT / "examples" / "bikeshop" / "server.py"
+
+CLIENT_NAME = "bikeshop-script"
+CLIENT_VERSION = "1.0"
+FIXTURE_SALT = b"fixture salt: public, not secret"  # exactly 32 bytes, as the recorder makes
+
+# Only enum-like arguments are kept; every name, email, comment, title and id stays a marker.
+KEEP = [
+    "get_tickets:args.status",
+    "put_ticket_by_id:args.status",
+    "post_tickets:args.priority",
+]
+CONFIG = "[record]\nkeep = [\n" + "".join(f'    "{entry}",\n' for entry in KEEP) + "]\n"
+
+TIMEOUT = 120
+
+
+@dataclass(frozen=True)
+class Call:
+    """A `tools/call`; a tool that the server does not list gives an error result."""
+
+    tool: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ReadResource:
+    """A `resources/read` of a URI the server does not have: a JSON-RPC error, code -32602."""
+
+    uri: str
+
+
+Step = Call | ReadResource
+
+SCRIPTS: dict[str, tuple[Step, ...]] = {
+    # Read, then write: every write has a read before it. Clean end on a successful call.
+    "triage": (
+        Call("get_tickets", {"status": "open"}),
+        Call("get_ticket_by_id", {"ticket_id": 1}),
+        Call("get_customer_by_id", {"customer_id": 1}),
+        Call(
+            "post_ticket_comments",
+            {"ticket_id": 1, "comment": "Called the customer; the bike can be collected Friday."},
+        ),
+        Call(
+            "put_ticket_by_id",
+            {
+                "ticket_id": 1,
+                "customer_name": "Pat Example",
+                "customer_phone": "555-0101",
+                "bike_type": "road bike",
+                "problem": "Rear derailleur skips gears",
+                "priority": "normal",
+                "due_date": "2030-03-01",
+                "assignee": "Alex",
+                "status": "in_progress",
+            },
+        ),
+    ),
+    # One read three times with the same arguments, one with other arguments, then a ticket the
+    # server does not have (a tool error). The session ends right after that error.
+    "retry": (
+        Call("get_ticket_by_id", {"ticket_id": 2}),
+        Call("get_ticket_by_id", {"ticket_id": 2}),
+        Call("get_ticket_by_id", {"ticket_id": 2}),
+        Call("get_ticket_by_id", {"ticket_id": 3}),
+        Call("get_ticket_by_id", {"ticket_id": 999}),
+    ),
+    # Two writes with no read before them, a tool the server does not list (an error result,
+    # recorded as `<unlisted>`) and a JSON-RPC error. The last call succeeds.
+    "blind_write": (
+        Call(
+            "post_tickets",
+            {
+                "customer_name": "Jo Placeholder",
+                "customer_phone": "555-0199",
+                "bike_type": "tandem",
+                "problem": "Squeaky brakes",
+                "priority": "high",
+                "due_date": "2030-04-01",
+                "assignee": "Sam",
+            },
+        ),
+        Call("archive_ticket", {"bike_id": 1}),
+        ReadResource("bikeshop://no-such-resource"),
+        Call("delete_ticket", {"ticket_id": 3}),
+    ),
+}
+# Never called by any script: list_tickets and get_customers.
+
+
+def write_directory(out: Path) -> None:
+    """`config.toml` and the fixed salt, written the way the recorder would make them."""
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (out / "config.toml").write_text(CONFIG)
+    descriptor = os.open(out / "salt", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(FIXTURE_SALT)
+
+
+def proxy_parameters(out: Path) -> StdioServerParameters:
+    upstream = shlex.join([sys.executable, str(SERVER)])
+    return StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "vetlayer", "proxy", "--dir", str(out), "--stdio", upstream],
+    )
+
+
+async def run_script(steps: Sequence[Step], out: Path) -> None:
+    info = types.Implementation(name=CLIENT_NAME, version=CLIENT_VERSION)
+    with anyio.fail_after(TIMEOUT):
+        async with Client(proxy_parameters(out), mode="legacy", client_info=info) as client:
+            await client.list_tools()
+            for step in steps:
+                if isinstance(step, Call):
+                    await client.call_tool(step.tool, step.arguments)
+                else:
+                    try:
+                        await client.read_resource(step.uri)
+                    except MCPError:
+                        pass
+
+
+def record_all(out: Path) -> dict[str, Path]:
+    """Record every script into `out`; returns the session file of each, by script name."""
+    out = Path(out)
+    write_directory(out)
+    files: dict[str, Path] = {}
+    for name, steps in SCRIPTS.items():
+        before = set((out / "sessions").glob("*.jsonl"))
+        anyio.run(run_script, steps, out)
+        (made,) = set((out / "sessions").glob("*.jsonl")) - before
+        files[name] = made
+    return files
+
+
+def main(argv: Sequence[str]) -> int:
+    if len(argv) != 1:
+        print("usage: record_bikeshop.py OUT_DIR", file=sys.stderr)
+        raise SystemExit(2)
+    out = Path(argv[0])
+    if (out / "sessions").exists() and any((out / "sessions").iterdir()):
+        print("record_bikeshop.py: OUT_DIR already holds sessions.", file=sys.stderr)
+        raise SystemExit(2)
+    for name, path in record_all(out).items():
+        print(f"{name}: {path.relative_to(out)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
