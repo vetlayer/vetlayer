@@ -201,6 +201,23 @@ def test_the_server_answer_to_initialize_still_gives_the_protocol(tmp_path):
     assert hand_written(tmp_path, asked, answered) == ("hand-client", "7", "2025-11-25")
 
 
+@pytest.mark.parametrize("answer", ["2025-11-25\n", "<redacted:3>", "a\x1b[2J", "a" * 300, "other"])
+def test_an_unusable_answered_protocol_falls_back_to_the_offer(tmp_path, answer):
+    asked = request(1, "initialize", client=GOOD, protocol="2025-06-18")
+    answered = {
+        "t": "2026-03-04T05:06:07.002Z",
+        "session": "s_hand",
+        "seq": 2,
+        "kind": "response",
+        "from": "server",
+        "id": 1,
+        "method": "initialize",
+        "ok": True,
+        "protocol": answer,
+    }
+    assert hand_written(tmp_path, asked, answered) == ("hand-client", "7", "2025-06-18")
+
+
 def test_an_initialize_after_a_carrier_still_has_its_answer_read(tmp_path):
     carrier = request(1, "tools/list", client=GOOD, protocol="2026-07-28")
     asked = request(2, "initialize")

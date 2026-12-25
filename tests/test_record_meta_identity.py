@@ -31,6 +31,10 @@ SERVER = {"name": "wire-server", "version": "3.0"}
 OTHER_SERVER = {"name": "other-server", "version": "4.0"}
 
 
+class Dict(dict):
+    pass
+
+
 @pytest.fixture
 def session(tmp_path):
     return Session(tmp_path)
@@ -505,8 +509,11 @@ def test_meta_then_initialize_on_the_server_side(session):
         {"result": "not an object"},
         {"result": None},
         {"result": [1]},
+        {"result": Dict({"serverInfo": dict(SERVER), "protocolVersion": "2025-06-18"})},
+        {"result": 5},
+        {"result": True},
     ],
-    ids=["error", "string", "null", "list"],
+    ids=["error", "string", "null", "list", "subclass", "number", "bool"],
 )
 def test_an_initialize_answer_without_an_object_result_writes_no_server_and_no_protocol(
     session, reply
@@ -833,10 +840,6 @@ def test_the_property_test_sees_identity_it_should():
             session, _ = run(seed, Path(directory))
             total += sum("client" in e or "server" in e for e in session.events())
     assert total > 50
-
-
-class Dict(dict):
-    pass
 
 
 @pytest.mark.parametrize(
