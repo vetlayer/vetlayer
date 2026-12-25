@@ -52,12 +52,20 @@ def test_an_outcome_without_a_guard_is_equal_to_one_made_without_the_field():
 
 def test_the_unguarded_relay_knows_nothing_of_the_guard():
     """The relay without a guard is a class of its own; the guarded one replaces both pumps
-    and changes nothing else of a session."""
+    and the recorder's worker, makes the recorder itself, and changes nothing else of a
+    session."""
     source = inspect.getsource(stdio._Relay)
     for word in ("guard", "Guard", "decide", "serialise"):
         assert word not in source, word
     own = {name for name, value in vars(stdio._GuardedRelay).items() if inspect.isfunction(value)}
-    assert own & set(vars(stdio._Relay)) == {"__init__", "run", "_pump_in", "_pump_out"}
+    assert own & set(vars(stdio._Relay)) == {
+        "__init__",
+        "run",
+        "_session",
+        "_pump_in",
+        "_pump_out",
+        "_work",
+    }
     assert stdio._GuardedRelay.__bases__ == (stdio._Relay,)
 
 

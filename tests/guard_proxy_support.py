@@ -91,6 +91,7 @@ class Spy:
         self.writes: list[tuple[bytes, int]] = []
         self.client_out: int | None = None
         real_write, real_record = stdio._write_all, stdio._Relay._record
+        real_seen = stdio._GuardedRelay._seen
         real_decide = Guard.decide_line
         spy = self
 
@@ -99,10 +100,12 @@ class Spy:
                 spy.writes.append((bytes(data), spy.read))
             return real_write(descriptor, data, stop)
 
+        def seen(relay, data):
+            spy.read += len(data)
+            return real_seen(relay, data)
+
         def record(relay, sender, data):
-            if sender == "client":
-                spy.read += len(data)
-            else:
+            if sender == "server":
                 spy.served += len(data)
             return real_record(relay, sender, data)
 
@@ -114,6 +117,7 @@ class Spy:
 
         monkeypatch.setattr(stdio, "_write_all", write_all)
         monkeypatch.setattr(stdio._Relay, "_record", record)
+        monkeypatch.setattr(stdio._GuardedRelay, "_seen", seen)
         monkeypatch.setattr(Guard, "decide_line", decide_line)
 
     def has_read(self, count: int) -> bool:

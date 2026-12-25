@@ -137,11 +137,26 @@ session starts.
   and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
   the rule above: a call of a tool on the list is held whatever its schema says and whatever
   the server answered.
-- The recorder is given what it is given without a guard: the client's chunks as they are
-  read, before any decision, and the server's chunks as they are read; a chunk is queued
-  before anything it causes is written. So a call that was held or refused is in the
-  recording as the request the client sent, the server's own tool list is what is recorded,
-  and the proxy's own lines are not handed to the recorder.
+- The recorder is given the client's side in lines, each with what was decided about it.
+  After the guard has decided a line and before anything the decision causes is written, the
+  line is queued for the worker with a word and a cause: `held` or `refused` for a line the
+  proxy answered, as the decision names it, `confirmed` for a call that was rewritten,
+  `refused` for a line that went nowhere, each with the decision's cause, and nothing for a
+  line that was forwarded as it came. A line that went nowhere without a `drop` of the guard,
+  an exception included, is handed over as `refused`, cause `internal`. For an answer, the
+  proxy's own line is queued right after the client's, as sender `proxy`, before it is written
+  to the client. So a response is never recorded ahead of its request, and an answer of the
+  proxy never ahead of the call it answers. A confirmed call is recorded as the client sent
+  it: the rewritten line is not handed over, and the recorder, which is given the name of the
+  token parameter, never writes that argument. A line over the limit is told as `lost`. The
+  server's chunks are queued as they are read, as without a guard, so the server's own tool
+  list is what is recorded. An item of the queue holds a whole line here, so the queue is
+  bounded by bytes as well as by count: a line is not taken when the bytes of the lines that
+  wait, with its own, would pass `QUEUE_CHUNKS * CHUNK`, unless none waits. A line the queue
+  does not take is a lost line: it is counted as a dropped chunk is and told with
+  `lost("client")` before anything later is handed over, and the proxy's answer to it is not
+  handed over either. `Outcome.dropped` counts the lines
+  of the two streams that were not handed over; the proxy's own lines are outside that count.
 - `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
   `guard_dropped` sentence to stderr; later ones are only counted. A session whose guard
   cannot be made starts nothing: the `internal` sentence, exit code 1.
@@ -381,13 +396,17 @@ def _make_recorder(
     directory: Path,
     allowlist: Allowlist = NO_KEEP,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    token_param: str | None = None,
 ) -> Recorder | None:
+    # Without a guard the recorder is made with the arguments it is made with there.
+    guarded = {} if token_param is None else {"token_param": token_param}
     try:
         return Recorder(
             directory,
             salt=load_salt(directory),
             allowlist=allowlist,
             max_file_bytes=max_file_bytes,
+            **guarded,
         )
     except SaltRefused:
         _say("salt_unusable")
@@ -880,6 +899,12 @@ class _GuardedRelay(_Relay):
         # The guard is made first: a session whose guard cannot be made takes no descriptor.
         self.guard = Guard(guard, clock)
         super().__init__(argv, client_in, client_out, directory, timings, allowlist, max_file_bytes)
+        self.token_param = guard.token_param  # the argument the recorder never writes
+        # What the recorder is told about the client line decided last: a word and a cause.
+        self.verdict: tuple[str | None, str | None] = (None, None)
+        # The bytes of the lines that wait in the queue; `weighing` is held for every use.
+        self.waiting = 0
+        self.weighing = threading.Lock()
         self.deciding = threading.Lock()  # held for every call into the guard
         # Held for every write to the client, and from the first byte to the newline of a
         # server line over the cap. Never held together with `deciding`.
@@ -897,6 +922,24 @@ class _GuardedRelay(_Relay):
 
     def run(self) -> Outcome:
         return replace(super().run(), guard=self.counts())
+
+    def _session(self) -> int:
+        """A session as without a guard, with a recorder that is given the token parameter."""
+        code = 1
+        try:
+            self.recorder = _make_recorder(
+                self.directory, self.allowlist, self.max_file_bytes, self.token_param
+            )
+            self._start()
+            code = self._supervise()
+        except Exception:
+            self.reason = "error"
+            _say("internal")
+        finally:
+            self._end_group()
+            self._stop_threads()
+            self._finish_recording()
+        return code
 
     def counts(self) -> GuardCounts:
         with self.deciding:
@@ -936,7 +979,7 @@ class _GuardedRelay(_Relay):
                     self._client_lines(sink, splitter.flush(), b"", cap)
                     self.client_eof.set()
                     break
-                self._record("client", data)
+                self._seen(data)
                 if not self._client_lines(sink, splitter.feed(data), b"\n", cap):
                     break
         except Exception:
@@ -953,6 +996,7 @@ class _GuardedRelay(_Relay):
         read any more. `end` is what followed each line in the client's stream."""
         for line in lines:
             target, data = self._decided(line, end, cap)
+            self._hand_over(line, target, data)
             if target == "upstream":
                 result = _write_all(sink, data, self.stop_in)
                 if result == "gone":
@@ -981,7 +1025,12 @@ class _GuardedRelay(_Relay):
         not decide in one of the three ways goes nowhere and is counted as dropped: a `drop`,
         a decision that is not one, a `rewrite` or an `answer` without exactly one line of
         bytes, a `forward` for a line whose bytes were not kept, an exception.
+
+        `verdict` is set to what the recorder is told about the line: nothing for a
+        `forward`, `confirmed` for a `rewrite`, `held` or `refused` for an `answer`, and
+        `refused` for a line that goes nowhere, with the cause of a `drop` and else `internal`.
         """
+        self.verdict = ("refused", "internal")
         try:
             with self.deciding:
                 if line is OVERSIZE:
@@ -992,24 +1041,167 @@ class _GuardedRelay(_Relay):
                 raise TypeError("the guard gave no decision")
             if decision.kind == "forward" and type(line) is bytes:
                 self._remember_list(line)
+                self.verdict = (None, None)
                 return "upstream", line + end
             if decision.kind == "rewrite":
                 data = _own_line(decision)
                 self.confirmed += 1
+                self.verdict = ("confirmed", None)
                 return "upstream", data
             if decision.kind == "answer":
                 data = _own_line(decision)
                 if decision.guard == "held":
                     self.held += 1
+                    self.verdict = ("held", None)
                 else:
                     self.refused += 1
+                    self.verdict = ("refused", decision.cause)
                 return "client", data
+            if decision.kind == "drop":
+                self.verdict = ("refused", decision.cause)
         except Exception:
-            pass
+            self.verdict = ("refused", "internal")
         self.dropped_lines += 1
         if self.dropped_lines == 1:
             _say("guard_dropped")
         return "nowhere", b""
+
+    # Recording
+
+    def _seen(self, data: bytes) -> None:
+        """Count the lines of a chunk read from the client, for `lines_not_recorded`."""
+        if self.worker is None:
+            return
+        self.sent["client"] += data.count(b"\n")
+        self.at_boundary["client"] = data.endswith(b"\n")
+
+    def _hand_over(self, line: object, target: str, data: bytes) -> None:
+        """Queue a decided client line for the worker with its `verdict`, and after it the
+        proxy's own answer when `target` is the client. A line the queue does not take is
+        counted as a dropped chunk is, and its answer is not queued."""
+        if self.worker is None:
+            return
+        guard, cause = self.verdict
+        if not self._queue_line("client", line, guard, cause):
+            self.drops["client"] += 1
+        elif target == "client":
+            self._queue_line("proxy", data, None, None)
+
+    def _queue_line(self, sender: str, line: object, guard: str | None, cause: str | None) -> bool:
+        """Queue one line for the worker; False when the queue does not take it.
+
+        The queue is full when it holds `QUEUE_CHUNKS` items, and for a line also when the
+        bytes of the lines that wait, with its own, would pass `QUEUE_CHUNKS * CHUNK`, unless
+        no byte is waiting. `OVERSIZE` stands for a line whose bytes were not kept and weighs
+        nothing.
+        """
+        size = len(line) if type(line) is bytes else 0
+        with self.weighing:
+            if self.waiting and self.waiting + size > QUEUE_CHUNKS * CHUNK:
+                return False
+            try:
+                self.queue.put_nowait(("line", sender, line, guard, cause))
+            except queue.Full:
+                return False
+            self.waiting += size
+        return True
+
+    def _work(self) -> None:
+        """The recorder's worker with the guard on. The client's lines and the proxy's own
+        arrive one by one, each client line with what was decided about it; the server's
+        stream arrives in chunks and is cut into lines here, as without a guard."""
+        splitter = LineSplitter()
+        reported = {"client": 0, "server": 0}
+        noted = False
+
+        def settle() -> bool:
+            """Tell the recorder of every drop and of the note that it has not been told of,
+            before anything else is handed over."""
+            nonlocal noted
+            for side in ("client", "server"):
+                count = self.drops[side]
+                if count != reported[side]:
+                    reported[side] = count
+                    if not self._call("lost", side):
+                        return False
+            if self.note_pending and not noted:
+                noted = True
+                return self._call("note", "upstream_stdin_closed")
+            return True
+
+        try:
+            while True:
+                if self.abandon.is_set():
+                    return
+                try:
+                    item = self.queue.get(timeout=POLL)
+                except queue.Empty:
+                    if self.finish.is_set():
+                        break
+                    if not settle():
+                        return
+                    continue
+                if not settle():
+                    return
+                if item[0] == "note":
+                    if not noted:
+                        noted = True
+                        if not self._call("note", item[1]):
+                            return
+                    continue
+                if item[0] == "line":
+                    if type(item[2]) is bytes:
+                        with self.weighing:
+                            self.waiting -= len(item[2])
+                    if not self._hand_line(*item[1:5]):
+                        return
+                    continue
+                _, sender, data, gap, boundary = item
+                if gap:
+                    splitter.resync(boundary)
+                try:
+                    lines = splitter.feed(data)
+                except Exception:
+                    self.failures += 1
+                    splitter.resync(data.endswith(b"\n"))
+                    if not self._call("lost", sender):
+                        return
+                    continue
+                for line in lines:
+                    if not self._hand(sender, line):
+                        return
+            if self.gap["server"]:
+                splitter.resync()
+            if not settle():
+                return
+            for line in splitter.flush():
+                if not self._hand("server", line):
+                    return
+            self._close_recorder()
+        except Exception:
+            self.failures += 1
+        finally:
+            self.worker_done.set()
+
+    def _hand_line(self, sender: str, line: object, guard: str | None, cause: str | None) -> bool:
+        """Give the recorder one line of the client, with what was decided about it, or one
+        line of the proxy's own; False when the worker has been abandoned. A client line over
+        the limit is told as lost. The proxy's lines are not counted as handed over: they are
+        no lines of the relayed streams."""
+        if line is OVERSIZE:
+            return self._call("lost", sender)
+        recorder = self.recorder
+        with self.gate:
+            if self.abandon.is_set() or recorder is None:
+                return False
+            if sender == "client":
+                self.handed += 1
+        decided = {} if guard is None and cause is None else {"guard": guard, "cause": cause}
+        try:
+            recorder.message(sender, _parse_line(line), **decided)  # type: ignore[arg-type]
+        except Exception:
+            self.failures += 1
+        return True
 
     def _remember_list(self, line: bytes) -> None:
         """Remember the id of a `tools/list` request that is about to be forwarded: a dict
