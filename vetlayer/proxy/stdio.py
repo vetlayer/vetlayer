@@ -162,7 +162,7 @@ session starts.
 
 Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text from the client,
 the upstream, the command line or an exception. No `Exception` reaches the thread excepthook.
-A `BaseException` that is not an `Exception`, out of a clock or a guard that a caller injects,
+A `BaseException` that is not an `Exception`, out of the clock a caller gives `relay_stdio`,
 does, and it ends the thread it was raised in. When that is the thread that reads the client,
 the line it was deciding and all that follow are not forwarded, and the child's stdin is closed.
 
@@ -253,10 +253,11 @@ class Timings:
 class GuardCounts:
     """What the guard did in one session.
 
-    Every line of the client is forwarded as it came or is in exactly one of the first four
-    counts. `held`, `confirmed` and `refused` count calls: answered with a proposal, forwarded
-    rewritten, answered with a refusal. `dropped` counts lines that were neither forwarded nor
-    answered. `lists_extended` counts `tools/list` answers the client got extended,
+    Every line of the client that the guard decided is let through as it came or is in exactly
+    one of the first four counts; a line that was not decided before the session ended is in
+    none of them. `held`, `confirmed` and `refused` count calls: answered with a proposal,
+    forwarded rewritten, answered with a refusal. `dropped` counts lines that were neither
+    forwarded nor answered. `lists_extended` counts `tools/list` answers the client got extended,
     `tools_left` the entries of guarded tools that were not extended, and `lists_as_sent` the
     answers relayed as the server sent them because they could not be read or were over the
     line cap. An answer that no strict reader reads, such as an object with a repeated key, has
