@@ -580,3 +580,28 @@ def test_a_stopped_session_whose_id_is_not_in_the_recorders_format_is_left_out_a
     assert [row["session"] for row in found["stopped"]] == [sid(1)]
     assert found["sessions_stopped"] == 2
     assert left.skipped == 1
+
+
+def test_the_session_id_pattern_accepts_exactly_the_recorders_alphabet(tmp_path):
+    import string
+
+    from vetlayer.record import _CROCKFORD
+    from vetlayer.report import _SESSION_ID
+
+    prefix, suffix = "s_" + "0" * 12, "0" * 13
+    candidates = [*map(chr, range(128)), "a", "\u00c9", "\u0661"]
+    accepted = {ch for ch in candidates if _SESSION_ID.fullmatch(prefix + ch + suffix)}
+    assert accepted == set(_CROCKFORD)
+    assert set(string.digits + string.ascii_uppercase) - set(_CROCKFORD) == set("ILOU")
+    assert not _SESSION_ID.fullmatch(prefix + suffix)
+    assert not _SESSION_ID.fullmatch("s_" + "0" * 27)
+
+
+def test_the_id_of_a_session_made_by_the_recorder_matches_the_pattern(tmp_path):
+    from report_sessions import started
+
+    from vetlayer.report import _SESSION_ID
+
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
+    session.close("close")
+    assert _SESSION_ID.fullmatch(session.recorder.session_id)

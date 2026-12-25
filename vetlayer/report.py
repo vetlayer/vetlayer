@@ -43,7 +43,6 @@ from vetlayer.index import (
     open_index,
     reindex,
 )
-from vetlayer.record import _CROCKFORD
 
 __all__ = [
     "LOCKED",
@@ -237,7 +236,7 @@ def _pairing_row(row: tuple[Any, ...]) -> tuple[Any, str | None, str | None, int
 
 
 # The recorder's own form of a session id: "s_" and 26 characters of its Crockford alphabet.
-_SESSION_ID = re.compile(f"s_[{_CROCKFORD}]{{26}}")
+_SESSION_ID = re.compile(r"s_[0-9A-HJKMNP-TV-Z]{26}")
 
 
 def _session_id(value: object) -> str | None:
