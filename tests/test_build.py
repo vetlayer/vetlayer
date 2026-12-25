@@ -2,6 +2,7 @@
 
 import email
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -70,6 +71,16 @@ def _sdist_names(sdist: Path) -> list[str]:
 def test_the_version_is_0_1_0():
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert pyproject["project"]["version"] == VERSION
+
+
+def test_the_build_backend_is_one_exact_pin_and_the_wheel_names_it(built_dist):
+    """A hatchling release cannot change what is built from the same commit."""
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    [requirement] = pyproject["build-system"]["requires"]
+    pin = re.fullmatch(r"hatchling==(\d+(?:\.\d+)+)", requirement)
+    assert pin, requirement
+    wheel = email.message_from_string(_wheel_text(built_dist.wheel, ".dist-info/WHEEL"))
+    assert wheel["Generator"] == f"hatchling {pin.group(1)}"
 
 
 def test_every_wheel_member_is_the_package_or_its_metadata(built_dist):
