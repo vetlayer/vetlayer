@@ -287,26 +287,43 @@ def alike(text: str, name: str) -> bool:
     return text == name or closed(text) or seen(text) == seen(name)
 
 
-# The servers a name may meet. Each drops characters nobody sees (all of them, or the format
-# characters alone), normalizes and changes case, in one of the six orders; and may keep letters,
-# digits and underscores only, at any step after it took compatibility forms apart.
+# The servers a name may meet: the upstreams that stand in for real ones when a name is matched.
+# One matches exactly. The others normalize the name (NFC, NFD, NFKC, NFKD), and before it,
+# after it or not at all drop the characters nobody sees (all of them, or the format characters
+# alone) and change case, in every order. One that takes compatibility forms apart may have
+# Unicode data that is newer than ours, and may keep letters, digits and underscores only, at
+# any step after that.
+
+# Letters and digits of Unicode 16, outlined capitals, and what their compatibility forms are.
+OUTLINED = {0x1CCD6 + index: chr(ord("A") + index) for index in range(26)}
+OUTLINED |= {0x1CCF0 + index: chr(ord("0") + index) for index in range(10)}
+
+
+def newer(form: str, text: str) -> str:
+    """`form` of a server that has Unicode 16."""
+    return unicodedata.normalize(form, text.translate(OUTLINED))
 
 
 def _servers() -> list[Callable[[str], str]]:
     drops = [
-        lambda text: "".join(char for char in text if not hidden(char)),
+        None,
+        lambda text: "".join(char for char in text if ord(char) in OUTLINED or not hidden(char)),
         lambda text: "".join(char for char in text if unicodedata.category(char) != "Cf"),
     ]
+    forms = [
+        *(functools.partial(unicodedata.normalize, form) for form in ("NFC", "NFD")),
+        *(functools.partial(unicodedata.normalize, form) for form in ("NFKC", "NFKD")),
+        *(functools.partial(newer, form) for form in ("NFKC", "NFKD")),
+    ]
     words = functools.partial(re.sub, r"\W+", "")
-    cases = [str.casefold, str.lower, str.upper]
-    made = []
-    for drop, form, case in itertools.product(drops, ("NFC", "NFD", "NFKC", "NFKD"), cases):
-        for order in itertools.permutations(
-            (drop, functools.partial(unicodedata.normalize, form), case)
-        ):
+    made: list[tuple] = [()]
+    for drop, form, case in itertools.product(
+        drops, forms, (None, str.casefold, str.lower, str.upper)
+    ):
+        steps = [step for step in (drop, form, case) if step is not None]
+        for order in itertools.permutations(steps):
             made.append(order)
-            normalized = [step in (drop, case) for step in order].index(False) + 1
-            for index in range(normalized, 4) if form in ("NFKC", "NFKD") else ():
+            for index in range(order.index(form) + 1, len(order) + 1) if form in forms[2:] else ():
                 made.append((*order[:index], words, *order[index:]))
 
     def run(steps, text: str) -> str:
@@ -326,10 +343,13 @@ def readings(text: str) -> tuple[str, ...]:
 
 
 def a_server_reads(text: str, name: str) -> bool:
-    """`text` is not `name`, and one of the servers takes the one for the other."""
+    """`text` is not `name`, and one of the servers takes the one for the other: it compares
+    the name it is sent with the name it has, or with its own reading of it."""
     if text == name:
         return False
-    return any(ours == theirs for ours, theirs in zip(readings(text), readings(name), strict=True))
+    return name in readings(text) or any(
+        ours == theirs for ours, theirs in zip(readings(text), readings(name), strict=True)
+    )
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1293,6 +1313,13 @@ def long_key_in_params(factory: Factory, long: str = LONG) -> Session:
     return session
 
 
+def capital_of_a_newer_unicode(factory: Factory) -> Session:
+    """U+1CCD9 is a D to a server with Unicode 16."""
+    session = Session(Setup(), factory)
+    session.send(encode(call("\U0001ccd9elete_ticket", ARGS)))
+    return session
+
+
 def accent_kept_apart(factory: Factory) -> Session:
     """A server that drops what stands between a letter and its mark, and then composes the
     two, reads the guarded name."""
@@ -1467,6 +1494,7 @@ SCENARIOS: dict[str, Scenario] = {
     "a long method": Scenario(long_method, 0),
     "a long top-level key": Scenario(long_top_level_key, 0),
     "a long key in params": Scenario(long_key_in_params, 0),
+    "a capital letter of a newer Unicode": Scenario(capital_of_a_newer_unicode, 0),
     "a mark kept apart from its letter": Scenario(accent_kept_apart, 0),
     "two marks kept apart in two ways": Scenario(accents_apart_in_two_ways, 0),
     "the marks of a capital": Scenario(accent_of_a_capital, 0),
@@ -2266,16 +2294,56 @@ def other_forms() -> dict[str, list[str]]:
     return found
 
 
-class Disguiser:
-    """A seeded writer of names that are a guarded name to some server, or nearly."""
+APART = "a hidden character between a letter and its mark"
+NOT_KNOWN = "a character not known here in place of a letter"
+EVERY_FORM = (APART, NOT_KNOWN, "every other form")
 
-    def __init__(self, seed: int) -> None:
+
+class Disguiser:
+    """A seeded writer of names that are a guarded name to some server, or nearly. `forms` are
+    the ways it may use; the same seed writes the same names every time."""
+
+    def __init__(self, seed: int, forms: tuple[str, ...] = EVERY_FORM) -> None:
         self.rng = random.Random(f"disguise {seed}")
+        self.forms = forms
 
     def form(self, text: str) -> str:
         return unicodedata.normalize(self.rng.choice(["NFC", "NFD", "NFKC", "NFKD"]), text)
 
     def write(self, name: str) -> str:
+        rng = self.rng
+        written = self.other(name) if self.forms == EVERY_FORM else name
+        if APART in self.forms and (self.forms != EVERY_FORM or rng.random() < 0.3):
+            written = self.apart(written)
+        if NOT_KNOWN in self.forms and (self.forms != EVERY_FORM or rng.random() < 0.1):
+            written = self.not_known(written)
+        return written
+
+    def apart(self, name: str) -> str:
+        """The name with something hidden before most of what composes with a letter."""
+        out: list[str] = []
+        for char in unicodedata.normalize("NFD", name):
+            joins = unicodedata.combining(char) or "\u1161" <= char <= "\u11ff"
+            if joins and self.rng.random() < 0.8:
+                out.extend(self.rng.choice(HIDDEN) for _ in range(self.rng.randint(1, 2)))
+            out.append(char)
+        return "".join(out)
+
+    def not_known(self, name: str) -> str:
+        """The name with an outlined letter or digit in place of one or of all of its own, or
+        with a character no version of Unicode has yet inside it."""
+        rng = self.rng
+        outlined = {char.lower(): chr(code) for code, char in OUTLINED.items()}
+        places = [index for index, char in enumerate(name) if char.lower() in outlined]
+        if not places or rng.random() < 0.1:
+            index = rng.randint(0, len(name))
+            return name[:index] + NEWER + name[index + rng.randint(0, 1) :]
+        chosen = set(places if rng.random() < 0.3 else [rng.choice(places)])
+        return "".join(
+            outlined[char.lower()] if index in chosen else char for index, char in enumerate(name)
+        )
+
+    def other(self, name: str) -> str:
         rng = self.rng
         apart = rng.choice([0.0, 0.1, 0.4])  # how often something hidden stands in between
         other = rng.choice([0.0, 0.0, 0.2])
@@ -2289,21 +2357,17 @@ class Disguiser:
             out.append(char)
             if rng.random() < apart:
                 out.extend(rng.choice(HIDDEN) for _ in range(rng.randint(1, 2)))
-        if rng.random() < 0.15:  # a mark or a sign a server may drop, a letter it does not know
-            stray = rng.choice(
-                ["\u034f\u0301", "\u3164\u0323", "\u0301", "\u0345", "!", "s", NEWER]
-            )
+        if rng.random() < 0.15:  # a mark or a sign a server may drop, or another letter
+            stray = rng.choice(["\u034f\u0301", "\u3164\u0323", "\u0301", "\u0345", "!", "s"])
             out.insert(rng.randint(0, len(out)), stray)
-        elif rng.random() < 0.05:  # a letter in place of one, which a server may know
-            out[rng.randrange(len(out))] = NEWER
         written = "".join(out)
         return self.form(written) if rng.random() < 0.3 else written
 
 
-def disguised(seed: int, factory: Factory = Guard) -> Session:
+def disguised(seed: int, factory: Factory = Guard, forms: tuple[str, ...] = EVERY_FORM) -> Session:
     """A session in which the client writes a guarded name, and the names of the message, in
     other ways, never with a token it was given."""
-    writer = Disguiser(seed)
+    writer = Disguiser(seed, forms)
     rng = writer.rng
     tools = [writer.form(name) for name in rng.sample(SCRIPTS, rng.randint(1, 2))]
     session = Session(Setup(tools=frozenset(tools)), factory, seed)
@@ -2321,20 +2385,26 @@ def disguised(seed: int, factory: Factory = Guard) -> Session:
     return session
 
 
-def disguise_problems(seed: int, factory: Factory = Guard) -> list[str]:
-    session = disguised(seed, factory)
+def disguise_problems(
+    seed: int, factory: Factory = Guard, forms: tuple[str, ...] = EVERY_FORM
+) -> list[str]:
+    session = disguised(seed, factory, forms)
     return check(session.setup, session.steps)
 
 
 # The tests
 
 
-def test_no_name_a_normalizing_server_reads_as_a_guarded_one_gets_through():
-    """Names built from guarded names of several scripts, against a guard and the servers. The
-    tools are sent without a token, so nothing but the first call may name one."""
+@pytest.mark.parametrize(
+    "forms", [(APART,), (NOT_KNOWN,), (APART, NOT_KNOWN), EVERY_FORM], ids=["a", "b", "ab", "all"]
+)
+def test_no_server_reads_a_guarded_name_in_a_call_that_gets_through_without_a_token(forms):
+    """Names built from guarded names of several scripts, against a guard and the servers. No
+    line carries a token of the guard, so a guarded tool that any of the servers runs is a
+    way past the guard. The two forms of (a) and (b) are tried each by itself too."""
     read = other = 0
     for seed in SEEDS:
-        session = disguised(seed)
+        session = disguised(seed, forms=forms)
         assert check(session.setup, session.steps) == [], seed
         assert session.steps[0].upstream is not None
         for step in session.steps[1:5]:
@@ -2342,11 +2412,13 @@ def test_no_name_a_normalizing_server_reads_as_a_guarded_one_gets_through():
             if name in session.setup.tools:
                 assert token_of(step) is not None, seed
                 continue
+            assert not unknown(name) or step.upstream is None, (seed, ascii(name))
             as_guarded = any(a_server_reads(name, tool) for tool in session.setup.tools)
             assert not as_guarded or step.upstream is None, (seed, ascii(name))
             read += as_guarded
             other += step.upstream is not None
-    assert read >= 2 * len(SEEDS) and other >= len(SEEDS) // 50, (read, other)
+    assert read >= len(SEEDS) // 4, (read, other)
+    assert forms != EVERY_FORM or other >= len(SEEDS) // 50, (read, other)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -2524,7 +2596,7 @@ def test_the_checker_reads_a_line_the_way_it_says():
 
 
 def test_the_servers_of_the_checker_read_what_they_should():
-    assert len(SERVERS) == 288 and "delete_ticket" in readings("Delete\u200b_\uff34icket")
+    assert len(SERVERS) == 635 and "delete_ticket" in readings("Delete\u200b_\uff34icket")
     for text, name in (
         ("cafe\u200d\u0301", "caf\u00e9"),
         ("cafe\u3164\u0301", "caf\u00e9"),
@@ -2535,6 +2607,9 @@ def test_the_servers_of_the_checker_read_what_they_should():
         ("\uff76\u200b\uff9e", "\u30ac"),
         ("\u03aa\u0301", "\u0390"),
         ("NAME\u3164", "name"),
+        ("\U0001ccd9elete", "Delete"),
+        ("\U0001ccd9elete\u200b", "delete"),
+        ("\u200b\U0001ccd9\u00c9\U0001ccf7", "de\u03017"),
         ("na\u0345me", "name"),
         ("\u0391\u0399", "\u1fb3"),
         ("\u03b1", "\u1fb3"),

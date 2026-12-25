@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 from test_guard_property import (
+    APART,
+    NOT_KNOWN,
     SCENARIOS,
     check,
     disguise_problems,
@@ -136,6 +138,7 @@ TABLE: dict[str, Row] = {
             ("a token on a ping under a key not known here", "token-spent"),
             ("an argument name not known here", "unclear-call"),
             ("a tool name not known here", "lookalike-name"),
+            ("a capital letter of a newer Unicode", "server-reads"),
             ("a method not known here", "guarded-unproven"),
             ("a top-level key not known here", "guarded-unproven"),
             ("a key in params not known here", "guarded-unproven"),
@@ -244,6 +247,13 @@ class DropsWhatIsNotSeenAfterTheFold(Guard):
         return shown_only(fold(text)).replace("_", "")
 
 
+class FoldsWhatItDoesNotKnow(Guard):
+    """A character that this Python does not know folds away."""
+
+    def _check_fold_known(self, text: str) -> bool:
+        return True
+
+
 class DropsWhatIsNotSeenAfterTheFoldOrBeforeIt(DropsWhatIsNotSeenAfterTheFold):
     """A tool name is compared by two folds of the whole of it. A server that composes one
     mark and drops another reads a third name."""
@@ -287,6 +297,7 @@ class AnswersEveryRefusalWithAnError(Guard):
 
 WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
     DropsWhatIsNotSeenAfterTheFold: (("a mark kept apart from its letter", "server-reads"),),
+    FoldsWhatItDoesNotKnow: (("a capital letter of a newer Unicode", "server-reads"),),
     DropsWhatIsNotSeenAfterTheFoldOrBeforeIt: (
         ("two marks kept apart in two ways", "server-reads"),
         ("the marks of a capital", "server-reads"),
@@ -418,6 +429,17 @@ def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_disguised_name
         if caught == 3:
             return
     raise AssertionError(caught)
+
+
+@pytest.mark.parametrize(
+    ("form", "mutant", "seed"),
+    [(APART, DropsWhatIsNotSeenAfterTheFold, 0), (NOT_KNOWN, FoldsWhatItDoesNotKnow, 0)],
+    ids=["a", "b"],
+)
+def test_each_form_by_itself_gets_a_guarded_name_past_a_guard_without_its_rule(form, mutant, seed):
+    """With one fixed seed, which writes the same names every time."""
+    assert disguise_problems(seed, Guard, (form,)) == []
+    assert "server-reads" in rules(disguise_problems(seed, mutant, (form,)))
 
 
 # The scenarios in which a correct guard forwards the guarded call: they show what must still
