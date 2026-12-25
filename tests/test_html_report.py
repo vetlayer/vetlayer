@@ -374,7 +374,7 @@ def test_where_to_start_has_the_lead_and_up_to_three_steps_with_a_chip_each():
     assert [li.find("h3")[0].text() for li in steps] == [
         "Add a confirmation step to 4 tools that look like writes",
         "Name tools for tasks, not endpoints",
-        "Say when to use each tool",
+        "Write fuller descriptions for 9 tools",
     ]
     chip = steps[0].find("span", "chip")[0]
     assert chip.classes == ["chip", "c-crit"]

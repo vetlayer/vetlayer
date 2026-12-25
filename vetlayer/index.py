@@ -30,6 +30,16 @@ Tables (a `NULL` is an unknown):
   was accepted and whose timestamp has the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`); for
   a closed session it equals `ended`. It is NULL when no accepted event had one.
   `tool_calls` is the number of rows in `calls`, `errors` the number of those with `ok` 0.
+  Also beyond the design: `responses` is the number of accepted `response` events (those with
+  a usable `id`) and `unpaired` the number of them whose `unpaired` value is one of the
+  recorder's three words (`gap`, `ambiguous`, `unknown`); any other `unpaired` value still
+  counts in `responses` and is not counted as unpaired. `pairing_stopped_client` and
+  `pairing_stopped_server` hold the cause word of that side from `session_end`'s
+  `pairing_stopped`: NULL when that side's value is null, when the `session_end` has no
+  `pairing_stopped`, or when the session has no `session_end`; the word itself when it is one
+  of `CAUSES`; and the fixed word `other` for anything else (a `pairing_stopped` that is not an
+  object, a side that is missing or not null or an object, a cause that is not a string in
+  `CAUSES`). No text of a file reaches these columns except through those fixed sets.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
@@ -92,7 +102,7 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
@@ -102,6 +112,11 @@ MAX_COUNT = 2**53
 MAX_QUERY_STEPS = 1_000_000_000
 TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools")
 END_REASONS = ("close", "timeout", "error")
+CAUSES = frozenset(
+    {"parse", "keys", "shape", "id", "kind", "limit", "batch", "lookalike", "lost"}
+)  # why the recorder stopped pairing a side, as its module docstring lists them
+UNPAIRED = frozenset({"gap", "ambiguous", "unknown"})  # the values of a response's `unpaired`
+OTHER = "other"  # stored for a pairing cause that is not one of CAUSES, or a malformed value
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
     | {"truncated", "note"}
@@ -109,7 +124,8 @@ KINDS = frozenset(
 SCHEMA = (
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
-    " end_reason TEXT, last_event TEXT)",
+    " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
+    " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, args_hash TEXT, t TEXT, PRIMARY KEY (session, seq))",
@@ -119,7 +135,7 @@ SCHEMA = (
     "CREATE TABLE session_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
     " PRIMARY KEY (session, name))",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -279,6 +295,10 @@ class _Session:
     ended: str | None = None
     end_reason: str | None = None
     last_event: str | None = None
+    stopped_client: str | None = None
+    stopped_server: str | None = None
+    responses: int = 0
+    unpaired: int = 0
     client: str | None = None
     client_version: str | None = None
     offered: str | None = None
@@ -326,6 +346,8 @@ class _Session:
         if kind == "session_end":
             self._ended = True
             self.ended = moment
+            if "pairing_stopped" in event:
+                self.stopped_client, self.stopped_server = _stopped(event["pairing_stopped"])
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
         return kind != "session_start"
@@ -381,6 +403,10 @@ class _Session:
         pair_id = _pair_id(event.get("id"))
         if pair_id is None:
             return False
+        self.responses += 1
+        word = event.get("unpaired")
+        if isinstance(word, str) and word in UNPAIRED:
+            self.unpaired += 1
         side = event.get("from")
         requester = _SIDES.get(side) if isinstance(side, str) else None
         entry = self._open.get((requester, pair_id[0])) if pair_id[1] else None
@@ -434,6 +460,23 @@ class _Session:
             if found.listing is None or key > found.listing:
                 found.listing, found.write = key, write
         return not dropped
+
+
+def _cause(side: object) -> str | None:
+    """The cause word of one side of `pairing_stopped`: None while pairing ran, a fixed word."""
+    if side is None:
+        return None
+    cause = side.get("cause") if isinstance(side, dict) else None
+    return cause if isinstance(cause, str) and cause in CAUSES else OTHER
+
+
+def _stopped(value: object) -> tuple[str | None, str | None]:
+    if not isinstance(value, dict):
+        return OTHER, OTHER
+    return (
+        _cause(value["client"]) if "client" in value else OTHER,
+        _cause(value["server"]) if "server" in value else OTHER,
+    )
 
 
 def _pair_id(value: object) -> tuple[object, bool] | None:
@@ -576,6 +619,10 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             errors,
             session.end_reason,
             session.last_event,
+            session.stopped_client,
+            session.stopped_server,
+            session.responses,
+            session.unpaired,
         ),
     )
     connection.executemany(

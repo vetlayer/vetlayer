@@ -184,6 +184,13 @@ def test_every_column_agrees_with_the_files(tmp_path, seed):
                         t["listing"] = (key, flag(entry["class"]))
         [srow] = [r for r in db["sessions"] if r["id"] == sid]
         assert srow["tool_calls"] == len(mine)
+        answers = [e for e in events if e["kind"] == "response"]
+        assert srow["responses"] == len(answers)
+        assert srow["unpaired"] == sum("unpaired" in e for e in answers)
+        stopped = events[-1].get("pairing_stopped") if events[-1]["kind"] == "session_end" else None
+        for side in ("client", "server"):
+            cause = (stopped or {}).get(side)
+            assert srow[f"pairing_stopped_{side}"] == (cause["cause"] if cause else None)
         assert srow["errors"] == sum(r["ok"] == 0 for r in mine.values())
         assert srow["started"] == events[0]["t"]
         assert srow["last_event"] == events[-1]["t"]
