@@ -41,9 +41,9 @@ Unicode category starts with `C` (controls, format characters such as zero-width
 and directional overrides, private use, unassigned) and the line and paragraph separators. A
 space inside a name is part of the name. The list has no wildcard: an entry that is `*`,
 which in `keep` stands for every tool, is refused. `expires_s` is an integer from 30 to 3600
-and `max_calls` an integer from 1 (a boolean or a float is refused for both). `token_param` is
-1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of
-`[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
+and `max_calls` an integer from 1 to 1,000,000,000 (a boolean or a float is refused for
+both). `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]`
+and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
 `{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
 a name of 1 to 200 characters without a control or invisible character, and is neither the
@@ -127,6 +127,7 @@ MAX_GUARD_TOOLS = 1000
 MAX_TOOL_NAME = 200
 MAX_TEMPLATE = 2000
 MAX_PARAMETER_NAME = 200
+MAX_CALLS_LIMIT = 1_000_000_000
 DEFAULT_EXPIRES_S = 300
 DEFAULT_TOKEN_PARAM = "confirm_token"
 
@@ -180,7 +181,7 @@ GUARD_CONFIG_ERRORS: Final = {
     + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
     "expires_s": _FILE
     + f"[guard] expires_s must be a whole number from {MIN_EXPIRES_S} to {MAX_EXPIRES_S}.",
-    "max_calls": _FILE + "[guard] max_calls must be a whole number from 1.",
+    "max_calls": _FILE + f"[guard] max_calls must be a whole number from 1 to {MAX_CALLS_LIMIT}.",
     "token_param": _FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
     "proposal_not_table": _FILE + "[guard] proposal must be a table.",
@@ -411,7 +412,7 @@ def _max_calls(table: dict) -> int | None:
     if "max_calls" not in table:
         return None
     calls = table["max_calls"]
-    if type(calls) is not int or calls < 1:
+    if type(calls) is not int or not 1 <= calls <= MAX_CALLS_LIMIT:
         raise ConfigError("max_calls")
     return calls
 

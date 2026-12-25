@@ -45,7 +45,7 @@ GUARD_SENTENCES = {
     "tools_star": FILE
     + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
     "expires_s": FILE + "[guard] expires_s must be a whole number from 30 to 3600.",
-    "max_calls": FILE + "[guard] max_calls must be a whole number from 1.",
+    "max_calls": FILE + "[guard] max_calls must be a whole number from 1 to 1000000000.",
     "token_param": FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
     "proposal_not_table": FILE + "[guard] proposal must be a table.",
@@ -360,7 +360,10 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
         for value in ("29", "3601", "0", "-300", "100000000000000000000000000000000")
     ],
     *[(guard(f"max_calls = {value}"), "max_calls", None) for value in NOT_WHOLE_NUMBERS],
-    *[(guard(f"max_calls = {value}"), "max_calls", None) for value in ("0", "-1")],
+    *[
+        (guard(f"max_calls = {value}"), "max_calls", None)
+        for value in ("0", "-1", "1000000001", "100000000000000000000000000000000", "0x3b9aca01")
+    ],
     *[(guard(f"token_param = {value}"), "token_param", None) for value in BAD_TOKEN_PARAMS],
     *[(guard(f"proposal = {value}"), "proposal_not_table", None) for value in NOT_A_SUBTABLE],
     (
@@ -1111,7 +1114,9 @@ ACCEPTED: list[tuple[str, GuardConfig]] = [
     (guard("expires_s = 0x12c"), made(expires_s=300)),
     (guard("max_calls = 1"), made(max_calls=1)),
     (guard("max_calls = 200"), made(max_calls=200)),
-    (guard("max_calls = 100000000000000000000000000000000"), made(max_calls=10**32)),
+    (guard("max_calls = 1000000000"), made(max_calls=10**9)),
+    (guard("max_calls = 1_000_000_000"), made(max_calls=10**9)),
+    (guard("max_calls = 0x3b9aca00"), made(max_calls=10**9)),
     (guard('token_param = "a"'), made(token_param="a")),
     (guard('token_param = "vl_token"'), made(token_param="vl_token")),
     (guard(f'token_param = "{"A1_" * 21}b"'), made(token_param="A1_" * 21 + "b")),
@@ -1188,6 +1193,23 @@ ACCEPTED: list[tuple[str, GuardConfig]] = [
 def test_a_table_in_the_format_is_read(tmp_path, text, expected):
     found = loaded(tmp_path, text)
     assert settings(found) == settings(expected)
+    assert repr(found).startswith("GuardConfig(")
+
+
+@pytest.mark.parametrize("key", ["max_calls", "expires_s"])
+def test_a_number_of_twenty_thousand_digits_is_refused(tmp_path, key):
+    """Such a number can be read from base 16 and cannot be printed in base 10."""
+    error = refusal(put(tmp_path, guard(f"{key} = 0x1" + "0" * 20000)))
+    assert str(error) == sentence(key)
+    decimal = refusal(put(tmp_path, guard(f"{key} = 1" + "0" * 20000)))
+    assert decimal.key in (key, "bad_toml")
+
+
+def test_a_config_with_the_largest_numbers_can_be_printed(tmp_path):
+    text = "[record]\nmax_file_mb = 1024\n" + guard("expires_s = 3600", "max_calls = 1000000000")
+    found = load_config(put(tmp_path, text))
+    assert found.guard.max_calls == 1_000_000_000
+    assert "max_calls=1000000000" in repr(found)
 
 
 def test_a_thousand_tools_are_read(tmp_path):
