@@ -1,0 +1,10 @@
+{
+  "sessions": [4],
+  "calls": [],
+  "errors": [
+    {"tool": "delete_ticket", "message": "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one.", "words": 15},
+    {"tool": "delete_ticket", "message": "The ticket is closed, so it was not deleted. Set its status to open with put_ticket_by_id, then call delete_ticket again.", "words": 20},
+    {"tool": "get_customers", "message": "No customer has that customer_id. Call get_customers with part of the name, then retry with the id.", "words": 17},
+    {"tool": "get_customers", "words": null}
+  ]
+}
