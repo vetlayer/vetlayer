@@ -217,6 +217,37 @@ def test_a_refused_line_the_index_skips_is_not_counted(tmp_path):
     assert [(row["cause"], row["n"]) for row in rows] == [("other", 1), ("unreadable", 1)]
 
 
+@pytest.mark.parametrize("field", ["id", "method"])
+def test_a_refused_request_the_index_skips_is_not_counted(tmp_path, field):
+    session = Session(tmp_path, token_param="confirm_token")
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    session.recorder.message("client", ping, guard="refused", cause="cap")
+    session.recorder.message("client", ping | {"id": 2}, guard="refused", cause="cap")
+    session.close()
+
+    def edit(events):
+        events[1][field] = None
+
+    rewritten(tmp_path, edit)
+    assert reindex(tmp_path).lines_skipped == 1
+    rows = table(tmp_path / "index.db", "guard_other")
+    assert [(row["cause"], row["n"]) for row in rows] == [("cap", 1)]
+
+
+@pytest.mark.parametrize("kind", ["notification", "response"])
+def test_a_refused_event_after_the_session_end_is_skipped_and_not_counted(tmp_path, kind):
+    session = Session(tmp_path, token_param="confirm_token")
+    session.close()
+
+    def edit(events):
+        late = {**events[-1], "kind": kind, "from": "client", "id": 1, "method": "ping"}
+        events.append({**late, "guard": "refused", "cause": "used"})
+
+    rewritten(tmp_path, edit)
+    assert reindex(tmp_path).lines_skipped == 1
+    assert table(tmp_path / "index.db", "guard_other") == []
+
+
 def test_held_and_confirmed_lines_that_are_no_calls_are_not_counted(tmp_path):
     session = Session(tmp_path, token_param="confirm_token")
     ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
@@ -291,6 +322,30 @@ def test_refused_lines_that_are_no_calls_are_counted_by_cause(tmp_path):
     assert table(tmp_path / "index.db", "guard_other") == [
         {"session": name, "cause": "other", "n": 1},
         {"session": name, "cause": "unreadable", "n": 2},
+    ]
+
+
+def test_a_refused_line_is_counted_whatever_event_carries_the_word(tmp_path):
+    """A `tools/call` without an id is a notification, and a refused batch without a call has
+    the word on its first event, which can be a notification or a response of the client."""
+    session = Session(tmp_path, token_param="confirm_token")
+    session.list_tools(FIRST_LIST)
+    message = session.recorder.message
+    lone = call(5, "delete_ticket", {"ticket_id": "t1"})
+    del lone["id"]
+    note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    message("client", lone, guard="refused", cause="unreadable")
+    message("client", [note, 7], guard="refused", cause="lookalike")
+    message("client", [answer(3, {}), 7], guard="refused", cause="cap")
+    session.close()
+    words = [event["kind"] for event in session.events() if event.get("guard") == "refused"]
+    assert words == ["notification", "notification", "response"]
+    assert calls_of(tmp_path) == []
+    rows = table(tmp_path / "index.db", "guard_other")
+    assert [(row["cause"], row["n"]) for row in rows] == [
+        ("cap", 1),
+        ("lookalike", 1),
+        ("unreadable", 1),
     ]
 
 

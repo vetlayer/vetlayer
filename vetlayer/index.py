@@ -65,10 +65,11 @@ Tables (a `NULL` is an unknown):
   Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
   `t` (the request's timestamp).
 - `guard_other`: beyond the design document, one row `(session, cause, n)` per session and
-  cause: how many accepted events of the session that are no row of `calls` (an `other`
-  event, a request that is not a `tools/call`) carry `guard` `refused`. The cause is one of
-  `GUARD_CAUSES`, or `other` for any other value and for none. A line the index skips is not
-  counted here either.
+  cause: how many accepted events of the session that are no row of `calls`, whatever their
+  kind, carry `guard` `refused`: an `other` event, a request that is not a `tools/call`, a
+  `tools/call` without an id (a notification), or the first event of a refused batch that
+  holds no call. The cause is one of `GUARD_CAUSES`, or `other` for any other value and for
+  none. An event the index skips is not counted here either.
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
@@ -398,19 +399,22 @@ class _Session:
             self.last_event = moment
 
     def take(self, event: dict[str, Any]) -> bool:
-        """Add one event of a known kind; False when it lacks what its kind needs."""
+        """Add one event of a known kind; False when it lacks what its kind needs. An accepted
+        event that is no row of `calls` and carries `refused` is counted in `guard_other`."""
+        calls = len(self.calls)
+        accepted = self._take(event)
+        if accepted and len(self.calls) == calls and _guard_word(event) == "refused":
+            cause = _guard_cause(event) or OTHER
+            self.guard_other[cause] = self.guard_other.get(cause, 0) + 1
+        return accepted
+
+    def _take(self, event: dict[str, Any]) -> bool:
         kind = event["kind"]
         if self._ended:
             return False
         moment = _stamp(event.get("t"))
         if kind == "request":
-            calls = len(self.calls)
-            accepted = self._request(event, moment)
-            if accepted and len(self.calls) == calls:
-                self._refused_outside(event)
-            return accepted
-        if kind == "other":
-            self._refused_outside(event)
+            return self._request(event, moment)
         if kind == "response":
             return self._response(event)
         if kind == "tools":
@@ -426,12 +430,6 @@ class _Session:
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
         return kind != "session_start"
-
-    def _refused_outside(self, event: dict[str, Any]) -> None:
-        """Count an accepted event that is no row of `calls` when it carries `refused`."""
-        if _guard_word(event) == "refused":
-            cause = _guard_cause(event) or OTHER
-            self.guard_other[cause] = self.guard_other.get(cause, 0) + 1
 
     def _request(self, event: dict[str, Any], moment: str | None) -> bool:
         method = event.get("method")

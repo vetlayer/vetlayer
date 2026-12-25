@@ -296,6 +296,16 @@ def test_refusals_are_counted_by_cause_most_frequent_first_then_by_name(shop):
     ]
 
 
+def test_a_refused_call_without_an_id_is_in_the_report(tmp_path):
+    session = guarded(tmp_path, 1)
+    lone = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "delete_ticket"}}
+    session.recorder.message("client", lone, guard="refused", cause="unreadable")
+    session.close()
+    data = data_of(tmp_path)
+    assert data["guard"]["refused"] == 0
+    assert data["guard"]["refused_outside_calls"] == [{"cause": "unreadable", "count": 1}]
+
+
 def test_a_held_call_is_never_confirmed_without_a_later_confirmed_call_of_the_same_hash(shop):
     assert data_of(shop)["guard"]["never_confirmed"] == {
         "held": 4,
