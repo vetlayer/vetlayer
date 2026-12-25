@@ -6,13 +6,12 @@ anything later is handed over. Short lines are not lost because there are many o
 """
 
 import dataclasses
-import json
 import os
 import threading
 from typing import NamedTuple
 
 import pytest
-from guard_proxy_support import Session, call, config, line, ping, stub_line
+from guard_proxy_support import Session, call, config, line, ping, recorded, stub_line
 from proxy_support import WAIT
 from test_guard import Clock
 
@@ -252,11 +251,6 @@ def held_back(monkeypatch):
     monkeypatch.setattr(stdio._GuardedRelay, "run", run)
     yield held
     held.release.set()
-
-
-def recorded(session: Session) -> list[dict]:
-    (path,) = (session.directory / "sessions").glob("*.jsonl")
-    return [json.loads(text) for text in path.read_text().splitlines() if text]
 
 
 def notification(number: int) -> bytes:

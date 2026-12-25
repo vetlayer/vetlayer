@@ -10,11 +10,21 @@ import sys
 from pathlib import Path
 
 import pytest
-from guard_proxy_support import Session, call, config, held_token, line, ping, stub_line
+from guard_proxy_support import (
+    Session,
+    call,
+    config,
+    held_token,
+    line,
+    ping,
+    recorded,
+    stub_line,
+)
 from proxy_support import BIKESHOP
 from test_guard import MARK, Clock
 
 import vetlayer.guard as guard_module
+from vetlayer import record
 from vetlayer.guard import Guard
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import GuardCounts
@@ -67,11 +77,6 @@ def list_tools(session: Session) -> None:
 
 def confirming(name: str, arguments: dict, token: object, request_id: object) -> bytes:
     return line(call(name, {**arguments, "confirm_token": token}, request_id))
-
-
-def recorded(session: Session) -> list[dict]:
-    (path,) = (session.directory / "sessions").glob("*.jsonl")
-    return [json.loads(text) for text in path.read_text().splitlines() if text]
 
 
 def said(event: dict) -> tuple:
@@ -457,6 +462,44 @@ def test_no_piece_of_a_token_is_in_a_file_when_the_client_says_it_is_its_name(tm
     for path in session.directory.rglob("*"):
         if path.is_file():
             assert not any(piece in path.read_bytes() for piece in pieces(token)), path.name
+
+
+def test_the_names_of_the_guarded_tools_are_written_before_anything_of_the_session(tmp_path):
+    """The names and nothing else of the config, though no tool list has been recorded."""
+    guard = config(
+        tools=frozenset({"delete_ticket", "retired tool"}),
+        token_param="zq_param",
+        proposals={"delete_ticket": "zq-template {ticket_id}"},
+        idempotency={"delete_ticket": "zq_idempotency"},
+    )
+    with Session(tmp_path, guard) as session:
+        session.works(100)
+        outcome = session.finish()
+    assert outcome.dropped == 0
+    (path,) = (session.directory / "sessions").glob("*.jsonl")
+    start, names, *_ = [json.loads(text) for text in path.read_text().splitlines()]
+    assert start["kind"] == "session_start" and start["seq"] == 0
+    assert names["kind"] == "guard" and names["seq"] == 1
+    assert names["tools"] == ["delete_ticket", "retired tool"]
+    assert set(names) == {"t", "session", "seq", "kind", "tools"}
+    assert b"zq" not in path.read_bytes()
+
+
+def test_a_fault_while_the_names_are_written_leaves_the_guard_as_it_is(tmp_path, monkeypatch):
+    def broken(names):
+        raise RuntimeError("zq-fault")
+
+    monkeypatch.setattr(record, "_name_lists", broken)
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
+        session.passes_rewritten(
+            confirming("delete_ticket", ARGS, token, 2),
+            line(call("delete_ticket", ARGS, 2)),
+            stub_line(2, "tools/call"),
+        )
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, confirmed=1)
 
 
 def test_the_session_file_of_a_guarded_session_starts_with_guard_true(tmp_path):

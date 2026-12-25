@@ -366,3 +366,16 @@ class Session:
         if compare_out:
             assert self.out == b"".join(self.shown)
         return self.outcome
+
+
+def recorded(session: Session) -> list[dict]:
+    """The events of a finished session, without the `guard` event. It is checked here: a
+    session with guarded tools has one, right after `session_start` and with their names, and
+    any other session has none."""
+    (path,) = (session.directory / "sessions").glob("*.jsonl")
+    events = [json.loads(text) for text in path.read_text().splitlines() if text]
+    guard = session.options["guard"]
+    names = [] if guard is None else sorted(guard.tools)  # type: ignore[attr-defined]
+    found = [(place, event) for place, event in enumerate(events) if event["kind"] == "guard"]
+    assert [(place, event["tools"]) for place, event in found] == ([(1, names)] if names else [])
+    return [event for event in events if event["kind"] != "guard"]

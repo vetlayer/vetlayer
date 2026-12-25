@@ -162,6 +162,8 @@ session starts.
   `lost`. A blank line (empty, or only JSON white space), for which the recorder writes
   nothing, is not queued. The server's chunks are queued as they are read, as without a guard,
   so the server's own tool list is what is recorded.
+  The recorder is also given the names of the guarded tools when it is made, and writes them
+  before anything of the session.
 - The queue keeps one order over both sides and has a room for each, so neither side can use up
   the other's. At most `QUEUE_CHUNKS` chunks of the server wait. The client's lines are bounded
   by weight: an item weighs the bytes of the line and of the proxy's answer to it and
@@ -204,7 +206,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
@@ -424,9 +426,12 @@ def _make_recorder(
     allowlist: Allowlist = NO_KEEP,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     token_param: str | None = None,
+    guarded_tools: frozenset[str] = frozenset(),
 ) -> Recorder | None:
     # Without a guard the recorder is made with the arguments it is made with there.
-    guarded = {} if token_param is None else {"token_param": token_param}
+    guarded: dict[str, Any] = {}
+    if token_param is not None:
+        guarded = {"token_param": token_param, "guarded_tools": guarded_tools}
     try:
         return Recorder(
             directory,
@@ -979,6 +984,7 @@ class _GuardedRelay(_Relay):
         self.guard = Guard(guard, clock)
         super().__init__(argv, client_in, client_out, directory, timings, allowlist, max_file_bytes)
         self.token_param = guard.token_param  # the argument the recorder never writes
+        self.guarded_tools = guard.tools  # whose names the recorder writes at the start
         # What the recorder is told about the client line decided last: a word and a cause.
         self.verdict: tuple[str | None, str | None] = (None, None)
         self.queue = _LineQueue()  # type: ignore[assignment]
@@ -1003,11 +1009,16 @@ class _GuardedRelay(_Relay):
         return replace(super().run(), guard=self.counts())
 
     def _session(self) -> int:
-        """A session as without a guard, with a recorder that is given the token parameter."""
+        """A session as without a guard, with a recorder that is given the token parameter
+        and the names of the guarded tools."""
         code = 1
         try:
             self.recorder = _make_recorder(
-                self.directory, self.allowlist, self.max_file_bytes, self.token_param
+                self.directory,
+                self.allowlist,
+                self.max_file_bytes,
+                self.token_param,
+                self.guarded_tools,
             )
             self._start()
             code = self._supervise()
