@@ -85,19 +85,22 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, Literal
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
+from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
+from vetlayer.guard import Decision, Guard, GuardConfig, serialise
 from vetlayer.record import Allowlist, Recorder, load_salt, parse_message
 
 __all__ = [
     "DIAGNOSTICS",
     "MAX_LINE",
     "OVERSIZE",
+    "GuardCounts",
     "LineSplitter",
     "Outcome",
     "Timings",
@@ -121,6 +124,10 @@ DIAGNOSTICS: Final = {
     ),
     "streams_closed": "vetlayer proxy: standard input and standard output must be open.",
     "not_posix": "vetlayer proxy: this command needs a POSIX system.",
+    "guard_dropped": (
+        "vetlayer proxy: the guard did not forward a line from the client and could not answer "
+        "it; further such lines in this session are counted and not reported."
+    ),
 }
 
 Sender = Literal["client", "server"]
@@ -139,12 +146,36 @@ class Timings:
 
 
 @dataclass(frozen=True)
+class GuardCounts:
+    """What the guard did in one session.
+
+    Every line of the client is forwarded as it came or is in exactly one of the first four
+    counts. `held`, `confirmed` and `refused` count calls: answered with a proposal, forwarded
+    rewritten, answered with a refusal. `dropped` counts lines that were neither forwarded nor
+    answered. `lists_extended` counts `tools/list` answers the client got extended,
+    `tools_left` the entries of guarded tools that were not extended, and `lists_as_sent` the
+    answers relayed as the server sent them because they could not be read or were over the
+    line cap.
+    """
+
+    held: int = 0
+    confirmed: int = 0
+    refused: int = 0
+    dropped: int = 0
+    lists_extended: int = 0
+    tools_left: int = 0
+    lists_as_sent: int = 0
+
+
+@dataclass(frozen=True)
 class Outcome:
-    """The exit code of a session, and how many lines were not recorded or failed."""
+    """The exit code of a session, how many lines were not recorded or failed, and what the
+    guard did: `guard` is None when the guard is off."""
 
     code: int
     dropped: int = 0
     failures: int = 0
+    guard: GuardCounts | None = None
 
 
 class LineSplitter:
@@ -730,6 +761,145 @@ class _Relay:
             thread.join(0.5)
 
 
+def _own_line(decision: Decision) -> bytes:
+    """The bytes of a line the proxy writes itself for a decision: what `serialise` gives for
+    the decision's message."""
+    if type(decision.message) is not dict:
+        raise ValueError("the decision has no message")
+    return serialise(decision.message)
+
+
+class _GuardedRelay(_Relay):
+    """The relay with the guard on: see "With the guard on" in the module docstring."""
+
+    def __init__(
+        self,
+        argv: list[str],
+        client_in: int,
+        client_out: int,
+        directory: Path,
+        timings: Timings,
+        allowlist: Allowlist,
+        max_file_bytes: int,
+        guard: GuardConfig,
+        clock: Callable[[], float],
+    ) -> None:
+        # The guard is made first: a session whose guard cannot be made takes no descriptor.
+        self.guard = Guard(guard, clock)
+        super().__init__(argv, client_in, client_out, directory, timings, allowlist, max_file_bytes)
+        self.deciding = threading.Lock()  # held for every call into the guard
+        self.held = 0
+        self.confirmed = 0
+        self.refused = 0
+        self.dropped_lines = 0
+
+    def run(self) -> Outcome:
+        return replace(super().run(), guard=self.counts())
+
+    def counts(self) -> GuardCounts:
+        return GuardCounts(
+            held=self.held,
+            confirmed=self.confirmed,
+            refused=self.refused,
+            dropped=self.dropped_lines,
+        )
+
+    # Client to upstream
+
+    def _pump_in(self) -> None:
+        stdin = self.child.stdin
+        assert stdin is not None
+        sink = stdin.fileno()
+        try:
+            cap = MAX_LINE
+            splitter = LineSplitter(cap)
+            poller = select.poll()
+            poller.register(self.client_in, select.POLLIN)
+            poller.register(self.wake_r, select.POLLIN)
+            while not self.stop_in.is_set():
+                poller.poll()
+                if self.stop_in.is_set():
+                    break
+                try:
+                    data = os.read(self.client_in, CHUNK)
+                except (BlockingIOError, InterruptedError):
+                    continue
+                except OSError:
+                    data = b""
+                if not data:
+                    self._client_lines(sink, splitter.flush(), b"", cap)
+                    self.client_eof.set()
+                    break
+                self._record("client", data)
+                if not self._client_lines(sink, splitter.feed(data), b"\n", cap):
+                    break
+        except Exception:
+            self.failures += 1
+        finally:
+            try:
+                stdin.close()
+            except OSError:
+                pass
+            self.wake.set()
+
+    def _client_lines(self, sink: int, lines: list[object], end: bytes, cap: int) -> bool:
+        """Carry out the decision for each line, in order; False when the client is not to be
+        read any more. `end` is what followed each line in the client's stream."""
+        for line in lines:
+            target, data = self._decided(line, end, cap)
+            if target == "upstream":
+                result = _write_all(sink, data, self.stop_in)
+                if result == "gone":
+                    self._note_upstream_stdin_closed()
+                    self.in_closed.set()
+                    try:
+                        os.close(self.client_in)
+                    except OSError:
+                        pass
+                if result != "ok":
+                    return False
+            elif target == "client":
+                result = _write_all(self.client_out, data, self.stop_out)
+                if result == "gone":
+                    self.client_gone.set()
+                if result != "ok":
+                    return False
+        return True
+
+    def _decided(self, line: object, end: bytes, cap: int) -> tuple[str, bytes]:
+        """Where one client line leads: `("upstream", bytes)`, `("client", bytes)` or
+        `("nowhere", b"")`. `line` is the line without its newline, or `OVERSIZE`.
+
+        It never raises and never writes. The upstream is named only for a `forward`, with the
+        bytes the client sent. Whatever the guard did not decide that way goes nowhere and is
+        counted as dropped: a `drop`, a `rewrite`, a decision that is not one, an answer that
+        cannot be written, a `forward` for a line whose bytes were not kept, an exception.
+        """
+        try:
+            with self.deciding:
+                if line is OVERSIZE:
+                    decision = self.guard.decide(GUARD_OVERSIZE)
+                else:
+                    decision = self.guard.decide_line(line, cap)  # type: ignore[arg-type]
+            if type(decision) is not Decision:
+                raise TypeError("the guard gave no decision")
+            if decision.kind == "forward" and type(line) is bytes:
+                return "upstream", line + end
+            if decision.kind == "answer":
+                data = _own_line(decision)
+                if decision.guard == "held":
+                    self.held += 1
+                else:
+                    self.refused += 1
+                return "client", data
+        except Exception:
+            pass
+        self.dropped_lines += 1
+        if self.dropped_lines == 1:
+            _say("guard_dropped")
+        return "nowhere", b""
+
+
 def relay_stdio(
     argv: list[str],
     client_in: int,
@@ -739,6 +909,8 @@ def relay_stdio(
     timings: Timings = Timings(),
     allowlist: Allowlist = NO_KEEP,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    guard: GuardConfig | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Outcome:
     """Run `argv` as an MCP stdio server between two client-side descriptors.
 
@@ -747,10 +919,31 @@ def relay_stdio(
     the module docstring names. Sessions are recorded under `directory`, with the values
     `allowlist` names written and each session file capped at `max_file_bytes`. Returns the exit
     code the proxy should use and the recording counts; never prints a traceback.
+
+    With `guard` None the guard is off. Given a `GuardConfig`, the session has one `Guard`
+    made from it, which reads time from `clock` only, and `Outcome.guard` says what it did. A
+    guard that cannot be made starts nothing: the exit code is 1.
     """
     # Checked before the relay makes its own pipe, which could take a closed descriptor's number.
     if not (_is_open(client_in) and _is_open(client_out)):
         _say("streams_closed")
-        return Outcome(2)
+        return Outcome(2, guard=None if guard is None else GuardCounts())
+    if guard is not None:
+        try:
+            guarded = _GuardedRelay(
+                argv,
+                client_in,
+                client_out,
+                Path(directory),
+                timings,
+                allowlist,
+                max_file_bytes,
+                guard,
+                clock,
+            )
+        except Exception:
+            _say("internal")
+            return Outcome(1, guard=GuardCounts())
+        return guarded.run()
     relay = _Relay(argv, client_in, client_out, Path(directory), timings, allowlist, max_file_bytes)
     return relay.run()
