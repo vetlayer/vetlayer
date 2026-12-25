@@ -546,14 +546,21 @@ class Decision:
     """What to do with one client line.
 
     `kind` is one of `KINDS`: `forward` (send the upstream the bytes the client sent),
-    `rewrite` (send it `message` instead), `answer` (write `message`, a JSON-RPC response, to
-    the client and forward nothing) or `drop` (forward nothing, answer nothing).
+    `rewrite` (send it `line` instead), `answer` (write `line`, a JSON-RPC response, to the
+    client and forward nothing) or `drop` (forward nothing, answer nothing).
+
+    `line` is the bytes to write for a `rewrite` or an `answer`, and None otherwise. It is
+    `serialise(message)`, made once, by the guard, from the values it checked. The caller
+    writes `line` and never serialises `message` again: the `message` of a rewrite shares its
+    nested values with the message the caller parsed, so it can change after the decision,
+    and `line` cannot.
 
     `guard` is None, `"held"`, `"confirmed"` or `"refused"`; `cause` is None or one of
     `CAUSES`; `tool` is the configured name of the guarded tool the call named exactly, else
-    None, so it is never a string the client chose that is not a configured name.
+    None, so it is never a string the client chose that is not a configured name. It is None
+    on an `internal` refusal.
 
-    The repr leaves `message` out: the message of a held call carries its token.
+    The repr leaves `message` and `line` out: those of a held call carry its token.
     """
 
     kind: str
@@ -561,6 +568,7 @@ class Decision:
     guard: str | None = None
     cause: str | None = None
     tool: str | None = None
+    line: bytes | None = field(default=None, repr=False)
 
 
 _FORWARD = Decision("forward")
@@ -611,7 +619,8 @@ def _digest(arguments: dict[str, Any], token_param: str) -> bytes:
 
 
 def serialise(message: dict[str, Any]) -> bytes:
-    """The exact bytes of a rewritten call: one line of ASCII that ends in a line feed.
+    """The exact bytes of a rewritten call or of an answer: one line of ASCII that ends in a
+    line feed.
 
     It is `json.dumps(message, ensure_ascii=True, separators=(",", ":"), allow_nan=False)`
     encoded as ASCII, then `b"\\n"`: keys in the order the dict holds them, no white space,
@@ -783,9 +792,9 @@ class Guard:
         if not self._check_expiry(entry):
             return self._refuse("expired", message, tool)
         rewritten = self._rewritten(message, params, arguments, value, tool)
-        serialise(rewritten)
+        line = serialise(rewritten)
         self._forwarded_calls += 1
-        return Decision("rewrite", rewritten, "confirmed", None, tool)
+        return Decision("rewrite", rewritten, "confirmed", None, tool, line)
 
     def _rewritten(
         self,
@@ -818,13 +827,14 @@ class Guard:
         shown = proposal(self._config, tool, arguments)
         text = _held_text(shown, token, self._config.expires_s, self._config.token_param)
         answer = _result(_member(message, "id"), text)
+        line = serialise(answer)
         self._serial += 1
         self._outstanding[self._serial] = _Entry(
             self._serial, token.encode("ascii"), tool, digest, issued
         )
         while len(self._outstanding) > MAX_OUTSTANDING:
             del self._outstanding[next(iter(self._outstanding))]
-        return Decision("answer", answer, "held", None, tool)
+        return Decision("answer", answer, "held", None, tool, line)
 
     def _now(self) -> float:
         """The clock, which must give a finite number."""
@@ -1039,7 +1049,7 @@ class Guard:
         that is a str, else dropped."""
         if _readable_id(message) and type(_member(message, "method")) is str:
             answer = _result(_member(message, "id"), REFUSALS[cause])
-            return Decision("answer", answer, "refused", cause, tool)
+            return Decision("answer", answer, "refused", cause, tool, serialise(answer))
         return self._drop(cause, tool)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:

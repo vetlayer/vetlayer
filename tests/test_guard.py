@@ -85,6 +85,7 @@ def assert_refused(decision: Decision, cause: str, request_id: object = 1) -> No
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message == refusal(request_id, cause)
+    assert decision.line == serialise(decision.message)
 
 
 def assert_dropped(decision: Decision, cause: str) -> None:
@@ -92,11 +93,13 @@ def assert_dropped(decision: Decision, cause: str) -> None:
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message is None
+    assert decision.line is None
 
 
 def assert_forwarded(decision: Decision) -> None:
     assert decision == Decision("forward")
     assert decision.message is None and decision.guard is None and decision.cause is None
+    assert decision.line is None
 
 
 class DictSub(dict):
@@ -402,10 +405,21 @@ def test_a_guard_needs_a_config():
 # Decision
 
 
-def test_a_decision_is_frozen_and_its_repr_never_prints_its_message():
-    decision = Decision("answer", {"text": MARK}, "held", None, "delete_ticket")
+def test_a_decision_is_frozen_and_its_repr_never_prints_its_message_or_its_line():
+    decision = Decision(
+        "answer", {"text": MARK}, "held", None, "delete_ticket", line=MARK.encode() + b"\n"
+    )
     assert MARK not in repr(decision)
     assert MARK not in str(decision)
+    assert [field.name for field in dataclasses.fields(Decision)] == [
+        "kind",
+        "message",
+        "guard",
+        "cause",
+        "tool",
+        "line",
+    ]
+    assert Decision("forward").line is None
     assert repr(decision) == (
         "Decision(kind='answer', guard='held', cause=None, tool='delete_ticket')"
     )
@@ -1032,6 +1046,7 @@ def assert_held(decision: Decision, tool: str, request_id: object, text: str) ->
     assert decision.cause is None
     assert decision.tool == tool
     assert decision.message == held(request_id, text)
+    assert decision.line == serialise(decision.message)
 
 
 def hold(made: Guard, name: str = "delete_ticket", arguments: object = None, **more) -> Decision:
@@ -1720,6 +1735,7 @@ def assert_confirmed(decision: Decision, tool: str, message: dict) -> None:
     assert decision.cause is None
     assert decision.tool == tool
     assert decision.message == message
+    assert decision.line == serialise(message)
 
 
 def test_the_kinds_of_a_decision():
@@ -1976,6 +1992,70 @@ def test_the_token_is_in_the_held_answer_and_nowhere_else():
         repr(vars(made)),
     ):
         assert tokens.token(0) not in shown
+
+
+def test_a_rewrite_carries_the_bytes_of_the_one_serialisation_the_guard_made(monkeypatch):
+    """The caller writes `decision.line`. It never serialises `decision.message` again, so a
+    change to the message it parsed cannot change what the upstream gets."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    arguments = {"ticket_id": 7, "nested": {"who": "alice"}, "list": [1]}
+    hold(made, "delete_ticket", copy.deepcopy(arguments))
+    message = confirming("delete_ticket", arguments, tokens.token(0))
+    message["params"]["_meta"] = {"k": [1]}
+    serialised = []
+    real = guard_module.serialise
+
+    def counting(value: dict) -> bytes:
+        serialised.append(value)
+        return real(value)
+
+    monkeypatch.setattr(guard_module, "serialise", counting)
+    decision = made.decide(message)
+    monkeypatch.undo()
+    assert decision.kind == "rewrite"
+    assert len(serialised) == 1 and serialised[0] is decision.message
+    expected = (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_ticket",'
+        b'"arguments":{"ticket_id":7,"nested":{"who":"alice"},"list":[1]},"_meta":{"k":[1]}}}\n'
+    )
+    assert type(decision.line) is bytes
+    assert decision.line == expected
+    message["params"]["arguments"]["nested"]["who"] = "mallory"
+    message["params"]["arguments"]["list"].append(2)
+    message["params"]["arguments"]["ticket_id"] = 99
+    message["params"]["_meta"]["k"].append("x")
+    message["id"] = 99
+    assert decision.line == expected
+    assert serialise(decision.message) != expected  # which is why the caller writes the line
+
+
+def test_an_answer_carries_its_line_and_is_serialised_once(monkeypatch):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    serialised = []
+    real = guard_module.serialise
+
+    def counting(value: dict) -> bytes:
+        serialised.append(value)
+        return real(value)
+
+    monkeypatch.setattr(guard_module, "serialise", counting)
+    held_decision = made.decide(call("delete_ticket", {"ticket_id": 7}, "r-1"))
+    refused = made.decide(confirming("delete_ticket", {"ticket_id": 8}, tokens.token(0)))
+    dropped = made.decide(call("delete_ticket", {"ticket_id": 7}, None))
+    forwarded = made.decide(call("get_tickets"))
+    monkeypatch.undo()
+    assert len(serialised) == 2
+    assert held_decision.line == serialise(held_decision.message)
+    assert held_decision.line.startswith(b'{"jsonrpc":"2.0","id":"r-1","result":{"content":[{')
+    assert tokens.token(0).encode() in held_decision.line
+    assert held_decision.line.endswith(b'"isError":true}}\n')
+    assert held_decision.line.count(b"\n") == 1
+    assert refused.line == serialise(refusal(2, "other_arguments"))
+    assert dropped.line is None and forwarded.line is None
+    for decision in (held_decision, refused):
+        assert tokens.token(0) not in repr(decision)
 
 
 # Idempotency

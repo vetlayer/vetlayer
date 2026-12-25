@@ -4,10 +4,10 @@ Three parts, kept apart on purpose.
 
 The stub proxy (`Session`) hands client lines to a guard and does what each decision says: the
 stub upstream writes down every line it is sent (the client's bytes for `forward`, the
-serialised message for `rewrite`), and the client keeps every answer. A guard that raises is
-treated as a relay that fails open would treat it: the line goes to the upstream. The stub can
-also hand the guard a value built by hand, as a caller with a parser of its own would; the
-line of such a step is that value as a careless caller would write it.
+decision's line for `rewrite`), and the client keeps every answer it is written. A guard that
+raises is treated as a relay that fails open would treat it: the line goes to the upstream.
+The stub can also hand the guard a value built by hand, as a caller with a parser of its own
+would; the line of such a step is that value as a careless caller would write it.
 
 The checker (`check`) never calls the guard and shares no code with it. It is given the facts
 of the setup and, for every client line, the bytes, the clock, what the upstream received and
@@ -174,9 +174,9 @@ class Session:
             if decision.kind == "forward":
                 upstream = line
             elif decision.kind == "rewrite":
-                upstream = serialise(decision.message)  # type: ignore[arg-type]
+                upstream = decision.line
             elif decision.kind == "answer":
-                answer = decision.message
+                answer = json.loads(decision.line)  # type: ignore[arg-type]
         step = Step(line, at, upstream, answer, raised, frozenset(self.taken), handmade)
         self.steps.append(step)
         self.decisions.append(decision)
@@ -1487,7 +1487,9 @@ def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
             assert decision.cause is None or decision.cause in CAUSES
             assert decision.tool is None or decision.tool in session.setup.tools
             if decision.kind in ("forward", "drop"):
-                assert decision.message is None
+                assert decision.message is None and decision.line is None
+            else:
+                assert decision.line == serialise(decision.message)  # type: ignore[arg-type]
             if step.answer is not None:
                 text = answer_text(step.answer)
                 assert text is not None
