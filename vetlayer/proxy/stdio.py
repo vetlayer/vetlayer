@@ -76,8 +76,9 @@ With the guard on (`relay_stdio` given a `GuardConfig`), one `vetlayer.guard.Gua
 for the session and both directions are relayed in lines, cut on `\\n` only. A `tools/call`
 for a guarded tool reaches the child only when this session was given a proposal for that
 tool with those arguments and the call carries that proposal's token, unused and not expired;
-when the proxy cannot tell, it does not forward. Which relay runs is chosen once, when the
-session starts.
+when the proxy cannot tell, it does not forward. So a call of a tool that is not guarded can be
+refused for its name: see "Tool names" in `vetlayer.guard`. Which relay runs is chosen once,
+when the session starts.
 
 - Client to child. Nothing of a client line is written to the child before the line is
   complete and the guard has decided it: `Guard.decide_line` for the line without its
@@ -116,16 +117,16 @@ session starts.
   each writes whole lines under it, so an answer of the proxy stands between two lines of the
   server, never inside one, and does not wait for a server that is slow inside a line. When the
   server's stream ends inside a line, the client's stream ends there too: no newline is added,
-  an answer of the proxy that has not been written by then is not written, though its call is
-  counted as held or refused, and the client is not read any more. Once a write to
+  an answer of the proxy that has not been written by then is not written, though the request
+  it is for is counted as held or refused, and the client is not read any more. Once a write to
   the client has failed, by either of the two writers, whatever the error and even if a later
   write would succeed, neither writes anything more to the client, because the failed write can
-  have stopped inside a line. The client then counts as gone, and its lines after a call whose
-  answer was not written whole are neither decided nor forwarded. Waiting for that lock ends
-  when the session is stopped, and so does writing under it, except a write that is blocked on
-  a blocking descriptor: it ends when the client reads or closes its end. Waiting for the lock
-  to answer also ends when nobody can read the client's output. The lock and the one that is
-  held for every call into the guard are never held together.
+  have stopped inside a line. The client then counts as gone, and its lines after a request
+  whose answer was not written whole are neither decided nor forwarded. Waiting for that lock
+  ends when the session is stopped, and so does writing under it, except a write that is
+  blocked on a blocking descriptor: it ends when the client reads or closes its end. Waiting
+  for the lock to answer also ends when nobody can read the client's output. The lock and the
+  one that is held for every call into the guard are never held together.
 - A server line over `MAX_LINE` cannot be kept whole. From the byte that passes the cap, what
   was kept and what follows up to the line's newline are relayed as they arrive, unchanged,
   with the writers' lock held throughout: an answer of the proxy waits for the end of that
@@ -151,12 +152,12 @@ session starts.
   refused. A changed answer is made of the same parsed values, in dicts and a list the guard
   made, written by `serialise`; an answer in which no entry changed, one that cannot be read
   and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
-  the rule above: a call of a tool on the list is held whatever its schema says and whatever
-  the server answered.
+  the rule above: a call of a guarded tool is forwarded only when it is confirmed, whatever
+  the tool's schema says and whatever the server answered.
 - The recorder is given what it is given without a guard: the client's chunks as they are
   read, before any decision, and the server's chunks as they are read; a chunk is queued
-  before anything it causes is written. So a call that was held or refused is in the
-  recording as the request the client sent, the server's own tool list is what is recorded,
+  before anything it causes is written. So a request that was held or refused is in
+  the recording as the one the client sent, the server's own tool list is what is recorded,
   and the proxy's own lines are not handed to the recorder.
 - `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
   `guard_dropped` sentence to stderr; later ones are only counted. A session whose guard
