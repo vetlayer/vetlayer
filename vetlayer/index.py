@@ -46,14 +46,29 @@ Tables (a `NULL` is an unknown):
   of `CAUSES`; and the fixed word `other` for anything else (a `pairing_stopped` that is not an
   object, a side that is missing or that is neither null nor an object, a cause that is not a
   string in `CAUSES`). No text of a file reaches these columns except through those fixed sets.
+  `guard` is 1 when the `session_start` event's `guard` is exactly `true`, which the recorder
+  writes for a session of a proxy whose guard is on, else 0.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
   `is_write` is 1 or 0 from the `class` of the call's own request event (`write` 1, `read` 0),
-  NULL when that is null, missing or anything else. `guarded` and `confirmed` are always NULL
-  (the guard is not built).
+  NULL when that is null, missing or anything else.
+  `guard` is the request event's `guard` when it is one of the recorder's three words (`held`,
+  `confirmed`, `refused`), else NULL. `guard_cause` is the event's `cause` when `guard` is
+  `refused` and the cause is one of the recorder's `GUARD_CAUSES`, the fixed word `other` for
+  any other value there, and NULL without one or beside another word. `guarded` is 1 when
+  `guard` is not NULL, else 0; `confirmed` is 1 for `confirmed`, 0 for `held` and `refused`,
+  and NULL when `guarded` is 0. A response whose `from` is `proxy`, the proxy's own answer to
+  a call it held or refused, is attached to its call as a server's is, so `ok`, `ms` and
+  `bytes` of such a call are those of the proxy's answer, and it counts in
+  `sessions.responses`.
   Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
   `t` (the request's timestamp).
+- `guard_other`: beyond the design document, one row `(session, cause, n)` per session and
+  cause: how many accepted events of the session that are no row of `calls` (an `other`
+  event, a request that is not a `tools/call`) carry `guard` `refused`. The cause is one of
+  `GUARD_CAUSES`, or `other` for any other value and for none. A line the index skips is not
+  counted here either.
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
@@ -96,7 +111,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS, NOTES
+from vetlayer.record import (
+    FORMAT_VERSION,
+    GUARD_CAUSES,
+    GUARD_WORDS,
+    MAX_ERROR_CODE,
+    MAX_NAME,
+    MAX_TOOLS,
+    NOTES,
+)
 
 __all__ = [
     "SCHEMA",
@@ -109,7 +132,7 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
@@ -117,7 +140,7 @@ MAX_CALLS_PER_SESSION = 500_000
 MAX_SESSION_TOOLS = 2000
 MAX_COUNT = 2**53
 MAX_QUERY_STEPS = 1_000_000_000
-TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools")
+TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools", "guard_other")
 END_REASONS = ("close", "timeout", "error")
 CAUSES = frozenset(
     {"parse", "keys", "shape", "id", "kind", "limit", "batch", "lookalike", "lost"}
@@ -132,18 +155,23 @@ SCHEMA = (
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
     " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
-    " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL)",
+    " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
+    " guard INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
-    " guarded INTEGER, confirmed INTEGER, args_hash TEXT, t TEXT, PRIMARY KEY (session, seq))",
+    " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
+    " PRIMARY KEY (session, seq))",
     "CREATE TABLE tools_seen (name TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT,"
     " calls INTEGER NOT NULL, errors INTEGER NOT NULL, listed INTEGER NOT NULL,"
     " is_write INTEGER)",
     "CREATE TABLE session_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
     " PRIMARY KEY (session, name))",
+    "CREATE TABLE guard_other (session TEXT NOT NULL, cause TEXT NOT NULL, n INTEGER NOT NULL,"
+    " PRIMARY KEY (session, cause))",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-_INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
@@ -152,7 +180,8 @@ _TRUSTED_SCHEMA_OFF = "PRAGMA trusted_schema = OFF"
 _SCHEMA_ROWS = "SELECT type, name, sql FROM sqlite_master"
 _PRIVATE_FILE = 0o600
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
-_SIDES = {"client": "server", "server": "client"}
+# Whose request a response answers, by the response's `from`: the proxy answers the client.
+_ANSWERS = {"client": "server", "server": "client", "proxy": "client"}
 
 CANNOT_READ = "the directory does not exist or cannot be read"
 CANNOT_WRITE = "the index cannot be written there"
@@ -238,6 +267,21 @@ def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
     return None
 
 
+def _guard_word(event: dict[str, Any]) -> str | None:
+    """The `guard` of an event when it is one of the recorder's three words, else None."""
+    word = event.get("guard")
+    return word if isinstance(word, str) and word in GUARD_WORDS else None
+
+
+def _guard_cause(event: dict[str, Any]) -> str | None:
+    """The cause of a refused event: one of the recorder's causes, `other` for any other
+    value, None without one."""
+    cause = event.get("cause")
+    if cause is None:
+        return None
+    return cause if isinstance(cause, str) and cause in GUARD_CAUSES else OTHER
+
+
 def _write_flag(kind: object) -> int | None:
     return {"write": 1, "read": 0}.get(kind) if isinstance(kind, str) else None
 
@@ -294,6 +338,8 @@ class _Call:
     t: str | None
     args_hash: str | None
     is_write: int | None
+    guard: str | None = None
+    guard_cause: str | None = None
     ok: int | None = None
     ms: int | None = None
     bytes: int | None = None
@@ -319,6 +365,8 @@ class _Session:
     stopped_server: str | None = None
     responses: int = 0
     unpaired: int = 0
+    guard: int = 0
+    guard_other: dict[str, int] = field(default_factory=dict)
     client: str | None = None
     client_version: str | None = None
     offered: str | None = None
@@ -356,7 +404,13 @@ class _Session:
             return False
         moment = _stamp(event.get("t"))
         if kind == "request":
-            return self._request(event, moment)
+            calls = len(self.calls)
+            accepted = self._request(event, moment)
+            if accepted and len(self.calls) == calls:
+                self._refused_outside(event)
+            return accepted
+        if kind == "other":
+            self._refused_outside(event)
         if kind == "response":
             return self._response(event)
         if kind == "tools":
@@ -372,6 +426,12 @@ class _Session:
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
         return kind != "session_start"
+
+    def _refused_outside(self, event: dict[str, Any]) -> None:
+        """Count an accepted event that is no row of `calls` when it carries `refused`."""
+        if _guard_word(event) == "refused":
+            cause = _guard_cause(event) or OTHER
+            self.guard_other[cause] = self.guard_other.get(cause, 0) + 1
 
     def _request(self, event: dict[str, Any], moment: str | None) -> bool:
         method = event.get("method")
@@ -420,6 +480,9 @@ class _Session:
         call = _Call(
             seq, tool, moment, _text(event.get("args_hash")), _write_flag(event.get("class"))
         )
+        call.guard = _guard_word(event)
+        if call.guard == "refused":
+            call.guard_cause = _guard_cause(event)
         self.calls.append(call)
         stat_ = self.tool(tool)
         if stat_ is not None:
@@ -441,7 +504,7 @@ class _Session:
         if isinstance(word, str) and word in UNPAIRED:
             self.unpaired += 1
         side = event.get("from")
-        requester = _SIDES.get(side) if isinstance(side, str) else None
+        requester = _ANSWERS.get(side) if isinstance(side, str) else None
         entry = self._open.get((requester, pair_id[0])) if pair_id[1] else None
         if entry is None or "unpaired" in event or event.get("method") != entry.method:
             return True
@@ -550,6 +613,7 @@ def _read(handle: Any, name: str) -> _Session | None:
             if not acceptable:
                 return None
             session = _Session(name, started=_stamp(event.get("t")))
+            session.guard = 1 if event.get("guard") is True else 0
             session.see(event)
             continue
         kind = event.get("kind")
@@ -656,7 +720,12 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.stopped_server,
             session.responses,
             session.unpaired,
+            session.guard,
         ),
+    )
+    connection.executemany(
+        _INSERT_GUARD_OTHER,
+        ((session.id, cause, n) for cause, n in sorted(session.guard_other.items())),
     )
     connection.executemany(
         _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
@@ -673,8 +742,10 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
                 call.bytes,
                 call.error_code,
                 call.is_write,
-                None,
-                None,
+                0 if call.guard is None else 1,
+                None if call.guard is None else int(call.guard == "confirmed"),
+                call.guard,
+                call.guard_cause,
                 call.args_hash,
                 call.t,
             )
@@ -781,8 +852,8 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
 
     Nothing is opened that could block or be created: the path must be a regular file by
     `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
-    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen` and
-    `session_tools` as ordinary tables, and hold no view and no trigger at all; it may hold
+    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen`,
+    `session_tools` and `guard_other` as ordinary tables, and hold no view and no trigger at all; it may hold
     other tables, and the columns of the tables are the reader's concern. The returned
     connection cannot load extensions and aborts any statement once the connection has run
     `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`

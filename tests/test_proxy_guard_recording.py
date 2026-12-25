@@ -1,6 +1,6 @@
 """With the guard on, the recording says what the guard decided about each line of the client.
 
-Every test runs a whole session through `relay_stdio` and reads the session file afterwards: a
+Every test runs a whole session through `relay_stdio` and reads the session file afterward: a
 client's line carries `guard` and, when it was refused, `cause`; the proxy's own answer is a
 response with `from` `proxy`, right after the line it answers; and no token is in any file.
 """
