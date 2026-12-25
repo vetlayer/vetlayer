@@ -1,10 +1,10 @@
 # Contributing
 
-Thanks for looking. Vetlayer is early and small, and the rules below exist to keep it that way until it is not.
+Thanks for looking. VetLayer is early and small, and the rules below exist to keep it that way until it is not.
 
 ## Provenance
 
-Vetlayer is written from first principles and from publicly available writing about MCP servers. Contributions must be your own work or work you have the right to contribute under Apache 2.0. Do not contribute code, prompts, tool definitions or documentation copied from any private system you do not have the right to share.
+VetLayer is written from first principles and from publicly available writing about MCP servers. Contributions must be your own work or work you have the right to contribute under Apache 2.0. Do not contribute code, prompts, tool definitions or documentation copied from any private system you do not have the right to share.
 
 Example data in this repository is for an invented product (a bike-shop ticketing tool). Keep it that way: no real company's tools, names or data in fixtures, examples or tests.
 

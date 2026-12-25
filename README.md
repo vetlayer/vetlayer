@@ -1,16 +1,16 @@
-# Vetlayer
+# VetLayer
 
-Vetlayer vets the MCP server your customers' AI agents use.
+VetLayer vets the MCP server your customers' AI agents use.
 
 - `vetlayer lint` grades your server's tool definitions against a published set of design rules.
 - `vetlayer proxy` records every agent session as a replayable trajectory; `vetlayer report` shows per-tool usage, error rates and outcomes.
 - `vetlayer guard` holds write operations until a person confirms them.
 
-Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, Vetlayer configures none, and nothing is sent.
+Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, VetLayer configures none, and nothing is sent.
 
 ## Install
 
-Vetlayer is not on PyPI yet. It needs Python 3.12 or later. There are two ways to get it from the public repository.
+VetLayer is not on PyPI yet. It needs Python 3.12 or later. There are two ways to get it from the public repository.
 
 The first runs it with uv, without installing it:
 
@@ -115,7 +115,7 @@ Each row has one status:
 - `ok`: the tool list was read and the report written.
 - `auth_required`: the server answered HTTP 401 or 403.
 - `unreachable`: no connection, or no answer in time.
-- `compressed`: the server sent a compressed reply although the request asked for none; vetlayer reads uncompressed replies only.
+- `compressed`: the server sent a compressed reply although the request asked for none; VetLayer reads uncompressed replies only.
 - `error`: anything else, for example another HTTP status, a redirect to a different address, or a reply that is not a valid tool list.
 
 A scan opens an MCP session with each server, reads its tool list and closes the session, the same requests `vetlayer lint --url` makes. It calls no tool. Without `--save-tool-lists` it stores the server's name and version, its tool names, each tool's description and parameters (name, type, description and enum values, cut to fixed limits), the three annotation hints and the findings; no raw schemas. With it, each answering server's tool list is also saved as served, with descriptions, schemas and annotations.

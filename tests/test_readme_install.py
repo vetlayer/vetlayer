@@ -1,4 +1,4 @@
-"""The README says how to install and run Vetlayer today, and what exists."""
+"""The README says how to install and run VetLayer today, and what exists."""
 
 import re
 from pathlib import Path

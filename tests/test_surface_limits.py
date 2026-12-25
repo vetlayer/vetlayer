@@ -89,7 +89,7 @@ def test_the_message_names_the_limit_in_mib(stack):
     with pytest.raises(SurfaceError) as caught:
         read(stub, MIB)
     assert str(caught.value) == (
-        f"{stub.origin} sent more than 1 MiB in all; vetlayer reads at most 1 MiB from a server."
+        f"{stub.origin} sent more than 1 MiB in all; VetLayer reads at most 1 MiB from a server."
     )
 
 
@@ -127,7 +127,7 @@ def test_pages_that_each_fit_but_together_pass_the_limit_are_refused(stack):
     assert 2 <= stub.methods.count("tools/list") <= 4
     message = str(caught.value)
     assert message.startswith(f"{stub.origin} sent more than ")
-    assert " MiB in all; vetlayer reads at most " in message
+    assert " MiB in all; VetLayer reads at most " in message
     assert message.endswith(" MiB from a server.")
 
 
@@ -249,7 +249,7 @@ def test_one_tool_over_the_limit_is_refused():
             load_url(f"{stub.origin}/mcp", timeout_s=GENEROUS_TIMEOUT_S)
     assert caught.value.kind == "error"
     assert (
-        str(caught.value) == "The server listed more than 2000 tools; vetlayer reads at most 2000."
+        str(caught.value) == "The server listed more than 2000 tools; VetLayer reads at most 2000."
     )
 
 
