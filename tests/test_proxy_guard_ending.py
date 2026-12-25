@@ -5,6 +5,7 @@ import contextlib
 import errno
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -289,6 +290,79 @@ def test_a_session_ends_the_same_whether_a_server_line_could_not_be_written_for_
     assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
     assert outcome == Outcome(0, guard=GuardCounts(held=1))
     assert events(session.directory)[-1]["reason"] == "close"
+
+
+WRITES = {
+    "an answer of the proxy": lambda relay: relay._own_to_client(b"an answer\n"),
+    "a whole line": lambda relay: relay._server_chunk(b"a line of the server\n", bytearray(), 100),
+    "a line that passes the cap": lambda relay: relay._server_chunk(b"a line of", bytearray(), 5),
+    # The first piece is the 7 bytes that the first write takes.
+    "a later piece of a line over the cap": lambda relay: [
+        relay._server_chunk(piece, bytearray(), 5) for piece in (b"a line ", b"of the server")
+    ],
+}
+
+
+@pytest.mark.parametrize("what", WRITES)
+def test_a_write_to_the_client_that_raises_says_that_the_client_is_gone(
+    tmp_path, monkeypatch, what
+):
+    with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+        write_fails_part_of_the_way(monkeypatch, relay.client_out, RuntimeError("not an OSError"))
+        with pytest.raises(RuntimeError):
+            WRITES[what](relay)
+        assert relay.client_gone.is_set()
+        assert len(os.read(client_out, 100)) == 7
+
+
+@pytest.mark.parametrize(
+    "error", [OSError(errno.ENOSPC, "no space"), RuntimeError("not one")], ids=["OSError", "other"]
+)
+@pytest.mark.parametrize("writer", ["in", "out"])
+def test_a_failed_write_to_the_client_ends_the_session_by_the_grace_step_whatever_the_error(
+    tmp_path, monkeypatch, writer, error
+):
+    """The server writes one line, ignores the end of its input and is silent. The client stays
+    connected at both ends, so nothing but the failed write can end the session."""
+    real = os.write
+    pid_file = tmp_path / "pid"
+    monkeypatch.setenv("PROXY_PID_FILE", str(pid_file))
+
+    def write(target, data):
+        # The thread that relays the server writes to the client only, and the thread that
+        # answers has nothing to forward here.
+        if threading.current_thread().name == f"vetlayer-proxy-{writer}":
+            raise error
+        return real(target, data)
+
+    monkeypatch.setattr(os, "write", write)
+    timings = Timings(grace=0.3, kill_after=60.0, drain=5.0, recorder=30.0)
+    outcomes = []
+    with guarded_relay(tmp_path, argv_for("sleeper"), timings) as (relay, client_in, client_out):
+        runner = threading.Thread(target=lambda: outcomes.append(relay.run()), daemon=True)
+        runner.start()
+        try:
+            if writer == "in":
+                assert select.select([client_out], [], [], WAIT)[0]
+                assert os.read(client_out, 100) == b"ready\n"
+                os.write(client_in, line(call("delete_ticket", ARGS, 1)))
+            runner.join(WAIT)
+            assert not runner.is_alive(), "the session did not end"
+        finally:
+            kill_pid_file(pid_file)
+            runner.join(WAIT)
+        assert relay.client_gone.is_set()
+        assert not relay.client_eof.is_set()
+        assert not select.select([client_out], [], [], 0)[0]
+    assert_dead(read_pid(pid_file))
+    assert outcomes == [
+        Outcome(
+            128 + signal.SIGTERM,
+            failures=0 if isinstance(error, OSError) else 1,
+            guard=GuardCounts(held=1 if writer == "in" else 0),
+        )
+    ]
+    assert events(tmp_path / "recording")[-1]["reason"] == "timeout"
 
 
 @pytest.mark.parametrize("why", ["nobody reads", "the session is stopped"])

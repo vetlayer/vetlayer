@@ -1070,6 +1070,15 @@ class _GuardedRelay(_Relay):
                 return "gone"
         return "ok"
 
+    def _to_client(self, data: bytes) -> Written:
+        """Every write to the client, with `writing` held: `_write_all`, and a write that raises
+        says that the client is gone, as the callers do for one that gives "gone"."""
+        try:
+            return _write_all(self.client_out, data, self.stop_out)
+        except BaseException:
+            self.client_gone.set()
+            raise
+
     def _own_to_client(self, data: bytes) -> Written:
         """Write one line of the proxy's own to the client, between two lines of the server:
         "stopped", with nothing written, when the client's stream is cut."""
@@ -1080,7 +1089,7 @@ class _GuardedRelay(_Relay):
             if self.cut:
                 return "stopped"
             self.cut = True  # until all of `data` is written, also when the write raises
-            result = _write_all(self.client_out, data, self.stop_out)
+            result = self._to_client(data)
             self.cut = result != "ok"
             return result
         finally:
@@ -1101,7 +1110,7 @@ class _GuardedRelay(_Relay):
             if self.cut:
                 return "gone"
             self.cut = True  # until all of `data` is written, also when the write raises
-            result = _write_all(self.client_out, data, self.stop_out)
+            result = self._to_client(data)
             self.cut = result != "ok" or not data.endswith(b"\n")
             return result
         finally:
@@ -1160,7 +1169,7 @@ class _GuardedRelay(_Relay):
             piece = data[start:stop]
             start = stop
             if self.streaming:
-                result = _write_all(self.client_out, piece, self.stop_out)
+                result = self._to_client(piece)
                 if result != "ok":
                     return result
                 if newline >= 0:
@@ -1178,7 +1187,7 @@ class _GuardedRelay(_Relay):
                 with self.listing:
                     if self.lists:
                         self.lists_over_cap += 1
-                result = _write_all(self.client_out, bytes(unfinished) + piece, self.stop_out)
+                result = self._to_client(bytes(unfinished) + piece)
                 unfinished.clear()
                 if result != "ok":
                     return result
