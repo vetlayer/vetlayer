@@ -1,6 +1,7 @@
 """The guard, one decision at a time: every row of its decision order and every cause."""
 
 import ast
+import copy
 import dataclasses
 import hashlib
 import hmac
@@ -12,12 +13,14 @@ import vetlayer.guard as guard_module
 import vetlayer.record as record
 from vetlayer.guard import (
     CAUSES,
+    KINDS,
     OVERSIZE,
     REFUSALS,
     Decision,
     Guard,
     GuardConfig,
     names_token_param,
+    serialise,
 )
 from vetlayer.record import AMBIGUOUS, BLANK
 
@@ -1612,3 +1615,348 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     check(marked("delete_ticket", MARKS["token"]), "cap")
     check(marked(MARKS["name"], MARKS["token"]), "cap")
     assert seen == set(CAUSES)
+
+
+# Row 9: a confirmed call
+
+
+def assert_confirmed(decision: Decision, tool: str, message: dict) -> None:
+    assert decision.kind == "rewrite"
+    assert decision.guard == "confirmed"
+    assert decision.cause is None
+    assert decision.tool == tool
+    assert decision.message == message
+
+
+def test_the_kinds_of_a_decision():
+    assert KINDS == ("forward", "rewrite", "answer", "drop")
+
+
+def test_happy_path_a_held_call_is_confirmed_and_forwarded_once_without_its_token():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    first = made.decide(call("delete_ticket", {"ticket_id": 7}, request_id=1))
+    assert first.guard == "held"
+    assert made.forwarded_calls == 0
+    second = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0), 2))
+    assert_confirmed(second, "delete_ticket", call("delete_ticket", {"ticket_id": 7}, 2))
+    assert serialise(second.message) == (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call",'
+        b'"params":{"name":"delete_ticket","arguments":{"ticket_id":7}}}\n'
+    )
+    assert made.forwarded_calls == 1
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=1, dropped=0)"
+    third = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0), 3))
+    assert_refused(third, "used", 3)
+    assert made.forwarded_calls == 1
+
+
+def test_expired_a_token_confirms_until_its_last_moment_and_not_after():
+    clock = Clock()
+    tokens = Tokens()
+    made = make(clock, tokens, expires_s=30)
+    hold(made)
+    hold(made)
+    clock.now += 29.999
+    early = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_confirmed(early, "delete_ticket", call("delete_ticket", ARGS, 2))
+    clock.now += 0.001
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(1))), "expired", 2)
+    assert made.forwarded_calls == 1
+
+
+def test_reused_a_token_confirms_one_call():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    assert made.decide(confirming("delete_ticket", ARGS, tokens.token(0))).kind == "rewrite"
+    for _ in range(3):
+        assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+    assert made.forwarded_calls == 1
+
+
+def test_another_tools_token_confirms_nothing_not_even_its_own_tool_afterwards():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS)
+    hold(made, "put_ticket_by_id", ARGS)
+    wrong = made.decide(confirming("put_ticket_by_id", ARGS, tokens.token(0)))
+    assert_refused(wrong, "other_tool", 2)
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+    right = made.decide(confirming("put_ticket_by_id", ARGS, tokens.token(1)))
+    assert_confirmed(right, "put_ticket_by_id", call("put_ticket_by_id", ARGS, 2))
+    assert made.forwarded_calls == 1
+
+
+def test_changed_arguments_confirm_nothing_and_the_same_arguments_do():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", {"ticket_id": 7})
+    hold(made, "delete_ticket", {"ticket_id": 7})
+    changed = made.decide(confirming("delete_ticket", {"ticket_id": 8}, tokens.token(0)))
+    assert_refused(changed, "other_arguments", 2)
+    same = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(1)))
+    assert_confirmed(same, "delete_ticket", call("delete_ticket", {"ticket_id": 7}, 2))
+
+
+def test_cap_reached_a_confirmed_call_counts_and_then_every_call_is_refused():
+    tokens = Tokens()
+    made = make(tokens=tokens, max_calls=2)
+    hold(made)
+    hold(made)
+    assert_forwarded(made.decide(call("get_tickets")))
+    assert made.decide(confirming("delete_ticket", ARGS, tokens.token(0))).kind == "rewrite"
+    assert made.forwarded_calls == 2
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(1))), "cap", 2)
+    assert_refused(made.decide(call("get_tickets")), "cap")
+    assert_refused(made.decide(call("delete_ticket", ARGS)), "cap")
+    assert made.forwarded_calls == 2
+
+
+def test_the_second_of_33_held_calls_still_confirms():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    for number in range(33):
+        hold(made, arguments={"ticket_id": number})
+    assert made.decide(confirming("delete_ticket", {"ticket_id": 1}, tokens.token(1))).kind == (
+        "rewrite"
+    )
+    assert made.decide(confirming("delete_ticket", {"ticket_id": 32}, tokens.token(32))).kind == (
+        "rewrite"
+    )
+
+
+def test_a_string_id_confirms_and_is_kept():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), "req 7"))
+    assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, "req 7"))
+
+
+# The forwarded line
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing_else(position):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    arguments = {"ticket_id": 7, "note": {"z": 1, "a": [1.0, None, "caf\u00e9"]}}
+    hold(made, "delete_ticket", arguments)
+    sent = list(arguments.items())
+    sent.insert(position, ("confirm_token", tokens.token(0)))
+    message = {
+        "id": "c-1",
+        "trace": {"span": 4},
+        "params": {
+            "_meta": {"progressToken": "p1"},
+            "arguments": dict(sent),
+            "name": "delete_ticket",
+            "task": None,
+        },
+        "method": "tools/call",
+        "jsonrpc": "2.0",
+    }
+    before = copy.deepcopy(message)
+    decision = made.decide(message)
+    assert message == before
+    assert list(message["params"]["arguments"]) == [key for key, _ in sent]
+    expected = copy.deepcopy(before)
+    del expected["params"]["arguments"]["confirm_token"]
+    assert_confirmed(decision, "delete_ticket", expected)
+    assert decision.message is not message
+    assert decision.message["params"] is not message["params"]
+    assert decision.message["params"]["arguments"] is not message["params"]["arguments"]
+    assert serialise(decision.message) == (
+        b'{"id":"c-1","trace":{"span":4},"params":{"_meta":{"progressToken":"p1"},'
+        b'"arguments":{"ticket_id":7,"note":{"z":1,"a":[1.0,null,"caf\\u00e9"]}},'
+        b'"name":"delete_ticket","task":null},"method":"tools/call","jsonrpc":"2.0"}\n'
+    )
+    assert tokens.token(0).encode() not in serialise(decision.message)
+
+
+def test_arguments_stay_in_the_rewritten_call_when_only_the_token_was_in_them():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    made.decide(call("post_tickets"))  # held without an `arguments` key at all
+    made.decide(call("post_tickets", {}))
+    for number in range(2):
+        decision = made.decide(call("post_tickets", {"confirm_token": tokens.token(number)}, 2))
+        assert_confirmed(decision, "post_tickets", call("post_tickets", {}, 2))
+        assert serialise(decision.message) == (
+            b'{"jsonrpc":"2.0","id":2,"method":"tools/call",'
+            b'"params":{"name":"post_tickets","arguments":{}}}\n'
+        )
+
+
+def test_the_order_of_keys_is_not_part_of_the_arguments():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "post_tickets", {"title": "flat", "bike": {"brand": "x", "size": 54}, "tags": [1]})
+    reordered = {"tags": [1], "bike": {"size": 54, "brand": "x"}, "title": "flat"}
+    decision = made.decide(confirming("post_tickets", reordered, tokens.token(0)))
+    assert_confirmed(decision, "post_tickets", call("post_tickets", reordered, 2))
+    assert list(decision.message["params"]["arguments"]) == ["tags", "bike", "title"]
+
+
+def test_numbers_reach_the_upstream_as_the_values_the_proposal_showed():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    arguments = {"a": 1, "b": 1.0, "c": 10**30, "d": -0.0, "e": 1e100, "f": True}
+    hold(made, "post_tickets", arguments)
+    decision = made.decide(confirming("post_tickets", arguments, tokens.token(0)))
+    assert serialise(decision.message) == (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"post_tickets",'
+        b'"arguments":{"a":1,"b":1.0,"c":1000000000000000000000000000000,"d":-0.0,'
+        b'"e":1e+100,"f":true}}}\n'
+    )
+
+
+def test_serialise_is_one_line_of_ascii_compact_in_the_order_held():
+    message = {"b": "caf\u00e9 \u4e2d \U0001f6b2", "a": [1, 2.5, None, True, {"z": 0, "y": ""}]}
+    assert serialise(message) == (
+        b'{"b":"caf\\u00e9 \\u4e2d \\ud83d\\udeb2","a":[1,2.5,null,true,{"z":0,"y":""}]}\n'
+    )
+    hostile = {"k\n\u2028": 'a\r\nb\u2029\x85\x00\x7f"\\'}
+    line = serialise(hostile)
+    assert line == b'{"k\\n\\u2028":"a\\r\\nb\\u2029\\u0085\\u0000\\u007f\\"\\\\"}\n'
+    assert line.count(b"\n") == 1 and b"\r" not in line
+    assert all(0x20 <= byte <= 0x7E for byte in line[:-1])
+    assert json.loads(line) == hostile
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_serialise_refuses_a_number_json_cannot_say(value):
+    with pytest.raises(ValueError):
+        serialise({"x": value})
+
+
+def test_a_confirmed_line_is_read_from_bytes_and_written_as_bytes():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    first = (
+        b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_ticket",'
+        b'"arguments":{"ticket_id":7,"note":"caf\xc3\xa9\xe2\x80\xa8"}}}\n'
+    )
+    assert made.decide_line(first, 65536).guard == "held"
+    second = (
+        b' { "jsonrpc" : "2.0", "id" : 2, "method" : "tools/call", "params" : { "name" : '
+        b'"delete_ticket", "arguments" : { "note" : "caf\\u00e9\\u2028", "confirm_token" : "'
+        + tokens.token(0).encode()
+        + b'", "ticket_id" : 7 } } }\r\n'
+    )
+    decision = made.decide_line(second, 65536)
+    assert decision.kind == "rewrite"
+    assert serialise(decision.message) == (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_ticket",'
+        b'"arguments":{"note":"caf\\u00e9\\u2028","ticket_id":7}}}\n'
+    )
+
+
+def test_a_confirmed_call_the_guard_cannot_write_is_the_internal_refusal():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    message = confirming("delete_ticket", ARGS, tokens.token(0))
+    message["params"]["_meta"] = {"x": float("nan")}
+    decision = made.decide(message)
+    assert_refused(decision, "internal", 2)
+    assert decision.tool is None
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+
+
+def test_the_token_is_in_the_held_answer_and_nowhere_else():
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency={"delete_ticket": "idempotency_key"})
+    held_decision = hold(made)
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    refused = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert tokens.token(0) in json.dumps(held_decision.message)
+    for decision in (confirmed, refused):
+        assert tokens.token(0) not in json.dumps(decision.message)
+    for shown in (
+        repr(held_decision),
+        repr(confirmed),
+        repr(refused),
+        repr(made),
+        repr(vars(made)),
+    ):
+        assert tokens.token(0) not in shown
+
+
+# Idempotency
+
+IDEMPOTENT = {"post_tickets": "idempotency_key"}
+
+
+def filled(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()[:32]
+
+
+def test_a_confirmed_call_without_an_idempotency_value_gets_one_made_from_the_token():
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency=IDEMPOTENT)
+    hold(made, "post_tickets", {"title": "flat tyre"})
+    sent = {"confirm_token": tokens.token(0), "title": "flat tyre"}
+    decision = made.decide(call("post_tickets", sent, 2))
+    key = filled(tokens.token(0))
+    assert len(key) == 32 and set(key) <= set("0123456789abcdef")
+    expected = call("post_tickets", {"title": "flat tyre", "idempotency_key": key}, 2)
+    assert_confirmed(decision, "post_tickets", expected)
+    assert list(decision.message["params"]["arguments"]) == ["title", "idempotency_key"]
+    assert "idempotency_key" not in sent
+
+
+def test_two_proposals_for_the_same_call_get_different_idempotency_values():
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency=IDEMPOTENT)
+    keys = []
+    for number in range(2):
+        hold(made, "post_tickets", {"title": "flat tyre"})
+        decision = made.decide(
+            confirming("post_tickets", {"title": "flat tyre"}, tokens.token(number))
+        )
+        keys.append(decision.message["params"]["arguments"]["idempotency_key"])
+    assert keys == [filled(tokens.token(0)), filled(tokens.token(1))]
+    assert keys[0] != keys[1]
+
+
+def test_a_tool_without_an_idempotency_parameter_gets_none():
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency=IDEMPOTENT)
+    hold(made, "delete_ticket", ARGS)
+    decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2))
+
+
+@pytest.mark.parametrize("sent", ["client-key-1", "", None, 0, {"k": 1}])
+def test_an_idempotency_value_the_client_sent_is_left_alone_and_is_part_of_what_is_bound(sent):
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency=IDEMPOTENT)
+    arguments = {"idempotency_key": sent, "title": "flat tyre"}
+    held_decision = hold(made, "post_tickets", arguments)
+    assert (
+        "idempotency_key: " + json.dumps(sent, separators=(",", ":"))
+        in (held_decision.message["result"]["content"][0]["text"])
+    )
+    decision = made.decide(confirming("post_tickets", arguments, tokens.token(0)))
+    assert_confirmed(decision, "post_tickets", call("post_tickets", arguments, 2))
+
+
+def test_an_idempotency_value_cannot_be_added_changed_or_dropped_at_the_confirmation():
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency=IDEMPOTENT)
+    plain = {"title": "flat tyre"}
+    keyed = {"title": "flat tyre", "idempotency_key": "k1"}
+    hold(made, "post_tickets", plain)
+    added = made.decide(confirming("post_tickets", keyed, tokens.token(0)))
+    assert_refused(added, "other_arguments", 2)
+    hold(made, "post_tickets", keyed)
+    dropped = made.decide(confirming("post_tickets", plain, tokens.token(1)))
+    assert_refused(dropped, "other_arguments", 2)
+    hold(made, "post_tickets", keyed)
+    changed = {"title": "flat tyre", "idempotency_key": "k2"}
+    assert_refused(
+        made.decide(confirming("post_tickets", changed, tokens.token(2))), "other_arguments", 2
+    )
+    assert made.forwarded_calls == 0

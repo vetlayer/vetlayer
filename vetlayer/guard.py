@@ -1,5 +1,10 @@
 """The guard: what one client line may do while guarded tools are configured.
 
+The invariant. While the guard is on, a `tools/call` for a guarded tool reaches the upstream
+only when this session was given a proposal for that tool with those arguments and the call
+carries that proposal's token, unused and not expired. When the guard cannot tell, it does not
+forward.
+
 The guard is given one client line at a time, as `parse_message` read it, and answers with a
 `Decision`: forward the line as the bytes the client sent, forward a rewritten call instead,
 answer the client, or drop the line. It has no I/O, no logging, no clock of its own, no
@@ -7,11 +12,15 @@ threads and no environment, and it knows nothing about a transport. One `Guard` 
 session and to one caller: it is not thread-safe.
 
 The guard fails closed. A line it cannot decide is not forwarded, and an exception anywhere in
-it is a refusal (`internal`), never a forward.
+it is a refusal (`internal`), never a forward. No part of an exception is written anywhere.
+
+The decision
+============
 
 The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
-refuses one thing and passes whatever it is not about, so no check does the work of another.
-The rows, in order:
+refuses one thing and passes whatever it is not about, so no check does the work of another,
+and a call is forwarded only when every check on its way passed. No flag, option or setting
+turns a check off. The rows, in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
@@ -25,21 +34,109 @@ The rows, in order:
    being it is refused, cause `lookalike`.
 5. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
    message with any other `method`, or with none, is forwarded: the guard reads `tools/call`
-   and nothing else.
+   and nothing else, so responses, notifications and every other request pass.
 6. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
-   `params` has a key that looks like `name` or `arguments` without being it.
+   `params` has a key that looks like `name` or `arguments` without being it. Absent arguments
+   are `{}`.
 7. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
    an unguarded tool whose name folds to a guarded name cannot be called while the guard is on.
+8. A call of a tool that is not guarded is refused, cause `cap`, when the session has forwarded
+   `max_calls` calls; otherwise it is counted and forwarded as the bytes the client sent. It
+   needs no readable id.
+9. A call that names a guarded tool exactly:
+
+   a. When the value of the token parameter is exactly a str and is the token of an outstanding
+      proposal, that proposal is spent now, before anything else is decided: a token is spent by
+      any call that presents it, accepted or refused. A token is read only from the token
+      parameter of `arguments`.
+   b. An argument that looks like the token parameter without being it: `lookalike`.
+   c. No readable id: the line is dropped, cause `unreadable`.
+   d. The cap is reached: `cap`.
+   e. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
+   f. No token parameter among the arguments: the call is held. The guard makes a token, keeps
+      it with the tool, the digest of the arguments and the time, and answers the client with
+      the proposal and the token. At most 32 proposals are outstanding; the oldest goes, and its
+      token is then unknown, not used. A held call does not count toward the cap.
+   g. The value is not the token of an outstanding proposal: `used` when it is a str whose
+      SHA-256 is in the memory of spent tokens, else `unknown_token`.
+   h. The proposal was made for another tool: `other_tool`.
+   i. The proposal was made for other arguments: `other_arguments`.
+   j. The proposal is `expires_s` old or older on the clock: `expired`.
+   k. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
-all fold away. Every value read from a message is judged by its exact type.
+all fold away. Every value read from a message is judged by its exact type, never as an
+instance of a subclass.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
-`method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The answer
-is a tool result with `isError` true and one fixed sentence from `REFUSALS`, which never
-repeats anything the client sent.
+`method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
+answer to a refusal and to a held call is a JSON-RPC response with the request's id and a tool
+result: one text block and `isError` true, because nothing was done, and because a client that
+checks a successful result against the tool's output schema skips that check for an error
+result. The text of a refusal is one fixed entry of `REFUSALS`; it says what to do next and
+never repeats anything the client sent.
+
+Tokens
+======
+
+A token comes from `secrets.token_urlsafe(32)` unless the caller passes its own factory. It
+lives in memory only, in the held answer and in the guard, and is never in a repr, an exception
+or a refusal. A presented value is compared with every outstanding token with
+`hmac.compare_digest`. The memory of spent tokens holds their SHA-256 digests, never the
+tokens, at most 256, oldest out; a token that left it, was pushed out while outstanding, or
+was never issued is `unknown_token`.
+
+The binding
+===========
+
+A token is bound to the tool name and to the SHA-256 of the canonical JSON of the arguments
+without the token parameter: `json.dumps(arguments, sort_keys=True, separators=(",", ":"),
+ensure_ascii=True, allow_nan=False)`. `parse_message` has already refused repeated keys,
+numbers JSON cannot say and lone surrogates, so the value is what a strict reader sees. The
+order of keys is not part of the arguments. `1` and `1.0` are different arguments, and so are
+`true` and `1`. Nothing else of the call is bound: not its id, not `_meta`, not any other key
+of `params` or of the message.
+
+The forwarded line
+==================
+
+A confirmed call is forwarded as the client's own parsed message with two changes inside
+`params.arguments`: the token parameter is removed; and when the config names an idempotency
+parameter for the tool and the arguments have no key of that name, that key is added last with
+the first 32 hex characters of the SHA-256 of the token (UTF-8). A value the client sent for it
+is left alone; it is an argument like any other and so part of the digest. Every other key of
+the message and of `params` is kept, in the client's order, and `arguments` is present even
+when it is then empty. The client's message is not changed; the rewritten one is made of new
+dicts.
+
+The bytes are `serialise(message)`: `json.dumps(message, ensure_ascii=True, separators=(",",
+":"), allow_nan=False).encode("ascii") + b"\\n"`. One line of printable ASCII, keys in the order
+held, no white space between tokens, every other character as a `\\uXXXX` escape. What the
+upstream receives is made from the same parsed values the digest covers, so a number is written
+as Python writes the parsed value (`1.10` arrives as `1.1`), and the line can be longer than
+the one the client sent.
+
+The proposal
+============
+
+See `proposal`: client text is cut and cleaned before a person is shown it, and it is never
+evaluated. In the held answer every line of the proposal is indented, so no client text starts
+a line at the margin, where the guard's own lines are.
+
+What the guard does not do
+==========================
+
+- It cannot make an agent ask its user. A client can confirm by itself; what the guard gives is
+  two calls, a proposal to show, and a token that ties them.
+- It guards names. A tool that is not on the list passes, whatever it does.
+- It reads only `tools/call`. Every other method is relayed.
+- It reads a line as `parse_message` does and takes a look-alike to be what `fold` says. An
+  upstream that splits lines at other characters than CR and LF, or that matches names more
+  loosely than `fold`, reads lines the guard did not.
+- It does not check a config that came from a file; `GuardConfig` refuses only what would make
+  the guard unsound.
 """
 
 import hashlib
@@ -66,6 +163,7 @@ __all__ = [
     "GuardConfig",
     "names_token_param",
     "proposal",
+    "serialise",
 ]
 
 KINDS = ("forward", "rewrite", "answer", "drop")
@@ -502,6 +600,18 @@ def _digest(arguments: dict[str, Any], token_param: str) -> bytes:
     return hashlib.sha256(canonical.encode("ascii")).digest()
 
 
+def serialise(message: dict[str, Any]) -> bytes:
+    """The exact bytes of a rewritten call: one line of ASCII that ends in a line feed.
+
+    It is `json.dumps(message, ensure_ascii=True, separators=(",", ":"), allow_nan=False)`
+    encoded as ASCII, then `b"\\n"`: keys in the order the dict holds them, no white space,
+    every character outside ASCII as a `\\uXXXX` escape. A number JSON cannot say raises
+    `ValueError`.
+    """
+    text = json.dumps(message, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    return text.encode("ascii") + b"\n"
+
+
 def names_token_param(config: GuardConfig, property_name: object) -> bool:
     """True when a tool's own property is the token parameter or looks like it, so the tool
     cannot be guarded with that parameter. A name that is not exactly a str counts as one."""
@@ -656,7 +766,33 @@ class Guard:
             return self._refuse("other_arguments", message, tool)
         if not self._check_expiry(entry):
             return self._refuse("expired", message, tool)
-        return self._refuse("internal", message, tool)
+        rewritten = self._rewritten(message, params, arguments, value, tool)
+        serialise(rewritten)
+        self._forwarded_calls += 1
+        return Decision("rewrite", rewritten, "confirmed", None, tool)
+
+    def _rewritten(
+        self,
+        message: dict[Any, Any],
+        params: dict[Any, Any],
+        arguments: dict[str, Any],
+        token: str,
+        tool: str,
+    ) -> dict[Any, Any]:
+        """The confirmed call as the upstream gets it: the client's message, in new dicts,
+        with the token parameter taken out of the arguments and, when the tool has an
+        idempotency parameter the call does not carry, that parameter added last with the
+        first 32 hex characters of the SHA-256 of the token."""
+        forwarded = {
+            key: value for key, value in arguments.items() if key != self._config.token_param
+        }
+        fill = self._config.idempotency.get(tool)
+        if fill is not None and fill not in forwarded:
+            forwarded[fill] = hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
+        new_params = {
+            key: (forwarded if key == "arguments" else value) for key, value in params.items()
+        }
+        return {key: (new_params if key == "params" else value) for key, value in message.items()}
 
     def _hold(self, message: dict[Any, Any], tool: str, arguments: dict[str, Any]) -> Decision:
         """Make a proposal for the call and answer the client with it and its token."""
@@ -711,7 +847,8 @@ class Guard:
                 return "used"
         return "unknown_token"
 
-    # The checks. Each returns True for a line it lets pass.
+    # The checks. Each returns True for a line it lets pass, but for the first, which returns
+    # the refusal a failure of the guard itself gets.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
