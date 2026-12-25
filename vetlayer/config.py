@@ -55,12 +55,18 @@ Strictness. The file is refused, and the proxy stops with exit code 2 before it 
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
 unknown table or key, a table that is not a table, a value of the wrong type or outside its
 range, a `keep` entry that `Allowlist.parse` refuses, a `[guard]` table that is not as
-described above, invalid TOML, bytes that are not UTF-8, a file over 64 KiB, a path that is
-not a regular file (it is opened without blocking, so a FIFO is opened and refused from
-`fstat` without a byte being read), and a file that cannot be read. A `keep` entry with white
-space at either end or a control character is refused too, since it could never match. A
-symlink to a regular file is read. A missing file is not an error. The proxy never writes the
-file and never changes its mode.
+described above, invalid TOML, a line separator that TOML does not read as one (see below),
+bytes that are not UTF-8, a file over 64 KiB, a path that is not a regular file (it is opened
+without blocking, so a FIFO is opened and refused from `fstat` without a byte being read), and
+a file that cannot be read. A `keep` entry with white space at either end or a control
+character is refused too, since it could never match. A symlink to a regular file is read. A
+missing file is not an error. The proxy never writes the file and never changes its mode.
+
+A file that holds U+0085, U+2028 or U+2029 as the character itself, anywhere, with or without
+a `[guard]` table, is refused before it is parsed. `str.splitlines` and many editors end a
+line at these and TOML does not, so a `[guard]` header after one stands on a line of its own
+for a reader and inside a comment for TOML: such a file cannot be read one way. Written as an
+escape inside a string (`"\\u2028"`), each is a character of that string like any other.
 
 Whoever can write `<dir>/config.toml` chooses the keep list, which decides which values are
 kept in the local recording, the size cap, and what is guarded: removing the `[guard]` table,
@@ -123,6 +129,10 @@ _GUARD_KEYS = frozenset(
 )
 _TOKEN_PARAM = re.compile(r"[A-Za-z0-9_]{1,64}")
 
+# What `str.splitlines` and many editors break a line at and TOML does not: to TOML, a table
+# header after one of these is part of a comment.
+_LINE_SEPARATORS = ("\u0085", "\u2028", "\u2029")
+
 _PREFIX = "vetlayer proxy: "
 _KEEP_FORM = "is not of the form <tool>:args.<key>, <tool>:result.<key> or <tool>:error.message."
 
@@ -181,6 +191,9 @@ GUARD_CONFIG_ERRORS: Final = {
     "keep_token_param": _FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it.",
+    "line_separator": _PREFIX
+    + "config.toml has a line separator that TOML does not read as the end of a line "
+    "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
     "guard_not_enforced": _PREFIX
     + "config.toml has a [guard] table and this command does not enforce the guard, so it did "
     "not start; remove the table to relay without a guard.",
@@ -258,6 +271,8 @@ def _read(path: Path) -> str | None:
 
 
 def _build(text: str) -> Config:
+    if any(separator in text for separator in _LINE_SEPARATORS):
+        raise ConfigError("line_separator")
     try:
         document = tomllib.loads(text)
     except Exception:

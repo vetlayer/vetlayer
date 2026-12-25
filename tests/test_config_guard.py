@@ -61,6 +61,9 @@ GUARD_SENTENCES = {
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it.",
+    "line_separator": PREFIX
+    + "config.toml has a line separator that TOML does not read as the end of a line "
+    "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
     "guard_not_enforced": PREFIX
     + "config.toml has a [guard] table and this command does not enforce the guard, so it did "
     "not start; remove the table to relay without a guard.",
@@ -254,7 +257,35 @@ NOT_A_GUARDED_TOOL = [
     f'delete_ticket = "x"\npost_tickets = "{SECRET}"',
 ]
 
+# What `str.splitlines` and many editors break a line at, and TOML does not.
+LINE_SEPARATORS = ["\u0085", "\u2028", "\u2029"]
+
+# Files in which `[guard]` stands on a line of its own for a reader, and in a comment for TOML.
+GUARD_IN_A_COMMENT = [
+    '# guard the write tools{0}[guard]{0}tools = ["delete_ticket"]\n',
+    '[record]\nmax_file_mb = 8  # the cap{0}[guard]{0}tools = ["delete_ticket"]\n',
+]
+
+RAW_SEPARATOR = [
+    *GUARD_IN_A_COMMENT,
+    "{0}",
+    "# a comment{0}\n",
+    "[record]\nmax_file_mb = 8 # the cap{0}\n",
+    '[record]\nkeep = ["*:args.a{0}b"]\n',
+    "[guard]\ntools = ['delete{0}ticket']\n",
+    f'[guard]\ntools = ["{SECRET}"]\n[guard.proposal]\n"{SECRET}" = "Delete{{0}}{SECRET}"\n',
+    f"[guard]\ntools = [\"{SECRET}\"]\n[guard.idempotency]\n\"{SECRET}\" = '''key{{0}}'''\n",
+    f'[upstream]\ncommand = "{SECRET}{{0}}"\n',
+    f"[{SECRET}]{{0}}\n",
+    f"this is not toml {SECRET}{{0}}\n",
+]
+
 GUARD_REFUSED: list[tuple[str, str, int | None]] = [
+    *[
+        (shape.replace("{0}", separator), "line_separator", None)
+        for shape in RAW_SEPARATOR
+        for separator in LINE_SEPARATORS
+    ],
     *[(text, "guard_not_table", None) for text in NOT_A_TABLE],
     *[(text, "unknown_guard_key", None) for text in UNKNOWN_KEY],
     *[(text, "tools_type", None) for text in TOOLS_TYPE],
@@ -417,6 +448,51 @@ def test_the_sentence_for_an_unknown_table_names_both_tables(tmp_path):
         PREFIX + "config.toml has a table or key that is not known; "
         "the tables are [record] and [guard]."
     )
+
+
+# A line separator that TOML does not read as the end of a line
+
+
+@pytest.mark.parametrize("separator", LINE_SEPARATORS)
+@pytest.mark.parametrize("shape", GUARD_IN_A_COMMENT)
+def test_a_guard_table_after_a_line_break_toml_does_not_know_is_refused(tmp_path, shape, separator):
+    text = shape.replace("{0}", separator)
+    assert "[guard]" in text.splitlines()  # a line of its own for whatever breaks lines there
+    error = refusal(put(tmp_path, text))
+    assert error.key == "line_separator"
+    assert str(error) == GUARD_SENTENCES["line_separator"]
+
+
+def breaks_a_line(char: str) -> bool:
+    return len(("a" + char + "b").splitlines()) == 2
+
+
+def test_no_character_that_breaks_a_line_for_a_reader_hides_a_guard_table_from_toml(tmp_path):
+    breakers = [chr(code) for code in range(0x110000) if breaks_a_line(chr(code))]
+    assert set(LINE_SEPARATORS) < set(breakers) and "\n" in breakers
+    for char in breakers:
+        for shape in GUARD_IN_A_COMMENT:
+            text = shape.replace("{0}", char)
+            directory = put(tmp_path, text)
+            if char == "\n":
+                assert load_config(directory).guard is not None
+            else:
+                expected = "line_separator" if char in LINE_SEPARATORS else "bad_toml"
+                assert refusal(directory).key == expected, hex(ord(char))
+
+
+def test_a_carriage_return_with_a_line_feed_ends_a_line_for_toml_too(tmp_path):
+    text = '# guard the write tools\r\n[guard]\r\ntools = ["delete_ticket"]\r\n'
+    assert load_config(put(tmp_path, text)).guard.tools == frozenset({"delete_ticket"})
+
+
+def test_the_line_separator_is_looked_for_before_the_file_is_parsed(tmp_path, monkeypatch):
+    def parsed(text):
+        raise AssertionError("the file was parsed")
+
+    monkeypatch.setattr("vetlayer.config.tomllib.loads", parsed)
+    for separator in LINE_SEPARATORS:
+        assert refusal(put(tmp_path, f"# x{separator}\n")).key == "line_separator"
 
 
 # A marked value in every position of the table, then one thing wrong at a time.
@@ -1072,3 +1148,30 @@ def test_loading_a_file_with_the_table_never_writes_or_changes_it(tmp_path):
     assert stat.S_IMODE(after.st_mode) == 0o640
     assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
     assert sorted(found.name for found in directory.iterdir()) == ["config.toml"]
+
+
+# A line separator written as an escape inside a string is a character of the string
+
+ESCAPES = {"\\u0085": "\u0085", "\\u2028": "\u2028", "\\u2029": "\u2029"}
+
+
+@pytest.mark.parametrize("escape", ESCAPES)
+def test_a_line_separator_written_as_an_escape_inside_a_template_is_read(tmp_path, escape):
+    text = under("proposal", f'delete_ticket = "Delete{escape}ticket {{ticket_id}}"')
+    assert not any(separator in text for separator in LINE_SEPARATORS)
+    found = loaded(tmp_path, text)
+    assert found.proposals["delete_ticket"] == "Delete" + ESCAPES[escape] + "ticket {ticket_id}"
+
+
+@pytest.mark.parametrize("escape", ["\\u2028", "\\u2029"])
+@pytest.mark.parametrize("table", ["", "[guard]\n"])
+def test_a_line_separator_written_as_an_escape_inside_a_keep_entry_is_read(tmp_path, escape, table):
+    text = f'[record]\nkeep = ["*:args.a{escape}b"]\n{table}'
+    found = load_config(put(tmp_path, text))
+    assert found.allowlist == Allowlist.parse(["*:args.a" + ESCAPES[escape] + "b"])
+
+
+def test_the_escape_of_a_control_character_is_refused_where_the_character_is(tmp_path):
+    error = refusal(put(tmp_path, '[record]\nkeep = ["*:args.a\\u0085b"]\n'))
+    assert error.key == "keep_entry"
+    assert str(error) == sentence("keep_entry", 0)
