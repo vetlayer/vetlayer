@@ -201,7 +201,7 @@ the guard's own lines are.
 
 See `proposal` for what a person is shown: client text is cut and cleaned first, an argument
 name is a JSON string wherever it stands, what is left out is stated, what the call carries
-beside its arguments is named, and no text is ever evaluated.
+beside its arguments is named in the order the client sent it, and no text is ever evaluated.
 
 What the guard does not do
 ==========================
@@ -593,7 +593,9 @@ def proposal(
     When the call carries anything beside its arguments, one line after the arguments (after
     the line of arguments not shown, when there is one) names those keys, as JSON strings
     like argument names, and says that their values are not shown and are part of what is
-    confirmed. The line is at most 500 characters; the names that do not fit are counted.
+    confirmed. The names stand in the order of `beside`, which for a held call is the order
+    the client sent them in. The line is at most 500 characters: names are added in that
+    order while the line fits, and the rest are counted.
 
     The whole proposal is at most 4,000 characters. A proposal that left anything out says so:
     a cut value or name says how many characters, the lines say how many arguments are not
@@ -613,8 +615,8 @@ def proposal(
 
 def _beside(names: list[str]) -> tuple[list[str], bool]:
     """The line that names what a call carries beside its arguments, as a list of one line or
-    of none, and whether a character of a name was replaced. Names are added while the line
-    stays within MAX_BESIDE_CHARS; the rest are counted."""
+    of none, and whether a character of a name was replaced. Names are added in the order
+    given while the line stays within MAX_BESIDE_CHARS; the rest are counted."""
     if not names:
         return [], False
     named: list[str] = []

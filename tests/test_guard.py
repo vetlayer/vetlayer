@@ -2274,6 +2274,25 @@ def test_a_held_call_says_what_it_carries_beside_its_arguments():
     assert "delete_all_customer_tickets" not in json.dumps(made.decide(message).message)
 
 
+def test_a_held_call_names_what_it_carries_in_the_order_the_client_sent_it():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    message = call(
+        "delete_ticket",
+        {"ticket_id": 7},
+        task={"ttl": 60000},
+        _meta={"progressToken": "p"},
+        inputResponses=CASCADE,
+        a_first=1,
+    )
+    shown = (
+        'Tool: delete_ticket\n"ticket_id": 7\n'
+        'Beside its arguments the call carries: "task", "inputResponses", "a_first". '
+        "Their values are not shown and are part of what is confirmed."
+    )
+    assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
+
+
 def test_arguments_stay_in_the_rewritten_call_when_only_the_token_was_in_them():
     tokens = Tokens()
     made = make(tokens=tokens)
