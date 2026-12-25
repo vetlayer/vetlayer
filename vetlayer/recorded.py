@@ -1,0 +1,99 @@
+"""The input of the lint rules that read recordings, made from the index and the session files.
+
+The recordings are opened as `vetlayer report` opens them: the index is rebuilt when it is
+stale, and a directory or index that cannot be used raises `ReportError` with one of the fixed
+sentences of the index. A directory with no sessions gives empty streams.
+
+Only counts and tool names leave this module. The per-session and per-call numbers are rows of
+the index, each checked for its type; a row with a value of the wrong type is left out and
+counted in `Loaded.skipped`. The words of a kept error message come from `error_words`, which
+counts them where the text is read. Nothing here prints or writes.
+"""
+
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from vetlayer.index import MAX_COUNT, UNUSABLE, error_words
+from vetlayer.record import MAX_NAME
+from vetlayer.report import ReportError, Source, open_recordings
+from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
+
+__all__ = ["Loaded", "read_recordings"]
+
+_WINDOW = "(? IS NULL OR s.last_event >= ?)"
+_SESSIONS = f"SELECT s.tool_calls FROM sessions AS s WHERE {_WINDOW} ORDER BY s.id"
+# `calls` is the outer loop so that its primary key (session, seq) gives the order.
+_ANSWERS = (
+    "SELECT c.tool, c.bytes FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
+    f"WHERE {_WINDOW} ORDER BY c.session, c.seq"
+)
+
+
+def _count(value: object) -> int | None:
+    if type(value) is int and 0 <= value <= MAX_COUNT:
+        return value
+    return None
+
+
+def _session(row: tuple[Any, ...]) -> int | None:
+    return _count(row[0])
+
+
+def _answer(row: tuple[Any, ...]) -> Answer | None:
+    tool, size = row
+    if not (isinstance(tool, str) and 0 < len(tool) <= MAX_NAME and tool.isprintable()):
+        return None
+    if size is None:
+        return Answer(tool, None)
+    checked = _count(size)
+    return None if checked is None else Answer(tool, checked)
+
+
+def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
+    """`rows`, with a failure of the database made the index's fixed refusal."""
+    try:
+        yield from rows
+    except sqlite3.Error:
+        raise ReportError(UNUSABLE) from None
+
+
+def _errors(directory: Path) -> Iterator[ErrorFact]:
+    for tool, words in error_words(directory):
+        yield ErrorFact(tool, words)
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """The rules' input and the number of index rows that could not be used so far (final once
+    every stream has been read)."""
+
+    recorded: Recorded
+    skipped: Callable[[], int]
+
+
+@contextmanager
+def read_recordings(directory: Path) -> Iterator[Loaded]:
+    """The recordings in `directory` as `Recorded`, valid inside the `with` block.
+
+    Each stream is read once, lazily. Raises `ReportError` with a fixed sentence, on entry or
+    while a stream is read, when the directory or the index cannot be used.
+    """
+    directory = Path(directory)
+    connection = open_recordings(directory)
+    if connection is None:
+        yield Loaded(Recorded([], [], []), lambda: 0)
+        return
+    try:
+        source = Source(connection)
+        recorded = Recorded(
+            sessions=_unusable(source.rows("sessions", _SESSIONS, _session)),
+            answers=_unusable(source.rows("answers", _ANSWERS, _answer)),
+            errors=_errors(directory),
+        )
+        yield Loaded(recorded, lambda: source.skipped)
+    finally:
+        connection.close()

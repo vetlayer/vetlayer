@@ -7,6 +7,7 @@ import pytest
 
 PACKAGE = Path(__file__).resolve().parent.parent / "vetlayer"
 MODULES = [
+    "recorded.py",
     "rules/recorded.py",
     "rules/r8.py",
     "rules/r12.py",
