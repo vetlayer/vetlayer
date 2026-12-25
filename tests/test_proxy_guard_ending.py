@@ -2,6 +2,7 @@
 unfinished, and the endings of `test_proxy_ending.py` hold with the guard on."""
 
 import contextlib
+import errno
 import json
 import os
 import signal
@@ -90,6 +91,23 @@ def guarded_relay(tmp_path: Path, argv: list[str], timings: Timings) -> Iterator
                 os.close(descriptor)
 
 
+def decisions_wait(monkeypatch) -> tuple[threading.Event, list[bytes]]:
+    """An event the guard waits for before it decides a line that names `delete_ticket`, and the
+    lines it was asked to decide so far."""
+    release = threading.Event()
+    decided: list[bytes] = []
+    real = Guard.decide_line
+
+    def decide_line(guard, text, max_line):
+        decided.append(text)
+        if b"delete_ticket" in text:
+            assert release.wait(WAIT)
+        return real(guard, text, max_line)
+
+    monkeypatch.setattr(Guard, "decide_line", decide_line)
+    return release, decided
+
+
 # The server's stream ends inside a line: no line of the proxy's own is written after it
 
 UNFINISHED = {"under the cap": '{"partial":', "over the cap": '{"partial":"' + "u" * 2 * CAP}
@@ -156,6 +174,68 @@ def test_an_answer_that_is_not_written_after_the_stream_does_not_say_that_the_cl
 
 
 # An answer that cannot be written
+
+
+def write_fails_part_of_the_way(monkeypatch, descriptor: int, error: Exception) -> None:
+    """The first write to `descriptor` takes 7 bytes, the second raises `error`, and every later
+    one succeeds."""
+    real = os.write
+    outcomes = iter(["short", "fails"])
+
+    def write(target, data):
+        outcome = next(outcomes, "whole") if target == descriptor else "whole"
+        if outcome == "fails":
+            raise error
+        return real(target, bytes(data)[:7] if outcome == "short" else data)
+
+    monkeypatch.setattr(os, "write", write)
+
+
+def test_no_answer_is_written_behind_a_server_line_whose_write_failed_part_of_the_way(
+    tmp_path, monkeypatch
+):
+    """The error passes, as that of a full disk can: a later write would succeed."""
+    with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+        full = OSError(errno.ENOSPC, "no space")
+        write_fails_part_of_the_way(monkeypatch, relay.client_out, full)
+        assert relay._whole_lines([b"a line of the server\n"]) == "gone"
+        assert relay._own_to_client(b"own\n") == "stopped"
+        assert os.read(client_out, 100) == b"a line "
+
+
+def test_no_answer_is_written_behind_a_server_line_whose_write_raised(tmp_path, monkeypatch):
+    with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+        write_fails_part_of_the_way(monkeypatch, relay.client_out, RuntimeError("not an OSError"))
+        with pytest.raises(RuntimeError):
+            relay._whole_lines([b"a line of the server\n"])
+        assert relay._own_to_client(b"own\n") == "stopped"
+        assert os.read(client_out, 100) == b"a line "
+
+
+@pytest.mark.parametrize("why", ["nobody reads", "an error that passes"])
+def test_a_session_ends_the_same_whether_a_server_line_could_not_be_written_for_long_or_once(
+    tmp_path, monkeypatch, why
+):
+    """The guard gives its decision about a guarded call only once the write of a server line
+    has failed. Nothing more is written to the client or decided, and nothing is a failure."""
+    release, decided = decisions_wait(monkeypatch)
+    with Session(tmp_path, config(), answers={"5": "a line of the server"}) as session:
+        session.works(100)
+        if why == "nobody reads":
+            session.stop_reading()
+        else:
+            full = OSError(errno.ENOSPC, "no space")
+            write_fails_part_of_the_way(monkeypatch, session.out_w, full)
+            session.shown.append(b"a line ")
+        lines = [line(ping(5)), line(call("delete_ticket", ARGS, 1)), line(ping(2))]
+        session.send(b"".join(lines))
+        session.forwarded.append(lines[0])
+        wait_until(lambda: not pump_alive("out"), what="the write of the server's line to fail")
+        release.set()
+        outcome = session.finish()
+    assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
+    assert outcome == Outcome(0, guard=GuardCounts(held=1))
+    assert events(session.directory)[-1]["reason"] == "close"
 
 
 @pytest.mark.parametrize("why", ["nobody reads", "the session is stopped"])
