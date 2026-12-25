@@ -89,7 +89,6 @@ UNREADABLE = {
     "a result without tools": {"jsonrpc": "2.0", "id": 1, "result": {}},
     "tools that are no list": {"jsonrpc": "2.0", "id": 1, "result": {"tools": {"a": DELETE}}},
     "a result that is no object": {"jsonrpc": "2.0", "id": 1, "result": [DELETE]},
-    "a request of the server with the same id": {"jsonrpc": "2.0", "id": 1, "method": "roots/list"},
 }
 
 
@@ -105,6 +104,59 @@ def test_an_answer_that_cannot_be_read_is_relayed_as_it_is_and_its_id_is_forgott
         assert [session.read_line(), session.read_line()] == session.shown
         outcome = session.finish()
     assert outcome.guard == GuardCounts(lists_as_sent=1)
+
+
+SERVER_REQUESTS = {
+    "roots": {"jsonrpc": "2.0", "id": 1, "method": "roots/list"},
+    "sampling": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "sampling/createMessage",
+        "params": {"messages": [], "maxTokens": 10},
+    },
+    "elicitation": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "elicitation/create",
+        "params": {"message": "Which ticket?", "requestedSchema": {"type": "object"}},
+    },
+    "a method and a result": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "roots/list",
+        "result": {"tools": [DELETE]},
+    },
+    "a result and a method that is null": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"tools": [DELETE]},
+        "method": None,
+    },
+    "a notification that carries the id in a result": {
+        "jsonrpc": "2.0",
+        "method": "notifications/message",
+        "id": 1,
+        "result": {},
+    },
+}
+
+
+@pytest.mark.parametrize("what", SERVER_REQUESTS)
+def test_a_message_of_the_server_with_a_method_is_not_the_answer_and_the_id_stays_remembered(
+    tmp_path, what
+):
+    """The two sides number their requests on their own, so a request of the server can carry
+    the id of the client's `tools/list`: it is relayed as sent, twice here, and the answer that
+    follows is extended."""
+    request, real = SERVER_REQUESTS[what], answer([READ, DELETE])
+    answers = {"1": [as_server(request), as_server(request), as_server(real), as_server(real)]}
+    with Session(tmp_path, config(), answers=answers) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        session.shown += [as_sent(request), as_sent(request), extended(real), as_sent(real)]
+        assert [session.read_line() for _ in range(4)] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_extended=1)
 
 
 def test_an_answer_over_the_cap_is_relayed_as_it_is_and_counted(tmp_path, monkeypatch):

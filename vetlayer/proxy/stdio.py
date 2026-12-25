@@ -121,8 +121,11 @@ session starts.
 - The tool list. When a forwarded line is a request whose `method` is exactly `tools/list`,
   with an id that pairing accepts, its id is remembered by kind and value before the line is
   written; `MAX_LISTS` are remembered, the oldest forgotten first. While none is remembered no
-  server line is parsed. While one is, each whole server line is parsed, and a message with a
-  remembered id is that request's answer, whatever it holds; the id is forgotten.
+  server line is parsed. While one is, each whole server line is parsed, and a message
+  without a `method` key that has a remembered id is that request's answer, whatever else it
+  holds; the id is forgotten. A message with a `method` key is a request or a notification of
+  the server, which numbers its requests on its own: it is relayed as sent, and an id it
+  shares with a remembered request stays remembered.
   `Guard.tool_list_answer` then adds the token parameter and one fixed sentence to the entry
   of each guarded tool whose schema it can extend safely. A changed answer is made of the same
   parsed values, in dicts and a list the guard made, written by `serialise`; an answer in
@@ -1135,16 +1138,19 @@ class _GuardedRelay(_Relay):
         as the server sent it or, for the answer to a remembered `tools/list` that the guard
         extends, what `serialise` gives for the extended message.
 
-        No line is parsed while no request is remembered. A dict whose id is remembered, by
-        kind and by value, is the answer to that request, whatever it holds, and the id is
-        forgotten. It never raises: a line it fails on is the server's.
+        No line is parsed while no request is remembered. A dict without a `method` key whose
+        id is remembered, by kind and by value, is the answer to that request, whatever else it
+        holds, and the id is forgotten. A dict with a `method` key is a request or a
+        notification of the server, which numbers its requests on its own: it is the server's
+        line, and an id it shares with a remembered request stays remembered. It never raises:
+        a line it fails on is the server's.
         """
         try:
             with self.listing:
                 if not self.lists:
                     return line
             message = parse_message(line)
-            if type(message) is not dict or "id" not in message:
+            if type(message) is not dict or "id" not in message or "method" in message:
                 return line
             kind = id_kind(message["id"])
             if kind is None:
