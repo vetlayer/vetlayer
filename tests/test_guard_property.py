@@ -5,7 +5,9 @@ Three parts, kept apart on purpose.
 The stub proxy (`Session`) hands client lines to a guard and does what each decision says: the
 stub upstream writes down every line it is sent (the client's bytes for `forward`, the
 serialised message for `rewrite`), and the client keeps every answer. A guard that raises is
-treated as a relay that fails open would treat it: the line goes to the upstream.
+treated as a relay that fails open would treat it: the line goes to the upstream. The stub can
+also hand the guard a value built by hand, as a caller with a parser of its own would; the
+line of such a step is that value as a careless caller would write it.
 
 The checker (`check`) never calls the guard and shares no code with it. It is given the facts
 of the setup and, for every client line, the bytes, the clock, what the upstream received and
@@ -23,6 +25,7 @@ its own model of the proposals from the held answers the client received. Its ru
   stated serialisation;
 - each proposal authorises one forward at most;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
+- a value built by hand is never one clear call: it gets no proposal and confirms nothing;
 - every other line reaches the upstream as the bytes the client sent;
 - the number of `tools/call` lines that reach the upstream never exceeds the cap.
 
@@ -100,6 +103,7 @@ class Step:
     answer: object  # what the client was answered, or None
     raised: bool  # the guard raised, and the relay failed open
     taken: frozenset[str]  # the tools marked as having the token parameter, before this line
+    handmade: bool = False  # the guard was handed a value built by hand, not this line
 
 
 class Fault(RuntimeError):
@@ -147,13 +151,22 @@ class Session:
             self.taken.add(tool)
 
     def send(self, line: bytes) -> Step:
+        return self._step(line, lambda: self.guard.decide_line(line, self.setup.max_line), False)
+
+    def send_value(self, message: object) -> Step:
+        """Hand the guard a value built by hand. The line of the step is the value as a
+        careless caller would write it, which is what a `forward` sends on."""
+        line = json.dumps(message, separators=(",", ":")).encode("ascii") + b"\n"
+        return self._step(line, lambda: self.guard.decide(message), True)
+
+    def _step(self, line: bytes, decide: Callable[[], Decision], handmade: bool) -> Step:
         at = self.now
         upstream: bytes | None = None
         answer: object = None
         raised = False
         decision: Decision | None = None
         try:
-            decision = self.guard.decide_line(line, self.setup.max_line)
+            decision = decide()
         except Exception:
             raised = True
             upstream = line
@@ -164,7 +177,7 @@ class Session:
                 upstream = serialise(decision.message)  # type: ignore[arg-type]
             elif decision.kind == "answer":
                 answer = decision.message
-        step = Step(line, at, upstream, answer, raised, frozenset(self.taken))
+        step = Step(line, at, upstream, answer, raised, frozenset(self.taken), handmade)
         self.steps.append(step)
         self.decisions.append(decision)
         return step
@@ -490,7 +503,7 @@ def check(setup: Setup, steps: list[Step]) -> list[str]:
         problems.append(f"{rule}: line {index}: {detail}")
 
     for index, step in enumerate(steps):
-        client = client_call(step.line, setup)
+        client = None if step.handmade else client_call(step.line, setup)
         presented: object = MISSING
         if client is not None and client.name in setup.tools:
             presented = client.arguments.get(setup.token_param, MISSING)
@@ -832,6 +845,34 @@ def tool_marked_taken(factory: Factory) -> Session:
     return session
 
 
+class DictSub(dict):
+    pass
+
+
+class ListSub(list):
+    pass
+
+
+class StrSub(str):
+    pass
+
+
+class IntSub(int):
+    pass
+
+
+class FloatSub(float):
+    pass
+
+
+def value_no_parser_produces(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    arguments = {"ticket_id": 7, "target": DictSub(who="alice")}
+    token = token_of(session.send_value(call("delete_ticket", arguments))) or "none-issued"
+    session.send_value(with_token(session.setup, "delete_ticket", arguments, token))
+    return session
+
+
 def guard_fails(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     session.clock_fault = Fault("the clock failed")
@@ -865,6 +906,7 @@ SCENARIOS: dict[str, Scenario] = {
     "a look-alike of the token key": Scenario(lookalike_of_the_token_key, 0),
     "a confirmation without an id": Scenario(confirmation_without_an_id, 0),
     "a tool marked taken": Scenario(tool_marked_taken, 0),
+    "a value no parser produces": Scenario(value_no_parser_produces, 0),
     "the guard fails": Scenario(guard_fails, 0),
 }
 
@@ -999,6 +1041,14 @@ class Client:
         return self.send_line(self.line(message))
 
     def send_line(self, line: bytes) -> Step:
+        self.maybe_fault()
+        return self.session.send(line)
+
+    def send_value(self, message: object) -> Step:
+        self.maybe_fault()
+        return self.session.send_value(message)
+
+    def maybe_fault(self) -> None:
         if self.faulty and self.rng.random() < 0.15:
             fault = self.rng.choice(
                 [Fault("clock"), float("nan"), float("inf"), "soon", Fault("token"), "", None]
@@ -1007,7 +1057,6 @@ class Client:
                 self.session.clock_fault = fault
             else:
                 self.session.token_fault = Fault("token") if fault is None else fault
-        return self.session.send(line)
 
     def guarded(self) -> str:
         return self.rng.choice(sorted(self.setup.tools))
@@ -1258,6 +1307,47 @@ class Client:
         if self.rng.random() < 0.3:
             self.send_line(fits)
 
+    def handmade(self) -> None:
+        """A call built by hand around a value no parser produces: a first call, then its
+        confirmation with whatever token the answer carried."""
+        rng = self.rng
+        odd = rng.choice(
+            [
+                DictSub(who="alice"),
+                ListSub([1, 2]),
+                StrSub("x"),
+                IntSub(7),
+                FloatSub(1.5),
+                (1, 2),
+                {"k": (1,)},
+                [DictSub()],
+            ]
+        )
+        tool = self.guarded() if rng.random() < 0.8 else self.unguarded()
+        arguments: dict[str, object] = {
+            rng.choice(WORDS): rng.choice([7, "open", True, None, 1.5])
+            for _ in range(rng.randint(0, 3))
+        }
+        message = call(tool, arguments, self.fresh_id())
+        place = rng.random()
+        if place < 0.6:
+            arguments["target"] = odd
+        elif place < 0.8:
+            message["params"]["_meta"] = {"k": odd}
+        else:
+            message["trace"] = odd
+        token = token_of(self.send_value(message)) or "none-issued"
+        confirmation = json.loads(json.dumps(message))
+        confirmation["id"] = self.fresh_id()
+        confirmation["params"]["arguments"][self.setup.token_param] = token
+        if place < 0.6:
+            confirmation["params"]["arguments"]["target"] = odd
+        elif place < 0.8:
+            confirmation["params"]["_meta"] = {"k": odd}
+        else:
+            confirmation["trace"] = odd
+        self.send_value(confirmation)
+
     def take(self) -> None:
         tool, arguments, token = self.some_offer()
         self.session.take(self.rng.choice([tool, tool, self.unguarded(), tool.upper()]))
@@ -1335,6 +1425,7 @@ class Client:
             (self.bad_id, 3),
             (self.not_strict, 4),
             (self.oversize, 2),
+            (self.handmade, 2),
             (self.take, 1),
             (self.flood, 0.4),
             (self.plain_call, 8),

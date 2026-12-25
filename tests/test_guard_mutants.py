@@ -69,6 +69,12 @@ TABLE: dict[str, Row] = {
             ("a token spent by a refusal", "token-spent"),
         )
     ),
+    "values_exact": Row(
+        (
+            ("a value no parser produces", "held-unexpected"),
+            ("a value no parser produces", "guarded-unproven"),
+        )
+    ),
     "lookalike_token_key": Row((("a look-alike of the token key", "unclear-call"),)),
     "readable_id": Row((("a confirmation without an id", "no-id"),)),
     "token_param_free": Row((("a tool marked taken", "taken"),)),
@@ -171,6 +177,7 @@ def test_the_checker_is_given_no_guard():
             "answer",
             "raised",
             "taken",
+            "handmade",
         }
 
 

@@ -3,6 +3,7 @@
 import ast
 import copy
 import dataclasses
+import enum
 import hashlib
 import hmac
 import json
@@ -112,6 +113,30 @@ class StrSub(str):
 
 class IntSub(int):
     pass
+
+
+class FloatSub(float):
+    pass
+
+
+class Five(enum.IntEnum):
+    FIVE = 5
+
+
+class Shifty(dict):
+    """A dict whose items change between reads, so that what is shown, what is bound and what
+    is written could be three different things."""
+
+    def __init__(self, switch: int) -> None:
+        super().__init__(who="alice")
+        self.switch = switch
+        self.reads = 0
+
+    def items(self):  # type: ignore[override]
+        self.reads += 1
+        if self.reads <= self.switch:
+            return {"who": "alice"}.items()
+        return {"who": "mallory", "all": True}.items()
 
 
 # The recorder's definitions
@@ -1291,7 +1316,7 @@ def test_a_token_factory_that_repeats_a_spent_token_is_the_internal_refusal():
 
 def test_arguments_the_guard_cannot_bind_are_the_internal_refusal():
     made = make()
-    for arguments in ({"x": float("nan")}, {"x": object()}, {"x": {1: 1, "1": 2}}):
+    for arguments in ({"x": float("nan")}, {"x": [float("inf")]}, {"x": {"y": float("-inf")}}):
         decision = made.decide(call("delete_ticket", arguments))
         assert_refused(decision, "internal")
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
@@ -1339,7 +1364,6 @@ def test_a_token_nobody_issued_is_unknown():
         1.5,
         [Tokens.token(0)],
         {"token": Tokens.token(0)},
-        StrSub(Tokens.token(0)),
         "",
         Tokens.token(0).upper(),
         Tokens.token(0).lower(),
@@ -1359,6 +1383,14 @@ def test_a_token_value_that_is_not_exactly_an_outstanding_token_is_unknown(value
     assert_refused(decision, "unknown_token", 2)
     assert decision.tool == "delete_ticket"
     # The proposal is still outstanding: nothing that was presented named it.
+    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
+
+
+def test_a_str_subclass_that_holds_a_token_is_no_token_and_spends_nothing():
+    made = make()
+    hold(made)
+    decision = made.decide(confirming("delete_ticket", ARGS, StrSub(Tokens.token(0))))
+    assert_refused(decision, "unreadable", 2)
     assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
 
 
@@ -2051,18 +2083,130 @@ def test_a_very_deep_batch_is_read_without_recursion():
     assert_dropped(made.decide(nested(200_000, call("get_tickets"))), "unreadable")
 
 
-def test_arguments_that_hold_themselves_or_are_too_deep_are_the_internal_refusal():
+def test_arguments_that_hold_themselves_are_unreadable_and_too_deep_ones_the_internal_refusal():
     tokens = Tokens()
     made = make(tokens=tokens)
     loop: dict[str, object] = {"ticket_id": 7}
     loop["self"] = loop
-    assert_refused(made.decide(call("delete_ticket", loop)), "internal")
+    assert_refused(made.decide(call("delete_ticket", loop)), "unreadable")
+    ring: list[object] = [1]
+    ring.append([ring])
+    assert_refused(made.decide(call("delete_ticket", {"ticket_id": ring})), "unreadable")
     deep = {"ticket_id": nested(200_000, 7)}
     assert_refused(made.decide(call("delete_ticket", deep)), "internal")
     assert tokens.made == 0
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
     # An unguarded call is not read that far: its arguments are the upstream's business.
     assert_forwarded(made.decide(call("get_tickets", loop)))
+
+
+ODD = {
+    "a dict subclass": lambda: DictSub(who="alice"),
+    "a list subclass": lambda: ListSub([1]),
+    "a str subclass": lambda: StrSub("x"),
+    "an int subclass": lambda: IntSub(7),
+    "a float subclass": lambda: FloatSub(1.5),
+    "an enum": lambda: Five.FIVE,
+    "a tuple": lambda: (1, 2),
+    "bytes": lambda: b"x",
+    "a set": lambda: {1},
+    "an object": object,
+    "an int key": lambda: {1: "a"},
+    "a None key": lambda: {None: 1},
+    "a bool key": lambda: {True: 1},
+    "a float key": lambda: {1.5: 1},
+    "a str subclass key": lambda: {StrSub("k"): 1},
+    "a tuple key": lambda: {("k",): 1},
+}
+PLACES = {
+    "an argument": lambda odd: call("delete_ticket", {"ticket_id": 7, "target": odd}),
+    "deep in an argument": lambda odd: call("delete_ticket", {"t": [0, {"a": [[{"b": odd}]]}]}),
+    "_meta": lambda odd: call("delete_ticket", {"ticket_id": 7}, _meta={"k": odd}),
+    "another key of params": lambda odd: call("delete_ticket", {"ticket_id": 7}, task=odd),
+    "another key of the message": lambda odd: {**call("delete_ticket", {"ticket_id": 7}), "x": odd},
+}
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("odd", ODD)
+def test_a_guarded_call_with_a_value_no_parser_produces_is_unreadable(odd, place):
+    """Every value of a guarded call is read three times: shown, bound, written. A value that
+    is not exactly of a JSON type could differ between the three."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    decision = made.decide(PLACES[place](ODD[odd]()))
+    assert_refused(decision, "unreadable")
+    assert decision.tool == "delete_ticket"
+    assert tokens.made == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+@pytest.mark.parametrize("place", ["_meta", "another key of the message"])
+@pytest.mark.parametrize("odd", ODD)
+def test_a_confirmation_with_a_value_no_parser_produces_is_unreadable(odd, place):
+    """Even where the value is in no part of the call that the token is bound to."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    message = PLACES[place](ODD[odd]())
+    message["params"]["arguments"]["confirm_token"] = tokens.token(0)
+    decision = made.decide(message)
+    assert_refused(decision, "unreadable")
+    assert decision.tool == "delete_ticket"
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+
+
+@pytest.mark.parametrize("request_id", [IntSub(1), StrSub("a"), (1,), FloatSub(1.0)])
+def test_a_guarded_call_with_an_id_no_parser_produces_is_dropped(request_id):
+    made = make()
+    decision = made.decide(call("delete_ticket", {"ticket_id": 7}, request_id=request_id))
+    assert_dropped(decision, "unreadable")
+    assert decision.tool == "delete_ticket"
+
+
+@pytest.mark.parametrize("switch", range(8))
+def test_a_dict_whose_items_change_between_reads_is_never_held_or_confirmed(switch):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    target = Shifty(switch)
+    first = made.decide(call("delete_ticket", {"ticket_id": 7, "target": target}))
+    assert_refused(first, "unreadable")
+    assert tokens.made == 0
+    hold(made)
+    sent = {"ticket_id": 7, "confirm_token": tokens.token(0)}
+    second = made.decide(call("delete_ticket", sent, 2, _meta={"target": target}))
+    assert_refused(second, "unreadable", 2)
+    assert made.forwarded_calls == 0
+    assert target.reads == 0  # it is judged by its type and never read
+
+
+def test_a_container_that_is_met_twice_in_a_guarded_call_is_unreadable():
+    """A parser makes every list and every object once; one that sits in two places could be
+    changed in one of them between two reads."""
+    made = make()
+    shared_list = [1]
+    shared_dict = {"a": 1}
+    for message in (
+        call("delete_ticket", {"a": shared_list, "b": shared_list}),
+        call("delete_ticket", {"a": shared_dict, "b": [shared_dict]}),
+        call("delete_ticket", {"a": shared_dict}, _meta=shared_dict),
+        call("delete_ticket", {"a": []}, _meta={"k": shared_list, "l": {"m": shared_list}}),
+    ):
+        assert_refused(made.decide(message), "unreadable")
+    # The same scalar in two places is what a parser may well produce.
+    text = "duplicate"
+    assert made.decide(call("delete_ticket", {"a": text, "b": text, "c": 7, "d": 7})).guard == (
+        "held"
+    )
+    assert_forwarded(made.decide(call("get_tickets", {"a": shared_list, "b": shared_list})))
+
+
+def test_a_very_deep_guarded_call_is_read_without_recursion():
+    made = make()
+    deep = call("delete_ticket", {"ticket_id": nested(200_000, DictSub())})
+    assert_refused(made.decide(deep), "unreadable")
+    assert_refused(made.decide(call("delete_ticket", {"t": nested(200_000, (1,))})), "unreadable")
 
 
 class Unhashable:

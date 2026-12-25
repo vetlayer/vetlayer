@@ -50,20 +50,25 @@ turns a check off. The rows, in order:
       proposal, that proposal is spent now, before anything else is decided: a token is spent by
       any call that presents it, accepted or refused. A token is read only from the token
       parameter of `arguments`.
-   b. An argument that looks like the token parameter without being it: `lookalike`.
-   c. No readable id: the line is dropped, cause `unreadable`.
-   d. The cap is reached: `cap`.
-   e. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
-   f. No token parameter among the arguments: the call is held. The guard makes a token, keeps
+   b. A value anywhere in the message, at any depth, that is not exactly a dict with keys that
+      are exactly str, a list, a str, an int, a float, a bool or None, or a dict or list that
+      is met twice: `unreadable`. No parser produces either, and the guard reads a guarded
+      call three times (to show it, to bind it and to write it), so each read must give the
+      same.
+   c. An argument that looks like the token parameter without being it: `lookalike`.
+   d. No readable id: the line is dropped, cause `unreadable`.
+   e. The cap is reached: `cap`.
+   f. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
+   g. No token parameter among the arguments: the call is held. The guard makes a token, keeps
       it with the tool, the digest of the arguments and the time, and answers the client with
       the proposal and the token. At most 32 proposals are outstanding; the oldest goes, and its
       token is then unknown, not used. A held call does not count toward the cap.
-   g. The value is not the token of an outstanding proposal: `used` when it is a str whose
+   h. The value is not the token of an outstanding proposal: `used` when it is a str whose
       SHA-256 is in the memory of spent tokens, else `unknown_token`.
-   h. The proposal was made for another tool: `other_tool`.
-   i. The proposal was made for other arguments: `other_arguments`.
-   j. The proposal is `expires_s` old or older on the clock: `expired`.
-   k. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
+   i. The proposal was made for another tool: `other_tool`.
+   j. The proposal was made for other arguments: `other_arguments`.
+   k. The proposal is `expires_s` old or older on the clock: `expired`.
+   l. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
@@ -757,6 +762,8 @@ class Guard:
         entry = self._find(value)
         if not self._check_single_use(entry):
             return self._refuse("used", message, tool)
+        if not self._check_values_exact(message):
+            return self._refuse("unreadable", message, tool)
         if not self._check_lookalike_token_key(arguments):
             return self._refuse("lookalike", message, tool)
         if not self._check_readable_id(message):
@@ -959,6 +966,34 @@ class Guard:
         while len(self._spent) > MAX_SPENT:
             del self._spent[next(iter(self._spent))]
         return removed is entry
+
+    def _check_values_exact(self, message: object) -> bool:
+        """Every value of the message, at any depth, is exactly a dict whose keys are exactly
+        str, a list, a str, an int, a float, a bool or None, and no dict or list is met twice.
+
+        A guarded call is read three times: shown, bound and written. A value of any other
+        type, which no parser produces, could give each read something else, and so could a
+        container that sits in two places. A value is judged by its type and is not read.
+        """
+        stack = [message]
+        seen: set[int] = set()
+        while stack:
+            value = stack.pop()
+            kind = type(value)
+            if kind is dict or kind is list:
+                if id(value) in seen:
+                    return False
+                seen.add(id(value))
+                if kind is list:
+                    stack.extend(value)
+                    continue
+                for key, item in value.items():
+                    if type(key) is not str:
+                        return False
+                    stack.append(item)
+            elif kind not in _JSON_SCALARS:
+                return False
+        return True
 
     def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
         """No argument of a guarded call looks like the token parameter without being it."""
