@@ -19,8 +19,8 @@ from pathlib import Path
 import yaml
 
 from vetlayer.index import UNUSABLE
-from vetlayer.record import _is_clean as is_clean_name
-from vetlayer.report import _SESSION_COUNT, Call, ReportError, Source, _open
+from vetlayer.record import is_clean_name
+from vetlayer.report import Call, ReportError, Source, open_recordings, session_count
 from vetlayer.rules.finding import Finding, doc_url
 from vetlayer.surface import Surface
 
@@ -33,7 +33,6 @@ __all__ = [
     "code_spans",
     "count_followed",
     "followed",
-    "is_clean_name",
     "load_playbook",
 ]
 
@@ -329,16 +328,17 @@ def count_followed(directory: Path, tools: Sequence[str]) -> tuple[int, int]:
     Raises `ReportError` with the report's fixed sentences when the directory or the index
     cannot be used.
     """
-    connection = _open(Path(directory))
+    connection = open_recordings(Path(directory))
     if connection is None:
         return 0, 0
     try:
         source = Source(connection)
         following, _ = followed(tools, source.calls())
-        row = connection.execute(_SESSION_COUNT, (None,)).fetchone()
+        total = session_count(source)
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     finally:
         connection.close()
-    total = row[0] if row and type(row[0]) is int else 0
+    if type(total) is not int:
+        total = 0
     return following, total

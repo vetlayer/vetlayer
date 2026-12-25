@@ -84,3 +84,29 @@ def test_a_stale_index_is_rebuilt_first(shop):
         extra.read_text().replace(extra.stem, "s_01MAN8VW4PQJVZKGGGKTP36QJC")
     )
     assert count_followed(shop, TRIAGE)[1] == 5
+
+
+def test_session_count_is_the_number_of_session_rows_in_scope(shop):
+    from vetlayer.report import Source, open_recordings, session_count
+
+    connection = open_recordings(shop)
+    try:
+        assert session_count(Source(connection)) == 4
+        assert session_count(Source(connection, "9999-01-01T00:00:00.000Z")) == 0
+    finally:
+        connection.close()
+
+
+def test_open_recordings_gives_none_for_a_directory_with_no_recordings(tmp_path):
+    from vetlayer.report import open_recordings
+
+    assert open_recordings(tmp_path) is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_open_recordings_refuses_a_missing_directory(tmp_path):
+    from vetlayer.report import open_recordings
+
+    with pytest.raises(ReportError) as caught:
+        open_recordings(tmp_path / "gone")
+    assert str(caught.value) == CANNOT_READ

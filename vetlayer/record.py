@@ -211,6 +211,7 @@ __all__ = [
     "Allowlist",
     "Recorder",
     "SaltRefused",
+    "is_clean_name",
     "load_salt",
     "parse_message",
 ]
@@ -459,7 +460,7 @@ class _Walk:
         """The arguments of a tool call: only declared top-level keys are written.
 
         A key counts as declared when its exact characters are those of a clean property name
-        the tool listed (see `_is_clean`).
+        the tool listed (see `is_clean_name`).
         """
         self._nodes += 1
         if type(value) is not dict:
@@ -536,7 +537,7 @@ class _Listed:
     kind: str | None = None
 
 
-def _is_clean(name: object) -> bool:
+def is_clean_name(name: object) -> bool:
     """True for a name the tool-list door passes.
 
     A clean name is printable ASCII (U+0021..U+007E, with single spaces between such
@@ -598,7 +599,7 @@ def _declared_properties(schema: object) -> tuple[list[str], int]:
     unclean = 0
     if type(properties) is dict:
         for raw in properties:
-            if not _is_clean(raw):
+            if not is_clean_name(raw):
                 unclean += 1
             elif raw not in declared and len(declared) < MAX_PARAMS:
                 declared.append(raw)
@@ -1472,7 +1473,7 @@ class Recorder:
         unclean = max(0, len(listed) - MAX_TOOLS)
         for raw in listed[:MAX_TOOLS]:
             name = raw.get("name") if type(raw) is dict else None
-            if not _is_clean(name):
+            if not is_clean_name(name):
                 unclean += 1
                 continue
             try:

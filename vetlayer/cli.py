@@ -17,8 +17,9 @@ from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
-from vetlayer.playbook import PlaybookError, check, count_followed, is_clean_name, load_playbook
+from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook
 from vetlayer.proxy import stdio as proxy_stdio
+from vetlayer.record import is_clean_name
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report import ReportError, make_report, render_json, render_text
 from vetlayer.report_json import report_json

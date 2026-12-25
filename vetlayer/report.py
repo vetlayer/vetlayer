@@ -55,12 +55,14 @@ __all__ = [
     "last_call_errors",
     "make_report",
     "never_called",
+    "open_recordings",
     "pairing",
     "parse_since",
     "render_json",
     "render_text",
     "repeated_calls",
     "sequences",
+    "session_count",
     "tool_rows",
     "totals",
     "writes_without_read",
@@ -363,9 +365,16 @@ def _scan(source: Source) -> Scan:
 # Sections
 
 
+def session_count(source: Source) -> int:
+    """The number of sessions in scope (every session when the source has no window), from one
+    query that reads no call rows."""
+    (count,) = source.connection.execute(_SESSION_COUNT, (source.since, source.since)).fetchone()
+    return count
+
+
 def totals(source: Source) -> dict[str, Any]:
     """Section 1: sessions, calls, calls that returned an error, calls with no response."""
-    (count,) = source.connection.execute(_SESSION_COUNT, (source.since, source.since)).fetchone()
+    count = session_count(source)
     first, last = source.connection.execute(_SESSION_SPAN, (source.since, source.since)).fetchone()
     scan = source.result()
     return {
@@ -689,6 +698,17 @@ def _open(directory: Path) -> tuple[sqlite3.Connection | None, int]:
             raise ReportError(str(exc)) from None
     _rebuild(directory)
     return _connect(path), files
+
+
+def open_recordings(directory: Path) -> sqlite3.Connection | None:
+    """The index of the recordings in `directory`, opened read-only, for the caller to close.
+
+    The index is rebuilt first when it is missing, stale or unusable while session files exist,
+    as `make_report` does. Returns None, writing nothing, when the directory has no index and
+    no sessions folder. Raises `ReportError` with a fixed sentence when the directory cannot be
+    read, the index cannot be rebuilt or used, or it is locked.
+    """
+    return _open(Path(directory))[0]
 
 
 def make_report(directory: Path, since: str | None = None, now: datetime | None = None) -> Report:
