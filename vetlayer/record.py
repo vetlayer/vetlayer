@@ -147,6 +147,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
@@ -178,6 +179,7 @@ FORMAT_VERSION = 1
 TRANSPORTS = ("stdio", "http")
 MIN_SALT_BYTES = 16
 SALT_BYTES = 32
+MAX_SALT_FILE_BYTES = 1024
 MAX_TOOLS = 2000
 MAX_PARAMS = 50
 MAX_NAME = 200
@@ -295,7 +297,10 @@ def _parse_entry(entry: object, position: int) -> tuple[str, tuple[str, ...]]:
 def load_salt(directory: Path) -> bytes:
     """The secret salt in `<directory>/salt`: 32 random bytes, made with mode 0600 on first use.
 
-    A salt file shorter than 16 bytes is refused with `ValueError`.
+    An existing file is opened without blocking and checked on its descriptor: anything that is
+    not a regular file (a FIFO, a device, a directory), a file over `MAX_SALT_FILE_BYTES`, and
+    a file shorter than 16 bytes are refused with `ValueError`; at most that many bytes are read.
+    A symlink to a regular file is followed.
     """
     directory = Path(directory)
     _make_private_directory(directory)
@@ -303,13 +308,35 @@ def load_salt(directory: Path) -> bytes:
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE)
     except FileExistsError:
-        salt = path.read_bytes()
+        salt = _read_salt(path)
     else:
         salt = secrets.token_bytes(SALT_BYTES)
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(salt)
     if len(salt) < MIN_SALT_BYTES:
         raise ValueError("the salt file is too short; delete it to make a new one")
+    return salt
+
+
+def _read_salt(path: Path) -> bytes:
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(path, flags)
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode):
+            raise ValueError("the salt is not a regular file")
+        if status.st_size > MAX_SALT_FILE_BYTES:
+            raise ValueError("the salt file is too long")
+        salt = b""
+        while len(salt) <= MAX_SALT_FILE_BYTES:
+            chunk = os.read(descriptor, MAX_SALT_FILE_BYTES + 1 - len(salt))
+            if not chunk:
+                break
+            salt += chunk
+    finally:
+        os.close(descriptor)
+    if len(salt) > MAX_SALT_FILE_BYTES:
+        raise ValueError("the salt file is too long")
     return salt
 
 
