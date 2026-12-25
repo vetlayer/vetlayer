@@ -71,6 +71,13 @@ def no_thread_reaches_the_excepthook(request):
     assert not seen, f"a thread raised: {[a.exc_value for a in seen]}"
 
 
+@pytest.fixture(autouse=True)
+def proxy_tests_run_in_an_empty_directory(request, tmp_path, monkeypatch):
+    """The proxy reads `./.vetlayer/config.toml` without `--dir`; its tests never see a real one."""
+    if request.node.path.name.startswith("test_proxy"):
+        monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture(scope="session")
 def built_dist(tmp_path_factory):
     """The wheel and sdist that `uv build` makes from this repository, in a temp directory."""
