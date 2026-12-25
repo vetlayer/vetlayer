@@ -1,6 +1,6 @@
 # VetLayer
 
-VetLayer vets the MCP server your customers' AI agents use.
+The vetting layer for MCP servers.
 
 - `vetlayer lint` grades your server's tool definitions against a published set of design rules.
 - `vetlayer proxy` records every agent session as a replayable trajectory; `vetlayer report` shows per-tool usage, error rates and outcomes.
