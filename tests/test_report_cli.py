@@ -277,6 +277,11 @@ def test_an_untouched_index_is_not_rebuilt(shop):
     assert first == (GOLDEN / "expected.txt").read_text()
 
 
+def test_an_index_of_the_previous_version_is_rebuilt_when_sessions_exist(shop):
+    hand_index(shop / "index.db", version=1)
+    assert report(shop).stdout == (GOLDEN / "expected.txt").read_text()
+
+
 def test_an_index_of_another_version_is_rebuilt_when_sessions_exist(shop):
     hand_index(shop / "index.db", version=99)
     assert report(shop).stdout == (GOLDEN / "expected.txt").read_text()

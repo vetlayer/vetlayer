@@ -104,13 +104,15 @@ def hand_index(
     calls: list[tuple] = (),
     tools: list[tuple] = (),
     listings: list[tuple] = (),
+    pairing: dict[str, tuple] | None = None,
     version: int = SCHEMA_VERSION,
 ) -> Path:
     """An index written by hand.
 
     A session is `(id, started)` or `(id, started, last_event)` (the last event defaults to the
     start), a call `(session, seq, tool, ok, is_write, args_hash)` and a
-    tool `(name, last_seen, calls, listed)`; a listing is `(session, name)`.
+    tool `(name, last_seen, calls, listed)`; a listing is `(session, name)`. `pairing` maps a session id to `(client cause, server cause,
+    responses, unpaired)`.
     """
     connection = sqlite3.connect(path)
     try:
@@ -122,8 +124,8 @@ def hand_index(
             connection.execute("ALTER TABLE sessions ADD COLUMN last_event TEXT")
         for sid, begun, *last in sessions:
             connection.execute(
-                "INSERT INTO sessions (id, started, tool_calls, errors, last_event)"
-                " VALUES (?, ?, 0, 0, ?)",
+                "INSERT INTO sessions (id, started, tool_calls, errors, last_event, responses, unpaired)"
+                " VALUES (?, ?, 0, 0, ?, 0, 0)",
                 (sid, begun, last[0] if last else begun),
             )
         for sid, seq, name, ok, is_write, args in calls:
@@ -135,6 +137,12 @@ def hand_index(
             connection.execute(
                 "INSERT INTO tools_seen VALUES (?, NULL, ?, ?, 0, ?, NULL)",
                 (name, last_seen, count, listed),
+            )
+        for sid, (client, server, responses, unpaired) in (pairing or {}).items():
+            connection.execute(
+                "UPDATE sessions SET pairing_stopped_client = ?, pairing_stopped_server = ?,"
+                " responses = ?, unpaired = ? WHERE id = ?",
+                (client, server, responses, unpaired, sid),
             )
         for sid, name in listings:
             connection.execute("INSERT INTO session_tools VALUES (?, ?)", (sid, name))

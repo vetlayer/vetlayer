@@ -5,14 +5,15 @@ import sqlite3
 
 from test_cli import invoke
 
-from vetlayer.index import UNUSABLE
+from vetlayer.index import SCHEMA_VERSION, UNUSABLE
 
 ESCAPE = "red\x1b[31m\x1b]0;title\x07tool"
 NEWLINE = "first\nsecond\r\nthird\ttab\x7f"
 LONG = "n" * 5000
 LOOSE = (
     "CREATE TABLE sessions (id, started, ended, client, client_version, protocol, tool_calls,"
-    " errors, end_reason, last_event)",
+    " errors, end_reason, last_event, pairing_stopped_client, pairing_stopped_server, responses,"
+    " unpaired)",
     "CREATE TABLE calls (session, seq, tool, ok, ms, bytes, error_code, is_write, guarded,"
     " confirmed, args_hash, t)",
     "CREATE TABLE tools_seen (name, first_seen, last_seen, calls, errors, listed, is_write)",
@@ -20,7 +21,7 @@ LOOSE = (
 )
 
 
-def write(path, sessions=(), calls=(), tools=(), listings=(), version=1):
+def write(path, sessions=(), calls=(), tools=(), listings=(), version=SCHEMA_VERSION):
     """A database with no constraints, so that it can hold what a hand edit would put there."""
     connection = sqlite3.connect(path)
     for statement in LOOSE:
@@ -136,7 +137,7 @@ def test_a_name_that_is_not_utf8_is_read_with_a_replacement(tmp_path):
 
 def test_an_index_with_the_right_version_and_no_tables_is_refused(tmp_path):
     connection = sqlite3.connect(tmp_path / "index.db")
-    connection.execute("PRAGMA user_version = 1")
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     connection.commit()
     connection.close()
     for args in ((), ("--json",)):
