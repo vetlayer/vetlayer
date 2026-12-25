@@ -198,16 +198,61 @@ def test_a_request_of_another_method_carries_the_fields(session):
     assert (event["guard"], event["cause"]) == ("refused", "lookalike")
 
 
-def test_every_event_of_a_batch_carries_the_fields(session):
-    """The guard refuses a batch as a whole, so the call inside it is recorded as refused."""
+def batch_events(session, items: list, **decided) -> list[dict]:
     count = len(session.events())
-    session.recorder.message("client", [PING, CALL, 7], guard="refused", cause="unreadable")
-    events = session.events()[count:]
+    session.recorder.message("client", items, **decided)
+    return session.events()[count:]
+
+
+def decided(events: list[dict]) -> list[tuple]:
+    return [(event.get("guard"), event.get("cause")) for event in events]
+
+
+REFUSED = ("refused", "unreadable")
+NOTHING = (None, None)
+
+
+def test_in_a_batch_with_a_call_the_event_of_the_call_carries_the_fields_and_no_other(session):
+    """The guard refuses a batch as a whole, so the call inside it is recorded as refused; the
+    line is in the file as refused once for each call it holds and not once more."""
+    events = batch_events(session, [PING, CALL, 7], guard="refused", cause="unreadable")
     assert [event["kind"] for event in events] == ["request", "request", "other"]
     assert events[1]["tool"] == "delete_ticket"
-    for event in events:
-        assert (event["guard"], event["cause"]) == ("refused", "unreadable")
-        assert list(event)[-2:] == ["guard", "cause"]
+    assert decided(events) == [NOTHING, REFUSED, NOTHING]
+    assert list(events[1])[-2:] == ["guard", "cause"]
+
+
+def test_every_call_of_a_batch_carries_the_fields(session):
+    items = [CALL, PING, {**CALL, "id": 3}, {"jsonrpc": "2.0", "method": "notifications/x"}]
+    events = batch_events(session, items, guard="refused", cause="unreadable")
+    assert [event["kind"] for event in events] == ["request"] * 3 + ["notification"]
+    assert decided(events) == [REFUSED, NOTHING, REFUSED, NOTHING]
+
+
+def test_a_batch_without_a_call_carries_the_fields_on_its_first_event_only(session):
+    events = batch_events(session, [7, PING, 8], guard="refused", cause="unreadable")
+    assert [event["kind"] for event in events] == ["other", "request", "other"]
+    assert decided(events) == [REFUSED, NOTHING, NOTHING]
+
+
+def test_a_call_the_recorder_does_not_write_as_a_request_is_not_a_call_of_the_batch(
+    session, tmp_path
+):
+    """A call with a look-alike key and one whose id is of another kind than the ids before it
+    are `other` events, so the batch has no call and its first event carries the fields."""
+    odd = {**CALL, "params": {"Name": "delete_ticket", "arguments": {}}}
+    events = batch_events(session, [PING, odd], guard="refused", cause="lookalike")
+    assert [event["kind"] for event in events] == ["request", "other"]
+    assert decided(events) == [("refused", "lookalike"), NOTHING]
+    fresh = Session(tmp_path / "fresh")
+    events = batch_events(fresh, [PING, {**CALL, "id": "a"}], guard="refused", cause="unreadable")
+    assert [event["kind"] for event in events] == ["request", "other"]
+    assert decided(events) == [REFUSED, NOTHING]
+
+
+def test_a_batch_of_one_call_carries_the_fields(session):
+    events = batch_events(session, [CALL], guard="refused", cause="unreadable")
+    assert decided(events) == [REFUSED]
 
 
 def test_the_fields_of_one_message_never_reach_the_event_of_the_next(session):
