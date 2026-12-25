@@ -1,0 +1,86 @@
+"""`followed` and `count_followed`: how many recorded sessions called the listed tools in order."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from vetlayer.index import CANNOT_READ
+from vetlayer.playbook import count_followed, followed
+from vetlayer.report import Call, ReportError
+
+SESSIONS = Path(__file__).resolve().parent / "fixtures" / "sessions" / "bikeshop"
+TRIAGE = ("get_tickets", "get_ticket_by_id", "get_customer_by_id")
+
+
+@pytest.fixture
+def shop(tmp_path):
+    shutil.copytree(SESSIONS, tmp_path / "rec")
+    return tmp_path / "rec"
+
+
+def calls(**sessions):
+    for name, tools in sessions.items():
+        for seq, tool in enumerate(tools):
+            yield Call(name, seq, tool, 1, None, None)
+
+
+def test_the_tools_must_appear_in_order_and_other_calls_may_come_between():
+    got = followed(("a", "b"), calls(s1=["a", "x", "b"], s2=["b", "a"], s3=["a", "b", "a"]))
+    assert got == (2, 3)
+
+
+def test_a_repeat_in_the_list_needs_as_many_calls():
+    assert followed(("a", "a"), calls(s1=["a"], s2=["a", "x", "a"], s3=["a", "a", "a"])) == (2, 3)
+
+
+def test_a_prefix_is_not_enough():
+    assert followed(("a", "b", "c"), calls(s1=["a", "b"])) == (0, 1)
+
+
+def test_no_calls_is_no_sessions():
+    assert followed(("a",), iter(())) == (0, 0)
+
+
+def test_the_calls_are_read_once_and_in_a_single_pass():
+    seen = []
+
+    def stream():
+        for call in calls(s1=["a", "b"], s2=["a"]):
+            seen.append(call.seq)
+            yield call
+
+    assert followed(("a", "b"), stream()) == (1, 2)
+    assert seen == [0, 1, 0]
+
+
+def test_the_fixture_sessions_are_counted(shop):
+    assert count_followed(shop, TRIAGE) == (2, 4)
+    assert count_followed(shop, ("get_ticket_by_id", "get_ticket_by_id")) == (1, 4)
+    assert count_followed(shop, ("get_tickets", "put_ticket_by_id")) == (1, 4)
+    assert count_followed(shop, ("put_ticket_by_id", "get_tickets")) == (0, 4)
+
+
+def test_an_empty_directory_gives_no_sessions_and_writes_nothing(tmp_path):
+    assert count_followed(tmp_path, TRIAGE) == (0, 0)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_index_with_no_sessions_gives_none(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    assert count_followed(tmp_path, TRIAGE) == (0, 0)
+
+
+def test_a_missing_directory_is_refused_with_the_report_sentence(tmp_path):
+    with pytest.raises(ReportError) as caught:
+        count_followed(tmp_path / "gone", TRIAGE)
+    assert str(caught.value) == CANNOT_READ
+
+
+def test_a_stale_index_is_rebuilt_first(shop):
+    assert count_followed(shop, TRIAGE) == (2, 4)
+    extra = next((shop / "sessions").glob("*.jsonl"))
+    (shop / "sessions" / "s_01MAN8VW4PQJVZKGGGKTP36QJC.jsonl").write_text(
+        extra.read_text().replace(extra.stem, "s_01MAN8VW4PQJVZKGGGKTP36QJC")
+    )
+    assert count_followed(shop, TRIAGE)[1] == 5

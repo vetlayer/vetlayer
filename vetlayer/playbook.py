@@ -9,13 +9,18 @@ Nothing here prints, starts a process or opens a connection.
 
 import os
 import re
+import sqlite3
 import stat
 from bisect import bisect_right
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import yaml
 
+from vetlayer.index import UNUSABLE
 from vetlayer.record import _is_clean
+from vetlayer.report import _SESSION_COUNT, Call, ReportError, Source, _open
 from vetlayer.rules.finding import Finding, doc_url
 from vetlayer.surface import Surface
 
@@ -26,6 +31,8 @@ __all__ = [
     "PlaybookError",
     "check",
     "code_spans",
+    "count_followed",
+    "followed",
     "load_playbook",
 ]
 
@@ -286,3 +293,51 @@ def check(playbook: Playbook, surface: Surface) -> list[Finding]:
                 )
             )
     return findings
+
+
+def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
+    """How many sessions among `calls` have `tools` as a subsequence of their calls (other calls
+    may come between, a repeated name needs a call for each repeat), and how many sessions the
+    calls come from.
+
+    `calls` is ordered by session and then by position in the session, as the index gives it.
+    One pass; memory for one session.
+    """
+    following = total = 0
+    session: str | None = None
+    matched = 0
+    for call in calls:
+        if call.session != session:
+            if session is not None:
+                following += matched == len(tools)
+            session, matched = call.session, 0
+            total += 1
+        if matched < len(tools) and call.tool == tools[matched]:
+            matched += 1
+    if session is not None:
+        following += matched == len(tools)
+    return following, total
+
+
+def count_followed(directory: Path, tools: Sequence[str]) -> tuple[int, int]:
+    """`followed` over the recordings in `directory`, as the report reads them: the index is
+    rebuilt when it is stale and is otherwise opened read-only. The second number counts every
+    session of the index, those with no tool call too. A directory with no recordings gives
+    (0, 0) and nothing is written.
+
+    Raises `ReportError` with the report's fixed sentences when the directory or the index
+    cannot be used.
+    """
+    connection = _open(Path(directory))
+    if connection is None:
+        return 0, 0
+    try:
+        source = Source(connection)
+        following, _ = followed(tools, source.calls())
+        row = connection.execute(_SESSION_COUNT, (None,)).fetchone()
+    except sqlite3.Error:
+        raise ReportError(UNUSABLE) from None
+    finally:
+        connection.close()
+    total = row[0] if row and type(row[0]) is int else 0
+    return following, total
