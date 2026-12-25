@@ -1,0 +1,484 @@
+"""The guard: what one client line may do while guarded tools are configured.
+
+The guard is given one client line at a time, as `parse_message` read it, and answers with a
+`Decision`: forward the line as the bytes the client sent, forward a rewritten call instead,
+answer the client, or drop the line. It has no I/O, no logging, no clock of its own, no
+threads and no environment, and it knows nothing about a transport. One `Guard` belongs to one
+session and to one caller: it is not thread-safe.
+
+The guard fails closed. A line it cannot decide is not forwarded, and an exception anywhere in
+it is a refusal (`internal`), never a forward.
+
+The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
+refuses one thing and passes whatever it is not about, so no check does the work of another.
+The rows, in order:
+
+0. Everything runs inside one `try`. An exception gives the `internal` refusal.
+1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
+   have) is dropped, cause `unreadable`. No id is read out of such a line. `BLANK` is forwarded.
+2. A bare JSON scalar is forwarded.
+3. A batch (a `list`) is dropped, cause `unreadable`, when any element, at any depth of nested
+   lists, is a dict with a look-alike of a top-level key or a `method` that is or looks like
+   `tools/call`, or is a value of a type JSON does not have. Any other batch is forwarded. A
+   batch is never answered and never rewritten.
+4. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
+   being it is refused, cause `lookalike`.
+5. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
+   message with any other `method`, or with none, is forwarded: the guard reads `tools/call`
+   and nothing else.
+6. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
+   exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
+   `params` has a key that looks like `name` or `arguments` without being it.
+7. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
+   an unguarded tool whose name folds to a guarded name cannot be called while the guard is on.
+
+"Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
+punctuation other than the underscore, Unicode compatibility forms and invisible characters
+all fold away. Every value read from a message is judged by its exact type.
+
+A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
+`method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The answer
+is a tool result with `isError` true and one fixed sentence from `REFUSALS`, which never
+repeats anything the client sent.
+"""
+
+import re
+import secrets
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any
+
+from vetlayer.record import AMBIGUOUS, BLANK, fold, id_kind, lookalike, parse_message
+
+__all__ = [
+    "CAUSES",
+    "KINDS",
+    "OVERSIZE",
+    "REFUSALS",
+    "Decision",
+    "Guard",
+    "GuardConfig",
+]
+
+KINDS = ("forward", "rewrite", "answer", "drop")
+CAUSES = (
+    "expired",
+    "used",
+    "unknown_token",
+    "other_tool",
+    "other_arguments",
+    "lookalike",
+    "unreadable",
+    "cap",
+    "token_param_taken",
+    "internal",
+)
+REFUSALS: Mapping[str, str] = MappingProxyType(
+    {
+        "expired": (
+            "Nothing was done. The confirmation token is too old and is now spent. "
+            "Call the tool again without a token to get a new proposal."
+        ),
+        "used": (
+            "Nothing was done. The confirmation token was already spent: a token works once, "
+            "whether its call was run or refused. "
+            "Call the tool again without a token to get a new proposal."
+        ),
+        "unknown_token": (
+            "Nothing was done. VetLayer has no proposal for this confirmation token. "
+            "Call the tool again without a token to get a proposal and its token."
+        ),
+        "other_tool": (
+            "Nothing was done. The confirmation token was given for another tool and is now "
+            "spent. Call this tool again without a token to get a proposal for it."
+        ),
+        "other_arguments": (
+            "Nothing was done. The arguments are not the ones the confirmation token was given "
+            "for, and the token is now spent. Call the tool again without a token to get a "
+            "proposal for these arguments, then confirm with exactly the same arguments."
+        ),
+        "lookalike": (
+            "Nothing was done. A key, the method or the tool name in this request looks like "
+            "another one without being it. "
+            "Send the request again with every key and name spelled exactly."
+        ),
+        "unreadable": (
+            "Nothing was done. VetLayer could not read this request as one tool call. "
+            "Send it again with params as an object, name as a string and arguments as an object."
+        ),
+        "cap": (
+            "Nothing was done. This session has reached its limit of tool calls, so no more tool "
+            "calls will run in it. Tell the user that the limit was reached."
+        ),
+        "token_param_taken": (
+            "Nothing was done. This tool has a parameter of its own with the name VetLayer uses "
+            "for the confirmation token, so its calls cannot be confirmed. Tell the user to "
+            "choose another name for the token parameter in the guard settings."
+        ),
+        "internal": (
+            "Nothing was done. VetLayer could not check this request because of a fault of its "
+            "own. Tell the user, and do not count on a second try to work."
+        ),
+    }
+)
+
+MIN_EXPIRES_S = 30
+MAX_EXPIRES_S = 3600
+
+_CALL = "tools/call"
+_CALL_FOLDED = fold(_CALL)
+_MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
+_PARAMS_KEYS = ("name", "arguments")
+_JSON_TYPES = (dict, list, str, int, float, bool, type(None))
+_JSON_SCALARS = (str, int, float, bool, type(None))
+_WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
+
+
+class _Marker:
+    """The type of `OVERSIZE` and of the value that stands for a key that is not there."""
+
+    __slots__ = ("_name",)
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def __repr__(self) -> str:
+        return self._name
+
+
+OVERSIZE = _Marker("OVERSIZE")
+_ABSENT = _Marker("ABSENT")
+
+
+def _member(mapping: object, key: str) -> Any:
+    """`mapping[key]` when `mapping` is exactly a dict that has the key, else `_ABSENT`."""
+    if type(mapping) is dict and key in mapping:
+        return mapping[key]
+    return _ABSENT
+
+
+def _readable_id(message: object) -> bool:
+    """True when `message` is exactly a dict with an id that pairing accepts."""
+    return id_kind(_member(message, "id")) is not None
+
+
+def _scan(template: str) -> tuple[tuple[bool, str], ...]:
+    """The parts of a template, in order: `(False, text)` and `(True, placeholder name)`.
+
+    A placeholder is `{`, 1 to 64 of `[A-Za-z0-9_]`, `}`. Nothing else is syntax. A `{` that
+    does not start a placeholder, or a `}` that does not end one, raises `ValueError`.
+    """
+    parts: list[tuple[bool, str]] = []
+    text: list[str] = []
+    index = 0
+    while index < len(template):
+        char = template[index]
+        if char == "{":
+            end = template.find("}", index)
+            name = template[index + 1 : end] if end != -1 else ""
+            if _WORD.fullmatch(name) is None:
+                raise ValueError(_BAD_TEMPLATE)
+            if text:
+                parts.append((False, "".join(text)))
+                text = []
+            parts.append((True, name))
+            index = end + 1
+        elif char == "}":
+            raise ValueError(_BAD_TEMPLATE)
+        else:
+            text.append(char)
+            index += 1
+    if text:
+        parts.append((False, "".join(text)))
+    return tuple(parts)
+
+
+_BAD_TEMPLATE = "guard: a template may hold text and {name} placeholders and no other brace"
+
+
+def _text_mapping(value: object, refusal: str) -> Mapping[str, str]:
+    """A read-only copy of `value`, which must map exact strings to exact strings."""
+    try:
+        copied = dict(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        raise ValueError(refusal) from None
+    if any(type(key) is not str or type(item) is not str for key, item in copied.items()):
+        raise ValueError(refusal)
+    return MappingProxyType(copied)
+
+
+@dataclass(frozen=True)
+class GuardConfig:
+    """What a session's guard is set up with.
+
+    `tools` are the guarded tool names, exact. `expires_s` is how long a token lasts, 30 to
+    3600. `max_calls` is the most `tools/call` lines the session forwards, or None for no cap.
+    `token_param` is the argument a confirming call carries its token in. `proposals` maps a
+    tool to its template and `idempotency` maps a tool to the parameter that is filled when a
+    confirmed call has none.
+
+    The constructor checks nothing a file would need checked; it refuses, with a `ValueError`
+    whose message is fixed, what would make the guard unsound: a value of the wrong type, a
+    template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
+    of `[A-Za-z0-9_]`, an idempotency parameter that is the token parameter or looks like it,
+    an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings are copied and
+    cannot be changed afterwards.
+    """
+
+    tools: frozenset[str]
+    expires_s: int = 300
+    max_calls: int | None = None
+    token_param: str = "confirm_token"
+    proposals: Mapping[str, str] = field(default_factory=dict)
+    idempotency: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if type(self.tools) is not frozenset or any(type(name) is not str for name in self.tools):
+            raise ValueError("guard: tools must be a frozenset of strings")
+        if type(self.expires_s) is not int or not MIN_EXPIRES_S <= self.expires_s <= MAX_EXPIRES_S:
+            raise ValueError("guard: expires_s must be an integer from 30 to 3600")
+        if self.max_calls is not None and (type(self.max_calls) is not int or self.max_calls < 1):
+            raise ValueError("guard: max_calls must be None or an integer from 1")
+        if type(self.token_param) is not str or _WORD.fullmatch(self.token_param) is None:
+            raise ValueError("guard: token_param must be 1 to 64 letters, digits or underscores")
+        proposals = _text_mapping(
+            self.proposals, "guard: proposals must map tool names to templates, all strings"
+        )
+        for template in proposals.values():
+            _scan(template)
+        idempotency = _text_mapping(
+            self.idempotency,
+            "guard: idempotency must map tool names to parameter names, all strings",
+        )
+        token_folded = fold(self.token_param)
+        if any(fold(name) == token_folded for name in idempotency.values()):
+            raise ValueError(
+                "guard: an idempotency parameter must not be the token parameter or look like it"
+            )
+        object.__setattr__(self, "proposals", proposals)
+        object.__setattr__(self, "idempotency", idempotency)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What to do with one client line.
+
+    `kind` is one of `KINDS`: `forward` (send the upstream the bytes the client sent),
+    `rewrite` (send it `message` instead), `answer` (write `message`, a JSON-RPC response, to
+    the client and forward nothing) or `drop` (forward nothing, answer nothing).
+
+    `guard` is None, `"held"`, `"confirmed"` or `"refused"`; `cause` is None or one of
+    `CAUSES`; `tool` is the configured name of the guarded tool the call named exactly, else
+    None, so it is never a string the client chose that is not a configured name.
+
+    The repr leaves `message` out: the message of a held call carries its token.
+    """
+
+    kind: str
+    message: dict[str, Any] | None = field(default=None, repr=False)
+    guard: str | None = None
+    cause: str | None = None
+    tool: str | None = None
+
+
+_FORWARD = Decision("forward")
+
+
+def _result(request_id: object, text: str) -> dict[str, Any]:
+    """A JSON-RPC response that carries a tool result with one text block and `isError` true.
+
+    `isError` is true because nothing was done, and because a client that checks a successful
+    result against the tool's output schema skips that check for an error result.
+    """
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "result": {"content": [{"type": "text", "text": text}], "isError": True},
+    }
+
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+class Guard:
+    """One session's guard. `decide` is given every client line, in order, by one caller.
+
+    `clock` returns seconds from a monotonic clock; the guard reads time no other way.
+    `new_token` makes one token per held call.
+    """
+
+    def __init__(
+        self,
+        config: GuardConfig,
+        clock: Callable[[], float],
+        new_token: Callable[[], str] = _new_token,
+    ) -> None:
+        if type(config) is not GuardConfig:
+            raise ValueError("guard: a Guard needs a GuardConfig")
+        self._config = config
+        self._clock = clock
+        self._new_token = new_token
+        self._guarded_folded = frozenset(fold(name) for name in config.tools)
+        self._forwarded_calls = 0
+        self._dropped = 0
+
+    def __repr__(self) -> str:
+        return (
+            "Guard(outstanding=0, spent=0, "
+            f"forwarded_calls={self._forwarded_calls}, dropped={self._dropped})"
+        )
+
+    @property
+    def dropped(self) -> int:
+        """How many lines were dropped: not forwarded and not answered."""
+        return self._dropped
+
+    @property
+    def forwarded_calls(self) -> int:
+        """How many `tools/call` lines were forwarded."""
+        return self._forwarded_calls
+
+    def decide_line(self, line: bytes, max_line: int) -> Decision:
+        """The decision for one line of bytes: `OVERSIZE` when it is longer than `max_line`
+        bytes, else what `parse_message` reads from it. It never raises."""
+        try:
+            if type(line) is not bytes:
+                raise TypeError("a line is bytes")
+            message = OVERSIZE if len(line) > max_line else parse_message(line)
+        except Exception:
+            return self._check_exception_refuses(None)
+        return self.decide(message)
+
+    def decide(self, message: object) -> Decision:
+        """The decision for one client line, given as `parse_message` returned it (a parsed
+        value, `AMBIGUOUS` or `BLANK`) or as `OVERSIZE`. It never raises."""
+        try:
+            return self._decide(message)
+        except Exception:
+            return self._check_exception_refuses(message)
+
+    def _decide(self, message: object) -> Decision:
+        if not self._check_ambiguous_line(message):
+            return self._drop("unreadable")
+        if type(message) is list:
+            if not self._check_batch(message):
+                return self._drop("unreadable")
+            return _FORWARD
+        if type(message) is not dict:
+            return _FORWARD
+        if not self._check_lookalike_message_key(message):
+            return self._refuse("lookalike", message)
+        method = _member(message, "method")
+        if not self._check_lookalike_method(method):
+            return self._refuse("lookalike", message)
+        if not (type(method) is str and method == _CALL):
+            return _FORWARD
+        params = _member(message, "params")
+        if not self._check_params_exact(params):
+            return self._refuse("unreadable", message)
+        if not self._check_lookalike_params_key(params):
+            return self._refuse("lookalike", message)
+        if not self._check_name_exact(params):
+            return self._refuse("unreadable", message)
+        if not self._check_arguments_exact(params):
+            return self._refuse("unreadable", message)
+        name = _member(params, "name")
+        if not self._check_lookalike_name(name):
+            return self._refuse("lookalike", message)
+        return self._refuse("internal", message)
+
+    # The checks. Each returns True for a line it lets pass.
+
+    def _check_exception_refuses(self, message: object) -> Decision:
+        """The decision when the guard itself failed: the `internal` refusal, never a forward.
+
+        Reading the id of a hostile message can fail too; the line is then dropped.
+        """
+        try:
+            return self._refuse("internal", message)
+        except Exception:
+            self._dropped += 1
+            return Decision("drop", None, "refused", "internal")
+
+    def _check_ambiguous_line(self, message: object) -> bool:
+        """The line is one a strict reader read: `BLANK`, or a value of a type JSON has.
+
+        `AMBIGUOUS` and `OVERSIZE` are not, and neither is a subclass of a JSON type, which no
+        parser produces.
+        """
+        if message is AMBIGUOUS or message is OVERSIZE:
+            return False
+        return message is BLANK or type(message) in _JSON_TYPES
+
+    def _check_batch(self, batch: list[Any]) -> bool:
+        """No element of the batch, at any depth of nested lists, is or may be a call: none is
+        a dict with a look-alike of a top-level key or with a `method` that is or looks like
+        `tools/call`, and none is a value of a type JSON does not have."""
+        stack = [batch]
+        while stack:
+            for item in stack.pop():
+                if type(item) is list:
+                    stack.append(item)
+                elif type(item) is dict:
+                    if lookalike(item, _MESSAGE_KEYS):
+                        return False
+                    method = _member(item, "method")
+                    if type(method) is str and fold(method) == _CALL_FOLDED:
+                        return False
+                    if method is not _ABSENT and type(method) not in _JSON_TYPES:
+                        return False
+                elif type(item) not in _JSON_SCALARS:
+                    return False
+        return True
+
+    def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
+        """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
+        return not lookalike(message, _MESSAGE_KEYS)
+
+    def _check_lookalike_method(self, method: object) -> bool:
+        """The method does not look like `tools/call` without being it. A method of a type
+        JSON does not have is taken for a look-alike."""
+        if method is _ABSENT:
+            return True
+        if type(method) is str:
+            return method == _CALL or fold(method) != _CALL_FOLDED
+        return type(method) in _JSON_TYPES
+
+    def _check_params_exact(self, params: object) -> bool:
+        """`params` is there and is exactly a dict."""
+        return type(params) is dict
+
+    def _check_lookalike_params_key(self, params: object) -> bool:
+        """No key of `params` looks like `name` or `arguments` without being it."""
+        return type(params) is not dict or not lookalike(params, _PARAMS_KEYS)
+
+    def _check_name_exact(self, params: object) -> bool:
+        """`params` has a `name` that is exactly a str."""
+        return type(params) is not dict or type(_member(params, "name")) is str
+
+    def _check_arguments_exact(self, params: object) -> bool:
+        """`arguments` is absent from `params` or is exactly a dict."""
+        arguments = _member(params, "arguments")
+        return arguments is _ABSENT or type(arguments) is dict
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        """The name does not look like a guarded name without being it."""
+        if type(name) is not str or name in self._config.tools:
+            return True
+        return fold(name) not in self._guarded_folded
+
+    # Refusing
+
+    def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
+        """The refusal for `cause`: answered when the message has a readable id and a `method`
+        that is a str, else dropped."""
+        if _readable_id(message) and type(_member(message, "method")) is str:
+            answer = _result(_member(message, "id"), REFUSALS[cause])
+            return Decision("answer", answer, "refused", cause, tool)
+        return self._drop(cause, tool)
+
+    def _drop(self, cause: str, tool: str | None = None) -> Decision:
+        self._dropped += 1
+        return Decision("drop", None, "refused", cause, tool)
