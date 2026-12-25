@@ -379,7 +379,8 @@ SIDES = ("client", "server")  # labels of the side a stop of pairing is recorded
 def without_side_labels(text):
     """The text without the side labels of section 8's table rows and of the JSON causes."""
     text = re.sub(r"(?m)^  (client|server)  +[a-z]+ +[0-9]+$", "", text)
-    return re.sub(r'"side": "(client|server)"', "", text)
+    text = re.sub(r'"side": "(client|server)"', "", text)
+    return re.sub(r'(?m)^( +)"(client|server)": ', r"\1", text)
 
 
 def test_only_the_rows_of_the_cause_table_are_stripped_of_their_side_label():
@@ -463,6 +464,7 @@ def test_pairing_counts_stopped_sessions_responses_and_causes(tmp_path):
             {"side": "client", "cause": "lost", "sessions": 1},
             {"side": "server", "cause": "lost", "sessions": 1},
         ],
+        "stopped": [],  # the ids "a" and "b" are not in the recorder's format
     }
 
 
@@ -479,7 +481,8 @@ def test_causes_are_ordered_by_sessions_then_side_then_cause(tmp_path):
 def test_pairing_of_nothing_and_of_a_window_covers_the_chosen_sessions_only(tmp_path):
     empty = pairing(source(tmp_path))
     assert empty == {
-        "sessions": 0, "sessions_stopped": 0, "responses": 0, "unpaired": 0, "causes": []
+        "sessions": 0, "sessions_stopped": 0, "responses": 0, "unpaired": 0, "causes": [],
+        "stopped": [],
     }  # fmt: skip
     stops = {"a": ("lost", None, 4, 4), "b": (None, "keys", 6, 0)}
     window = "2026-03-02T00:00:00.000Z"
@@ -524,3 +527,81 @@ def test_the_pairing_figures_follow_the_window_by_last_event(tmp_path):
     found = pairing(source(tmp_path, window, sessions=sessions, pairing=stops))
     assert found["sessions"] == 1 and found["responses"] == 7 and found["unpaired"] == 2
     assert found["causes"] == [{"side": "client", "cause": "keys", "sessions": 1}]
+
+
+def sid(number):
+    return f"s_{number:026d}"
+
+
+def ids(*numbers):
+    return [(sid(n), f"2026-03-0{n}T00:00:00.000Z") for n in numbers]
+
+
+def test_the_stopped_list_has_one_entry_per_session_in_which_pairing_stopped(tmp_path):
+    stops = {
+        sid(3): (None, "keys", 4, 1),
+        sid(1): ("lost", "lost", 3, 0),
+        sid(2): (None, None, 9, 9),
+        sid(4): ("planted-text", None, 2, 2),
+    }
+    found = pairing(source(tmp_path, sessions=ids(1, 2, 3, 4), pairing=stops))["stopped"]
+    assert found == [
+        {"session": sid(1), "client": "lost", "server": "lost", "responses": 3, "unpaired": 0},
+        {"session": sid(3), "client": None, "server": "keys", "responses": 4, "unpaired": 1},
+        {"session": sid(4), "client": "other", "server": None, "responses": 2, "unpaired": 2},
+    ]
+    assert list(pairing(source(tmp_path, sessions=ids(1)))) == [
+        "sessions", "sessions_stopped", "responses", "unpaired", "causes", "stopped",
+    ]  # fmt: skip
+
+
+def test_the_stopped_list_of_nothing_is_empty(tmp_path):
+    assert pairing(source(tmp_path))["stopped"] == []
+
+
+def test_the_stopped_list_follows_the_window_by_last_event(tmp_path):
+    sessions = [
+        (sid(1), "2026-02-20T00:00:00.000Z", "2026-03-04T00:00:00.000Z"),
+        (sid(2), "2026-02-20T00:00:00.000Z", "2026-02-21T00:00:00.000Z"),
+    ]
+    stops = {sid(1): ("keys", None, 7, 2), sid(2): ("lost", None, 5, 5)}
+    window = "2026-03-01T00:00:00.000Z"
+    found = pairing(source(tmp_path, window, sessions=sessions, pairing=stops))["stopped"]
+    assert [row["session"] for row in found] == [sid(1)]
+
+
+def test_a_stopped_session_whose_id_is_not_in_the_recorders_format_is_left_out_and_counted(
+    tmp_path,
+):
+    stops = {"a": ("keys", None, 1, 0), sid(1): ("keys", None, 1, 0)}
+    sessions = [("a", "2026-03-01T00:00:00.000Z"), *ids(1)]
+    left = source(tmp_path, sessions=sessions, pairing=stops)
+    found = pairing(left)
+    assert [row["session"] for row in found["stopped"]] == [sid(1)]
+    assert found["sessions_stopped"] == 2
+    assert left.skipped == 1
+
+
+def test_the_session_id_pattern_accepts_exactly_the_recorders_alphabet(tmp_path):
+    import string
+
+    from vetlayer.record import _CROCKFORD
+    from vetlayer.report import _SESSION_ID
+
+    prefix, suffix = "s_" + "0" * 12, "0" * 13
+    candidates = [*map(chr, range(128)), "a", "\u00c9", "\u0661"]
+    accepted = {ch for ch in candidates if _SESSION_ID.fullmatch(prefix + ch + suffix)}
+    assert accepted == set(_CROCKFORD)
+    assert set(string.digits + string.ascii_uppercase) - set(_CROCKFORD) == set("ILOU")
+    assert not _SESSION_ID.fullmatch(prefix + suffix)
+    assert not _SESSION_ID.fullmatch("s_" + "0" * 27)
+
+
+def test_the_id_of_a_session_made_by_the_recorder_matches_the_pattern(tmp_path):
+    from report_sessions import started
+
+    from vetlayer.report import _SESSION_ID
+
+    session = started(tmp_path, datetime(2026, 3, 1, tzinfo=UTC))
+    session.close("close")
+    assert _SESSION_ID.fullmatch(session.recorder.session_id)

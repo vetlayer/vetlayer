@@ -206,6 +206,7 @@
     "sessions_stopped": 0,
     "responses": 20,
     "unpaired": 0,
-    "causes": []
+    "causes": [],
+    "stopped": []
   }
 }

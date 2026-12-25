@@ -37,6 +37,14 @@ def report(directory, *args):
     return invoke("report", "--dir", str(directory), *args)
 
 
+def normalised(stdout, folder):
+    """The JSON with the folder and the recorder's random session ids replaced by placeholders."""
+    stdout = stdout.replace(json.dumps(str((folder / "sessions").resolve())), '"<directory>"')
+    for number, row in enumerate(json.loads(stdout)["pairing"]["stopped"], 1):
+        stdout = stdout.replace(json.dumps(row["session"]), f'"<session {number}>"')
+    return stdout
+
+
 def test_the_text_report_matches_its_golden_byte_for_byte(shop):
     result = report(shop)
     assert result.exit_code == 0 and result.stderr == ""
@@ -46,8 +54,7 @@ def test_the_text_report_matches_its_golden_byte_for_byte(shop):
 def test_the_json_report_matches_its_golden_byte_for_byte(shop):
     result = report(shop, "--json")
     assert result.exit_code == 0 and result.stderr == ""
-    folder = json.dumps(str((shop / "sessions").resolve()))
-    assert result.stdout.replace(folder, '"<directory>"') == (GOLDEN / "expected.json").read_text()
+    assert normalised(result.stdout, shop) == (GOLDEN / "expected.json").read_text()
 
 
 def test_the_windowed_text_report_matches_its_golden(shop):
@@ -106,6 +113,7 @@ def numbers(value, found=None):
 def test_every_number_in_the_text_is_in_the_json_and_the_other_way_round(shop):
     text = report(shop).stdout
     data = json.loads(report(shop, "--json").stdout)
+    del data["pairing"]["stopped"]  # the session ids are in the JSON only
     text = re.sub(r"^[0-9]\. ", "", text, flags=re.M)
     text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z", "", text)
     printed = Counter(re.findall(r"[0-9]+(?:\.[0-9]%|)", text))
@@ -531,3 +539,20 @@ def test_the_help_of_report_describes_the_pairing_section():
     helped = " ".join(invoke("report", "--help").stdout.split())
     assert "the pairing of responses with requests" in helped
     assert "seven" not in helped
+
+
+def test_session_ids_are_in_the_json_and_never_in_the_text(shop):
+    data = json.loads(report(shop, "--json").stdout)
+    found = [row["session"] for row in data["pairing"]["stopped"]]
+    assert len(found) == 3 and found == sorted(found)
+    text = report(shop).stdout
+    for session in found:
+        assert session in report(shop, "--json").stdout
+        assert session not in text
+    assert "s_0" not in text
+
+
+def test_the_stopped_list_follows_since(shop):
+    everything = json.loads(report(shop, "--json").stdout)["pairing"]["stopped"]
+    windowed = json.loads(report(shop, "--json", "--since", "2026-03-08").stdout)
+    assert len(everything) == 3 and len(windowed["pairing"]["stopped"]) == 2

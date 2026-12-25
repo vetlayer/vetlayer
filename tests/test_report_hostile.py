@@ -231,3 +231,24 @@ def test_a_row_with_more_unpaired_than_responses_or_a_huge_count_is_left_out(tmp
     )
     found = json.loads(result.stdout)["pairing"]
     assert (found["sessions"], found["responses"], found["unpaired"]) == (2, 2**53 + 3, 2**53 + 3)
+
+
+def test_a_session_id_outside_the_recorders_format_never_reaches_any_output(tmp_path):
+    weird = ["id\x1b[31m-PLANTEDID", "id\nPLANTEDID", "P" * 100_000, b"PLANTEDID", None, 12345]
+    good = "s_" + "0" * 25 + "1"
+    write(
+        tmp_path / "index.db",
+        sessions=[(sid, "2026-03-01T00:00:00.000Z") for sid in [*weird, good]],
+        pairing=[(sid, "keys", "lost", 2, 1) for sid in [*weird, good]],
+    )
+    text = invoke("report", "--dir", str(tmp_path))
+    data = invoke("report", "--dir", str(tmp_path), "--json")
+    for result in (text, data):
+        assert "PLANTEDID" not in result.stdout + result.stderr
+        assert "\x1b" not in result.stdout + result.stderr
+    assert data.exit_code == 0
+    stopped = json.loads(data.stdout)["pairing"]["stopped"]
+    assert [row["session"] for row in stopped] == [good]
+    assert (
+        data.stderr == "vetlayer: Rows of the index left out because a value cannot be used: 5.\n"
+    )

@@ -310,6 +310,29 @@
         "cause": "lost",
         "sessions": 1
       }
+    ],
+    "stopped": [
+      {
+        "session": "<session 1>",
+        "client": "keys",
+        "server": null,
+        "responses": 5,
+        "unpaired": 2
+      },
+      {
+        "session": "<session 2>",
+        "client": null,
+        "server": "batch",
+        "responses": 4,
+        "unpaired": 0
+      },
+      {
+        "session": "<session 3>",
+        "client": "lost",
+        "server": "lost",
+        "responses": 4,
+        "unpaired": 1
+      }
     ]
   }
 }
