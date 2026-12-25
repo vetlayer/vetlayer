@@ -1,6 +1,7 @@
 """The wheel and the sdist that `uv build` makes hold what they should and nothing else."""
 
 import email
+import os
 import shutil
 import subprocess
 import tarfile
@@ -9,8 +10,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import ROOT, build_into
+from conftest import PROXY_VARIABLES, ROOT, build_into
 
+SHELL_PROXY = {k: v for k, v in os.environ.items() if k.upper() in PROXY_VARIABLES}
 VERSION = "0.1.0"
 URLS = {
     "Homepage": "https://vetlayer.dev",
@@ -18,6 +20,16 @@ URLS = {
     "Rules": "https://vetlayer.dev/rules",
     "Issues": "https://github.com/vetlayer/vetlayer/issues",
 }
+
+
+@pytest.fixture(autouse=True)
+def no_proxy_from_the_shell():
+    """These tests run the package tools, which reach the index the way the shell does."""
+
+
+def test_the_shells_proxy_variables_are_visible_to_the_package_tools():
+    now = {k: v for k, v in os.environ.items() if k.upper() in PROXY_VARIABLES}
+    assert now == SHELL_PROXY
 
 
 def _git_files(*args: str) -> list[str] | None:

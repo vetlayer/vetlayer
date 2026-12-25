@@ -24,6 +24,7 @@ from proxy_support import (
     upstream_command,
     wait_until,
 )
+from test_cli import plain_env
 
 COMMENT = "zq-comment-5521-distinct"
 STATUS = "zq-status-8812-distinct"
@@ -278,7 +279,11 @@ def test_h_the_command_is_never_echoed(command, code, tmp_path):
 
 def vetlayer(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-m", "vetlayer", *args], capture_output=True, text=True, timeout=WAIT
+        [sys.executable, "-m", "vetlayer", *args],
+        capture_output=True,
+        text=True,
+        timeout=WAIT,
+        env=plain_env(),
     )
 
 

@@ -27,7 +27,8 @@ NOTIFIED = "notified-by-the-server"
 
 
 # A read that is not about the timeout gets this much, so a slow machine never decides its outcome.
-GENEROUS_TIMEOUT_S = 30
+# A child process that imports the SDK can take over half a minute to start on a loaded machine.
+GENEROUS_TIMEOUT_S = 120
 
 
 @contextmanager

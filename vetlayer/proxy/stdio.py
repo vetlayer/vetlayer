@@ -17,14 +17,21 @@ directions, cuts each direction into lines on `\n` only (a trailing `\r` stays i
 where it is JSON whitespace; a last line without a newline is a line) and hands each line to
 the `Recorder`: `parse_message` on the raw bytes, then `Recorder.message`. The proxy is the
 caller that owes the recorder every line, so it calls `Recorder.lost(side)` for what it does
-not hand over whole: a line over `MAX_LINE` (once per line), the chunks dropped from a full
-queue together with the partial line they cut (once per drop event), and a drop that no later
-chunk of its direction reported before the end. The one `Recorder.note` is
-`upstream_stdin_closed`, queued in order with the lines around it. `Outcome.dropped` counts
-every line of the stream that was not handed to `Recorder.message`: dropped, skipped, over the
-cap, still queued or unprocessed when the session ended. After a drop, the part of the stream
-that is lost is skipped up to the next line start, so no two pieces of different lines are
-ever joined. Exceptions from the recorder are swallowed and counted in `Outcome.failures`.
+not hand over whole: a line over `MAX_LINE` (once per line), a line the splitter fails on,
+and the chunks dropped from a full queue. A drop is counted per side at the moment it
+happens, and the worker reports it (`lost` for each side whose count moved: several drops
+between two reports are told with one call, so `session_end.lost` counts reports, not
+chunks) before it hands over anything else, from either side, so a line the peer answered
+is never recorded ahead of the loss of what it answered; the partial line a drop cut is
+discarded, and at the end of the stream it is discarded before the last line is flushed.
+The one `Recorder.note` is `upstream_stdin_closed`: it is queued in order with the lines
+around it, or, when the queue is full, flagged and written the next time the worker acts;
+it is written once.
+`Outcome.dropped` counts every line of the stream that was not handed to `Recorder.message`:
+dropped, skipped, over the cap, still queued or unprocessed when the session ended. After a
+drop, the part of the stream that is lost is skipped up to the next line start, so no two
+pieces of different lines are ever joined. Exceptions from the recorder are swallowed and
+counted in `Outcome.failures`.
 The worker is the only caller of the recorder, and calls `Recorder.close` once, after its last
 call, so the recorder is never entered by two threads at once. A worker that has not finished
 within `Timings.recorder` is abandoned: it starts no further call, and the recorder is left
@@ -315,6 +322,8 @@ class _Relay:
         self.sent = {"client": 0, "server": 0}  # newlines relayed, per direction
         self.at_boundary = {"client": True, "server": True}
         self.gap = {"client": False, "server": False}
+        self.drops = {"client": 0, "server": 0}  # chunks dropped from a full queue, per side
+        self.note_pending = False  # the note could not be queued
         self.handed = 0
         self.failures = 0
         self.threads: list[threading.Thread] = []
@@ -441,7 +450,7 @@ class _Relay:
         try:
             self.queue.put_nowait(("note", "upstream_stdin_closed"))
         except queue.Full:
-            self.failures += 1
+            self.note_pending = True
 
     def _pump_out(self) -> None:
         stdout = self.child.stdout
@@ -502,6 +511,7 @@ class _Relay:
         try:
             self.queue.put_nowait(("chunk", sender, data, self.gap[sender], boundary))
         except queue.Full:
+            self.drops[sender] += 1
             self.gap[sender] = True
         else:
             self.gap[sender] = False
@@ -516,6 +526,27 @@ class _Relay:
 
     def _work(self) -> None:
         splitters = {"client": LineSplitter(), "server": LineSplitter()}
+        reported = {"client": 0, "server": 0}
+        noted = False
+
+        def settle() -> bool:
+            """Tell the recorder of every drop and of the note that it has not been told of.
+
+            A drop is reported before anything else is handed over, from either side, so a
+            line the peer answered is never recorded ahead of the loss of what it answered.
+            """
+            nonlocal noted
+            for side in ("client", "server"):
+                count = self.drops[side]
+                if count != reported[side]:
+                    reported[side] = count
+                    if not self._call("lost", side):
+                        return False
+            if self.note_pending and not noted:
+                noted = True
+                return self._call("note", "upstream_stdin_closed")
+            return True
+
         try:
             while True:
                 if self.abandon.is_set():
@@ -525,20 +556,25 @@ class _Relay:
                 except queue.Empty:
                     if self.finish.is_set():
                         break
-                    continue
-                if item[0] == "note":
-                    if not self._call("note", item[1]):
+                    if not settle():
                         return
+                    continue
+                if not settle():
+                    return
+                if item[0] == "note":
+                    if not noted:
+                        noted = True
+                        if not self._call("note", item[1]):
+                            return
                     continue
                 _, sender, data, gap, boundary = item
                 if gap:
                     splitters[sender].resync(boundary)
-                    if not self._call("lost", sender):
-                        return
                 try:
                     lines = splitters[sender].feed(data)
                 except Exception:
                     self.failures += 1
+                    splitters[sender].resync(data.endswith(b"\n"))
                     if not self._call("lost", sender):
                         return
                     continue
@@ -546,11 +582,13 @@ class _Relay:
                     if not self._hand(sender, line):
                         return
             for sender, splitter in splitters.items():
+                if self.gap[sender]:
+                    splitter.resync()
+                if not settle():
+                    return
                 for line in splitter.flush():
                     if not self._hand(sender, line):
                         return
-                if self.gap[sender] and not self._call("lost", sender):
-                    return
             self._close_recorder()
         except Exception:
             self.failures += 1
