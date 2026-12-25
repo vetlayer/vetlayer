@@ -93,11 +93,12 @@ def one_line(text: str, limit: int = 200) -> str:
     return "".join(ch for ch in first if ch.isprintable()).strip()[:limit]
 
 
-async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
-    """Start `command` as an MCP server over stdio and return its tool surface.
+def parse_command(command: str) -> list[str]:
+    """Split a `--stdio` command shell-style (no shell runs) into program and arguments.
 
-    `command` is split shell-style; no shell runs. The server inherits the full
-    environment and working directory of this process.
+    An empty command, a URL, and a command that starts with an assignment or an option are
+    refused with a `SurfaceError`. Rejected words are deliberately not echoed: they may carry
+    a credential.
     """
     try:
         argv = shlex.split(command)
@@ -107,7 +108,6 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
         ) from exc
     if not argv:
         raise SurfaceError("The server command is empty; pass the command that starts the server.")
-    # Rejected words are deliberately not echoed: they may carry a credential.
     if "://" in argv[0]:
         raise SurfaceError(
             "The server command looks like a URL; --stdio takes the command that starts "
@@ -118,6 +118,16 @@ async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
             "The server command must start with the program to run, not an assignment or "
             "an option; set variables in your environment first, then pass only the command."
         )
+    return argv
+
+
+async def read_stdio(command: str, *, timeout_s: float = 30.0) -> Surface:
+    """Start `command` as an MCP server over stdio and return its tool surface.
+
+    `command` is split shell-style; no shell runs. The server inherits the full
+    environment and working directory of this process.
+    """
+    argv = parse_command(command)
     program = argv[0]
 
     params = StdioServerParameters(command=program, args=argv[1:], env=dict(os.environ))

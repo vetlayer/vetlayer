@@ -10,7 +10,11 @@ import anyio
 import typer
 
 from vetlayer import __version__
+from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
+from vetlayer.index import OVER_CAP, ReindexError
+from vetlayer.index import reindex as rebuild_index
+from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
@@ -40,6 +44,7 @@ from vetlayer.surface import (
     load_stdio,
     load_url,
     one_line,
+    parse_command,
     parse_header,
     surface_json,
 )
@@ -440,3 +445,97 @@ def scan(
         raise typer.Exit(3) from None
     tally = ", ".join(f"{counts[status]} {status}" for status in STATUSES)
     typer.echo(f"{counts.total()} servers: {tally} ({len(results)} in this run)")
+
+
+def _refuse(key: str) -> typer.Exit:
+    typer.echo(proxy_stdio.DIAGNOSTICS[key], err=True)
+    return typer.Exit(2)
+
+
+def _open(descriptor: int) -> bool:
+    try:
+        os.fstat(descriptor)
+    except OSError:
+        return False
+    return True
+
+
+@app.command(
+    hidden=True, context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def proxy(
+    ctx: typer.Context,
+    stdio: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stdio",
+            metavar="COMMAND",
+            help="The command that starts the MCP server; split shell-style, no shell runs.",
+        ),
+    ] = None,
+    directory: Annotated[
+        list[str] | None,
+        typer.Option("--dir", metavar="PATH", help="Where sessions are recorded."),
+    ] = None,
+) -> None:
+    """Relay an MCP stdio session between the client and COMMAND, recording it."""
+    # No refusal below repeats a word of the command line: any word may carry a credential,
+    # and a client logs what the proxy prints on stderr.
+    try:
+        if os.name != "posix":
+            raise _refuse("not_posix")
+        if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
+            raise _refuse("usage")
+        where = Path(directory[0]) if directory else Path(".vetlayer")
+        # The config is read before the upstream is started and before anything is recorded,
+        # and a config the proxy cannot honour stops it even when --stdio is given.
+        try:
+            config = load_config(where)
+        except ConfigError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(2) from None
+        if not stdio and config.upstream is None:
+            raise _refuse("usage")
+        if stdio:
+            try:
+                argv = parse_command(stdio[0])
+            except SurfaceError as exc:
+                typer.echo(f"vetlayer proxy: {exc}", err=True)
+                raise typer.Exit(2) from None
+        else:
+            argv = list(config.upstream or ())
+        if not (_open(0) and _open(1)):
+            raise _refuse("streams_closed")
+        outcome = proxy_stdio.relay_stdio(
+            argv, 0, 1, where, allowlist=config.allowlist, max_file_bytes=config.max_file_bytes
+        )
+        raise typer.Exit(outcome.code)
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
+
+
+@app.command(hidden=True)
+def reindex(
+    directory: Annotated[
+        Path,
+        typer.Option("--dir", metavar="PATH", help="The recording directory."),
+    ] = Path(".vetlayer"),
+) -> None:
+    """Rebuild the index from the recorded sessions.
+
+    Reads <PATH>/sessions/*.jsonl and writes <PATH>/index.db, replacing the old index only when
+    the new one is complete. Prints counts only. Exits 0 when the index was built, whatever
+    files were skipped, and 2 when the directory cannot be read or the index cannot be written.
+    """
+    try:
+        result = rebuild_index(directory)
+    except ReindexError as exc:
+        typer.echo(f"vetlayer: {exc}", err=True)
+        raise typer.Exit(2) from None
+    typer.echo(f"sessions indexed: {result.sessions}")
+    typer.echo(f"files skipped: {result.files_skipped}")
+    typer.echo(f"lines skipped: {result.lines_skipped}")
+    typer.echo(f"calls: {result.calls}")
+    typer.echo(f"distinct tools: {result.tools}")
+    if result.over_cap:
+        typer.echo(f"vetlayer: {OVER_CAP}", err=True)

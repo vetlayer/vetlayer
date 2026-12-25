@@ -40,6 +40,45 @@ def bikeshop():
     server.stop()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_upstream_outlives_the_proxy_tests():
+    """Every upstream process the proxy tests saw must be gone when the session ends."""
+    yield
+    from proxy_support import STARTED, is_ours, kill_group
+
+    stray = []
+    for pid, needle in STARTED.items():
+        if is_ours(pid, needle):
+            stray.append(pid)
+            kill_group(pid)
+    assert not stray, f"upstream processes left running: {stray}"
+
+
+@pytest.fixture(autouse=True)
+def no_thread_reaches_the_excepthook(request):
+    """A proxy thread that dies of an exception would print a traceback; none may."""
+    if not request.node.path.name.startswith("test_proxy"):
+        yield
+        return
+    import threading
+
+    seen = []
+    previous = threading.excepthook
+    threading.excepthook = lambda args: seen.append(args)
+    try:
+        yield
+    finally:
+        threading.excepthook = previous
+    assert not seen, f"a thread raised: {[a.exc_value for a in seen]}"
+
+
+@pytest.fixture(autouse=True)
+def proxy_tests_run_in_an_empty_directory(request, tmp_path, monkeypatch):
+    """The proxy reads `./.vetlayer/config.toml` without `--dir`; its tests never see a real one."""
+    if request.node.path.name.startswith("test_proxy"):
+        monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture(scope="session")
 def built_dist(tmp_path_factory):
     """The wheel and sdist that `uv build` makes from this repository, in a temp directory."""

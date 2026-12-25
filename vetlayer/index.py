@@ -1,0 +1,812 @@
+"""The SQLite index over recorded sessions: a cache that `reindex` rebuilds from the JSONL files.
+
+The session files in `<dir>/sessions/*.jsonl` are the source of truth and are untrusted input:
+a file can be torn, truncated, edited by hand, from another format version, or not a session
+file at all. `reindex` never raises on file content. A line that is not JSON, not an object, of
+an unknown kind or without what its kind needs is skipped and counted. A file whose first event
+is not a `session_start` of the recorder's `FORMAT_VERSION`, whose `session` is not its own
+name, that is not a regular file (a symlink is not followed), or that cannot be read is skipped
+whole and counted (so is one whose name cannot be encoded). The recorder writes nothing after
+`session_end`, so every line after the first one is a skipped line. A blank line, which the
+recorder writes after a torn write, is not counted.
+A value is stored only when it has the expected JSON type; anything else is stored as NULL. A
+string is stored only when it has at most 200 characters (the recorder's own name cap) and can
+be encoded; a tool name must also be printable, and a call without a usable tool name or `seq`
+is skipped. Nothing read from a file is ever printed.
+
+Each session is written as soon as its file has been read, so memory holds one session and
+the totals per tool, not the whole record.
+
+The database is `<dir>/index.db`. `reindex` writes a new file beside it, in one transaction,
+and replaces the old index atomically only when the build succeeded. The files are read in
+sorted name order and nothing else enters the rows, so the same files give the same rows.
+
+Tables (a `NULL` is an unknown):
+
+- `sessions`: one row per indexed file. `client`, `client_version` and `protocol` come from
+  the session's `initialize` exchange; the protocol is the server's answer when it gave a
+  usable one, else the client's offer; a marker such as `<redacted:9>` is never stored.
+  Beyond the design's columns, `last_event` is the timestamp of the last event of the file that
+  was accepted and whose timestamp has the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`); for
+  a closed session it equals `ended`. It is NULL when no accepted event had one.
+  `tool_calls` is the number of rows in `calls`, `errors` the number of those with `ok` 0.
+  Also beyond the design: `responses` is the number of accepted `response` events (those with
+  a usable `id`) and `unpaired` the number of them whose `unpaired` value is one of the
+  recorder's three words (`gap`, `ambiguous`, `unknown`); any other `unpaired` value still
+  counts in `responses` and is not counted as unpaired. `pairing_stopped_client` and
+  `pairing_stopped_server` hold the cause word of that side from `session_end`'s
+  `pairing_stopped`: NULL when that side's value is null, when the `session_end` has no
+  `pairing_stopped`, or when the session has no `session_end`; the word itself when it is one
+  of `CAUSES`; and the fixed word `other` for anything else (a `pairing_stopped` that is not an
+  object, a side that is missing or that is neither null nor an object, a cause that is not a
+  string in `CAUSES`). No text of a file reaches these columns except through those fixed sets.
+- `calls`: one row per `tools/call` request the client made, paired by the recorder with its
+  response (a response is attached only when it carries no `unpaired` field and its `method`
+  and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
+  `is_write` is 1 or 0 from the `class` of the call's own request event (`write` 1, `read` 0),
+  NULL when that is null, missing or anything else. `guarded` and `confirmed` are always NULL
+  (the guard is not built).
+  Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
+  `t` (the request's timestamp).
+- `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
+  and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
+  Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
+  only ever called by name, such as `<unlisted>`), and `is_write` comes from the most recent
+  `tools` event that listed it by name; a tool no `tools` event named (its event had shrunk to a
+  size marker) takes the class on its most recent call, and a listing wins over a call. The
+  most recent is by timestamp, then session id, then `seq`. `first_seen` and `last_seen` are the
+  earliest and latest timestamps of a listing or a call request.
+- `session_tools`: beyond the design document, one row `(session, name)` for each tool name
+  that some `tools` event of the session listed by name (the names `tools_seen` validates; a
+  `tools` event that shrank to a size marker lists none). A session lists at most
+  `MAX_SESSION_TOOLS` (2000) distinct names; a `tools` line that has a name past the cap is
+  counted once as a skipped line and the name is dropped everywhere. `tools_seen.listed` is 1
+  exactly for the names that some `session_tools` row holds.
+
+A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
+only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
+prints as text. A `note` event whose `what` is one of the recorder's `NOTES` is known and
+ignored by the tables; any other `note` is a skipped line.
+
+The index's modification time is the time its build began, taken before the session
+directory is listed: a session file modified at or after that time is not guaranteed to be in
+the index, and one modified before it is. A reader that compares the two times therefore never
+misses a line that was appended while the build ran.
+
+`PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.
+"""
+
+import heapq
+import json
+import os
+import re
+import secrets
+import sqlite3
+import stat
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS, NOTES
+
+__all__ = [
+    "SCHEMA",
+    "SCHEMA_VERSION",
+    "IndexLocked",
+    "IndexUnavailable",
+    "ReindexError",
+    "ReindexResult",
+    "open_index",
+    "reindex",
+]
+
+SCHEMA_VERSION = 2
+MAX_LINE_BYTES = 1024 * 1024
+MAX_FILES = 100_000
+MAX_DISTINCT_TOOLS = 100_000
+MAX_CALLS_PER_SESSION = 500_000
+MAX_SESSION_TOOLS = 2000
+MAX_COUNT = 2**53
+MAX_QUERY_STEPS = 1_000_000_000
+TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools")
+END_REASONS = ("close", "timeout", "error")
+CAUSES = frozenset(
+    {"parse", "keys", "shape", "id", "kind", "limit", "batch", "lookalike", "lost"}
+)  # why the recorder stopped pairing a side, as its module docstring lists them
+UNPAIRED = frozenset({"gap", "ambiguous", "unknown"})  # the values of a response's `unpaired`
+OTHER = "other"  # stored for a pairing cause that is not one of CAUSES, or a malformed value
+KINDS = frozenset(
+    {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
+    | {"truncated", "note"}
+)
+SCHEMA = (
+    "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
+    " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
+    " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
+    " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL)",
+    "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
+    " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
+    " guarded INTEGER, confirmed INTEGER, args_hash TEXT, t TEXT, PRIMARY KEY (session, seq))",
+    "CREATE TABLE tools_seen (name TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT,"
+    " calls INTEGER NOT NULL, errors INTEGER NOT NULL, listed INTEGER NOT NULL,"
+    " is_write INTEGER)",
+    "CREATE TABLE session_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
+    " PRIMARY KEY (session, name))",
+)
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
+_INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
+_SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
+_GET_VERSION = "PRAGMA user_version"
+_TRUSTED_SCHEMA_OFF = "PRAGMA trusted_schema = OFF"
+_SCHEMA_ROWS = "SELECT type, name, sql FROM sqlite_master"
+_PRIVATE_FILE = 0o600
+_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+_SIDES = {"client": "server", "server": "client"}
+
+CANNOT_READ = "the directory does not exist or cannot be read"
+CANNOT_WRITE = "the index cannot be written there"
+UNUSABLE = (
+    "the index is missing, damaged or from another version of vetlayer; "
+    "run `vetlayer reindex` to build it again"
+)
+FAILED = "the index could not be built"
+LOCKED = "the index is locked by another process; try again in a moment"
+OVER_CAP = "too many session files; the rest were skipped"
+
+
+class ReindexError(Exception):
+    """The index could not be built; the message is a fixed sentence."""
+
+
+class IndexUnavailable(Exception):
+    """The index file cannot be used; the message is a fixed sentence."""
+
+
+class IndexLocked(IndexUnavailable):
+    """Another process holds the database; the message is a fixed sentence. Try again."""
+
+
+@dataclass
+class ReindexResult:
+    sessions: int = 0
+    files_skipped: int = 0
+    lines_skipped: int = 0
+    calls: int = 0
+    tools: int = 0
+    over_cap: int = 0  # files beyond MAX_FILES; also counted in files_skipped
+
+
+# Reading values
+
+
+def _text(value: object) -> str | None:
+    """A string of at most MAX_NAME characters that can be encoded, else None."""
+    if not isinstance(value, str) or len(value) > MAX_NAME:
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
+def _stamp(value: object) -> str | None:
+    """A timestamp in the recorder's format, else None; such stamps compare as text."""
+    return value if isinstance(value, str) and _STAMP.fullmatch(value) else None
+
+
+def _label(value: object, *markers: str) -> str | None:
+    """A name or version as recorded; a marker stands for text the recorder withheld."""
+    text = _text(value)
+    if text is None or text.startswith("<redacted") or text in markers:
+        return None
+    return text
+
+
+def _tool_name(value: object) -> str | None:
+    text = _text(value)
+    return text if text and text.isprintable() else None
+
+
+def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high:
+        return value
+    return None
+
+
+def _write_flag(kind: object) -> int | None:
+    return {"write": 1, "read": 0}.get(kind) if isinstance(kind, str) else None
+
+
+# Reading files
+
+
+def _lines(handle: Any) -> Iterator[bytes | None]:
+    """The lines of a binary file; None for a line over the cap, which is never held whole."""
+    while True:
+        chunk = handle.readline(MAX_LINE_BYTES + 1)
+        if not chunk:
+            return
+        if len(chunk) > MAX_LINE_BYTES and not chunk.endswith(b"\n"):
+            while True:
+                rest = handle.readline(MAX_LINE_BYTES)
+                if not rest or rest.endswith(b"\n"):
+                    break
+            yield None
+            continue
+        yield chunk
+
+
+def _event(line: bytes) -> dict[str, Any] | None:
+    try:
+        value = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+@dataclass(slots=True)
+class _Tool:
+    first: str | None = None
+    last: str | None = None
+    calls: int = 0
+    errors: int = 0
+    listed: int = 0
+    write: int | None = None
+    listing: tuple[str, str, int] | None = None  # (t, session, seq) of the latest listing
+    call_write: int | None = None  # the class on the most recent call
+    call_key: tuple[str, str, int] | None = None
+
+    def touch(self, moment: str | None) -> None:
+        if moment is not None:
+            self.first = moment if self.first is None else min(self.first, moment)
+            self.last = moment if self.last is None else max(self.last, moment)
+
+
+@dataclass(slots=True)
+class _Call:
+    seq: int
+    tool: str
+    t: str | None
+    args_hash: str | None
+    is_write: int | None
+    ok: int | None = None
+    ms: int | None = None
+    bytes: int | None = None
+    error_code: int | None = None
+
+
+@dataclass(slots=True)
+class _Open:
+    method: str
+    call: _Call | None = None
+
+
+@dataclass
+class _Session:
+    """What one session file adds up to."""
+
+    id: str
+    started: str | None = None
+    ended: str | None = None
+    end_reason: str | None = None
+    last_event: str | None = None
+    stopped_client: str | None = None
+    stopped_server: str | None = None
+    responses: int = 0
+    unpaired: int = 0
+    client: str | None = None
+    client_version: str | None = None
+    offered: str | None = None
+    answered: str | None = None
+    calls: list[_Call] = field(default_factory=list)
+    listed: set[str] = field(default_factory=set)
+    tools: dict[str, _Tool] = field(default_factory=dict)
+    lines_skipped: int = 0
+    _seqs: set[int] = field(default_factory=set)
+    _open: dict[tuple[str, object], _Open] = field(default_factory=dict)
+    _initialized: bool = False
+    _ended: bool = False
+
+    @property
+    def protocol(self) -> str | None:
+        return self.answered or self.offered
+
+    def tool(self, name: str) -> _Tool | None:
+        found = self.tools.get(name)
+        if found is None and len(self.tools) < MAX_DISTINCT_TOOLS:
+            found = self.tools[name] = _Tool()
+        return found
+
+    def see(self, event: dict[str, Any]) -> None:
+        """Note the time of an accepted event if it is in the recorder's format."""
+        moment = _stamp(event.get("t"))
+        if moment is not None:
+            self.last_event = moment
+
+    def take(self, event: dict[str, Any]) -> bool:
+        """Add one event of a known kind; False when it lacks what its kind needs."""
+        kind = event["kind"]
+        if self._ended:
+            return False
+        moment = _stamp(event.get("t"))
+        if kind == "request":
+            return self._request(event, moment)
+        if kind == "response":
+            return self._response(event)
+        if kind == "tools":
+            return self._tools(event, moment)
+        if kind == "note":
+            what = event.get("what")
+            return isinstance(what, str) and what in NOTES
+        if kind == "session_end":
+            self._ended = True
+            self.ended = moment
+            if "pairing_stopped" in event:
+                self.stopped_client, self.stopped_server = _stopped(event["pairing_stopped"])
+            reason = event.get("reason")
+            self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
+        return kind != "session_start"
+
+    def _request(self, event: dict[str, Any], moment: str | None) -> bool:
+        method = event.get("method")
+        pair_id = _pair_id(event.get("id"))
+        if not isinstance(method, str) or pair_id is None:
+            return False
+        side = event.get("from")
+        key = (side, pair_id[0]) if isinstance(side, str) else None
+        if key is not None:
+            self._open.pop(key, None)
+        if side == "client" and method == "tools/call":
+            return self._call(event, moment, key if pair_id[1] else None)
+        if side == "client" and method == "initialize" and not self._initialized:
+            self._initialized = True
+            client = event.get("client")
+            if isinstance(client, dict):
+                self.client = _label(client.get("name"))
+                self.client_version = _label(client.get("version"))
+            self.offered = _label(event.get("protocol"), "other")
+            if key is not None and pair_id[1]:
+                self._open[key] = _Open(method)
+        return True
+
+    def _call(
+        self, event: dict[str, Any], moment: str | None, key: tuple[Any, object] | None
+    ) -> bool:
+        tool = _tool_name(event.get("tool"))
+        seq = _count(event.get("seq"))
+        if tool is None or seq is None or seq in self._seqs:
+            return False
+        if len(self.calls) >= MAX_CALLS_PER_SESSION:
+            return False
+        self._seqs.add(seq)
+        call = _Call(
+            seq, tool, moment, _text(event.get("args_hash")), _write_flag(event.get("class"))
+        )
+        self.calls.append(call)
+        stat_ = self.tool(tool)
+        if stat_ is not None:
+            stat_.calls += 1
+            stat_.touch(moment)
+            key_ = (moment or "", self.id, seq)
+            if stat_.call_key is None or key_ > stat_.call_key:
+                stat_.call_key, stat_.call_write = key_, call.is_write
+        if key is not None:
+            self._open[key] = _Open("tools/call", call)
+        return True
+
+    def _response(self, event: dict[str, Any]) -> bool:
+        pair_id = _pair_id(event.get("id"))
+        if pair_id is None:
+            return False
+        self.responses += 1
+        word = event.get("unpaired")
+        if isinstance(word, str) and word in UNPAIRED:
+            self.unpaired += 1
+        side = event.get("from")
+        requester = _SIDES.get(side) if isinstance(side, str) else None
+        entry = self._open.get((requester, pair_id[0])) if pair_id[1] else None
+        if entry is None or "unpaired" in event or event.get("method") != entry.method:
+            return True
+        call = entry.call
+        if call is not None and event.get("tool") != call.tool:
+            return True
+        del self._open[(requester, pair_id[0])]
+        flag = event.get("ok")
+        ok = flag if isinstance(flag, bool) else None
+        if call is None:
+            if ok:
+                self.answered = _label(event.get("protocol"), "other")
+            return True
+        call.ok = None if ok is None else int(ok)
+        call.ms = _count(event.get("ms"))
+        call.bytes = _count(event.get("bytes"))
+        error = event.get("error")
+        if isinstance(error, dict):
+            call.error_code = _count(error.get("code"), -MAX_ERROR_CODE, MAX_ERROR_CODE)
+        if ok is False:
+            found = self.tools.get(call.tool)
+            if found is not None:
+                found.errors += 1
+        return True
+
+    def _tools(self, event: dict[str, Any], moment: str | None) -> bool:
+        if "tools" not in event:
+            return False
+        listed = event["tools"]
+        if not isinstance(listed, list):
+            return True
+        seq = _count(event.get("seq"), -1) or 0
+        key = (moment or "", self.id, seq)
+        dropped = False
+        for entry in listed[:MAX_TOOLS]:
+            name = _tool_name(entry.get("name")) if isinstance(entry, dict) else None
+            if name is None:
+                continue
+            if name not in self.listed and len(self.listed) >= MAX_SESSION_TOOLS:
+                dropped = True
+                continue
+            found = self.tool(name)
+            if found is None:
+                continue
+            self.listed.add(name)
+            write = _write_flag(entry.get("class"))
+            found.listed = 1
+            found.touch(moment)
+            if found.listing is None or key > found.listing:
+                found.listing, found.write = key, write
+        return not dropped
+
+
+def _cause(side: object) -> str | None:
+    """The cause word of one side of `pairing_stopped`: None while pairing ran, a fixed word."""
+    if side is None:
+        return None
+    cause = side.get("cause") if isinstance(side, dict) else None
+    return cause if isinstance(cause, str) and cause in CAUSES else OTHER
+
+
+def _stopped(value: object) -> tuple[str | None, str | None]:
+    if not isinstance(value, dict):
+        return OTHER, OTHER
+    return (
+        _cause(value["client"]) if "client" in value else OTHER,
+        _cause(value["server"]) if "server" in value else OTHER,
+    )
+
+
+def _pair_id(value: object) -> tuple[object, bool] | None:
+    """A request or response id as `(key, pairable)`; None when it is not an id at all.
+
+    The recorder numbers ids it cannot count any further as "#?"; two different requests share
+    that written id, so it is never used to pair.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        return None
+    if isinstance(value, str) and (len(value) > MAX_NAME or _text(value) is None):
+        return None
+    return value, value != "#?"
+
+
+def _read(handle: Any, name: str) -> _Session | None:
+    """The session in an open file; None when the file is not an acceptable session file."""
+    session: _Session | None = None
+    skipped = 0
+    for line in _lines(handle):
+        if line is None:
+            skipped += 1
+            continue
+        if not line.strip():
+            continue
+        event = _event(line)
+        if event is None:
+            skipped += 1
+            continue
+        if session is None:
+            version = event.get("v")
+            acceptable = (
+                event.get("kind") == "session_start"
+                and type(version) is int
+                and version == FORMAT_VERSION
+                and event.get("session") == name
+            )
+            if not acceptable:
+                return None
+            session = _Session(name, started=_stamp(event.get("t")))
+            session.see(event)
+            continue
+        kind = event.get("kind")
+        if (
+            not isinstance(kind, str)
+            or kind not in KINDS
+            or event.get("session") != name
+            or not session.take(event)
+        ):
+            skipped += 1
+        else:
+            session.see(event)
+    if session is not None:
+        session.lines_skipped = skipped
+    return session
+
+
+def _open_regular(path: Path) -> Any:
+    """The file opened for reading, or None when it is not a regular file (never a symlink)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            return None
+        return os.fdopen(descriptor, "rb")
+    except BaseException:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        raise
+
+
+def _session_files(directory: Path) -> tuple[list[str], int]:
+    """The first MAX_FILES session file names in sorted order, and how many came after."""
+    total = 0
+    sessions = directory / "sessions"
+    if not sessions.exists() and not sessions.is_symlink():
+        return [], 0
+
+    def names() -> Iterator[str]:
+        nonlocal total
+        with os.scandir(sessions) as entries:
+            for entry in entries:
+                if entry.name.endswith(".jsonl") and len(entry.name) > len(".jsonl"):
+                    total += 1
+                    yield entry.name
+
+    chosen = heapq.nsmallest(MAX_FILES, names())
+    return chosen, total - len(chosen)
+
+
+def _load(directory: Path, file_name: str) -> _Session | None:
+    """The session of one file, or None when the file is skipped, whatever went wrong."""
+    stem = file_name[: -len(".jsonl")]
+    if _text(file_name) is None:
+        return None
+    try:
+        handle = _open_regular(directory / "sessions" / file_name)
+        if handle is None:
+            return None
+        with handle:
+            return _read(handle, stem)
+    except Exception:
+        return None
+
+
+def _merge(merged: dict[str, _Tool], session: _Session) -> None:
+    """Add the tool totals of one session to the totals over the sessions read so far."""
+    for name, tool in session.tools.items():
+        into = merged.get(name)
+        if into is None:
+            if len(merged) >= MAX_DISTINCT_TOOLS:
+                continue
+            into = merged[name] = _Tool()
+        into.touch(tool.first)
+        into.touch(tool.last)
+        into.calls += tool.calls
+        into.errors += tool.errors
+        into.listed = max(into.listed, tool.listed)
+        if tool.listing is not None and (into.listing is None or tool.listing > into.listing):
+            into.listing, into.write = tool.listing, tool.write
+        if tool.call_key is not None and (into.call_key is None or tool.call_key > into.call_key):
+            into.call_key, into.call_write = tool.call_key, tool.call_write
+
+
+def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
+    errors = sum(1 for call in session.calls if call.ok == 0)
+    connection.execute(
+        _INSERT_SESSION,
+        (
+            session.id,
+            session.started,
+            session.ended,
+            session.client,
+            session.client_version,
+            session.protocol,
+            len(session.calls),
+            errors,
+            session.end_reason,
+            session.last_event,
+            session.stopped_client,
+            session.stopped_server,
+            session.responses,
+            session.unpaired,
+        ),
+    )
+    connection.executemany(
+        _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
+    )
+    connection.executemany(
+        _INSERT_CALL,
+        (
+            (
+                session.id,
+                call.seq,
+                call.tool,
+                call.ok,
+                call.ms,
+                call.bytes,
+                call.error_code,
+                call.is_write,
+                None,
+                None,
+                call.args_hash,
+                call.t,
+            )
+            for call in session.calls
+        ),
+    )
+
+
+def _tool_write(tool: _Tool) -> int | None:
+    """The class of a listed tool comes from its latest listing, else from its latest call."""
+    return tool.write if tool.listing is not None else tool.call_write
+
+
+def _insert_tools(connection: sqlite3.Connection, tools: dict[str, _Tool]) -> None:
+    connection.executemany(
+        _INSERT_TOOL,
+        (
+            (name, t.first, t.last, t.calls, t.errors, t.listed, _tool_write(t))
+            for name, t in sorted(tools.items())
+        ),
+    )
+
+
+def _build(path: Path, directory: Path, names: list[str], result: ReindexResult) -> None:
+    """Write the index to `path` in one transaction, one session at a time.
+
+    A session's rows are inserted right after its file is read and the session is then
+    dropped, so only the totals per tool outlive a file.
+    """
+    connection = sqlite3.connect(path, isolation_level=None)
+    try:
+        connection.execute("PRAGMA journal_mode = OFF")
+        connection.execute("BEGIN")
+        for statement in SCHEMA:
+            connection.execute(statement)
+        merged: dict[str, _Tool] = {}
+        for file_name in names:
+            session = _load(directory, file_name)
+            if session is None:
+                result.files_skipped += 1
+                continue
+            _insert_session(connection, session)
+            _merge(merged, session)
+            result.sessions += 1
+            result.calls += len(session.calls)
+            result.lines_skipped += session.lines_skipped
+        _insert_tools(connection, merged)
+        result.tools = len(merged)
+        connection.execute(_SET_VERSION)
+        connection.execute("COMMIT")
+    finally:
+        connection.close()
+
+
+def reindex(directory: Path) -> ReindexResult:
+    """Rebuild `<directory>/index.db` from `<directory>/sessions/*.jsonl`.
+
+    Raises `ReindexError` and nothing else, with a fixed sentence: the directory cannot be
+    read, the index cannot be written, or the build failed in a way not named. The previous
+    index is then untouched and no temporary file of this build is left.
+    """
+    directory = Path(directory)
+    try:
+        if not directory.is_dir():
+            raise ReindexError(CANNOT_READ)
+        begun = time.time_ns()
+        try:
+            names, over = _session_files(directory)
+        except OSError:
+            raise ReindexError(CANNOT_READ) from None
+    except OSError:
+        raise ReindexError(CANNOT_READ) from None
+    result = ReindexResult(files_skipped=over, over_cap=over)
+    temporary = directory / f".index-{os.getpid()}-{secrets.token_hex(6)}.tmp"
+    created = False
+    try:
+        os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE))
+        created = True
+        _build(temporary, directory, names, result)
+        os.utime(temporary, ns=(begun, begun))
+        os.replace(temporary, directory / "index.db")
+    except ReindexError:
+        raise
+    except (OSError, sqlite3.Error):
+        raise ReindexError(CANNOT_WRITE) from None
+    except Exception:
+        raise ReindexError(FAILED) from None
+    finally:
+        if created:
+            temporary.unlink(missing_ok=True)
+    return result
+
+
+def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connection:
+    """The index at `path`, opened read-only and checked; for any file content it raises only
+    `IndexUnavailable` (the file cannot be used) or `IndexLocked` (a subclass: another process
+    holds the database; the wait is bounded by `busy_wait_s`).
+
+    Nothing is opened that could block or be created: the path must be a regular file by
+    `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
+    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen` and
+    `session_tools` as ordinary tables, and hold no view and no trigger at all; it may hold
+    other tables, and the columns of the tables are the reader's concern. The returned
+    connection cannot load extensions and aborts any statement once the connection has run
+    `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`
+    ("interrupted") from the query that crossed the limit.
+    """
+    connection = None
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise IndexUnavailable(UNUSABLE)
+        uri = f"{Path(path).absolute().as_uri()}?mode=ro"
+        connection = sqlite3.connect(uri, uri=True, timeout=max(0.0, float(busy_wait_s)))
+        _limit(connection)
+        connection.execute(_TRUSTED_SCHEMA_OFF)
+        row = connection.execute(_GET_VERSION).fetchone()
+        if row is None or row[0] != SCHEMA_VERSION:
+            raise IndexUnavailable(UNUSABLE)
+        if not _has_expected_schema(connection):
+            raise IndexUnavailable(UNUSABLE)
+        return connection
+    except IndexUnavailable:
+        _close(connection)
+        raise
+    except sqlite3.OperationalError as error:
+        _close(connection)
+        if error.sqlite_errorcode is not None and error.sqlite_errorcode & 0xFF in (5, 6):
+            raise IndexLocked(LOCKED) from None
+        raise IndexUnavailable(UNUSABLE) from None
+    except Exception:
+        _close(connection)
+        raise IndexUnavailable(UNUSABLE) from None
+
+
+def _close(connection: sqlite3.Connection | None) -> None:
+    if connection is not None:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+
+
+def _limit(connection: sqlite3.Connection) -> None:
+    """No extension loading, and an abort after MAX_QUERY_STEPS virtual-machine steps."""
+    if hasattr(connection, "enable_load_extension"):
+        connection.enable_load_extension(False)
+    interval = 10_000
+    budget = [max(1, MAX_QUERY_STEPS // interval)]
+
+    def tick() -> int:
+        budget[0] -= 1
+        return 1 if budget[0] < 0 else 0
+
+    connection.set_progress_handler(tick, interval)
+
+
+def _has_expected_schema(connection: sqlite3.Connection) -> bool:
+    kinds: dict[str, str] = {}
+    for kind, name, sql in connection.execute(_SCHEMA_ROWS):
+        if kind in ("view", "trigger"):
+            return False
+        if kind == "table":
+            kinds[name] = sql or ""
+    for name in TABLE_NAMES:
+        sql = kinds.get(name)
+        if sql is None or sql.lstrip().upper().startswith("CREATE VIRTUAL"):
+            return False
+    return True
