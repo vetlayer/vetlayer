@@ -158,7 +158,8 @@ The doors:
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
    full arguments (sorted keys, compact, ASCII), keyed with the local salt. The salt is never
-   written to a session file.
+   written to a session file. An existing salt file is used only under the rule of `load_salt`
+   (the user's own private 32-byte regular file), which also says what that rule does not stop.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
 `responses` (counts of plain requests and responses seen), `dropped` (events not written
@@ -209,6 +210,7 @@ __all__ = [
     "KNOWN_METHODS",
     "Allowlist",
     "Recorder",
+    "SaltRefused",
     "load_salt",
     "parse_message",
 ]
@@ -217,7 +219,6 @@ FORMAT_VERSION = 1
 TRANSPORTS = ("stdio", "http")
 MIN_SALT_BYTES = 16
 SALT_BYTES = 32
-MAX_SALT_FILE_BYTES = 1024
 MAX_TOOLS = 2000
 MAX_PARAMS = 50
 MAX_NAME = 200
@@ -332,13 +333,27 @@ def _parse_entry(entry: object, position: int) -> tuple[str, tuple[str, ...]]:
     return tool, path
 
 
+class SaltRefused(ValueError):
+    """An existing salt file was not used. The message is fixed text and names nothing."""
+
+
 def load_salt(directory: Path) -> bytes:
     """The secret salt in `<directory>/salt`: 32 random bytes, made with mode 0600 on first use.
 
-    An existing file is opened without blocking and checked on its descriptor: anything that is
-    not a regular file (a FIFO, a device, a directory), a file over `MAX_SALT_FILE_BYTES`, and
-    a file shorter than 16 bytes are refused with `ValueError`; at most that many bytes are read.
-    A symlink to a regular file is followed.
+    An existing file is used only when it is a regular file (not a symlink, whatever it points
+    to), owned by the user running this process, with no permission for group or others, and
+    exactly `SALT_BYTES` long. It is opened without blocking and without following a symlink,
+    and every check is made on the opened descriptor, never on the path a second time. At most
+    one byte more than the expected length is read. Anything else, including a file that cannot
+    be read, raises `SaltRefused`, so a bad salt is refused instead of repaired or replaced.
+    The number of hard links to the file is not checked: a link is another name for a file that
+    is already the user's own and private.
+
+    This does not stop a folder that the same user unpacked from an archive, or copied: its
+    salt is theirs by owner and mode, and it is known to whoever made the archive, who can then
+    test guesses at a redacted argument against `args_hash` in that folder's recordings. The
+    folder itself is not checked either; `_make_private_directory` sets mode 0700 only on a
+    folder it creates and leaves an existing one as it is.
     """
     directory = Path(directory)
     _make_private_directory(directory)
@@ -346,37 +361,41 @@ def load_salt(directory: Path) -> bytes:
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE)
     except FileExistsError:
-        salt = _read_salt(path)
-    else:
-        salt = secrets.token_bytes(SALT_BYTES)
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(salt)
-    if len(salt) < MIN_SALT_BYTES:
-        raise ValueError("the salt file is too short; delete it to make a new one")
+        return _read_salt(path)
+    salt = secrets.token_bytes(SALT_BYTES)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(salt)
     return salt
 
 
 def _read_salt(path: Path) -> bytes:
-    """The bytes of the regular file at `path`, read at explicit offsets: no file position moves."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
-    descriptor = os.open(path, flags)
+    """The salt at `path` if it passes `_check_salt_status`, read at explicit offsets."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     try:
-        status = os.fstat(descriptor)
-        if not stat.S_ISREG(status.st_mode):
-            raise ValueError("the salt is not a regular file")
-        if status.st_size > MAX_SALT_FILE_BYTES:
-            raise ValueError("the salt file is too long")
-        salt = b""
-        while len(salt) <= MAX_SALT_FILE_BYTES:
-            chunk = os.pread(descriptor, MAX_SALT_FILE_BYTES + 1 - len(salt), len(salt))
-            if not chunk:
-                break
-            salt += chunk
+        descriptor = os.open(path, flags)
+    except OSError:
+        raise SaltRefused("the salt file cannot be opened") from None
+    try:
+        _check_salt_status(os.fstat(descriptor))
+        salt = os.pread(descriptor, SALT_BYTES + 1, 0)
+    except OSError:
+        raise SaltRefused("the salt file cannot be read") from None
     finally:
         os.close(descriptor)
-    if len(salt) > MAX_SALT_FILE_BYTES:
-        raise ValueError("the salt file is too long")
+    if len(salt) != SALT_BYTES:
+        raise SaltRefused("the salt file is not the right length")
     return salt
+
+
+def _check_salt_status(status: os.stat_result) -> None:
+    if not stat.S_ISREG(status.st_mode):
+        raise SaltRefused("the salt is not a regular file")
+    if status.st_uid != os.geteuid():
+        raise SaltRefused("the salt file is not owned by the user")
+    if status.st_mode & 0o077:
+        raise SaltRefused("the salt file can be reached by group or others")
+    if status.st_size != SALT_BYTES:
+        raise SaltRefused("the salt file is not the right length")
 
 
 def _make_private_directory(directory: Path) -> None:
