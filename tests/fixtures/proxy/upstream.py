@@ -13,8 +13,10 @@ Every mode writes its pid to the file named by PROXY_PID_FILE when that variable
   tail     write one response of 150 kB and exit
   late     read stdin to EOF, wait one second, answer, exit 0
   big      read stdin to EOF, then write one line of 2 MB
-  canned   answer each stdin line with the next entry of the JSON list in PROXY_CANNED
-  closes   read one line, write `before`, close stdin, wait 0.3 s, write `after`, exit 0
+  canned   answer each stdin line with the next entry of the JSON list in PROXY_CANNED,
+           then read stdin to EOF
+  closes   read one line, write `before`, close stdin, wait for the file PROXY_GATE_FILE,
+           write `after`, exit 0
   flood    write 2 MB, then wait for a signal
   nostdin  close stdin, write `ready`, keep writing a line every 20 ms for a second, exit 5
 """
@@ -104,13 +106,17 @@ def main() -> int:
             _, _, buffer = buffer.partition(b"\n")
             if answer:
                 os.write(1, answer.encode() + b"\n")
+        while os.read(0, 65536):
+            pass
     elif mode == "closes":
         buffer = b""
         while b"\n" not in buffer:
             buffer += os.read(0, 65536)
         os.write(1, b'{"jsonrpc":"2.0","method":"notifications/before"}\n')
         os.close(0)
-        time.sleep(0.3)
+        deadline = time.monotonic() + 60
+        while not os.path.exists(os.environ["PROXY_GATE_FILE"]) and time.monotonic() < deadline:
+            time.sleep(0.01)
         os.write(1, b'{"jsonrpc":"2.0","method":"notifications/after"}\n')
     elif mode == "flood":
         view = memoryview(b"f" * 2_000_000)

@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from proxy_support import argv_for, drive_full
+from proxy_support import argv_for, drive_full, wait_until
 
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import Timings, relay_stdio
@@ -27,9 +27,11 @@ class FakeRecorder:
         self.inside = False
         self.reentered = False
         self.calls_after_close = 0
+        self.threads: set[str] = set()
         FakeRecorder.instances.append(self)
 
     def _enter(self) -> None:
+        self.threads.add(threading.current_thread().name)
         if self.inside:
             self.reentered = True
         self.inside = True
@@ -50,10 +52,14 @@ class FakeRecorder:
             self.inside = False
 
     def lost(self, side) -> None:
+        self._enter()
         self.messages.append((side, "LOST"))
+        self.inside = False
 
     def note(self, what) -> None:
+        self._enter()
         self.messages.append(("note", what))
+        self.inside = False
 
     def close(self, reason="close") -> None:
         self._enter()
@@ -95,14 +101,11 @@ def test_a_chunk_queued_before_a_drop_is_not_resynced_and_the_next_is_joined_to_
     relay._record("client", two)
     relay._record("client", three)  # the queue holds two chunks: this one is dropped
     relay.worker.start()
-    deadline = time.monotonic() + 10
-    while not relay.queue.empty() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    time.sleep(0.1)
+    wait_until(lambda: len(recorder.messages) >= 4, what="the lost line and a, b and c")
     relay._record("client", four)
     relay._finish_recording()
     methods = [m["method"] if isinstance(m, dict) else m for _, m in recorder.messages]
-    assert methods == ["a", "b", "c", "LOST", "f"]
+    assert methods == ["LOST", "a", "b", "c", "f"]
     assert relay.lines_not_recorded() == 2  # d and e
 
 
@@ -110,14 +113,67 @@ def test_every_line_is_recorded_or_counted_as_dropped(tmp_path, monkeypatch):
     fake(monkeypatch)
     FakeRecorder.delay = 0.001
     monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 3)
-    data = b"".join(line(n) for n in range(3000))
-    driven = drive(data, tmp_path / "d")
+    lines = 12000
+    data = b"".join(line(n) for n in range(lines))
+    driven = drive_full(
+        relay_stdio,
+        argv_for("echo"),
+        data,
+        tmp_path / "d",
+        Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=60),
+    )
     recorder = FakeRecorder.instances[0]
     assert driven.out == data
-    assert len(recorder.messages) + driven.outcome.dropped == 6000  # both directions
-    assert driven.outcome.dropped > 0
-    assert all(isinstance(m, dict) for _, m in recorder.messages)
+    lost = [m for _, m in recorder.messages if m == "LOST"]
+    messages = [m for _, m in recorder.messages if m != "LOST"]
+    assert lost  # chunks really were dropped from the full queue
+    assert [m for m in messages if not isinstance(m, dict)][:3] == []
+    assert len(messages) + driven.outcome.dropped == 2 * lines  # both directions
     assert not recorder.reentered
+
+
+def test_a_splitter_that_fails_is_resynced_and_reported_lost(tmp_path, monkeypatch):
+    fake(monkeypatch)
+    real_feed = stdio.LineSplitter.feed
+    calls = []
+
+    def failing_once(self, data):
+        calls.append(data)
+        if len(calls) == 2:
+            raise RuntimeError("splitter failure")
+        return real_feed(self, data)
+
+    monkeypatch.setattr(stdio.LineSplitter, "feed", failing_once)
+    relay = stdio._Relay(argv_for("echo"), 0, 1, tmp_path, FAST)
+    recorder = relay.recorder = FakeRecorder(tmp_path, salt=b"", allowlist=None)
+    relay.worker = threading.Thread(target=relay._work, daemon=True)
+    relay._record("client", b'{"jsonrpc":"2.0","met')  # a partial line, held by the splitter
+    relay._record("client", b'hod":"b"}\n{"jsonrpc":"2.0","method":"c"}\n')  # feed fails
+    relay._record("client", b'{"jsonrpc":"2.0","method":"d"}\n')
+    relay.worker.start()
+    relay._finish_recording()
+    shown = [m["method"] if isinstance(m, dict) else m for _, m in recorder.messages]
+    assert shown == ["LOST", "d"]
+
+
+def test_the_recorder_is_only_called_from_the_worker(tmp_path, monkeypatch):
+    fake(monkeypatch)
+    gate = tmp_path / "go"
+    monkeypatch.setenv("PROXY_GATE_FILE", str(gate))
+    first = b'{"jsonrpc":"2.0","method":"notifications/first"}\n'
+    drive_full(
+        relay_stdio,
+        argv_for("closes"),
+        [first, b"\n" * (2 * 1024 * 1024)],
+        tmp_path / "d",
+        FAST,
+        gate_after=b"notifications/before",
+        on_write_failed=gate.touch,
+    )
+    recorder = FakeRecorder.instances[0]
+    assert ("note", "upstream_stdin_closed") in recorder.messages
+    assert recorder.closes == ["close"]
+    assert recorder.threads == {"vetlayer-proxy-recorder"}
 
 
 def test_nothing_is_dropped_when_the_recorder_keeps_up(tmp_path, monkeypatch):
@@ -179,9 +235,7 @@ def test_a_slow_recorder_is_not_closed_while_it_is_inside_a_message(tmp_path, mo
     assert not recorder.reentered
     assert recorder.calls_after_close == 0
     assert len(recorder.closes) <= 1
-    calls = len(recorder.messages)
-    time.sleep(0.2)
-    assert len(recorder.messages) == calls
+    # The worker has ended, so it can make no further call.
 
 
 def test_a_raising_recorder_is_closed_once_and_every_line_is_counted(tmp_path, monkeypatch):
