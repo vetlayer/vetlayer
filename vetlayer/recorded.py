@@ -41,7 +41,11 @@ SENTENCES = {
     "no_list": "no tool list was read",
 }
 
-_WINDOW = "(? IS NULL OR s.last_event >= ?)"
+# Binds the four values of `Source.scope`: the sessions the report would read.
+_WINDOW = (
+    "(? IS NULL OR s.last_event >= ?) AND "
+    "(? IS NULL OR (typeof(s.client) = 'text' AND s.client = ? COLLATE BINARY))"
+)
 _SESSIONS = f"SELECT s.tool_calls FROM sessions AS s WHERE {_WINDOW} ORDER BY s.id"
 # `calls` is the outer loop so that its primary key (session, seq) gives the order.
 _ANSWERS = (
@@ -80,14 +84,14 @@ def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
 
 _ERROR_CALLS = (
     "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
-    "WHERE c.ok = 0 AND (? IS NULL OR s.last_event >= ?)"
+    f"WHERE c.ok = 0 AND {_WINDOW}"
 )
 
 
 def _indexed_errors(source: Source) -> int:
     """How many calls the index records as answered with an error."""
     try:
-        (count,) = source.connection.execute(_ERROR_CALLS, (source.since, source.since)).fetchone()
+        (count,) = source.connection.execute(_ERROR_CALLS, source.scope).fetchone()
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     return count if type(count) is int and count >= 0 else 0
