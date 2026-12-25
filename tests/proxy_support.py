@@ -244,6 +244,9 @@ def drive_full(
     A watchdog kills the upstream if the relay has not returned within `watchdog` seconds, and
     the call then fails.
     """
+    if signal_after is not None:
+        # The reader signals this process; only the main thread has the relay's handlers.
+        assert threading.current_thread() is threading.main_thread()
     pid_file = pid_file or directory.parent / f"{directory.name}.pid"
     previous = os.environ.get("PROXY_PID_FILE")
     os.environ["PROXY_PID_FILE"] = str(pid_file)

@@ -18,13 +18,15 @@ where it is JSON whitespace; a last line without a newline is a line) and hands 
 the `Recorder`: `parse_message` on the raw bytes, then `Recorder.message`. The proxy is the
 caller that owes the recorder every line, so it calls `Recorder.lost(side)` for what it does
 not hand over whole: a line over `MAX_LINE` (once per line), a line the splitter fails on,
-and every chunk dropped from a full queue. A drop is counted per side at the moment it
-happens, and the worker reports it (`lost` for each side whose count moved) before it hands
-over anything else, from either side, so a line the peer answered is never recorded ahead of
-the loss of what it answered; the partial line a drop cut is discarded, and at the end of the
-stream it is discarded before the last line is flushed. The one `Recorder.note` is
-`upstream_stdin_closed`: it is queued in order with the lines around it, or, when the queue is
-full, flagged and written the next time the worker acts; it is written once.
+and the chunks dropped from a full queue. A drop is counted per side at the moment it
+happens, and the worker reports it (`lost` for each side whose count moved: several drops
+between two reports are told with one call, so `session_end.lost` counts reports, not
+chunks) before it hands over anything else, from either side, so a line the peer answered
+is never recorded ahead of the loss of what it answered; the partial line a drop cut is
+discarded, and at the end of the stream it is discarded before the last line is flushed.
+The one `Recorder.note` is `upstream_stdin_closed`: it is queued in order with the lines
+around it, or, when the queue is full, flagged and written the next time the worker acts;
+it is written once.
 `Outcome.dropped` counts every line of the stream that was not handed to `Recorder.message`:
 dropped, skipped, over the cap, still queued or unprocessed when the session ended. After a
 drop, the part of the stream that is lost is skipped up to the next line start, so no two

@@ -283,6 +283,71 @@ HARMLESS = json.dumps(
 )
 
 
+NOTIFICATION = b'{"jsonrpc":"2.0","method":"notifications/progress"}\n'
+
+
+class HoldingServerLines(Recorder):
+    """A recorder that holds each server line until the test gives it a permit."""
+
+    hold = False
+    permits = threading.Semaphore(0)
+    entered = 0
+    count = 0
+
+    def message(self, sender, message):
+        if HoldingServerLines.hold and sender == "server":
+            HoldingServerLines.entered += 1
+            HoldingServerLines.permits.acquire(timeout=WAIT)
+        super().message(sender, message)
+        HoldingServerLines.count += 1
+
+
+def test_a_drop_is_reported_before_a_later_line_of_the_other_side_alone(tmp_path, monkeypatch):
+    """After a client drop the worker sees only server items: `lost(client)` comes first."""
+    holding = HoldingServerLines
+    holding.hold, holding.permits, holding.entered, holding.count = (
+        False,
+        threading.Semaphore(0),
+        0,
+        0,
+    )
+    monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 1)
+    directory = tmp_path / "d"
+    relay = stdio._Relay(argv_for("echo"), 0, 1, directory, FAST)
+    relay.recorder = holding(
+        directory,
+        salt=load_salt(directory),
+        allowlist=Allowlist.parse(["list_products:result.name"]),
+    )
+    relay.worker = threading.Thread(target=relay._work, daemon=True)
+    relay.worker.start()
+    try:
+        relay._record("client", TOOLS_LIST)
+        wait_until(lambda: holding.count == 1, what="the tools request")
+        relay._record("server", TOOLS_RESULT.encode() + b"\n")
+        wait_until(lambda: holding.count == 2, what="the tools result")
+        relay._record("client", call("list_products"))  # id 5, pending
+        wait_until(lambda: holding.count == 3, what="the call")
+        holding.hold = True
+        relay._record("server", NOTIFICATION)
+        wait_until(lambda: holding.entered == 1, what="the worker inside the first line")
+        relay._record("server", NOTIFICATION)  # takes the one slot
+        relay._record("client", call("get_customer"))  # id 5 again: dropped
+        assert relay.drops["client"] == 1
+        holding.permits.release()
+        wait_until(lambda: holding.entered == 2, what="the worker inside the second line")
+        relay._record("server", ANSWER.encode() + b"\n")  # the answer to the dropped call
+        assert relay.drops["server"] == 0
+    finally:
+        holding.hold = False
+        for _ in range(3):
+            holding.permits.release()
+    relay._finish_recording()
+    assert PLANTED.encode() not in session_bytes(directory)
+    shown = [(e["kind"], e.get("from"), e.get("reason")) for e in events(directory)]
+    assert ("other", "client", "lost") in shown
+
+
 def test_a_reused_id_after_two_drops_never_takes_the_wrong_answer(tmp_path, monkeypatch):
     """The answer to a dropped `list_products` call, then a legal reuse of id 5, both dropped."""
     Gated.hold, Gated.release, Gated.entered, Gated.count = (

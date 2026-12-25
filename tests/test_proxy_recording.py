@@ -127,7 +127,7 @@ def test_every_line_is_recorded_or_counted_as_dropped(tmp_path, monkeypatch):
     lost = [m for _, m in recorder.messages if m == "LOST"]
     messages = [m for _, m in recorder.messages if m != "LOST"]
     assert lost  # chunks really were dropped from the full queue
-    assert [m for m in messages if not isinstance(m, dict)][:3] == []
+    assert all(isinstance(m, dict) for m in messages), [m for m in messages if type(m) is not dict]
     assert len(messages) + driven.outcome.dropped == 2 * lines  # both directions
     assert not recorder.reentered
 
