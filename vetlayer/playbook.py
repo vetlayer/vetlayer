@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 
 from vetlayer.index import UNUSABLE
-from vetlayer.record import _is_clean
+from vetlayer.record import _is_clean as is_clean_name
 from vetlayer.report import _SESSION_COUNT, Call, ReportError, Source, _open
 from vetlayer.rules.finding import Finding, doc_url
 from vetlayer.surface import Surface
@@ -33,6 +33,7 @@ __all__ = [
     "code_spans",
     "count_followed",
     "followed",
+    "is_clean_name",
     "load_playbook",
 ]
 
@@ -247,7 +248,7 @@ FIX_UNLISTED = "add the tool to tools, or take it out of the text"
 
 def _named(entry: str) -> str:
     """` (name)` for a name that is clean text, else nothing."""
-    return f" ({entry})" if _is_clean(entry) else ""
+    return f" ({entry})" if is_clean_name(entry) else ""
 
 
 def check(playbook: Playbook, surface: Surface) -> list[Finding]:
