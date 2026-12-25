@@ -28,7 +28,10 @@ Tables (a `NULL` is an unknown):
   field, whatever its method (the recorder writes them on the `initialize` request, or on the
   first request of a client that carries them in `_meta`, such as the one that opens with
   `server/discover`). `protocol` is the server's answer to `initialize` when it gave a usable
-  one, else that offer; a marker such as `<redacted:9>` is never stored.
+  one, else that offer; only a value of the shape the recorder can write is stored (a name or
+  version of up to 64 characters of `[A-Za-z0-9 ._/+()-]` starting with a letter or digit; a
+  protocol that is `YYYY-MM-DD` or a dotted number), so a marker such as `<redacted:9>` or
+  `other` is never stored. Identity is taken only from a request line the index accepts.
   Beyond the design's columns, `last_event` is the timestamp of the last event of the file that
   was accepted and whose timestamp has the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`); for
   a closed session it equals `ended`. It is NULL when no accepted event had one.
@@ -202,12 +205,25 @@ def _stamp(value: object) -> str | None:
     return value if isinstance(value, str) and _STAMP.fullmatch(value) else None
 
 
-def _label(value: object, *markers: str) -> str | None:
-    """A name or version as recorded; a marker stands for text the recorder withheld."""
-    text = _text(value)
-    if text is None or text.startswith("<redacted") or text in markers:
-        return None
-    return text
+# What the recorder's identity door can write for a name or a version (up to 64 characters of
+# this alphabet, starting with a letter or a digit), and what its protocol door can write
+# (`YYYY-MM-DD` or a dotted number); a test ties both to the recorder's own patterns.
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]{0,63}")
+_PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
+
+
+def _name_label(value: object) -> str | None:
+    """A client name or version exactly as the recorder can write one; a marker is NULL."""
+    if isinstance(value, str) and _NAME.fullmatch(value):
+        return value
+    return None
+
+
+def _protocol_label(value: object) -> str | None:
+    """A protocol version exactly as the recorder can write one; `other` is NULL."""
+    if isinstance(value, str) and _PROTOCOL.fullmatch(value):
+        return value
+    return None
 
 
 def _tool_name(value: object) -> str | None:
@@ -365,10 +381,13 @@ class _Session:
         key = (side, pair_id[0]) if isinstance(side, str) else None
         if key is not None:
             self._open.pop(key, None)
+        if side == "client" and method == "tools/call":
+            accepted = self._call(event, moment, key if pair_id[1] else None)
+            if accepted:
+                self._identify(event)
+            return accepted
         if side == "client":
             self._identify(event)
-        if side == "client" and method == "tools/call":
-            return self._call(event, moment, key if pair_id[1] else None)
         if side == "client" and method == "initialize" and not self._initialized:
             self._initialized = True
             if key is not None and pair_id[1]:
@@ -383,9 +402,9 @@ class _Session:
         self._identified = True
         client = event.get("client")
         if isinstance(client, dict):
-            self.client = _label(client.get("name"))
-            self.client_version = _label(client.get("version"))
-        self.offered = _label(event.get("protocol"), "other")
+            self.client = _name_label(client.get("name"))
+            self.client_version = _name_label(client.get("version"))
+        self.offered = _protocol_label(event.get("protocol"))
 
     def _call(
         self, event: dict[str, Any], moment: str | None, key: tuple[Any, object] | None
@@ -433,7 +452,7 @@ class _Session:
         ok = flag if isinstance(flag, bool) else None
         if call is None:
             if ok:
-                self.answered = _label(event.get("protocol"), "other")
+                self.answered = _protocol_label(event.get("protocol"))
             return True
         call.ok = None if ok is None else int(ok)
         call.ms = _count(event.get("ms"))

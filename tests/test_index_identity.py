@@ -216,3 +216,96 @@ def test_an_initialize_after_a_carrier_still_has_its_answer_read(tmp_path):
         "protocol": "2025-11-25",
     }
     assert hand_written(tmp_path, carrier, asked, answered) == ("hand-client", "7", "2025-11-25")
+
+
+def test_a_call_line_the_index_skips_gives_no_identity(tmp_path):
+    event = request(1, "tools/call", client=GOOD, protocol="2026-07-28")  # no tool: skipped
+    assert hand_written(tmp_path, event) == (None, None, None)
+    assert reindex(tmp_path).lines_skipped == 1
+
+
+def test_a_skipped_call_line_does_not_use_up_the_identity(tmp_path):
+    bad = request(1, "tools/call", client={"name": "bad", "version": "1"}, protocol="2024-11-05")
+    good = request(2, "tools/list", client=GOOD, protocol="2026-07-28")
+    assert hand_written(tmp_path, bad, good) == ("hand-client", "7", "2026-07-28")
+
+
+@pytest.mark.parametrize(
+    "name", ["\x1b[2J", "a\x1b[2J", "bad\u202ename", "a\u0000", "\u00e9", "a\n"]
+)
+def test_a_name_with_characters_the_recorder_cannot_write_is_not_stored(tmp_path, name):
+    event = request(1, "tools/list", client={"name": name, "version": name}, protocol="2025-06-18")
+    assert hand_written(tmp_path, event) == (None, None, "2025-06-18")
+
+
+@pytest.mark.parametrize("name", ["a" * 64, "A b.c_d/e+f(g)-h", "0x"])
+def test_a_name_the_recorder_can_write_is_stored(tmp_path, name):
+    event = request(1, "tools/list", client={"name": name, "version": name})
+    assert hand_written(tmp_path, event)[:2] == (name, name)
+
+
+@pytest.mark.parametrize("name", ["a" * 65, " a", "-a", "a" * 200])
+def test_a_name_the_recorder_would_not_write_is_not_stored(tmp_path, name):
+    event = request(1, "tools/list", client={"name": name, "version": name})
+    assert hand_written(tmp_path, event)[:2] == (None, None)
+
+
+def corpus() -> list[str]:
+    from test_record_property import PIECES
+
+    texts = ["", "a", "a" * 63, "a" * 64, "a" * 65, "a b", "a  b", " a", "a ", "-a", "9a", "_a"]
+    texts += list(PIECES)
+    for code in list(range(0x20)) + list(range(0x7F, 0x2FF)) + [0x2028, 0x202E, 0xFEFF, 0xFF21]:
+        texts += [chr(code), "a" + chr(code), chr(code) + "a", "a" + chr(code) + "b"]
+    texts += [chr(code) for code in range(0x20, 0x7F)]
+    texts += ["a" + chr(code) for code in range(0x20, 0x7F)]
+    return texts
+
+
+def test_the_index_accepts_exactly_the_names_the_recorder_door_can_write():
+    import vetlayer.index as index_module
+    from vetlayer.record import _identity
+
+    for text in corpus():
+        written = _identity(text)
+        door_keeps = written == text
+        assert (index_module._name_label(text) == text) == door_keeps, repr(text)
+    assert index_module._name_label(_identity(5)) is None
+    assert index_module._name_label(None) is None
+    assert index_module._name_label(["a"]) is None
+
+
+PROTOCOLS = [
+    "2026-07-28",
+    "2025-6-18",
+    "1",
+    "1.2",
+    "1.2.3",
+    "1.2.3.4",
+    "12345",
+    "12345.1",
+    "2025-06-18\n",
+    "\u0662\u0660\u0662\u0665-06-18",
+    "latest",
+    "other",
+    "",
+    " 1",
+    "1 ",
+    "1.",
+    ".1",
+    "2025-06-18x",
+    "<redacted:3>",
+    "a" * 300,
+]
+
+
+def test_the_index_accepts_exactly_the_protocols_the_recorder_can_write():
+    import vetlayer.index as index_module
+    from vetlayer.record import _protocol
+
+    for text in PROTOCOLS + corpus():
+        written = _protocol(text)
+        kept = written == text and text != "other"
+        assert (index_module._protocol_label(text) == text) == kept, repr(text)
+    for value in (None, 5, True, ["1"], {"a": 1}):
+        assert index_module._protocol_label(value) is None
