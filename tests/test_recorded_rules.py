@@ -1,5 +1,7 @@
 """R8, R12 and R14 read counts taken from recordings: fixture pairs, limits and evidence."""
 
+import json
+
 import pytest
 from recorded_fixtures import FIXTURES, load
 
@@ -118,19 +120,34 @@ def test_r8_counts_short_kept_messages_per_tool_as_info():
     first, second = outcome.findings
     assert first.rule == "R8" and first.severity == "info" and first.doc == doc_url("R8")
     assert "2 of 3 kept error messages" in first.message
-    assert "have fewer than 4 words" in first.message
-    assert "1 of 1 kept error message has fewer than 4 words" in second.message
+    assert "have fewer than 15 words" in first.message
+    assert "1 of 1 kept error message has fewer than 15 words" in second.message
     assert first.message.endswith(first.fix) and first.fix
     (item,) = first.evidence
     assert item.field == "recording"
-    assert item.note == "2 of 3 kept error messages; fewer than 4 words"
+    assert item.note == "2 of 3 kept error messages; fewer than 15 words"
 
 
-@pytest.mark.parametrize(("words", "short"), [(0, 1), (3, 1), (4, 0), (5, 0)])
-def test_r8_four_words_is_the_boundary(words, short):
+@pytest.mark.parametrize(("words", "short"), [(0, 1), (4, 1), (14, 1), (15, 0), (16, 0)])
+def test_r8_fifteen_words_is_the_boundary(words, short):
     outcome = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", words)]))
     assert outcome.checked is True
     assert len(outcome.findings) == short
+
+
+def test_the_messages_of_the_r8_fixtures_have_the_words_the_fixtures_count():
+    for name in ("bad", "clean"):
+        errors = json.loads((FIXTURES / "r8" / f"{name}.json").read_text("utf-8"))["errors"]
+        assert any("message" in e for e in errors)
+        for error in errors:
+            if "message" in error:
+                assert len(error["message"].split()) == error["words"]
+                assert len(error["message"]) <= 256  # a longer one is not kept
+
+
+def test_the_r8_clean_fixture_holds_a_message_of_exactly_the_minimum():
+    errors = json.loads((FIXTURES / "r8" / "clean.json").read_text("utf-8"))["errors"]
+    assert min(e["words"] for e in errors if e["words"] is not None) == r8.MIN_WORDS == 15
 
 
 def test_r8_with_no_kept_message_is_not_checked_and_says_so():
@@ -163,13 +180,25 @@ def test_r8_the_no_errors_sentence_is_pinned():
     assert r8.NO_ERRORS == "R8 was not checked: no recorded tool call returned an error."
 
 
+def test_r8_the_length_only_sentence_is_pinned():
+    assert r8.LENGTH_ONLY == (
+        "R8 checked only the length of the kept error messages, not whether they name a tool "
+        "or a parameter."
+    )
+
+
+@pytest.mark.parametrize("name", ["bad", "clean"])
+def test_r8_says_only_the_length_was_checked_with_findings_and_without(name):
+    assert r8.check(load("r8", name)).notes == (r8.LENGTH_ONLY,)
+
+
 def test_r8_says_why_it_was_not_checked():
     none = r8.check(Recorded(sessions=[], answers=[], errors=[]))
     marked = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", None)]))
     kept = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)]))
-    assert (none.checked, none.note) == (False, r8.NO_ERRORS)
-    assert (marked.checked, marked.note) == (False, r8.NOT_KEPT)
-    assert (kept.checked, kept.note) == (True, None)
+    assert (none.checked, none.notes) == (False, (r8.NO_ERRORS,))
+    assert (marked.checked, marked.notes) == (False, (r8.NOT_KEPT,))
+    assert (kept.checked, kept.notes) == (True, (r8.LENGTH_ONLY,))
 
 
 def test_r8_findings_come_in_tool_name_order_whatever_the_order_read():
@@ -187,7 +216,7 @@ def test_r14_with_no_measured_answer_is_not_checked_and_says_so():
     answers = [Answer("t", None)]
     outcome = r14.check(Recorded(sessions=[], answers=answers, errors=[]))
     assert outcome.checked is False and outcome.findings == []
-    assert outcome.note == r14.NO_ANSWERS
+    assert outcome.notes == (r14.NO_ANSWERS,)
     assert r14.NO_ANSWERS == "R14 was not checked: no recorded tool call has an answer with a size."
     assert r14.check(Recorded(sessions=[], answers=[Answer("t", 0)], errors=[])).checked is True
 

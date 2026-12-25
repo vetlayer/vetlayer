@@ -39,9 +39,9 @@ class Recorded:
 
 class Checked(NamedTuple):
     """The outcome of a rule that reads recordings: whether it had anything to check, what it
-    found, and when it did not, the fixed sentence that says why (None when it has no sentence
-    of its own)."""
+    found, and the fixed sentences about what it did not check or did not read, in the order
+    they are shown."""
 
     checked: bool
     findings: list[Finding]
-    note: str | None = None
+    notes: tuple[str, ...] = ()

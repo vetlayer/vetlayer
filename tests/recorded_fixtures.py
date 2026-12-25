@@ -1,5 +1,6 @@
 """The recording rules' fixture files: the counts a rule reads, as JSON, in the shape of
-`Recorded`. They hold counts and bike-shop tool names only."""
+`Recorded`. They hold counts and bike-shop tool names; an error of R8 also has the
+message its words were counted from, which no rule is given."""
 
 import json
 from pathlib import Path

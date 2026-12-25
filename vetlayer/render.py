@@ -112,7 +112,7 @@ class RecordingsNote(_Model):
 
     `tool_list_read` is false when the run had only recordings. `rules_run` holds the ids of the
     rules that ran, in rule order; `max_calls` and `max_result_bytes` are the limits R12 and R14
-    used; `notes` are the fixed sentences about what could not be checked.
+    used; `notes` are the fixed sentences about what was not checked or not read.
     """
 
     tool_list_read: bool

@@ -1885,6 +1885,11 @@ def test_the_split_is_in_the_list_of_our_own_wording():
     assert summary.SOME_CRITICAL in ALL_WORDING
 
 
+@pytest.mark.parametrize("name", ["RESULT_WORD_LENGTH", "SENTENCE_LENGTH"])
+def test_the_length_only_wording_is_in_the_list_of_our_own_wording(name):
+    assert getattr(summary, name) in ALL_WORDING
+
+
 def test_both_formats_show_a_mixed_r9_the_same_way():
     report = r9_report("delete_ticket", "run_stock_report", "resolve_part")
     md, page = to_markdown(report), to_html(report)
