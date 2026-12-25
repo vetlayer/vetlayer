@@ -5,6 +5,7 @@ against sockets on 127.0.0.1.
 """
 
 import csv
+import os
 import socket
 import tempfile
 from functools import partial
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import anyio
 import pytest
+from conftest import PROXY_VARIABLES
 from test_cli import invoke
 from url_servers import closed_port, stub_server
 
@@ -473,11 +475,14 @@ def test_the_take_back_offset_is_exact_when_rows_finish_during_the_check(tmp_pat
 # --- behind a proxy -------------------------------------------------------------------------------
 
 
+def test_no_proxy_variable_of_the_shell_is_visible_to_a_test():
+    assert [k for k in os.environ if k.upper() in PROXY_VARIABLES] == []
+
+
 @pytest.mark.parametrize(
     "name", ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "Https_Proxy", "All_proxy"]
 )
-def test_behind_a_proxy_the_guard_does_not_check_and_goes_on(name, tmp_path, monkeypatch):
-    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+def test_behind_a_proxy_the_guard_does_not_check_and_goes_on(name, tmp_path):
     check = Check(up=False)
     reader = Reader({}, default="unreachable")
     results = go(

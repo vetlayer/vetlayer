@@ -53,6 +53,10 @@ def test_the_session_row(tmp_path):
         "errors": 2,
         "end_reason": "close",
         "last_event": session.events()[-1]["t"],
+        "pairing_stopped_client": None,
+        "pairing_stopped_server": None,
+        "responses": len(session.of_kind("response")),
+        "unpaired": 0,
     }
 
 
@@ -276,6 +280,10 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "errors",
             "end_reason",
             "last_event",
+            "pairing_stopped_client",
+            "pairing_stopped_server",
+            "responses",
+            "unpaired",
         ],
         "calls": [
             "session",

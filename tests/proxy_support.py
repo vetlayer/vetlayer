@@ -227,19 +227,26 @@ def drive_full(
     nonblocking_out: bool = False,
     close_reader_after: bytes | None = None,
     gate_after: bytes | None = None,
+    signal_after: bytes | None = None,
+    on_write_failed: Callable[[], None] | None = None,
     wide_descriptors: bool = False,
     watchdog: float = 120.0,
 ) -> Driven:
     """Send `data` (a `bytes`, or a list of pieces paused between) through `relay(...)`.
 
     The client's reader reads after `read_delay` and pauses `read_pause` after each read; with
-    `gate_after` the writer sends the second and later pieces only once that marker has
-    arrived; with `close_reader_after` the reader closes its end once that marker has arrived,
+    `signal_after` the reader sends this process SIGTERM once that marker has arrived (the
+    relay then runs in the main thread, where it takes the signal); with `gate_after` the
+    writer sends the second and later pieces only once that marker has arrived; with
+    `close_reader_after` the reader closes its end once that marker has arrived,
     which is the client ceasing to read. With `eof` false the client stays connected until
     the relay has returned.
     A watchdog kills the upstream if the relay has not returned within `watchdog` seconds, and
     the call then fails.
     """
+    if signal_after is not None:
+        # The reader signals this process; only the main thread has the relay's handlers.
+        assert threading.current_thread() is threading.main_thread()
     pid_file = pid_file or directory.parent / f"{directory.name}.pid"
     previous = os.environ.get("PROXY_PID_FILE")
     os.environ["PROXY_PID_FILE"] = str(pid_file)
@@ -255,7 +262,13 @@ def drive_full(
     started = time.monotonic()
     received: list[bytes] = []
     fired = threading.Event()
-    state: dict = {"written": False, "reader_closed": False, "sent": 0, "failed_at": None}
+    state: dict = {
+        "written": False,
+        "reader_closed": False,
+        "signalled": False,
+        "sent": 0,
+        "failed_at": None,
+    }
 
     def bark() -> None:
         fired.set()
@@ -273,6 +286,10 @@ def drive_full(
                     state["reader_closed"] = True
                     os.close(out_r)
                     return
+                if signal_after is not None and not state["signalled"]:
+                    if signal_after in b"".join(received):
+                        state["signalled"] = True
+                        os.kill(os.getpid(), signal.SIGTERM)
                 if read_pause:
                     time.sleep(read_pause)
         except OSError:
@@ -296,6 +313,8 @@ def drive_full(
             state["written"] = True
         except OSError:
             state["failed_at"] = time.monotonic() - started
+            if on_write_failed is not None:
+                on_write_failed()
         if eof:
             os.close(in_w)
 

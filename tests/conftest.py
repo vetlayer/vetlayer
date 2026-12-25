@@ -4,6 +4,7 @@ pause between domains, no lookup or connection outside this machine)."""
 
 import errno
 import ipaddress
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -71,6 +72,13 @@ def no_thread_reaches_the_excepthook(request):
     assert not seen, f"a thread raised: {[a.exc_value for a in seen]}"
 
 
+@pytest.fixture(autouse=True)
+def proxy_tests_run_in_an_empty_directory(request, tmp_path, monkeypatch):
+    """The proxy reads `./.vetlayer/config.toml` without `--dir`; its tests never see a real one."""
+    if request.node.path.name.startswith("test_proxy"):
+        monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture(scope="session")
 def built_dist(tmp_path_factory):
     """The wheel and sdist that `uv build` makes from this repository, in a temp directory."""
@@ -81,6 +89,18 @@ def built_dist(tmp_path_factory):
     (wheel,) = out.glob("*.whl")
     (sdist,) = out.glob("*.tar.gz")
     return BuiltDist(wheel=wheel, sdist=sdist)
+
+
+PROXY_VARIABLES = {"HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY", "NO_PROXY"}
+
+
+@pytest.fixture(autouse=True)
+def no_proxy_from_the_shell(monkeypatch):
+    """No test depends on the proxy variables of the shell that runs the suite, in any letter
+    case; a test that wants one sets it itself. A module that runs the package tools (`uv`,
+    `pip`) overrides this fixture with one that does nothing."""
+    for name in [name for name in os.environ if name.upper() in PROXY_VARIABLES]:
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture

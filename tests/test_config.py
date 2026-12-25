@@ -1,5 +1,6 @@
 """The proxy's config file: defaults, strictness, and refusals that never repeat the file."""
 
+import json
 import os
 import stat
 import threading
@@ -327,3 +328,84 @@ def test_loading_never_writes_or_changes_the_file(tmp_path):
     assert stat.S_IMODE(after.st_mode) == 0o640
     assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
     assert sorted(p.name for p in directory.iterdir()) == ["config.toml"]
+
+
+# Entries that would match nothing
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        " list_products:args.status",
+        "list_products:args.status ",
+        "*:args.status\n",
+        "\t*:args.status",
+        "list_products:args.sta\u0000tus",
+        "list_pro\nducts:args.status",
+        "list_products:args.sta\ttus",
+        "list_products:args.status\u007f",
+        "list_products:args.\u0085status",
+        "\u3000*:args.status",
+    ],
+)
+def test_a_keep_entry_with_a_space_at_an_end_or_a_control_character_is_refused(tmp_path, entry):
+    text = f'[record]\nkeep = ["*:args.ok", {json.dumps(entry)}]\n'
+    error = refusal(put(tmp_path, text))
+    assert error.key == "keep_entry"
+    assert str(error) == SENTENCES["keep_entry"].format(1)
+
+
+def test_a_non_ascii_letter_inside_a_key_is_kept(tmp_path):
+    config = load_config(put(tmp_path, '[record]\nkeep = ["list_products:args.größe"]\n'))
+    assert config.allowlist == Allowlist.parse(["list_products:args.größe"])
+
+
+def test_a_space_inside_an_entry_is_not_an_end(tmp_path):
+    config = load_config(put(tmp_path, '[record]\nkeep = ["a tool:args.a key"]\n'))
+    assert len(config.allowlist.entries) == 1
+
+
+# The open
+
+
+def test_the_file_is_opened_without_becoming_a_controlling_terminal(tmp_path, monkeypatch):
+    directory = put(tmp_path, "")
+    seen: list[int] = []
+    real = os.open
+
+    def spy(path, flags, *args, **kwargs):
+        seen.append(flags)
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr("vetlayer.config.os.open", spy)
+    load_config(directory)
+    (flags,) = seen
+    assert flags & os.O_NOCTTY and flags & os.O_NONBLOCK
+
+
+def test_a_unix_socket_is_not_a_config_file(tmp_path):
+    import socket
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="vl") as short:
+        directory = Path(short)
+        sock = socket.socket(socket.AF_UNIX)
+        try:
+            try:
+                sock.bind(str(directory / "config.toml"))
+            except OSError:
+                pytest.skip("this platform cannot bind a Unix socket here")
+            assert refusal(directory).key == "not_regular"
+        finally:
+            sock.close()
+
+
+@pytest.mark.parametrize("number", ["ENXIO", "ENODEV", "EOPNOTSUPP"])
+def test_the_errors_open_gives_for_a_special_file_mean_not_regular(tmp_path, monkeypatch, number):
+    import errno
+
+    def refuse(*args, **kwargs):
+        raise OSError(getattr(errno, number), "x")
+
+    monkeypatch.setattr("vetlayer.config.os.open", refuse)
+    assert refusal(put(tmp_path, "")).key == "not_regular"
