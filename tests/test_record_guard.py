@@ -5,6 +5,7 @@ given there is not written, the event is written all the same, and the recorder 
 """
 
 import json
+import random
 
 import pytest
 from recording import Session
@@ -248,6 +249,105 @@ def test_a_call_the_recorder_does_not_write_as_a_request_is_not_a_call_of_the_ba
     events = batch_events(fresh, [PING, {**CALL, "id": "a"}], guard="refused", cause="unreadable")
     assert [event["kind"] for event in events] == ["request", "other"]
     assert decided(events) == [REFUSED, NOTHING]
+
+
+def without_guard(events: list[dict]) -> list[dict]:
+    """The events less the guard's fields and what differs from session to session."""
+    left_out = {"t", "session", "guard", "cause"}
+    return [{k: v for k, v in event.items() if k not in left_out} for event in events]
+
+
+def asked_by_the_server(session, count: int) -> None:
+    for number in range(count):
+        session.server({"jsonrpc": "2.0", "id": number, "method": "ping"})
+
+
+def test_a_call_of_a_refused_batch_at_the_pending_limit_carries_the_fields(tmp_path, monkeypatch):
+    """No request fits any more, so the first one of the batch does not fix the kind of the
+    ids, and the call with an id of the other kind is a call like any other."""
+    monkeypatch.setattr(record, "MAX_PENDING", 2)
+    session, plain = Session(tmp_path / "a"), Session(tmp_path / "b")
+    items = [PING, {**CALL, "id": "a"}]
+    asked_by_the_server(session, 2)
+    events = batch_events(session, items, guard="refused", cause="unreadable")
+    assert [event.get("method") for event in events] == ["ping", "tools/call"]
+    assert decided(events) == [NOTHING, REFUSED]
+    asked_by_the_server(plain, 2)
+    assert without_guard(events) == without_guard(batch_events(plain, items))
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "limit"
+
+
+def test_an_answer_in_a_refused_batch_that_makes_room_does_not_hide_the_call_after_it(
+    tmp_path, monkeypatch
+):
+    """The answer takes one of the server's requests off the list, so the ping after it is
+    tracked and fixes the kind of the ids after the shapes of the batch were decided."""
+    monkeypatch.setattr(record, "MAX_PENDING", 2)
+    session = Session(tmp_path)
+    asked_by_the_server(session, 2)
+    items = [{"jsonrpc": "2.0", "id": 0, "result": {}}, PING, {**CALL, "id": "a"}]
+    events = batch_events(session, items, guard="refused", cause="unreadable")
+    assert [event.get("method") for event in events] == ["ping", "ping", "tools/call"]
+    assert decided(events) == [NOTHING, NOTHING, REFUSED]
+    session.server({"jsonrpc": "2.0", "id": "a", "result": {}})
+    assert session.last()["unpaired"] == "gap"
+    session.close()
+    assert session.last()["pairing_stopped"]["client"]["cause"] == "kind"
+
+
+def test_a_call_past_the_batch_limit_is_not_a_call_of_the_batch(session, monkeypatch):
+    """What stands past the limit is not recorded, so the first event carries the fields."""
+    monkeypatch.setattr(record, "MAX_BATCH", 2)
+    events = batch_events(session, [PING, 7, CALL], guard="refused", cause="unreadable")
+    assert [event["kind"] for event in events] == ["request", "other"]
+    assert decided(events) == [REFUSED, NOTHING]
+
+
+@pytest.mark.parametrize("gap", ["before the batch", "in the batch"])
+def test_after_a_gap_no_request_fixes_the_kind_of_the_ids_of_a_refused_batch(tmp_path, gap):
+    """Nothing is tracked after a gap, so an id of another kind than the one before it is as
+    good as any: the call is written as a call and carries the fields."""
+    session, plain = Session(tmp_path / "a"), Session(tmp_path / "b")
+    items = [PING, {**CALL, "id": "a"}]
+    if gap == "in the batch":
+        items.insert(0, 7)
+    else:
+        session.recorder.lost("client")
+        plain.recorder.lost("client")
+    events = batch_events(session, items, guard="refused", cause="unreadable")
+    assert [event.get("method") for event in events][-2:] == ["ping", "tools/call"]
+    assert decided(events)[-2:] == [NOTHING, REFUSED]
+    assert without_guard(events) == without_guard(batch_events(plain, items))
+
+
+def test_a_refused_batch_is_written_as_the_same_batch_without_the_guard(tmp_path, monkeypatch):
+    """But for the two fields, whatever stands in the batch and whatever came before it; and
+    the fields are on every call of it, or on its first event when it has none."""
+    monkeypatch.setattr(record, "MAX_PENDING", 3)
+    monkeypatch.setattr(record, "MAX_BATCH", 4)
+    choice = random.Random(20260304)
+    odd = {**CALL, "params": {"Name": "delete_ticket", "arguments": {}}}
+    note = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "delete_ticket"}}
+    pool = [CALL, {**CALL, "id": "a"}, PING, {**PING, "id": "b"}, {**PING, "id": 1.5}, odd, note, 7]
+    pool += [{**CALL, "id": 5}, {**PING, "id": "b", "x": 1}, []]
+    for number in range(400):
+        session, plain = Session(tmp_path / f"a{number}"), Session(tmp_path / f"b{number}")
+        waiting = choice.randrange(5)
+        for made in (session, plain):
+            asked_by_the_server(made, waiting)
+        for _ in range(3):
+            items = [choice.choice(pool) for _ in range(choice.randrange(1, 7))]
+            events = batch_events(session, items, guard="refused", cause="unreadable")
+            assert without_guard(events) == without_guard(batch_events(plain, items)), items
+            calls = [
+                event["kind"] == "request" and event["method"] == "tools/call" for event in events
+            ]
+            expected = calls if any(calls) else [True] + [False] * (len(events) - 1)
+            assert [event.get("guard") == "refused" for event in events] == expected, items
+        session.close()
+        plain.close()
+        assert without_guard(session.events()[-1:]) == without_guard(plain.events()[-1:])
 
 
 def test_a_batch_of_one_call_carries_the_fields(session):

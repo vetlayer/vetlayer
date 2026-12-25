@@ -961,6 +961,10 @@ def id_kind(raw: object) -> str | None:
     return None
 
 
+# What `_classify` says of a message: its shape and "", or None and why it is not plain.
+_Shape = tuple[str | None, str]
+
+
 @dataclass
 class _Pending:
     method: str
@@ -1194,12 +1198,16 @@ class Recorder:
                 return
             batch = type(message) is list and bool(message)
             items = message if batch else [message]
-            self._guard_calls = bool(
-                batch and self._guard_fields and self._holds_call(items[:MAX_BATCH])
-            )
-            for item in items[:MAX_BATCH]:
+            shapes: list[_Shape | None] = [None] * len(items[:MAX_BATCH])
+            if batch and self._guard_fields:
+                shapes = self._batch_shapes(side, items[:MAX_BATCH])  # type: ignore[assignment]
+                self._guard_calls = any(
+                    shape[0] == "request" and item["method"] == "tools/call"
+                    for shape, item in zip(shapes, items, strict=False)  # type: ignore[index]
+                )
+            for item, shape in zip(items, shapes, strict=False):
                 try:
-                    self._handle(side, item, batch)
+                    self._handle(side, item, batch, shape)
                 except Exception:
                     self._stop_pairing(side, "shape")
                     self._dropped += 1
@@ -1212,29 +1220,27 @@ class Recorder:
             self._guard_fields = {}
             self._guard_calls = False
 
-    def _holds_call(self, items: list[Any]) -> bool:
-        """True when an item of a client's batch will be written as a `tools/call` request.
+    def _batch_shapes(self, side: str, items: list[Any]) -> list[_Shape]:
+        """The shape of each item of a batch, decided before any of them is written.
 
-        It reads the items as `_handle` is about to: an item that is not plain stops the
-        pairing, and the kind of the first tracked id is the kind every later id must have.
+        The guard's fields go on the calls of a batch, so which items are calls must be known
+        before the first event is written, and `_handle` writes each item in the shape decided
+        here. The items are read in order, as they are without the guard: the kind of the first
+        tracked id is the kind every later id must have, an item that is not plain stops the
+        tracking, and nothing new is tracked at the pending limit. The limit is looked at once,
+        for the whole batch.
         """
-        kind = self._id_kind.get("client")
-        tracking = self._gap["client"] is None
+        kind = self._id_kind.get(side)
+        tracking = self._tracks(side)
+        shapes = []
         for item in items:
-            shape = self._classify("client", item, True)[0]
-            if shape is None:
+            shape = self._classify(side, item, True, kind)
+            shapes.append(shape)
+            if shape[0] is None:
                 tracking = False
-            if shape != "request":
-                continue
-            this = id_kind(item["id"])
-            if kind is not None and this != kind:
-                tracking = False
-                continue
-            if tracking:
-                kind = this
-            if item["method"] == "tools/call":
-                return True
-        return False
+            elif shape[0] == "request" and tracking and kind is None:
+                kind = id_kind(item["id"])
+        return shapes
 
     def _guard_door(self, sender: str, guard: object, cause: object) -> dict[str, object]:
         """The `guard` and `cause` fields for a message: a word of
@@ -1260,7 +1266,7 @@ class Recorder:
         """Record a message the proxy wrote to the client itself. A plain response is paired
         against the client's requests, as a server's is; anything else is an `other` event,
         and it stops nobody's pairing."""
-        if self._classify(_PROXY, message, False)[0] == "response":
+        if self._classify(_PROXY, message, False, None)[0] == "response":
             self._response(_PROXY, message)  # type: ignore[arg-type]
         else:
             self._write("other", {"from": _PROXY})
@@ -1333,8 +1339,10 @@ class Recorder:
 
     # Classifying a message
 
-    def _handle(self, side: str, message: object, batch: bool) -> None:
-        shape, cause = self._classify(side, message, batch)
+    def _handle(self, side: str, message: object, batch: bool, decided: _Shape | None) -> None:
+        """Write one message, in the shape `decided` for it or, with None, in the one it has
+        now."""
+        shape, cause = decided or self._classify(side, message, batch, self._id_kind.get(side))
         if shape is None:
             self._stop_pairing(side, cause)
             self._write("other", {"from": side})
@@ -1353,8 +1361,9 @@ class Recorder:
         if side in _SIDES and self._gap[side] is None:
             self._gap[side] = {"seq": self._seq, "cause": cause}
 
-    def _classify(self, side: str, message: object, batch: bool) -> tuple[str | None, str]:
-        """The shape of a plain message, else `(None, cause)`.
+    def _classify(self, side: str, message: object, batch: bool, kind: str | None) -> _Shape:
+        """The shape of a plain message, else `(None, cause)`. `kind` is the kind of the ids of
+        `side`, None while it is open.
 
         A plain message gives `"request"`, `"notification"` or `"response"` and an empty cause.
 
@@ -1381,10 +1390,10 @@ class Recorder:
                 return None, "shape"
             if "id" not in message:
                 return "notification", ""
-            kind = id_kind(message["id"])
-            if kind is None:
+            this = id_kind(message["id"])
+            if this is None:
                 return None, "id"
-            if self._id_kind.get(side) not in (None, kind):
+            if kind not in (None, this):
                 return None, "kind"
             if side == "client" and not _request_params_plain(message):
                 return None, "lookalike" if type(message.get("params")) is dict else "shape"
@@ -1521,20 +1530,28 @@ class Recorder:
         self._identified[side] = True
         return {} if found is _AMBIGUOUS else found
 
+    def _tracks(self, side: str) -> bool:
+        """True when a request of `side` with an id that is not outstanding will be tracked."""
+        return side in _SIDES and self._gap[side] is None and len(self._pending) < MAX_PENDING
+
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
         """Remember an outstanding request so its response can be paired.
 
-        The id is canonical for `side` (`_classify` saw to that). A request beyond MAX_PENDING is
-        a gap. Once a side has a gap nothing more is tracked for it.
+        The id is canonical for `side` when its shape was decided. A request beyond MAX_PENDING
+        is a gap, and so is one of another kind than the ids of `side`: an earlier item of a
+        batch whose shapes were decided at the pending limit can fix the kind after that. Once a
+        side has a gap nothing more is tracked for it.
         """
         if side not in _SIDES or self._gap[side] is not None:
             return
         kind = id_kind(raw_id)
         entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
-        if entry is not None:
+        if self._id_kind[side] not in (None, kind):
+            self._stop_pairing(side, "kind")
+        elif entry is not None:
             entry.outstanding += 1
             entry.ambiguous = True
-        elif len(self._pending) >= MAX_PENDING:
+        elif not self._tracks(side):
             self._stop_pairing(side, "limit")
         else:
             self._id_kind[side] = kind
