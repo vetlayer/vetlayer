@@ -183,6 +183,20 @@ def test_an_answer_over_the_cap_is_relayed_as_it_is_and_counted(tmp_path, monkey
     assert outcome.guard == GuardCounts(lists_as_sent=1, lists_extended=1)
 
 
+def test_a_request_stays_remembered_after_a_server_line_over_the_cap(tmp_path, monkeypatch):
+    """A line over the cap is not parsed, so whether it is the answer is not known: it is
+    counted, and the answer that follows it is still the answer."""
+    monkeypatch.setattr(stdio, "MAX_LINE", 600)
+    long, real = as_server(answer([], text="t" * 700)), answer([DELETE])
+    with Session(tmp_path, config(), answers={"1": [long, as_server(real)]}) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        session.shown += [long.encode() + b"\n", extended(real)]
+        assert [session.read_line(), session.read_line()] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_as_sent=1, lists_extended=1)
+
+
 def test_a_line_over_the_cap_while_no_tool_list_is_awaited_is_not_counted(tmp_path, monkeypatch):
     monkeypatch.setattr(stdio, "MAX_LINE", 600)
     long = as_server({"jsonrpc": "2.0", "id": 5, "result": {"text": "t" * 700}})
