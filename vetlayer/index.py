@@ -833,7 +833,8 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
         raise
     except sqlite3.OperationalError as error:
         _close(connection)
-        if error.sqlite_errorcode is not None and error.sqlite_errorcode & 0xFF in (5, 6):
+        code = getattr(error, "sqlite_errorcode", None)  # absent on errors Python raises itself
+        if code is not None and code & 0xFF in (5, 6):
             raise IndexLocked(LOCKED) from None
         raise IndexUnavailable(UNUSABLE) from None
     except Exception:
