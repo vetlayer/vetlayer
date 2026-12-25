@@ -288,7 +288,7 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         ),
         "used": (
             "Nothing was done. The confirmation token was already spent: a token works once, "
-            "whether its call was run or refused. "
+            "and any request that carries it spends it, also one that is refused. "
             "Call the tool again without a token to get a new proposal."
         ),
         "unknown_token": (
