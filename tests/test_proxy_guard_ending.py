@@ -213,6 +213,58 @@ def test_no_answer_is_written_behind_a_server_line_whose_write_raised(tmp_path, 
         assert os.read(client_out, 100) == b"a line "
 
 
+@pytest.mark.parametrize("size", ["under the cap", "over the cap"])
+def test_no_server_line_is_written_behind_an_answer_whose_write_failed_part_of_the_way(
+    tmp_path, monkeypatch, size
+):
+    with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+        full = OSError(errno.ENOSPC, "no space")
+        write_fails_part_of_the_way(monkeypatch, relay.client_out, full)
+        assert relay._own_to_client(b"an answer of the proxy\n") == "gone"
+        cap = 100 if size == "under the cap" else 5
+        assert relay._server_chunk(b"a line of the server\n", bytearray(), cap) == "gone"
+        assert os.read(client_out, 100) == b"an answ"
+
+
+def test_no_server_line_is_written_behind_an_answer_whose_write_raised(tmp_path, monkeypatch):
+    with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+        write_fails_part_of_the_way(monkeypatch, relay.client_out, RuntimeError("not an OSError"))
+        with pytest.raises(RuntimeError):
+            relay._own_to_client(b"an answer of the proxy\n")
+        assert relay._whole_lines([b"a line of the server\n"]) == "gone"
+        assert os.read(client_out, 100) == b"an answ"
+
+
+@pytest.mark.parametrize("why", ["nobody reads", "an error that passes"])
+def test_a_session_ends_the_same_whether_an_answer_could_not_be_written_for_long_or_once(
+    tmp_path, monkeypatch, why
+):
+    """The server ends its line only after the write of the answer has failed. Nothing more is
+    written to the client or decided, and nothing is a failure."""
+    release, decided = decisions_wait(monkeypatch)
+    release.set()
+    pieces = {"pieces": ["a line of ", "the server\n"], "gates": str(tmp_path / "gates")}
+    with Session(tmp_path, config(), answers={"5": pieces}) as session:
+        session.works(100)
+        if why == "nobody reads":
+            session.stop_reading()
+        else:
+            full = OSError(errno.ENOSPC, "no space")
+            write_fails_part_of_the_way(monkeypatch, session.out_w, full)
+            session.shown.append(b'{"jsonrpc"'[:7])
+        lines = [line(ping(5)), line(call("delete_ticket", ARGS, 1)), line(ping(2))]
+        session.send(lines[0])
+        session.forwarded.append(lines[0])
+        wait_until((session.gates / "wrote-0").exists, what="the first part of the server's line")
+        session.send(lines[1] + lines[2])
+        wait_until(lambda: not pump_alive("in"), what="the write of the answer to fail")
+        (session.gates / "go-0").touch()
+        outcome = session.finish()
+    assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
+    assert outcome == Outcome(0, guard=GuardCounts(held=1))
+    assert events(session.directory)[-1]["reason"] == "close"
+
+
 @pytest.mark.parametrize("why", ["nobody reads", "an error that passes"])
 def test_a_session_ends_the_same_whether_a_server_line_could_not_be_written_for_long_or_once(
     tmp_path, monkeypatch, why

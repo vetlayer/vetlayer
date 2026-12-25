@@ -115,15 +115,15 @@ session starts.
   server, never inside one, and does not wait for a server that is slow inside a line. When the
   server's stream ends inside a line, the client's stream ends there too: no newline is added,
   an answer of the proxy that has not been written by then is not written, though its call is
-  counted as held or refused, and the client is not read any more. The same holds once a
-  write of the server's lines has failed, whatever the error and even if a later write would
-  succeed, because it can have stopped inside a line: the client then counts as gone, no
-  answer of the proxy is written, and when one is due, the client's lines after that call are
-  neither decided nor forwarded. Waiting for that lock ends when the session is stopped, and
-  so does writing under it, except a write that is blocked on a blocking descriptor: it ends
-  when the client reads or closes its end. Waiting for the lock to answer also ends when nobody
-  can read the client's output. The lock and the one that is held for every call into the guard
-  are never held together.
+  counted as held or refused, and the client is not read any more. Once a write to
+  the client has failed, by either of the two writers, whatever the error and even if a later
+  write would succeed, neither writes anything more to the client, because the failed write can
+  have stopped inside a line. The client then counts as gone, and its lines after a call whose
+  answer was not written whole are neither decided nor forwarded. Waiting for that lock ends
+  when the session is stopped, and so does writing under it, except a write that is blocked on
+  a blocking descriptor: it ends when the client reads or closes its end. Waiting for the lock
+  to answer also ends when nobody can read the client's output. The lock and the one that is
+  held for every call into the guard are never held together.
 - A server line over `MAX_LINE` cannot be kept whole. From the byte that passes the cap, what
   was kept and what follows up to the line's newline are relayed as they arrive, unchanged,
   with the writers' lock held throughout: an answer of the proxy waits for the end of that
@@ -904,8 +904,9 @@ class _GuardedRelay(_Relay):
         # server line over the cap. Never held together with `deciding`.
         self.writing = threading.Lock()
         self.streaming = False  # the server-side pump holds `writing` inside a line over the cap
-        # The client's stream may end inside a line of the server: the server's stream ended there
-        # or a write of its lines did not succeed. `writing` is held to use it.
+        # The client's stream may end inside a line, and nothing more is written to it: the
+        # server's stream ended there, or a write of either writer did not succeed. `writing` is
+        # held to use it. The pieces of a line over the cap do not set it while they succeed.
         self.cut = False
         # The ids of the forwarded `tools/list` requests that have not been answered, oldest
         # first, each as `(id_kind(id), id)`; `listing` is held for every use of it.
@@ -1067,21 +1068,24 @@ class _GuardedRelay(_Relay):
 
     def _own_to_client(self, data: bytes) -> Written:
         """Write one line of the proxy's own to the client, between two lines of the server:
-        "stopped", with nothing written, when the server's stream ended inside a line or a
-        write of the server's lines did not succeed."""
+        "stopped", with nothing written, when the client's stream is cut."""
         taken = self._take(watch_reader=True)
         if taken != "ok":
             return taken
         try:
             if self.cut:
                 return "stopped"
-            return _write_all(self.client_out, data, self.stop_out)
+            self.cut = True  # until all of `data` is written, also when the write raises
+            result = _write_all(self.client_out, data, self.stop_out)
+            self.cut = result != "ok"
+            return result
         finally:
             self.writing.release()
 
     def _whole_lines(self, lines: list[bytes]) -> Written:
         """Write whole lines of the server's stream to the client in one piece, and forget
-        them. The one line without a newline is the unfinished last line of the stream."""
+        them: "gone", with nothing written, when the client's stream is cut. The one line
+        without a newline is the unfinished last line of the server's stream."""
         if not lines:
             return "ok"
         data = b"".join(lines)
@@ -1090,6 +1094,8 @@ class _GuardedRelay(_Relay):
         if taken != "ok":
             return taken
         try:
+            if self.cut:
+                return "gone"
             self.cut = True  # until all of `data` is written, also when the write raises
             result = _write_all(self.client_out, data, self.stop_out)
             self.cut = result != "ok" or not data.endswith(b"\n")
@@ -1163,6 +1169,8 @@ class _GuardedRelay(_Relay):
                 if result != "ok":
                     return result
                 self.streaming = True
+                if self.cut:
+                    return "gone"
                 with self.listing:
                     if self.lists:
                         self.lists_over_cap += 1
