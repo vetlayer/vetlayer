@@ -67,6 +67,8 @@ include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# After this many seconds a test's stack is printed, so the log of a job that hangs names the test.
+faulthandler_timeout = 300
 markers = [
     "network: talks to a public MCP server; runs only when VETLAYER_NETWORK_TESTS=1",
 ]
