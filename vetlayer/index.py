@@ -68,10 +68,12 @@ only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that i
 prints as text. A `note` event whose `what` is one of the recorder's `NOTES` is known and
 ignored by the tables; any other `note` is a skipped line.
 
-The index's modification time is the time its build began, taken before the session
-directory is listed: a session file modified at or after that time is not guaranteed to be in
-the index, and one modified before it is. A reader that compares the two times therefore never
-misses a line that was appended while the build ran.
+The index's modification time is the file system's own time at which its build began: the
+build's temporary file is created, and its modification time read, before the session
+directory is listed. Of the MAX_FILES session files with the smallest names (the others are
+not read), one modified before that time is in the index; one modified at or after it is not
+guaranteed to be. Both times come from the file system's clock, so a reader
+that compares them never misses a line that was appended while the build ran.
 
 `PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.
 """
@@ -83,7 +85,6 @@ import re
 import secrets
 import sqlite3
 import stat
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -702,24 +703,31 @@ def reindex(directory: Path) -> ReindexResult:
     Raises `ReindexError` and nothing else, with a fixed sentence: the directory cannot be
     read, the index cannot be written, or the build failed in a way not named. The previous
     index is then untouched and no temporary file of this build is left.
+
+    The temporary file is created before the session files are listed, and its modification
+    time, read from the file system, is the one the finished index carries.
     """
     directory = Path(directory)
     try:
         if not directory.is_dir():
             raise ReindexError(CANNOT_READ)
-        begun = time.time_ns()
+    except OSError:
+        raise ReindexError(CANNOT_READ) from None
+    temporary = directory / f".index-{os.getpid()}-{secrets.token_hex(6)}.tmp"
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE)
+    except OSError:
+        raise ReindexError(CANNOT_WRITE) from None
+    try:
+        try:
+            begun = os.fstat(descriptor).st_mtime_ns
+        finally:
+            os.close(descriptor)
         try:
             names, over = _session_files(directory)
         except OSError:
             raise ReindexError(CANNOT_READ) from None
-    except OSError:
-        raise ReindexError(CANNOT_READ) from None
-    result = ReindexResult(files_skipped=over, over_cap=over)
-    temporary = directory / f".index-{os.getpid()}-{secrets.token_hex(6)}.tmp"
-    created = False
-    try:
-        os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE))
-        created = True
+        result = ReindexResult(files_skipped=over, over_cap=over)
         _build(temporary, directory, names, result)
         os.utime(temporary, ns=(begun, begun))
         os.replace(temporary, directory / "index.db")
@@ -730,8 +738,7 @@ def reindex(directory: Path) -> ReindexResult:
     except Exception:
         raise ReindexError(FAILED) from None
     finally:
-        if created:
-            temporary.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
     return result
 
 

@@ -1,0 +1,5 @@
+# A recording directory also holds a secret salt and an index; neither is ever committed.
+salt
+index.db
+index.db-*
+.index-*.tmp
