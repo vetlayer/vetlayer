@@ -43,7 +43,7 @@ from vetlayer.index import (
     open_index,
     reindex,
 )
-from vetlayer.record import MAX_IDENTITY, _identity
+from vetlayer.record import is_plain_identity
 
 __all__ = [
     "LOCKED",
@@ -89,12 +89,6 @@ CLIENT_USAGE = (
 
 class ClientError(ReportError):
     """`--client` is not a name the recorder could have written; the message is a fixed sentence."""
-
-
-def _recordable(name: str) -> bool:
-    """Whether the recorder could have written `name` as a client name: its own test, which
-    keeps a name only when it is short and plain."""
-    return 1 <= len(name) <= MAX_IDENTITY and _identity(name) == name
 
 
 class SinceError(ReportError):
@@ -761,14 +755,16 @@ def make_report(
     """The report of the recordings in `directory`, for the sessions whose last event is at or
     after `since` (see `parse_since`; `now` is the clock it counts back from) and, with `client`,
     whose recorded client name is exactly it. A `client` the recorder could not have written
-    raises `ClientError` before the index is looked at.
+    raises `ClientError` before the index is looked at. Every section then counts only those
+    sessions, `totals` and the report carry the client name, and `totals` counts the sessions of
+    the window that have no recorded client and were left out.
 
     Raises `ReportError` with a fixed sentence when `since` is not accepted, the directory
     cannot be read, the index cannot be rebuilt or used, or the index is locked. A directory
     with no `sessions` folder and no index gives the empty report and writes nothing.
     """
     start = None if since is None else parse_since(since, now or datetime.now(UTC))
-    if client is not None and not _recordable(client):
+    if client is not None and not is_plain_identity(client):
         raise ClientError(CLIENT_USAGE)
     directory = Path(directory)
     try:
@@ -958,6 +954,16 @@ def _client_line(data: dict[str, Any]) -> str:
 
 def _empty_sentence(data: dict[str, Any]) -> str:
     folder = _ascii(data["directory"])
+    if "client" in data:
+        name = _show(data["client"])
+        if data["since"] is None:
+            sentence = f"No recorded session in {folder} has the recorded client name {name}.\n"
+        else:
+            sentence = (
+                f"No recorded session in {folder} with a last recorded event at or after "
+                f"{_show(data['since'])} has the recorded client name {name}.\n"
+            )
+        return f"{sentence}{_client_line(data)}\n"
     if data["since"] is None:
         sentence = f"No recorded sessions in {folder}.\n"
     else:
@@ -965,7 +971,7 @@ def _empty_sentence(data: dict[str, Any]) -> str:
             f"No recorded session in {folder} has a last recorded event at or after "
             f"{_show(data['since'])}.\n"
         )
-    return sentence if "client" not in data else f"{sentence}{_client_line(data)}\n"
+    return sentence
 
 
 def _pairing_body(found: dict[str, Any]) -> list[str]:

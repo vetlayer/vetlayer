@@ -81,7 +81,7 @@ def test_a_name_at_the_limit_is_accepted(tmp_path):
 
 def test_the_usage_sentence_states_the_form_and_the_form_is_the_recorders(tmp_path):
     assert "1 to 64" in CLIENT_USAGE and "letter or digit" in CLIENT_USAGE
-    from vetlayer.record import _identity
+    from vetlayer.record import is_plain_identity
 
     for value in ("ok", "a" * 64, "a" * 65, "", " a", "a\x00", "\u00e9", "a b.c_d/e+f(g)-h"):
         try:
@@ -89,7 +89,7 @@ def test_the_usage_sentence_states_the_form_and_the_form_is_the_recorders(tmp_pa
             accepted = True
         except ClientError:
             accepted = False
-        assert accepted == (_identity(value) == value and 1 <= len(value) <= 64), value
+        assert accepted == is_plain_identity(value), value
 
 
 def test_the_client_given_twice_is_refused_before_the_index_is_opened(tmp_path):
@@ -103,14 +103,7 @@ def test_the_client_given_twice_is_refused_before_the_index_is_opened(tmp_path):
 def test_the_option_is_hidden_from_the_help():
     result = invoke("report", "--help")
     assert result.exit_code == 0
-    assert not re.search(r"(?m)^│\s+--client\b", result.stdout)
-    assert "--client" in (report_command_doc() or "")
-
-
-def report_command_doc():
-    from vetlayer.cli import report as command
-
-    return command.__doc__
+    assert "--client" not in result.stdout
 
 
 def test_the_help_of_a_process_does_not_list_the_option():
@@ -124,7 +117,7 @@ def test_the_help_of_a_process_does_not_list_the_option():
         env=plain_env(),
         check=True,
     )
-    assert not re.search(r"(?m)^│\s+--client\b", done.stdout)
+    assert "--client" not in done.stdout
 
 
 # The filter in every section
@@ -380,19 +373,82 @@ def test_the_text_without_a_client_is_unchanged(tmp_path):
     assert "Sessions recorded for the client" not in report(tmp_path).stdout
 
 
-def test_a_client_with_no_session_gives_the_report_of_no_sessions_and_the_line(tmp_path):
-    shop_sessions(tmp_path)
-    result = report(tmp_path, "--client", "nobody")
+def folder_of(directory):
+    return str((directory / "sessions").resolve())
+
+
+def other_clients(tmp_path):
+    """Two sessions of another client and one without a client."""
+    from report_sessions import day as moment
+
+    for number in (1, 2):
+        session = started(tmp_path, moment(number), client={"name": "beta", "version": "1"})
+        run(session, "get_customers", {})
+        session.close("close")
+    session = started(tmp_path, moment(3), client=False)
+    run(session, "get_customers", {})
+    session.close("close")
+
+
+def test_no_session_of_the_client_says_so_and_does_not_deny_the_other_sessions(tmp_path):
+    other_clients(tmp_path)
+    result = report(tmp_path, "--client", "alpha")
     assert result.exit_code == 0 and result.stderr == ""
-    folder = str((tmp_path / "sessions").resolve())
     assert result.stdout == (
-        f"No recorded sessions in {folder}.\n"
-        "Sessions recorded for the client nobody: 0. "
+        f"No recorded session in {folder_of(tmp_path)} has the recorded client name alpha.\n"
+        "Sessions recorded for the client alpha: 0. "
+        "Sessions with no recorded client, left out: 1.\n"
+    )
+
+
+def test_the_same_with_a_window(tmp_path):
+    other_clients(tmp_path)
+    result = report(tmp_path, "--client", "alpha", "--since", "2026-03-02")
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout == (
+        f"No recorded session in {folder_of(tmp_path)} with a last recorded event at or after "
+        "2026-03-02T00:00:00.000Z has the recorded client name alpha.\n"
+        "Sessions recorded for the client alpha: 0. "
+        "Sessions with no recorded client, left out: 1.\n"
+    )
+
+
+def test_a_folder_with_no_sessions_at_all_says_the_same(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    result = report(tmp_path, "--client", "alpha")
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout == (
+        f"No recorded session in {folder_of(tmp_path)} has the recorded client name alpha.\n"
+        "Sessions recorded for the client alpha: 0. "
         "Sessions with no recorded client, left out: 0.\n"
     )
-    data = json.loads(report(tmp_path, "--client", "nobody", "--json").stdout)
-    assert data["client"] == "nobody" and data["totals"]["sessions"] == 0
-    assert data["totals"]["sessions_without_client"] == 0 and data["tools"] == []
+
+
+def test_a_folder_with_no_sessions_directory_says_the_same(tmp_path):
+    result = report(tmp_path, "--client", "alpha")
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout.startswith(
+        f"No recorded session in {folder_of(tmp_path)} has the recorded client name alpha.\n"
+    )
+    assert result.stdout.endswith("left out: 0.\n")
+    assert not (tmp_path / "index.db").exists()
+
+
+def test_the_json_of_no_session_of_the_client(tmp_path):
+    other_clients(tmp_path)
+    data = json.loads(report(tmp_path, "--client", "alpha", "--json").stdout)
+    assert data["client"] == "alpha" and data["totals"]["sessions"] == 0
+    assert data["totals"]["sessions_without_client"] == 1 and data["tools"] == []
+
+
+def test_without_a_client_the_two_sentences_of_an_empty_report_are_unchanged(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    folder = folder_of(tmp_path)
+    assert report(tmp_path).stdout == f"No recorded sessions in {folder}.\n"
+    assert report(tmp_path, "--since", "2026-03-02").stdout == (
+        f"No recorded session in {folder} has a last recorded event at or after "
+        "2026-03-02T00:00:00.000Z.\n"
+    )
 
 
 # The committed bike shop sessions
