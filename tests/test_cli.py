@@ -410,6 +410,27 @@ def test_lint_rejects_non_positive_timeout(value):
     assert "No answer" not in result.stderr
 
 
+NOT_FINITE = ["inf", "-inf", "+inf", "infinity", "Infinity", "1e999", "nan"]
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+def test_lint_rejects_a_timeout_that_is_not_finite_before_any_contact(tmp_path, value):
+    marker = tmp_path / "started"
+    command = shlex.join([sys.executable, "-c", f"open({str(marker)!r}, 'w')"])
+    result = lint(command, "--timeout", value)
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "Invalid value for '--timeout'" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not marker.exists()
+
+
+def test_lint_accepts_a_large_finite_timeout():
+    result = lint(bikeshop_command(), "--timeout", "1e9")
+    assert result.exit_code in (0, 1)
+    assert "Invalid value" not in result.stderr
+
+
 def test_lint_timeout_is_passed_through():
     command = shlex.join([sys.executable, "-c", "import time; time.sleep(60)"])
     started = time.monotonic()

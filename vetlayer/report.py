@@ -116,7 +116,8 @@ def parse_since(value: str, now: datetime) -> str:
 
 # Reading the index
 
-_IN_WINDOW = "(?1 IS NULL OR last_event >= ?1)"
+# Each window placeholder pair is bound with the window start twice: `(since, since)`.
+_IN_WINDOW = "(? IS NULL OR last_event >= ?)"
 _SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
 _SESSION_SPAN = (
     "SELECT MIN(started), MAX(started) FROM sessions "
@@ -126,7 +127,7 @@ _SESSION_SPAN = (
 _CALLS = (
     "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash FROM calls AS c "
     "CROSS JOIN sessions AS s ON s.id = c.session "
-    "WHERE (?1 IS NULL OR s.last_event >= ?1) ORDER BY c.session, c.seq"
+    "WHERE (? IS NULL OR s.last_event >= ?) ORDER BY c.session, c.seq"
 )
 _PAIRING = (
     "SELECT id, pairing_stopped_client, pairing_stopped_server, responses, unpaired FROM sessions "
@@ -138,7 +139,7 @@ _ORPHANS = (
 )
 _LISTED = (
     "SELECT DISTINCT t.name FROM session_tools AS t CROSS JOIN sessions AS s ON s.id = t.session "
-    "WHERE (?1 IS NULL OR s.last_event >= ?1)"
+    "WHERE (? IS NULL OR s.last_event >= ?)"
 )
 _ORPHAN_LISTINGS = (
     "SELECT COUNT(*) FROM session_tools AS t "
@@ -205,7 +206,7 @@ class Source:
 
     def rows(self, key: str, sql: str, check: Callable[[tuple[Any, ...]], Any]) -> Iterator[Any]:
         bad = 0
-        for row in self.connection.execute(sql, (self.since,)):
+        for row in self.connection.execute(sql, (self.since, self.since)):
             checked = check(row)
             if checked is None:
                 bad += 1
@@ -364,8 +365,8 @@ def _scan(source: Source) -> Scan:
 
 def totals(source: Source) -> dict[str, Any]:
     """Section 1: sessions, calls, calls that returned an error, calls with no response."""
-    (count,) = source.connection.execute(_SESSION_COUNT, (source.since,)).fetchone()
-    first, last = source.connection.execute(_SESSION_SPAN, (source.since,)).fetchone()
+    (count,) = source.connection.execute(_SESSION_COUNT, (source.since, source.since)).fetchone()
+    first, last = source.connection.execute(_SESSION_SPAN, (source.since, source.since)).fetchone()
     scan = source.result()
     return {
         "sessions": count,
@@ -536,11 +537,14 @@ SCHEMA_NUMBER = 1
 class Report:
     """The report as plain data (`data`), how many index rows could not be used, and how many
     stopped sessions the `--json` list leaves out for an id that is not in the recorder's
-    format."""
+    format. `session_files` is how many session files the folder holds and `session_files_read` how
+    many of them the index reads (at most MAX_FILES)."""
 
     data: dict[str, Any]
     skipped: int = 0
     ids_left_out: int = 0
+    session_files: int = 0
+    session_files_read: int = 0
 
 
 def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
@@ -613,7 +617,8 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
 
 def _session_files_newest(directory: Path) -> tuple[int, int]:
     """The newest `st_mtime_ns` among the sessions directory and its first MAX_FILES session
-    files (0 when there is none), and how many session files were seen."""
+    files (0 when there is none), and how many session files the directory holds. Files past
+    MAX_FILES are counted and not examined."""
     sessions = directory / "sessions"
     try:
         newest = os.stat(sessions).st_mtime_ns
@@ -626,12 +631,12 @@ def _session_files_newest(directory: Path) -> tuple[int, int]:
                 if not entry.name.endswith(".jsonl") or len(entry.name) <= len(".jsonl"):
                     continue
                 seen += 1
+                if seen > MAX_FILES:
+                    continue
                 try:
                     newest = max(newest, entry.stat(follow_symlinks=False).st_mtime_ns)
                 except OSError:
                     continue
-                if seen >= MAX_FILES:
-                    break
     except OSError:
         pass
     return newest, seen
@@ -652,11 +657,13 @@ def _connect(path: Path) -> sqlite3.Connection:
         raise ReportError(str(exc)) from None
 
 
-def _open(directory: Path) -> sqlite3.Connection | None:
+def _open(directory: Path) -> tuple[sqlite3.Connection | None, int]:
     """The index of `directory`, rebuilt first when it is missing, older than the sessions
     directory or any session file (an equal time counts as older; the index carries the file
-    system's time at which its build began), or not usable while session files exist. None
-    when there is no index and no sessions directory: nothing is built then."""
+    system's time at which its build began), or not usable while session files exist. The
+    connection is None when there is no index and no sessions directory: nothing is built then.
+    The number is how many session files the sessions directory holds (0 when it was not
+    counted)."""
     path = directory / "index.db"
     try:
         if not directory.is_dir():
@@ -669,19 +676,19 @@ def _open(directory: Path) -> sqlite3.Connection | None:
     except OSError:
         raise ReportError(CANNOT_READ) from None
     if no_sessions:
-        return None
+        return None, 0
     newest, files = _session_files_newest(directory)
     if built is None or built <= newest:
         _rebuild(directory)
     try:
-        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS)
+        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS), files
     except IndexLocked as exc:
         raise ReportError(str(exc)) from None
     except IndexUnavailable as exc:
         if files == 0:
             raise ReportError(str(exc)) from None
     _rebuild(directory)
-    return _connect(path)
+    return _connect(path), files
 
 
 def make_report(directory: Path, since: str | None = None, now: datetime | None = None) -> Report:
@@ -698,13 +705,13 @@ def make_report(directory: Path, since: str | None = None, now: datetime | None 
         folder = directory.resolve() / "sessions"
     except (OSError, RuntimeError):
         raise ReportError(CANNOT_READ) from None
-    connection = _open(directory)
+    connection, files = _open(directory)
     if connection is None:
         return Report(empty_data(start, folder))
     try:
         source = Source(connection, start)
         data = build_data(source, folder)
-        return Report(data, source.skipped, source.ids_left_out)
+        return Report(data, source.skipped, source.ids_left_out, files, min(files, MAX_FILES))
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     finally:
