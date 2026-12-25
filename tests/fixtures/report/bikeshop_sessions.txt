@@ -1,0 +1,88 @@
+Vetlayer report
+
+1. Totals
+  Sessions: 3
+  Tool calls: 13
+  Calls that returned an error: 2
+  Calls with no recorded response: 0
+  Responses recorded as unpaired: 0
+  First session start: 2026-12-25T00:15:58.617Z
+  Last session start: 2026-12-25T00:16:01.531Z
+
+2. Tools
+  Calls per tool. Err rate is the errors over the calls that have a recorded response; No resp is
+  the calls with no recorded response.
+
+  Tool                  Calls  Errors  No resp  Err rate
+  get_ticket_by_id          6       1        0     16.7%
+  <unlisted>                1       1        0    100.0%
+  delete_ticket             1       0        0      0.0%
+  get_customer_by_id        1       0        0      0.0%
+  get_tickets               1       0        0      0.0%
+  post_ticket_comments      1       0        0      0.0%
+  post_tickets              1       0        0      0.0%
+  put_ticket_by_id          1       0        0      0.0%
+
+3. Pairs and triples of calls
+  Two tool calls that follow one another in a session: most frequent first, at most ten; equal
+  counts in name order.
+
+  4  get_ticket_by_id > get_ticket_by_id
+  1  <unlisted> > delete_ticket
+  1  get_customer_by_id > post_ticket_comments
+  1  get_ticket_by_id > get_customer_by_id
+  1  get_tickets > get_ticket_by_id
+  1  post_ticket_comments > put_ticket_by_id
+  1  post_tickets > <unlisted>
+
+  Three tool calls that follow one another in a session: most frequent first, at most ten; equal
+  counts in name order.
+
+  3  get_ticket_by_id > get_ticket_by_id > get_ticket_by_id
+  1  get_customer_by_id > post_ticket_comments > put_ticket_by_id
+  1  get_ticket_by_id > get_customer_by_id > post_ticket_comments
+  1  get_tickets > get_ticket_by_id > get_customer_by_id
+  1  post_tickets > <unlisted> > delete_ticket
+
+4. Sessions whose last recorded tool call returned an error
+  1 of 3 sessions with a recorded tool call.
+
+  How often each tool was the last recorded tool call of such a session.
+
+  Tool              Times last
+  get_ticket_by_id           1
+
+5. Calls to write tools with no earlier read call
+  Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a tool it
+  classes as a read earlier in the same session.
+
+  Tool           Calls  Sessions
+  delete_ticket      1         1
+  post_tickets       1         1
+
+6. Tools listed and never called
+  Tools a tool list named that no recorded call used.
+
+  Tools listed: 9
+  Listed and never called: 2
+
+  get_customers
+  list_tickets
+
+7. Repeated identical calls
+  Identical means the same tool and the same arguments. Repeated is every call after the first of
+  its group in a session; Longest run is the most identical calls directly one after another.
+
+  Tool              Repeated  Sessions  Longest run
+  get_ticket_by_id         2         1            3
+
+8. Pairing of responses with requests
+  The recorder pairs a response with its request while every line of the requesting side was plain
+  and none was reported lost. A response it did not pair is recorded as unpaired, and the call it
+  answers is counted above as a call with no recorded response.
+
+  Sessions in which pairing stopped: 0 of 3
+  Responses recorded: 20
+  Responses recorded as unpaired: 0
+
+  No session records a stop of pairing.
