@@ -47,7 +47,9 @@ Tables (a `NULL` is an unknown):
   object, a side that is missing or that is neither null nor an object, a cause that is not a
   string in `CAUSES`). No text of a file reaches these columns except through those fixed sets.
   `guard` is 1 when the `session_start` event's `guard` is exactly `true`, which the recorder
-  writes for a session of a proxy whose guard is on, else 0.
+  writes for a session of a proxy whose guard is on, else 0. `tool_lists` is the number of
+  accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
+  size marker names no tool and is not counted.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
@@ -70,6 +72,13 @@ Tables (a `NULL` is an unknown):
   `tools/call` without an id (a notification), or the first event of a refused batch that
   holds no call. The cause is one of `GUARD_CAUSES`, or `other` for any other value and for
   none. An event the index skips is not counted here either.
+- `guarded_tools`: beyond the design document, one row `(session, name)` for each name in the
+  `guard` events of the session, the tools whose calls the guard of its proxy held. They are
+  the names of the user's config: a name here is in `tools_seen` or `session_tools` only when a
+  tool list or a call has it. A value that is no tool name is left out, as an entry of a tool
+  list is; a session has at most `MAX_SESSION_GUARDED` (1000, as many as the config takes)
+  distinct names, and a `guard` line that has a name past the cap is counted once as a skipped
+  line, as is one whose `tools` is not a list.
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
@@ -139,9 +148,17 @@ MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
 MAX_CALLS_PER_SESSION = 500_000
 MAX_SESSION_TOOLS = 2000
+MAX_SESSION_GUARDED = 1000  # `vetlayer.config.MAX_GUARD_TOOLS`; a test holds the two equal
 MAX_COUNT = 2**53
 MAX_QUERY_STEPS = 1_000_000_000
-TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools", "guard_other")
+TABLE_NAMES = (
+    "sessions",
+    "calls",
+    "tools_seen",
+    "session_tools",
+    "guard_other",
+    "guarded_tools",
+)
 END_REASONS = ("close", "timeout", "error")
 CAUSES = frozenset(
     {"parse", "keys", "shape", "id", "kind", "limit", "batch", "lookalike", "lost"}
@@ -150,14 +167,14 @@ UNPAIRED = frozenset({"gap", "ambiguous", "unknown"})  # the values of a respons
 OTHER = "other"  # stored for a pairing cause that is not one of CAUSES, or a malformed value
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
-    | {"truncated", "note"}
+    | {"truncated", "note", "guard"}
 )
 SCHEMA = (
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
     " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
     " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
-    " guard INTEGER NOT NULL)",
+    " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
@@ -169,11 +186,14 @@ SCHEMA = (
     " PRIMARY KEY (session, name))",
     "CREATE TABLE guard_other (session TEXT NOT NULL, cause TEXT NOT NULL, n INTEGER NOT NULL,"
     " PRIMARY KEY (session, cause))",
+    "CREATE TABLE guarded_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
+    " PRIMARY KEY (session, name))",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
+_INSERT_GUARDED_TOOL = "INSERT INTO guarded_tools VALUES (?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
@@ -367,7 +387,9 @@ class _Session:
     responses: int = 0
     unpaired: int = 0
     guard: int = 0
+    tool_lists: int = 0
     guard_other: dict[str, int] = field(default_factory=dict)
+    guarded: set[str] = field(default_factory=set)
     client: str | None = None
     client_version: str | None = None
     offered: str | None = None
@@ -419,6 +441,8 @@ class _Session:
             return self._response(event)
         if kind == "tools":
             return self._tools(event, moment)
+        if kind == "guard":
+            return self._guarded(event.get("tools"))
         if kind == "note":
             what = event.get("what")
             return isinstance(what, str) and what in NOTES
@@ -534,6 +558,7 @@ class _Session:
         listed = event["tools"]
         if not isinstance(listed, list):
             return True
+        self.tool_lists += 1
         seq = _count(event.get("seq"), -1) or 0
         key = (moment or "", self.id, seq)
         dropped = False
@@ -553,6 +578,20 @@ class _Session:
             found.touch(moment)
             if found.listing is None or key > found.listing:
                 found.listing, found.write = key, write
+        return not dropped
+
+    def _guarded(self, names: object) -> bool:
+        if not isinstance(names, list):
+            return False
+        dropped = False
+        for value in names:
+            name = _tool_name(value)
+            if name is None or name in self.guarded:
+                continue
+            if len(self.guarded) >= MAX_SESSION_GUARDED:
+                dropped = True
+            else:
+                self.guarded.add(name)
         return not dropped
 
 
@@ -719,6 +758,7 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.responses,
             session.unpaired,
             session.guard,
+            session.tool_lists,
         ),
     )
     connection.executemany(
@@ -727,6 +767,9 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
     )
     connection.executemany(
         _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
+    )
+    connection.executemany(
+        _INSERT_GUARDED_TOOL, ((session.id, name) for name in sorted(session.guarded))
     )
     connection.executemany(
         _INSERT_CALL,
@@ -851,12 +894,11 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
     Nothing is opened that could block or be created: the path must be a regular file by
     `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
     The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen`,
-    `session_tools` and `guard_other` as ordinary tables, and hold no view and no trigger at
-    all; it may hold other tables, and the columns of the tables are the reader's concern. The
-    returned
-    connection cannot load extensions and aborts any statement once the connection has run
-    `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`
-    ("interrupted") from the query that crossed the limit.
+    `session_tools`, `guard_other` and `guarded_tools` as ordinary tables, and hold no view and
+    no trigger at all; it may hold other tables, and the columns of the tables are the reader's
+    concern. The returned connection cannot load extensions and aborts any statement once the
+    connection has run `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as
+    `sqlite3.OperationalError` ("interrupted") from the query that crossed the limit.
     """
     connection = None
     try:

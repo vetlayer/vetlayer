@@ -291,7 +291,7 @@ def test_reindex_replaces_an_index_of_version_one(tmp_path):
         connection.close()
 
 
-def test_the_pairing_columns_stand_together_before_the_guard_column_of_sessions(tmp_path):
+def test_the_pairing_columns_stand_together_before_the_guard_columns_of_sessions(tmp_path):
     main_session(tmp_path)
     reindex(tmp_path)
     connection = connect(tmp_path / "index.db")
@@ -302,12 +302,13 @@ def test_the_pairing_columns_stand_together_before_the_guard_column_of_sessions(
         }
     finally:
         connection.close()
-    assert names[-5:] == [
+    assert names[-6:] == [
         "pairing_stopped_client",
         "pairing_stopped_server",
         "responses",
         "unpaired",
         "guard",
+        "tool_lists",
     ]
     assert kinds["responses"] == ("INTEGER", 1) and kinds["unpaired"] == ("INTEGER", 1)
     assert kinds["pairing_stopped_client"] == ("TEXT", 0)

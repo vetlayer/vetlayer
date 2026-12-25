@@ -156,8 +156,8 @@ def hand_index(
         for sid, begun, *last in sessions:
             connection.execute(
                 "INSERT INTO sessions"
-                " (id, started, tool_calls, errors, last_event, responses, unpaired, guard)"
-                " VALUES (?, ?, 0, 0, ?, 0, 0, 0)",
+                " (id, started, tool_calls, errors, last_event, responses, unpaired, guard,"
+                " tool_lists) VALUES (?, ?, 0, 0, ?, 0, 0, 0, 0)",
                 (sid, begun, last[0] if last else begun),
             )
         for sid, seq, name, ok, is_write, args in calls:

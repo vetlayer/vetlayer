@@ -85,7 +85,14 @@ def calls_of(directory: Path) -> list[tuple]:
 
 def test_the_version_is_three():
     assert SCHEMA_VERSION == 3
-    assert TABLE_NAMES == ("sessions", "calls", "tools_seen", "session_tools", "guard_other")
+    assert TABLE_NAMES == (
+        "sessions",
+        "calls",
+        "tools_seen",
+        "session_tools",
+        "guard_other",
+        "guarded_tools",
+    )
 
 
 VERSION_TWO = (
@@ -116,11 +123,12 @@ def test_an_index_of_version_two_is_refused_with_the_sentence_that_names_reindex
     assert str(caught.value) == UNUSABLE and "vetlayer reindex" in UNUSABLE
 
 
-def test_an_index_of_this_version_without_the_new_table_is_refused(tmp_path):
+@pytest.mark.parametrize("name", ["guard_other", "guarded_tools"])
+def test_an_index_of_this_version_without_a_table_of_the_guard_is_refused(tmp_path, name):
     path = tmp_path / "index.db"
     connection = sqlite3.connect(path)
     for statement in SCHEMA:
-        if "guard_other" not in statement:
+        if f"TABLE {name} " not in statement:
             connection.execute(statement)
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     connection.commit()
@@ -266,7 +274,7 @@ def test_the_session_row_says_the_guard_was_on(tmp_path):
     reindex(tmp_path)
     (row,) = table(tmp_path / "index.db", "sessions")
     assert row["guard"] == 1
-    assert list(row)[-1] == "guard"
+    assert list(row)[-2:] == ["guard", "tool_lists"]
     assert row["tool_calls"] == 4
     assert row["responses"] == len(session.of_kind("response")) == 6
 
@@ -368,12 +376,12 @@ def test_the_columns(tmp_path):
     try:
         columns = {
             name: [row[1] for row in connection.execute(f"PRAGMA table_info({name})")]
-            for name in ("calls", "guard_other")
+            for name in ("calls", "guard_other", "guarded_tools")
         }
-        last = [row[1] for row in connection.execute("PRAGMA table_info(sessions)")][-1]
+        last = [row[1] for row in connection.execute("PRAGMA table_info(sessions)")][-2:]
     finally:
         connection.close()
-    assert last == "guard"
+    assert last == ["guard", "tool_lists"]
     assert columns == {
         "calls": [
             "session",
@@ -392,4 +400,5 @@ def test_the_columns(tmp_path):
             "t",
         ],
         "guard_other": ["session", "cause", "n"],
+        "guarded_tools": ["session", "name"],
     }

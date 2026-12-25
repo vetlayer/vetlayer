@@ -15,12 +15,13 @@ LONG = "n" * 5000
 LOOSE = (
     "CREATE TABLE sessions (id, started, ended, client, client_version, protocol, tool_calls,"
     " errors, end_reason, last_event, pairing_stopped_client, pairing_stopped_server, responses,"
-    " unpaired, guard)",
+    " unpaired, guard, tool_lists)",
     "CREATE TABLE calls (session, seq, tool, ok, ms, bytes, error_code, is_write, guarded,"
     " confirmed, guard, guard_cause, args_hash, t)",
     "CREATE TABLE tools_seen (name, first_seen, last_seen, calls, errors, listed, is_write)",
     "CREATE TABLE session_tools (session, name)",
     "CREATE TABLE guard_other (session, cause, n)",
+    "CREATE TABLE guarded_tools (session, name)",
 )
 
 

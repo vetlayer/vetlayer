@@ -58,6 +58,7 @@ def test_the_session_row(tmp_path):
         "responses": len(session.of_kind("response")),
         "unpaired": 0,
         "guard": 0,
+        "tool_lists": 2,
     }
 
 
@@ -286,6 +287,7 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "responses",
             "unpaired",
             "guard",
+            "tool_lists",
         ],
         "calls": [
             "session",
