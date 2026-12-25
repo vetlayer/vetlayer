@@ -28,8 +28,8 @@ turns a check off. The rows, in order:
 2. A bare JSON scalar is forwarded.
 3. A batch (a `list`) is dropped, cause `unreadable`, when any element, at any depth of nested
    lists, is a dict with a look-alike of a top-level key or a `method` that is or looks like
-   `tools/call`, or is a value of a type JSON does not have. Any other batch is forwarded. A
-   batch is never answered and never rewritten.
+   `tools/call`, or is a value no parser produces (a type JSON does not have, a list met
+   twice). Any other batch is forwarded. A batch is never answered and never rewritten.
 4. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
    being it is refused, cause `lookalike`.
 5. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
@@ -118,12 +118,17 @@ upstream receives is made from the same parsed values the digest covers, so a nu
 as Python writes the parsed value (`1.10` arrives as `1.1`), and the line can be longer than
 the one the client sent.
 
-The proposal
-============
+The held answer and the proposal
+================================
 
-See `proposal`: client text is cut and cleaned before a person is shown it, and it is never
-evaluated. In the held answer every line of the proposal is indented, so no client text starts
-a line at the margin, where the guard's own lines are.
+The text of a held answer says, in this order: that nothing was done; the proposal; the token;
+how many seconds it lasts; and what to do next (show the proposal to the user, then call the
+same tool again with the same arguments and the token in the token parameter, which is named).
+Every line of the proposal is indented, so no client text starts a line at the margin, where
+the guard's own lines are.
+
+See `proposal` for what a person is shown: client text is cut and cleaned first, what is left
+out is stated, and no text is ever evaluated.
 
 What the guard does not do
 ==========================
