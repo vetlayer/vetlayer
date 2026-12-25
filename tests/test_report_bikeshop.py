@@ -1,4 +1,4 @@
-"""`vetlayer report` over the three sessions recorded through the real proxy
+"""`vetlayer report` over the four sessions recorded through the real proxy
 (`tests/fixtures/sessions/bikeshop/`), compared with committed output.
 
 The committed sessions are copied first and never written to.

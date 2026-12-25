@@ -1,11 +1,13 @@
-"""Record the three bike-shop sessions that `tests/fixtures/sessions/bikeshop/` holds.
+"""Record the four bike-shop sessions that `tests/fixtures/sessions/bikeshop/` holds.
 
     uv run python tests/fixtures/sessions/record_bikeshop.py OUT_DIR
 
 OUT_DIR ends up holding what a user's `.vetlayer` directory holds: `config.toml`, `salt` and
-`sessions/<id>.jsonl`. Each of the three scripts below starts `vetlayer proxy` as a child
-through the `mcp` SDK's stdio client, runs `initialize`, `tools/list` and its calls against
-`examples/bikeshop/server.py`, and closes cleanly. No model is involved and nothing leaves this
+`sessions/<id>.jsonl`. Each of the four scripts below starts `vetlayer proxy` as a child
+through the `mcp` SDK's stdio client, runs `tools/list` and its calls against
+`examples/bikeshop/server.py`, and closes cleanly. Three of them use the client's `legacy` mode
+(it opens with `initialize`); `discover` uses the default mode, which opens with
+`server/discover` and carries the client's and the server's identity in `_meta`. No model is involved and nothing leaves this
 machine: client, proxy and server talk over pipes.
 
 The salt is fixed so that `args_hash` is the same on every recording. It is a sentence, not a
@@ -18,6 +20,7 @@ import shlex
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +117,14 @@ SCRIPTS: dict[str, tuple[Step, ...]] = {
         Call("delete_ticket", {"ticket_id": 3}),
     ),
 }
+SCRIPTS["discover"] = (
+    # The default mode, a short read-only session: one kept argument, two other reads.
+    Call("get_tickets", {"status": "in_progress"}),
+    Call("get_ticket_by_id", {"ticket_id": 2}),
+    Call("get_customer_by_id", {"customer_id": 2}),
+)
+# The mode of each script; the others use the legacy mode.
+DEFAULT_MODE = frozenset({"discover"})
 # Never called by any script: list_tickets and get_customers.
 
 
@@ -134,10 +145,11 @@ def proxy_parameters(out: Path) -> StdioServerParameters:
     )
 
 
-async def run_script(steps: Sequence[Step], out: Path) -> None:
+async def run_script(steps: Sequence[Step], out: Path, *, default_mode: bool = False) -> None:
     info = types.Implementation(name=CLIENT_NAME, version=CLIENT_VERSION)
+    options: dict[str, Any] = {} if default_mode else {"mode": "legacy"}
     with anyio.fail_after(TIMEOUT):
-        async with Client(proxy_parameters(out), mode="legacy", client_info=info) as client:
+        async with Client(proxy_parameters(out), client_info=info, **options) as client:
             await client.list_tools()
             for step in steps:
                 if isinstance(step, Call):
@@ -156,7 +168,7 @@ def record_all(out: Path) -> dict[str, Path]:
     files: dict[str, Path] = {}
     for name, steps in SCRIPTS.items():
         before = set((out / "sessions").glob("*.jsonl"))
-        anyio.run(run_script, steps, out)
+        anyio.run(partial(run_script, steps, out, default_mode=name in DEFAULT_MODE))
         (made,) = set((out / "sessions").glob("*.jsonl")) - before
         files[name] = made
     return files

@@ -1,25 +1,25 @@
 Vetlayer report
 
 1. Totals
-  Sessions: 3
-  Tool calls: 13
+  Sessions: 4
+  Tool calls: 16
   Calls that returned an error: 2
   Calls with no recorded response: 0
   Sessions in which pairing stopped: 0
   Responses recorded as unpaired: 0
   First session start: 2026-12-25T00:15:58.617Z
-  Last session start: 2026-12-25T00:16:01.531Z
+  Last session start: 2026-12-25T04:15:38.380Z
 
 2. Tools
   Calls per tool. Err rate is the errors over the calls that have a recorded response; No resp is
   the calls with no recorded response.
 
   Tool                  Calls  Errors  No resp  Err rate
-  get_ticket_by_id          6       1        0     16.7%
+  get_ticket_by_id          7       1        0     14.3%
+  get_customer_by_id        2       0        0      0.0%
+  get_tickets               2       0        0      0.0%
   <unlisted>                1       1        0    100.0%
   delete_ticket             1       0        0      0.0%
-  get_customer_by_id        1       0        0      0.0%
-  get_tickets               1       0        0      0.0%
   post_ticket_comments      1       0        0      0.0%
   post_tickets              1       0        0      0.0%
   put_ticket_by_id          1       0        0      0.0%
@@ -29,10 +29,10 @@ Vetlayer report
   counts in name order.
 
   4  get_ticket_by_id > get_ticket_by_id
+  2  get_ticket_by_id > get_customer_by_id
+  2  get_tickets > get_ticket_by_id
   1  <unlisted> > delete_ticket
   1  get_customer_by_id > post_ticket_comments
-  1  get_ticket_by_id > get_customer_by_id
-  1  get_tickets > get_ticket_by_id
   1  post_ticket_comments > put_ticket_by_id
   1  post_tickets > <unlisted>
 
@@ -40,13 +40,13 @@ Vetlayer report
   counts in name order.
 
   3  get_ticket_by_id > get_ticket_by_id > get_ticket_by_id
+  2  get_tickets > get_ticket_by_id > get_customer_by_id
   1  get_customer_by_id > post_ticket_comments > put_ticket_by_id
   1  get_ticket_by_id > get_customer_by_id > post_ticket_comments
-  1  get_tickets > get_ticket_by_id > get_customer_by_id
   1  post_tickets > <unlisted> > delete_ticket
 
 4. Sessions whose last recorded tool call returned an error
-  1 of 3 sessions with a recorded tool call.
+  1 of 4 sessions with a recorded tool call.
 
   How often each tool was the last recorded tool call of such a session.
 
@@ -85,8 +85,8 @@ Vetlayer report
   recorder reads. A tool call whose response was not paired is counted above as a call with no
   recorded response: whether it returned an error is not known.
 
-  Sessions in which pairing stopped: 0 of 3
-  Responses recorded: 20
+  Sessions in which pairing stopped: 0 of 4
+  Responses recorded: 25
   Responses recorded as unpaired: 0
 
   No session records a stop of pairing.
