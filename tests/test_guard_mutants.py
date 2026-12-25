@@ -99,7 +99,14 @@ TABLE: dict[str, Row] = {
     "token_present": Row((("a call without a token", "no-token"),)),
     "token_known": Row((("a token nobody issued", "no-proposal"),)),
     "tool_bound": Row((("a token of another tool", "other-tool"),)),
-    "arguments_bound": Row((("changed arguments", "other-arguments"),)),
+    "arguments_bound": Row(
+        (
+            ("changed arguments", "other-arguments"),
+            ("a key of params added", "other-params"),
+            ("a key of params dropped", "other-params"),
+            ("a key of params changed", "other-params"),
+        )
+    ),
     "expiry": Row((("an expired token", "expired"),)),
 }
 
@@ -176,6 +183,7 @@ MUST_STILL_WORK = {
     "happy path",
     "a token in a line over the cap",
     "a token in a line no strict reader reads",
+    "the keys of params in another order",
 }
 
 

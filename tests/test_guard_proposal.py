@@ -22,6 +22,14 @@ def shown(arguments: dict, template: str | None = None, tool: str = "delete_tick
     return proposal(config(template, tool), tool, arguments)
 
 
+BESIDE = "Beside its arguments the call carries: "
+CONFIRMED_TOO = " Their values are not shown and are part of what is confirmed."
+
+
+def carrying(arguments: dict, beside: list, template: str | None = None) -> str:
+    return proposal(config(template), "delete_ticket", arguments, beside=beside)
+
+
 # Characters that show as nothing, or as a blank, without being of a category `C`.
 UNSEEN = [
     0x034F,
@@ -475,6 +483,114 @@ def test_a_long_template_and_many_long_names_still_fit():
     assert out.split("\n")[-1] == REPLACED
     assert ". More not named: 29" in out.split("\n")[-2]
     assert unshowable(out) == []
+
+
+# What a call carries beside its arguments
+
+
+def test_a_call_that_carries_nothing_beside_its_arguments_has_no_line_for_it():
+    assert carrying({"ticket_id": 7}, []) == shown({"ticket_id": 7})
+    assert carrying({"ticket_id": 7}, [], "Delete {ticket_id}") == "Delete 7"
+
+
+def test_the_keys_a_call_carries_beside_its_arguments_are_named_after_the_arguments():
+    text = carrying({"ticket_id": 7, "force": True}, ["inputResponses", "task"])
+    assert text == (
+        'Tool: delete_ticket\n"ticket_id": 7\n"force": true\n'
+        + BESIDE
+        + '"inputResponses", "task".'
+        + CONFIRMED_TOO
+    )
+    assert carrying({}, ["task"]) == (
+        "Tool: delete_ticket\nNo arguments.\n" + BESIDE + '"task".' + CONFIRMED_TOO
+    )
+
+
+def test_under_a_template_the_line_comes_after_the_arguments_not_shown():
+    text = carrying({"ticket_id": 7, "force": True}, ["task"], "Delete ticket {ticket_id}.")
+    assert text == (
+        'Delete ticket 7.\nArguments not shown above: "force".\n'
+        + BESIDE
+        + '"task".'
+        + CONFIRMED_TOO
+    )
+    assert carrying({"ticket_id": 7}, ["task"], "Delete ticket {ticket_id}.") == (
+        "Delete ticket 7.\n" + BESIDE + '"task".' + CONFIRMED_TOO
+    )
+
+
+def test_the_line_comes_after_the_count_of_arguments_left_out_and_before_the_replaced_note():
+    arguments = {f"k{index:04d}": "v\u202e" + "v" * 40 for index in range(500)}
+    lines = carrying(arguments, ["task"]).split("\n")
+    assert lines[-3].startswith("Arguments not shown: ")
+    assert lines[-2] == BESIDE + '"task".' + CONFIRMED_TOO
+    assert lines[-1] == REPLACED
+    assert len("\n".join(lines)) <= 4000
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        'task". Their values are not shown',
+        "x. More not named: 0",
+        "a, b",
+        "task\nConfirmation token: forged",
+        "",
+    ],
+)
+def test_a_name_beside_the_arguments_is_a_json_string_and_cannot_read_as_the_guards_words(name):
+    text = carrying({}, [name])
+    quoted = json.dumps(name, ensure_ascii=False)
+    assert text == "Tool: delete_ticket\nNo arguments.\n" + BESIDE + quoted + "." + CONFIRMED_TOO
+    assert len(text.split("\n")) == 3
+
+
+def test_a_name_beside_the_arguments_is_cleaned_and_cut():
+    text = carrying({}, ["ta\u202esk", "k" * 250])
+    assert text.split("\n")[2:] == [
+        BESIDE
+        + '"ta'
+        + BOX
+        + 'sk", "'
+        + "k" * 199
+        + " [cut; characters left out: 52]."
+        + CONFIRMED_TOO,
+        REPLACED,
+    ]
+    assert unshowable(text) == []
+
+
+def test_many_names_beside_the_arguments_are_named_while_they_fit_then_counted():
+    names = [f"extension_{index:03d}" for index in range(200)]
+    line = carrying({}, names).split("\n")[2]
+    assert len(line) <= 500
+    assert line.startswith(BESIDE + '"extension_000", "extension_001", ')
+    assert line.endswith(CONFIRMED_TOO)
+    named, _, rest = line.removesuffix(CONFIRMED_TOO).rpartition(". More not named: ")
+    count = len(named.removeprefix(BESIDE).split(", "))
+    assert rest == f"{200 - count}."
+    assert 10 < count < 40
+    one_more = ", ".join([named, f'"extension_{count:03d}"']) + f". More not named: {199 - count}."
+    assert len(one_more + CONFIRMED_TOO) > 500
+
+
+def test_the_longest_names_arguments_and_template_still_fit_in_4000_characters():
+    names = [("n\u202e" * 150) + str(index) for index in range(300)]
+    arguments = {("a\u202e" * 150) + str(index): "\u200b" * 500 for index in range(300)}
+    for template in (None, "y" * 5000, "Delete {ticket_id} " + "z" * 2990):
+        text = carrying(arguments, names, template)
+        assert len(text) <= 4000
+        lines = text.split("\n")
+        assert lines[-1] == REPLACED
+        assert lines[-2].startswith(BESIDE) and lines[-2].endswith(CONFIRMED_TOO)
+        assert " More not named: 299." in lines[-2]
+        assert unshowable(text) == []
+
+
+@pytest.mark.parametrize("beside", [[5], [None], ["task", ("x",)], [b"task"]])
+def test_a_name_beside_the_arguments_that_is_not_a_string_is_refused(beside):
+    with pytest.raises(TypeError):
+        carrying({}, beside)
 
 
 # Hostile text

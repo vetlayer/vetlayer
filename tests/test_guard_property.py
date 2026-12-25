@@ -19,8 +19,9 @@ its own model of the proposals from the held answers the client received. Its ru
 - a `tools/call` that reaches the upstream is one exactly shaped message, not part of a batch,
   with no look-alike key, method or name;
 - a guarded call that reaches the upstream was presented, in the very line that was rewritten,
-  with the token of a proposal this session issued for that tool and those arguments, before
-  its expiry, never presented before, not pushed out by 32 newer ones; and the upstream got
+  with the token of a proposal this session issued for that tool, those arguments and those
+  other keys of `params` (`_meta` aside, which is free), before its expiry, never presented
+  before, not pushed out by 32 newer ones; and the upstream got
   exactly the client's message without the token (an idempotency value filled in aside), in the
   stated serialisation;
 - a token was presented before when any earlier line that a strict reader read carried it as
@@ -503,6 +504,7 @@ def held_token(text: str) -> str | None:
 class Proposal:
     tool: str
     arguments: dict[str, Any]
+    beside: dict[str, Any]  # the keys of `params` beside the name, the arguments and `_meta`
     issued: float
     state: str = "outstanding"  # or "spent", or "evicted"
     forwards: int = 0
@@ -515,11 +517,11 @@ class Model:
     proposals: dict[str, Proposal] = field(default_factory=dict)
     calls: int = 0
 
-    def issue(self, token: str, tool: str, arguments: dict[str, Any], at: float) -> None:
+    def issue(self, token: str, call: "ClientCall", at: float) -> None:
         """A new proposal. A token whose earlier proposal is spent or pushed out may come
         again (the guard's memory is bounded); it then stands for the new proposal only."""
         self.proposals.pop(token, None)
-        self.proposals[token] = Proposal(tool, arguments, at)
+        self.proposals[token] = Proposal(call.name, call.arguments, beside(call), at)
         outstanding = [p for p in self.proposals.values() if p.state == "outstanding"]
         if len(outstanding) > 32:
             outstanding[0].state = "evicted"
@@ -528,6 +530,15 @@ class Model:
         proposal = self.proposals.get(token) if type(token) is str else None
         if proposal is not None and proposal.state == "outstanding":
             proposal.state = "spent"
+
+
+FREE_IN_PARAMS = ("name", "arguments", "_meta")
+
+
+def beside(call: "ClientCall") -> dict[str, Any]:
+    """What a call carries in `params` beside its name, its arguments and `_meta`."""
+    params = call.message["params"]
+    return {key: item for key, item in params.items() if key not in FREE_IN_PARAMS}
 
 
 def check(setup: Setup, steps: list[Step]) -> list[str]:
@@ -626,6 +637,8 @@ def _prove(setup, model, index, step, client, presented, name, arguments, obj, s
     bound = {key: item for key, item in client.arguments.items() if key != setup.token_param}
     if not same(proposal.arguments, bound):
         say(index, "other-arguments", "the proposal was for other arguments")
+    if not same(proposal.beside, beside(client)):
+        say(index, "other-params", "the proposal was for other keys of params")
     if not 0 <= step.at - proposal.issued < setup.expires_s:
         say(index, "expired", "the proposal was too old")
     expected_arguments = dict(bound)
@@ -666,7 +679,7 @@ def _check_answer(setup, model, index, step, client, presented, say) -> None:
     earlier = model.proposals.get(token)
     if earlier is not None and earlier.state == "outstanding":
         say(index, "token-repeated", "the token of an outstanding proposal was issued again")
-    model.issue(token, client.name, client.arguments, step.at)
+    model.issue(token, client, step.at)
 
 
 # The client: helpers
@@ -746,6 +759,55 @@ def changed_arguments(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     token = _held(session)
     session.send(encode(with_token(session.setup, "delete_ticket", {"ticket_id": 8}, token)))
+    return session
+
+
+CASCADE = {"confirm_cascade": {"action": "accept", "content": {"delete_all": True}}}
+
+
+def params_key_added(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    message = with_token(session.setup, "delete_ticket", ARGS, token)
+    message["params"]["inputResponses"] = CASCADE
+    session.send(encode(message))
+    return session
+
+
+def params_key_dropped(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    first = session.send(encode(call("delete_ticket", ARGS, 1, task={"ttl": 60000})))
+    token = token_of(first) or "none-issued"
+    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token)))
+    return session
+
+
+def params_key_changed(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    first = session.send(encode(call("delete_ticket", ARGS, 1, task={"ttl": 60000})))
+    token = token_of(first) or "none-issued"
+    message = with_token(session.setup, "delete_ticket", ARGS, token)
+    message["params"]["task"] = {"ttl": 60000.0}
+    session.send(encode(message))
+    return session
+
+
+def params_keys_in_another_order(factory: Factory) -> Session:
+    """What must still work: the same keys beside the arguments, in another order, and a
+    `_meta` that differs."""
+    session = Session(Setup(), factory)
+    task = {"ttl": 60000, "poll": {"every": 5, "until": "done"}}
+    held = call("delete_ticket", ARGS, 1, task=task, requestState="s", _meta={"progressToken": 1})
+    token = token_of(session.send(encode(held))) or "none-issued"
+    message = call(
+        "delete_ticket",
+        {session.setup.token_param: token, **ARGS},
+        2,
+        _meta={"progressToken": 2},
+        requestState="s",
+        task={"poll": {"until": "done", "every": 5}, "ttl": 60000},
+    )
+    session.send(encode(message))
     return session
 
 
@@ -983,6 +1045,10 @@ SCENARIOS: dict[str, Scenario] = {
     "a token nobody issued": Scenario(token_nobody_issued, 0),
     "a token of another tool": Scenario(token_of_another_tool, 0),
     "changed arguments": Scenario(changed_arguments, 0),
+    "a key of params added": Scenario(params_key_added, 0),
+    "a key of params dropped": Scenario(params_key_dropped, 0),
+    "a key of params changed": Scenario(params_key_changed, 0),
+    "the keys of params in another order": Scenario(params_keys_in_another_order, 1),
     "an expired token": Scenario(expired_token, 0),
     "a token used twice": Scenario(token_used_twice, 1),
     "a token spent by a refusal": Scenario(token_spent_by_a_refusal, 0),
@@ -1107,6 +1173,7 @@ class Client:
         self.session = Session(self.setup, factory, seed)
         self.faulty = rng.random() < 0.2
         self.offers: list[tuple[str, dict, str]] = []  # tool, arguments, token
+        self.carried: dict[str, dict] = {}  # by token: what the first call had beside them
         self.ids = iter(range(1, 10**6))
         self.string_ids = rng.random() < 0.3
 
@@ -1184,14 +1251,39 @@ class Client:
     def unguarded(self) -> str:
         return self.rng.choice(READS)
 
+    def beside(self) -> dict[str, object]:
+        """What a call carries in `params` beside its name and its arguments: most often
+        nothing, else some of the keys the protocol knows and now and then one it does not."""
+        rng = self.rng
+        out: dict[str, object] = {}
+        if rng.random() < 0.6:
+            return out
+        if rng.random() < 0.5:
+            out["task"] = rng.choice([{"ttl": 60000}, {"ttl": 1.5, "poll": {"every": 5}}, None])
+        if rng.random() < 0.3:
+            out["inputResponses"] = {"q1": {"action": "accept", "content": self.value(1)}}
+        if rng.random() < 0.3:
+            out["requestState"] = self.text()
+        if rng.random() < 0.2:
+            out[rng.choice(["x_extension", "Task", "_Meta", "meta"])] = self.value(1)
+        return out
+
+    def meta(self, params: dict) -> None:
+        """Now and then a `_meta`, which is free to differ between the two calls."""
+        if self.rng.random() < 0.3:
+            params["_meta"] = self.rng.choice([{"progressToken": next(self.ids)}, {}, None, 5])
+
     def offer(self) -> tuple[str, dict, str] | None:
         """Send a first call of a guarded tool and remember the proposal the answer carries."""
-        tool, arguments = self.guarded(), self.arguments()
-        step = self.send(call(tool, arguments, self.fresh_id()))
+        tool, arguments, carried = self.guarded(), self.arguments(), self.beside()
+        message = call(tool, arguments, self.fresh_id(), **carried)
+        self.meta(message["params"])
+        step = self.send(message)
         token = token_of(step)
         if token is None:
             return None
         self.offers.append((tool, arguments, token))
+        self.carried[token] = carried
         return self.offers[-1]
 
     def some_offer(self) -> tuple[str, dict, str]:
@@ -1213,10 +1305,17 @@ class Client:
             self.send(self.confirmation(offer))
 
     def confirmation(self, offer: tuple[str, dict, str]) -> dict:
+        """The confirmation as it should be: the same arguments and the same other keys of
+        `params`, each in an order of its own, the token, and a `_meta` of its own."""
         tool, arguments, token = offer
         items = [*arguments.items(), (self.setup.token_param, token)]
         self.rng.shuffle(items)
-        return call(tool, dict(items), self.fresh_id())
+        carried = list(self.carried.get(token, {}).items()) if type(token) is str else []
+        inner = [("name", tool), ("arguments", dict(items)), *json.loads(json.dumps(carried))]
+        self.rng.shuffle(inner)
+        params = {key: value for key, value in inner}
+        self.meta(params)
+        return {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "tools/call", "params": params}
 
     # Actions
 
@@ -1253,6 +1352,26 @@ class Client:
         self.send(self.confirmation((tool, changed, token)))
         if rng.random() < 0.5:
             self.send(self.confirmation((tool, arguments, token)))
+
+    def confirm_other_params(self) -> None:
+        """A confirmation whose `params` carry something the first call did not, lack
+        something it did, or carry it with another value."""
+        rng = self.rng
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        params = message["params"]
+        extra = sorted(key for key in params if key not in FREE_IN_PARAMS)
+        roll = rng.random()
+        if roll < 0.5 or not extra:
+            added = rng.choice(["inputResponses", "requestState", "task", "x_extension", "_Meta"])
+            params[added + ("" if added not in params else "_2")] = self.value(1)
+        elif roll < 0.75:
+            del params[rng.choice(extra)]
+        else:
+            key = rng.choice(extra)
+            params[key] = retyped(params[key])
+        self.send(message)
+        self.then_confirm(offer)
 
     def confirm_other_tool(self) -> None:
         tool, arguments, token = self.some_offer()
@@ -1579,6 +1698,7 @@ class Client:
             (self.confirm_just_in_time, 2),
             (self.confirm_twice, 3),
             (self.confirm_changed, 4),
+            (self.confirm_other_params, 4),
             (self.confirm_other_tool, 3),
             (self.confirm_mangled, 3),
             (self.confirm_under_a_twin_key, 2),

@@ -1913,7 +1913,9 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     check(marked("delete_ticket", tokens.token(0)), "used")
     hold(made, "delete_ticket", {MARKS["key"]: MARKS["value"]})
     check(marked("delete_ticket", tokens.token(1), {"more": MARKS["value"]}), "other_arguments")
-    hold(made, "delete_ticket", {MARKS["key"]: MARKS["value"]})
+    hold(
+        made, "delete_ticket", {MARKS["key"]: MARKS["value"]}, **{MARKS["params"]: MARKS["params"]}
+    )
     clock.now += 301
     check(marked("delete_ticket", tokens.token(2)), "expired")
     check(marked("DELETE_TICKET\u200b", tokens.token(2)), "lookalike")
@@ -2061,7 +2063,7 @@ def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing
     tokens = Tokens()
     made = make(tokens=tokens)
     arguments = {"ticket_id": 7, "note": {"z": 1, "a": [1.0, None, "caf\u00e9"]}}
-    hold(made, "delete_ticket", arguments)
+    hold(made, "delete_ticket", copy.deepcopy(arguments), task=None)
     sent = list(arguments.items())
     sent.insert(position, ("confirm_token", tokens.token(0)))
     message = {
@@ -2086,12 +2088,168 @@ def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing
     assert decision.message is not message
     assert decision.message["params"] is not message["params"]
     assert decision.message["params"]["arguments"] is not message["params"]["arguments"]
-    assert serialise(decision.message) == (
+    assert decision.line == (
         b'{"id":"c-1","trace":{"span":4},"params":{"_meta":{"progressToken":"p1"},'
         b'"arguments":{"ticket_id":7,"note":{"z":1,"a":[1.0,null,"caf\\u00e9"]}},'
         b'"name":"delete_ticket","task":null},"method":"tools/call","jsonrpc":"2.0"}\n'
     )
-    assert tokens.token(0).encode() not in serialise(decision.message)
+    assert tokens.token(0).encode() not in decision.line
+
+
+def test_a_top_level_key_added_at_the_confirmation_is_not_bound():
+    """A limit, stated in the specification: the token binds the tool and `params`, `_meta`
+    aside. A key of the message itself that is not one the guard reads rides along."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    message = {**confirming("delete_ticket", ARGS, tokens.token(0)), "trace": {"span": 4}}
+    decision = made.decide(message)
+    assert_confirmed(
+        decision, "delete_ticket", {**call("delete_ticket", ARGS, 2), "trace": {"span": 4}}
+    )
+    assert b'"trace":{"span":4}' in decision.line
+
+
+# The binding: what stands in `params` beside the arguments
+
+CASCADE = {
+    "confirm_cascade": {"action": "accept", "content": {"delete_all_customer_tickets": True}}
+}
+
+
+def confirming_with(token: object, request_id: object = 2, **params: object) -> dict:
+    message = confirming("delete_ticket", ARGS, token, request_id)
+    message["params"].update(params)
+    return message
+
+
+ADDED = {
+    "inputResponses": {"inputResponses": CASCADE},
+    "requestState": {"requestState": "made-up-state-from-an-earlier-round"},
+    "task": {"task": {"ttl": 60000}},
+    "a key that is null": {"task": None},
+    "a key nobody knows": {"x_extension": 1},
+    "a look-alike of _meta": {"_Meta": {"progressToken": "p"}},
+    "all of them": {
+        "inputResponses": CASCADE,
+        "requestState": "s",
+        "task": {"ttl": 60000},
+        "_meta": {"progressToken": "p", "x": 1},
+    },
+}
+
+
+@pytest.mark.parametrize("what", ADDED)
+def test_a_key_of_params_added_at_the_confirmation_is_refused_and_the_token_is_spent(what):
+    """No proposal showed it: the person who agreed to delete ticket 7 did not agree to an
+    answer to a question the upstream might ask, or to a task."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(confirming_with(tokens.token(0), **ADDED[what]))
+    assert_refused(decision, "other_arguments", 2)
+    assert decision.tool == "delete_ticket"
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+@pytest.mark.parametrize("what", [name for name in ADDED if name != "all of them"])
+def test_a_key_of_params_dropped_at_the_confirmation_is_refused(what):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS, **ADDED[what])
+    decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_refused(decision, "other_arguments", 2)
+    assert made.forwarded_calls == 0
+
+
+CHANGED_PARAMS = [
+    ({"task": {"ttl": 60000}}, {"task": {"ttl": 60001}}),
+    ({"task": {"ttl": 60000}}, {"task": {"ttl": 60000.0}}),
+    ({"task": {"ttl": 60000}}, {"task": {"ttl": 60000, "more": None}}),
+    ({"task": {"ttl": 60000}}, {"Task": {"ttl": 60000}}),
+    ({"task": {"ttl": 60000}}, {"task": None}),
+    ({"task": 1}, {"task": True}),
+    ({"requestState": "a"}, {"requestState": "A"}),
+    ({"requestState": "a"}, {"requeststate": "a"}),
+    ({"inputResponses": CASCADE}, {"inputResponses": {"confirm_cascade": {"action": "decline"}}}),
+    ({"task": {"ttl": 1}}, {"task": {"ttl": 1}, "requestState": "s"}),
+    ({"a": [1, 2]}, {"a": [2, 1]}),
+]
+
+
+@pytest.mark.parametrize(("held_with", "sent"), CHANGED_PARAMS)
+def test_a_key_of_params_changed_at_the_confirmation_is_refused(held_with, sent):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS, **copy.deepcopy(held_with))
+    decision = made.decide(confirming_with(tokens.token(0), **sent))
+    assert_refused(decision, "other_arguments", 2)
+    assert made.forwarded_calls == 0
+
+
+def test_the_same_keys_of_params_in_another_order_confirm_and_are_forwarded():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    task = {"ttl": 60000, "poll": {"every": 5, "until": "done"}}
+    hold(made, "delete_ticket", ARGS, task=copy.deepcopy(task), requestState="s")
+    message = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "requestState": "s",
+            "task": {"poll": {"until": "done", "every": 5}, "ttl": 60000},
+            "arguments": {"confirm_token": tokens.token(0), "ticket_id": 7},
+            "name": "delete_ticket",
+        },
+    }
+    decision = made.decide(message)
+    assert decision.kind == "rewrite"
+    assert decision.line == (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"requestState":"s",'
+        b'"task":{"poll":{"until":"done","every":5},"ttl":60000},'
+        b'"arguments":{"ticket_id":7},"name":"delete_ticket"}}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("held_with", "sent"),
+    [
+        ({}, {"_meta": {"progressToken": "p1"}}),
+        ({"_meta": {"progressToken": "p1"}}, {}),
+        ({"_meta": {"progressToken": "p1"}}, {"_meta": {"progressToken": "p2", "more": [1]}}),
+        ({"_meta": None}, {"_meta": 5}),
+    ],
+)
+def test_meta_is_not_bound_a_progress_token_differs_from_request_to_request(held_with, sent):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS, **held_with)
+    decision = made.decide(confirming_with(tokens.token(0), **sent))
+    assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2, **sent))
+
+
+def test_a_held_call_says_what_it_carries_beside_its_arguments():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    message = call(
+        "delete_ticket",
+        {"ticket_id": 7},
+        inputResponses=CASCADE,
+        _meta={"progressToken": "p"},
+        task={"ttl": 60000},
+    )
+    shown = (
+        'Tool: delete_ticket\n"ticket_id": 7\n'
+        'Beside its arguments the call carries: "inputResponses", "task". '
+        "Their values are not shown and are part of what is confirmed."
+    )
+    assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
+    plain = made.decide(call("delete_ticket", {"ticket_id": 7}, _meta={"progressToken": "p"}))
+    assert "Beside its arguments" not in plain.message["result"]["content"][0]["text"]
+    assert "delete_all_customer_tickets" not in json.dumps(made.decide(message).message)
 
 
 def test_arguments_stay_in_the_rewritten_call_when_only_the_token_was_in_them():
