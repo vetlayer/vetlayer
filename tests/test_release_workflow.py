@@ -19,6 +19,13 @@ VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["versi
 PUBLISH_ACTION = "pypa/gh-action-pypi-publish"
 
 
+def test_every_job_of_ci_stops_after_at_most_15_minutes():
+    assert set(CI_JOBS) == {"secrets", "test"}
+    for name, job in CI_JOBS.items():
+        minutes = job.get("timeout-minutes")
+        assert type(minutes) is int and 0 < minutes <= 15, name
+
+
 def test_the_triggers_are_a_published_release_and_a_manual_run():
     # YAML reads the key `on` as the boolean True.
     assert RELEASE[True] == {"release": {"types": ["published"]}, "workflow_dispatch": None}
