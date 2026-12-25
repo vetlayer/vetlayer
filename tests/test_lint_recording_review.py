@@ -15,7 +15,7 @@ from test_cli import invoke
 from vetlayer.record import Allowlist
 from vetlayer.recorded import SENTENCES
 from vetlayer.report import left_out_line, over_cap_line
-from vetlayer.rules import r8
+from vetlayer.rules import r8, r14
 from vetlayer.rules.recorded import ErrorFact, Recorded
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -24,6 +24,9 @@ CLEAN = FIXTURES / "bikeshop_clean.json"
 GOOD = (
     "Get one ticket by its id. Use this when you already know the id; use a search tool "
     "otherwise, and do not use it to list tickets. Example: get_ticket with id 12."
+)
+GOOD_ERROR = (
+    "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
 )
 KEEP = Allowlist.parse(["*:error.message"])
 
@@ -96,7 +99,7 @@ def test_session_files_gone_with_errors_in_the_index_do_not_give_the_no_errors_s
 
 def test_one_of_two_unreadable_files_runs_r8_on_the_other_and_says_so(tmp_path):
     first = erred(tmp_path, "denied")
-    second = erred(tmp_path, "long enough message here")
+    second = erred(tmp_path, GOOD_ERROR)
     invoke("report", "--dir", str(tmp_path))
     path = first.recorder.path
     path.chmod(0)
@@ -129,21 +132,21 @@ def test_one_of_two_unreadable_files_without_a_kept_message_is_not_checked(tmp_p
 
 def test_r8_compares_what_it_read_with_what_the_index_counts():
     short = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", None)])
-    assert r8.check(short, indexed=1).note == r8.NOT_KEPT
+    assert r8.check(short, indexed=1).notes == (r8.NOT_KEPT,)
     missing = r8.check(short, indexed=2)
-    assert (missing.checked, missing.note) == (False, r8.NOT_READ)
+    assert (missing.checked, missing.notes) == (False, (r8.NOT_READ,))
     none = r8.check(Recorded(sessions=[], answers=[], errors=[]), indexed=1)
-    assert (none.checked, none.note) == (False, r8.NOT_READ)
+    assert (none.checked, none.notes) == (False, (r8.NOT_READ,))
     some = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)])
     beside = r8.check(some, indexed=3)
-    assert (beside.checked, beside.note) == (True, r8.DID_NOT_SEE)
-    assert r8.check(some, indexed=1).note is None
+    assert (beside.checked, beside.notes) == (True, (r8.LENGTH_ONLY, r8.DID_NOT_SEE))
+    assert r8.check(some, indexed=1).notes == (r8.LENGTH_ONLY,)
 
 
 def test_has_and_have_follow_the_messages_that_are_short_not_the_ones_kept():
-    errors = [ErrorFact("t", 1), ErrorFact("t", 9)]
+    errors = [ErrorFact("t", 1), ErrorFact("t", 15)]
     (found,) = r8.check(Recorded(sessions=[], answers=[], errors=errors)).findings
-    assert "1 of 2 kept error messages has fewer than 4 words" in found.message
+    assert "1 of 2 kept error messages has fewer than 15 words" in found.message
 
 
 # 3. The lead of R8, R12 and R14 does not depend on how many tools the server lists
@@ -193,10 +196,10 @@ def test_the_summary_sentence_alone_is_one_exact_sentence(recordings):
 # 5. Mutants
 
 
-def test_the_json_keeps_recordings_when_there_are_no_notes(tmp_path):
+def test_the_json_keeps_recordings_when_every_recording_rule_ran(tmp_path):
     erred(tmp_path, "one two three four five")
     data = json.loads(lint(tmp_path, "--file", str(CLEAN), "--json").stdout)
-    assert data["recordings"]["notes"] == []
+    assert data["recordings"]["notes"] == [r8.LENGTH_ONLY]
     assert (
         data["recordings"]["rules_run"][-3:] == ["R8", "R12", "R14"]
         or "R8" in data["recordings"]["rules_run"]
@@ -234,6 +237,23 @@ def test_past_the_cap_the_report_says_it_too_in_every_format(tmp_path, monkeypat
     )
     for fmt in ("text", "json", "markdown", "html"):
         assert sentence in lint(tmp_path, "--format", fmt).stdout
+
+
+def test_the_notes_come_in_rule_order_and_then_the_sentence_about_the_cap(tmp_path, monkeypatch):
+    for _ in range(3):
+        made = Session(tmp_path)
+        initialize(made)
+        made.list_tools([tool("get_ticket_by_id", ["ticket_id"])])
+        made.call("get_ticket_by_id", {"ticket_id": "t1"})
+        made.close()
+    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
+        monkeypatch.setattr(f"{module}.MAX_FILES", 2)
+    data = json.loads(lint(tmp_path, "--file", str(CLEAN), "--json").stdout)
+    assert data["recordings"]["notes"] == [
+        r8.NO_ERRORS,
+        r14.NO_ANSWERS,
+        SENTENCES["over_cap"].format(files=3, read=2),
+    ]
 
 
 def test_with_no_session_usable_the_rows_and_the_files_are_still_counted(tmp_path, monkeypatch):
@@ -283,7 +303,7 @@ def _gone(tmp_path):
 
 def _one_unreadable(tmp_path):
     first = erred(tmp_path, "denied")
-    erred(tmp_path, "long enough message here")
+    erred(tmp_path, GOOD_ERROR)
     invoke("report", "--dir", str(tmp_path))
     return first.recorder.path
 
@@ -307,5 +327,6 @@ def test_r8_ran_sentence_in_text_and_json(tmp_path):
     finally:
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)
     assert RAN_SENTENCE in text and NOT_CHECKED_SENTENCE not in text
-    assert RAN_SENTENCE in data["recordings"]["notes"]
+    assert data["recordings"]["notes"][-2:] == [r8.LENGTH_ONLY, RAN_SENTENCE]
+    assert text.count(r8.LENGTH_ONLY) == 1
     assert NOT_CHECKED_SENTENCE not in data["recordings"]["notes"]

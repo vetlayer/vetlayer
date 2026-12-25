@@ -7,27 +7,35 @@ in the response; a result with `isError` true has no message to keep), only for 
 characters. A longer message is not kept at all: it is not cut, it becomes a marker. Every other
 message is a marker too.
 
+The published rule fires for an error of fewer than 15 words, or one that names no tool and no
+parameter. This checks the first part only, on the messages that were kept: per tool, how many
+have fewer than `MIN_WORDS` words. Whether a message names a tool or a parameter is not checked,
+and `LENGTH_ONLY` says so whenever a kept message was read, with findings or without.
+Words are counted by white space, so a message in a language written without spaces between words
+counts as short. A finding is info, its evidence is counts and the tool name, and no character
+of a message leaves the counting.
+
 With no kept message in the recording the rule has nothing to read: it finds nothing and is
 reported as not checked, with `NO_ERRORS` when no recorded tool call returned an error and
 `NOT_KEPT` when some did and none had a message kept. When the index counts more calls that
 returned an error than the session files that could be read hold, the rule says so: `NOT_READ`
 in place of the other two when no kept message was read (the rule is not checked), `DID_NOT_SEE`
-beside its findings when some were (the rule ran on part of the errors). With some, it makes
-the smallest check the kept text allows: per tool, how many kept messages have fewer than
-`MIN_WORDS` words. Words are counted by white space, so a message in a language written without
-spaces between words counts as short. A finding is info, its evidence is counts and the tool
-name, and no character of a message leaves the counting.
+beside `LENGTH_ONLY` when some were (the rule ran on part of the errors).
 """
 
 from vetlayer.rules.evidence import counted, recording_evidence
 from vetlayer.rules.finding import Finding, Severity, doc_url
 from vetlayer.rules.recorded import Checked, Recorded
 
-MIN_WORDS = 4
+MIN_WORDS = 15
 FIX = "make the error say what went wrong and what to do next"
 ID = "R8"
 TITLE = "Errors are instructions"
 SEVERITY: Severity = "info"
+LENGTH_ONLY = (
+    "R8 checked only the length of the kept error messages, not whether they name a tool or a "
+    "parameter."
+)
 NO_ERRORS = "R8 was not checked: no recorded tool call returned an error."
 NOT_READ = (
     "R8 was not checked: the index counts more calls that returned an error than the session "
@@ -51,7 +59,7 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     `indexed` is how many calls answered with an error the index counts. When the session files
     gave fewer than that, some could not be read: with no kept message the note is `NOT_READ`,
     in place of saying that there were none or that none was kept; with some it is `DID_NOT_SEE`,
-    beside the findings, if any.
+    after `LENGTH_ONLY`, which stands whenever a kept message was read.
     """
     seen = 0
     kept: dict[str, int] = {}
@@ -86,5 +94,6 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     short_read = indexed is not None and seen < indexed
     if not kept:
         reason = NOT_READ if short_read else NOT_KEPT if seen else NO_ERRORS
-        return Checked(False, [], reason)
-    return Checked(True, findings, DID_NOT_SEE if short_read else None)
+        return Checked(False, [], (reason,))
+    notes = (LENGTH_ONLY, DID_NOT_SEE) if short_read else (LENGTH_ONLY,)
+    return Checked(True, findings, notes)

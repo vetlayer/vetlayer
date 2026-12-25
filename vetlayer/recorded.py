@@ -143,9 +143,9 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
 
 class RecordingRun(NamedTuple):
     """What R8, R12 and R14 made of a directory: the findings (sorted), the ids of the rules that
-    could check something, the fixed sentences about those that could not, how many index rows
-    could not be used, how many session files the folder holds and how many of them the index
-    reads."""
+    could check something, the fixed sentences about what was not checked or not read, how many
+    index rows could not be used, how many session files the folder holds and how many of them
+    the index reads."""
 
     findings: list[Finding]
     ran: frozenset[str]
@@ -174,6 +174,6 @@ def run_recording_rules(directory: Path, max_calls: int, max_result_bytes: int) 
         skipped = loaded.skipped()
         files = loaded.files
     ran = {"R12"} | ({"R14"} if results.checked else set()) | ({"R8"} if errors.checked else set())
-    said = tuple(c.note for c in (errors, results) if c.note)
+    said = (*errors.notes, *results.notes)
     findings = sort_findings([*calls.findings, *results.findings, *errors.findings])
     return RecordingRun(findings, frozenset(ran), (*said, *notes), skipped, files, read)
