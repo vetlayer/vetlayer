@@ -211,6 +211,7 @@ __all__ = [
     "Allowlist",
     "Recorder",
     "SaltRefused",
+    "is_plain_identity",
     "load_salt",
     "parse_message",
 ]
@@ -558,9 +559,17 @@ def _keepable_string(value: str) -> bool:
     return len(value) <= MAX_KEPT_STRING and not value.startswith("<redacted") and value != UNLISTED
 
 
+def is_plain_identity(value: object) -> bool:
+    """Whether `value` is a client or server name or version the recorder writes unchanged: an
+    exact `str` of 1 to MAX_IDENTITY characters of its alphabet, starting with a letter or digit."""
+    return (
+        type(value) is str and len(value) <= MAX_IDENTITY and _IDENTITY.fullmatch(value) is not None
+    )
+
+
 def _identity(value: object) -> object:
     """A client or server name or version: kept only when short and plain."""
-    if type(value) is str and len(value) <= MAX_IDENTITY and _IDENTITY.fullmatch(value) is not None:
+    if is_plain_identity(value):
         return value
     return _marker(value)
 
