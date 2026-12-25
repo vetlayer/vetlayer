@@ -46,10 +46,10 @@ nor a look-alike of it (`vetlayer.record.fold` says what looks alike). With a `[
 a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is refused when `<key>`
 is the token parameter or a look-alike of it; without the table `keep` is read as above.
 
-`vetlayer proxy` does not enforce the guard. Given a file with a `[guard]` table it refuses to
-start, with exit code 2 and before it starts the upstream or records anything, so a file that
-asks for a guard never gets a relay without one. `load_config` reads such a file and gives the
-guard's settings in `Config.guard`; the refusal is the command's.
+`load_config` gives the guard's settings in `Config.guard`, and `vetlayer proxy` hands them to
+the relay, which enforces them: see "With the guard on" in `vetlayer.proxy.stdio`. A `[guard]`
+table that is refused stops the proxy as every refusal below does, so a file that asks for a
+guard never gets a relay without one.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
@@ -181,9 +181,6 @@ GUARD_CONFIG_ERRORS: Final = {
     "keep_token_param": _FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it.",
-    "guard_not_enforced": _PREFIX
-    + "config.toml has a [guard] table and this command does not enforce the guard, so it did "
-    "not start; remove the table to relay without a guard.",
 }
 
 
