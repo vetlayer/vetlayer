@@ -469,6 +469,15 @@ def test_the_words_that_exempt_a_value_come_from_the_package_source_alone():
     assert all(not p.is_relative_to(SESSIONS) for p in (ROOT / "vetlayer").rglob("*.py"))
 
 
+def test_machine_values_check_the_environment_against_the_source_words(monkeypatch, tmp_path):
+    source = {w for text in source_texts() for w in FORMAT_WORD.findall(text)}
+    on_file = {w for text in committed_text().values() for w in FORMAT_WORD.findall(text)}
+    candidates = sorted(w for w in on_file - source if len(w) >= 8)
+    assert candidates, "every long word of the committed files is also a word of the source"
+    monkeypatch.setenv("VETLAYER_TEST_PLANTED", candidates[0])
+    assert candidates[0] in machine_values(tmp_path)
+
+
 @pytest.mark.parametrize(
     "environ, host", [({}, "zqbuildhost"), ({"X": "zqoperator"}, "box.example")]
 )
