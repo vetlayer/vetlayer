@@ -6,9 +6,10 @@ recording off with the one sentence of `recording_off`, and nothing is recorded.
 
 import os
 import stat
+import subprocess
 
 import pytest
-from proxy_support import run_proxy, upstream_command
+from proxy_support import WAIT, kill_pid_file, proxy_argv, run_proxy, upstream_command
 
 OFF = b"vetlayer proxy: recording is off: the session directory cannot be used.\n"
 DATA = b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
@@ -54,6 +55,10 @@ def make_short(path):
 
 def make_empty(path):
     path.write_bytes(b"")
+
+
+def make_stdin(path):
+    path.symlink_to("/dev/stdin")
 
 
 def make_too_long(path):
@@ -119,3 +124,27 @@ def test_a_missing_salt_is_made_with_mode_0600(tmp_path):
     salt = directory / "salt"
     assert len(salt.read_bytes()) == 32
     assert stat.S_IMODE(salt.stat().st_mode) == 0o600
+
+
+TWO_LINES = DATA + b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
+
+
+def test_a_salt_that_leads_to_standard_input_moves_no_read_position(tmp_path):
+    directory = proxied(tmp_path)
+    (directory / "salt").symlink_to("/dev/stdin")
+    client = tmp_path / "client.jsonl"
+    client.write_bytes(TWO_LINES)
+    pid_file = tmp_path / "echo.pid"
+    try:
+        with client.open("rb") as stdin:
+            done = subprocess.run(
+                proxy_argv(upstream_command("echo"), directory),
+                stdin=stdin,
+                capture_output=True,
+                env={**os.environ, "PROXY_PID_FILE": str(pid_file)},
+                timeout=max(WAIT, GENEROUS),
+            )
+    finally:
+        kill_pid_file(pid_file)
+    assert done.returncode == 0
+    assert done.stdout == TWO_LINES

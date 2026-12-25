@@ -319,6 +319,7 @@ def load_salt(directory: Path) -> bytes:
 
 
 def _read_salt(path: Path) -> bytes:
+    """The bytes of the regular file at `path`, read at explicit offsets: no file position moves."""
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
     descriptor = os.open(path, flags)
     try:
@@ -329,7 +330,7 @@ def _read_salt(path: Path) -> bytes:
             raise ValueError("the salt file is too long")
         salt = b""
         while len(salt) <= MAX_SALT_FILE_BYTES:
-            chunk = os.read(descriptor, MAX_SALT_FILE_BYTES + 1 - len(salt))
+            chunk = os.pread(descriptor, MAX_SALT_FILE_BYTES + 1 - len(salt), len(salt))
             if not chunk:
                 break
             salt += chunk
