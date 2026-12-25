@@ -192,7 +192,7 @@ def test_duplicate_urls_are_a_file_error_naming_both_entries(tmp_path):
         "  - {name: c, url: 'https://a.example/mcp'}\n"
     )
     message = refused(tmp_path, text)
-    assert "1" in message and "3" in message
+    assert "Entries 1 and 3 have the same" in message
     assert "a.example" not in message
 
 

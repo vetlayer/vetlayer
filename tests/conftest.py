@@ -4,6 +4,7 @@ pause between domains, no lookup or connection outside this machine)."""
 
 import errno
 import ipaddress
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -81,6 +82,18 @@ def built_dist(tmp_path_factory):
     (wheel,) = out.glob("*.whl")
     (sdist,) = out.glob("*.tar.gz")
     return BuiltDist(wheel=wheel, sdist=sdist)
+
+
+PROXY_VARIABLES = {"HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY", "NO_PROXY"}
+
+
+@pytest.fixture(autouse=True)
+def no_proxy_from_the_shell(monkeypatch):
+    """No test depends on the proxy variables of the shell that runs the suite, in any letter
+    case; a test that wants one sets it itself. A module that runs the package tools (`uv`,
+    `pip`) overrides this fixture with one that does nothing."""
+    for name in [name for name in os.environ if name.upper() in PROXY_VARIABLES]:
+        monkeypatch.delenv(name)
 
 
 @pytest.fixture
