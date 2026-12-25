@@ -193,23 +193,23 @@ def test_the_page_has_the_shell_and_the_one_style_and_nothing_else():
     ) in text
     assert [n.tag for n in tree.root.find("body")[0].children if isinstance(n, Node)] == ["main"]
     assert text.count("<style>") == 1 and REPORT_CSS in text
-    assert tree.root.find("title")[0].text() == "Vetlayer report: bikeshop"
+    assert tree.root.find("title")[0].text() == "VetLayer report: bikeshop"
 
 
 @pytest.mark.parametrize(
     ("name", "title"),
     [
-        (None, "Vetlayer report: server"),
-        ("", "Vetlayer report: server"),
-        ("\x1b\x07", "Vetlayer report: server"),
-        ("a\nb", "Vetlayer report: a"),
-        ("n" * 300, "Vetlayer report: " + "n" * 200 + ELLIPSIS),
+        (None, "VetLayer report: server"),
+        ("", "VetLayer report: server"),
+        ("\x1b\x07", "VetLayer report: server"),
+        ("a\nb", "VetLayer report: a"),
+        ("n" * 300, "VetLayer report: " + "n" * 200 + ELLIPSIS),
     ],
 )
 def test_the_title_and_the_heading_carry_the_server_name(name, title):
     root = page_of(mini("a", server=name))
     assert root.find("title")[0].text() == title
-    assert root.find("h1")[0].text() == title.removeprefix("Vetlayer report: ")
+    assert root.find("h1")[0].text() == title.removeprefix("VetLayer report: ")
 
 
 def test_the_version_is_in_the_meta_line_and_is_optional():

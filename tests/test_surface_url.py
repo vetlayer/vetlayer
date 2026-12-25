@@ -43,8 +43,8 @@ QUERY_MARKER = "querymark-7104"
 VALUE_MARKER = "valuemark-7105"
 FRAGMENT_MARKER = "fragmark-7106"
 MARKERS = [USERNAME, PASSWORD, PATH_MARKER, QUERY_MARKER, VALUE_MARKER, FRAGMENT_MARKER]
-HEADERS = [("Authorization", f"Bearer {VALUE_MARKER}"), ("X-Vetlayer-Probe", VALUE_MARKER)]
-HEADER_NAMES = ["Authorization", "X-Vetlayer-Probe"]
+HEADERS = [("Authorization", f"Bearer {VALUE_MARKER}"), ("X-VetLayer-Probe", VALUE_MARKER)]
+HEADER_NAMES = ["Authorization", "X-VetLayer-Probe"]
 
 
 def decorated(origin: str) -> str:

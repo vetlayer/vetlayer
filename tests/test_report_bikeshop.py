@@ -2,6 +2,10 @@
 (`tests/fixtures/sessions/bikeshop/`), compared with committed output.
 
 The committed sessions are copied first and never written to.
+
+`bikeshop_sessions.txt` is the stdout of `uv run vetlayer report --dir COPY` for a copy of the
+committed sessions; `bikeshop_sessions.json` is the same with `--json` and the copy's `sessions`
+path replaced by `"<directory>"`. Write them again with those commands, never by hand.
 """
 
 import json

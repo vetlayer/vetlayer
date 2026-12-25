@@ -438,7 +438,7 @@ async def _list_all_tools(client: Client) -> list[dict[str, Any]]:
         tools.extend(tool.model_dump(by_alias=True, exclude_none=True) for tool in page.tools)
         if len(tools) > MAX_TOOLS:
             raise SurfaceError(
-                f"The server listed more than {MAX_TOOLS} tools; vetlayer reads at most "
+                f"The server listed more than {MAX_TOOLS} tools; VetLayer reads at most "
                 f"{MAX_TOOLS}."
             )
         cursor = page.next_cursor
@@ -600,13 +600,13 @@ class _ResponseGuard:
         if self.too_large:
             limit = _mib(self.max_bytes)
             return SurfaceError(
-                f"{_start(label)} sent more than {limit} in all; vetlayer reads at most "
+                f"{_start(label)} sent more than {limit} in all; VetLayer reads at most "
                 f"{limit} from a server."
             )
         if self.compressed:
             return SurfaceError(
-                f"{_start(label)} sent a compressed reply although vetlayer asks for none; "
-                "vetlayer reads uncompressed replies only.",
+                f"{_start(label)} sent a compressed reply although VetLayer asks for none; "
+                "VetLayer reads uncompressed replies only.",
                 kind="compressed",
             )
         return None

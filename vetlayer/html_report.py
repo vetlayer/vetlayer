@@ -621,7 +621,7 @@ def to_html(report: "Report") -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         "style-src 'unsafe-inline'; base-uri 'none'\">\n"
-        f"<title>Vetlayer report: {_esc(name)}</title>\n"
+        f"<title>VetLayer report: {_esc(name)}</title>\n"
         f"<style>\n{REPORT_CSS}</style>\n"
         "</head>\n"
         "<body>\n"

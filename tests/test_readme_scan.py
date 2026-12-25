@@ -199,7 +199,7 @@ STATUS_MEANINGS = {
     "unreachable": "no connection, or no answer in time.",
     "compressed": (
         "the server sent a compressed reply although the request asked for none; "
-        "vetlayer reads uncompressed replies only."
+        "VetLayer reads uncompressed replies only."
     ),
     "error": (
         "anything else, for example another HTTP status, a redirect to a different address, "
