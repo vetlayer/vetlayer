@@ -6,10 +6,20 @@ import json
 import threading
 
 import pytest
-from guard_proxy_support import Session, call, config, line, ping, refusal_line, stub_line
+from guard_proxy_support import (
+    Session,
+    Spy,
+    call,
+    config,
+    line,
+    ping,
+    refusal_line,
+    stub_line,
+)
+from proxy_support import wait_until
 from test_guard_tool_list import LEFT, A, B
 
-from vetlayer.guard import serialise
+from vetlayer.guard import Guard, serialise
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import GuardCounts
 
@@ -182,11 +192,108 @@ def test_a_line_over_the_cap_while_no_tool_list_is_awaited_is_not_counted(tmp_pa
     assert outcome.guard == GuardCounts()
 
 
+def test_an_answer_no_strict_reader_reads_is_not_counted_and_its_request_stays_remembered(
+    tmp_path,
+):
+    """An object with a repeated key has no id for the proxy, so it answers no request."""
+    message = answer([DELETE])
+    repeated = as_server(message)[:-1] + ', "id": 1}'
+    with Session(tmp_path, config(), answers={"1": [repeated, as_server(message)]}) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        session.shown += [repeated.encode() + b"\n", extended(message)]
+        assert [session.read_line(), session.read_line()] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+def fails(*_: object) -> None:
+    raise RuntimeError("the guard failed")
+
+
+@pytest.mark.parametrize("what", ["the guard raises", "what the guard gives cannot be written"])
+def test_a_tool_list_the_proxy_fails_on_is_relayed_as_sent_and_the_relay_lives_on(
+    tmp_path, monkeypatch, what
+):
+    broken = fails if what == "the guard raises" else lambda *_: {"result": float("nan")}
+    messages = [answer([DELETE]), answer([DELETE], 2)]
+    answers = {"1": as_server(messages[0]), "2": as_server(messages[1])}
+    with Session(tmp_path, config(), answers=answers) as session:
+        with monkeypatch.context() as patched:
+            patched.setattr(Guard, "tool_list_answer", broken)
+            asks(session, listing(1), as_sent(messages[0]))
+        session.works(100)
+        asks(session, listing(2), extended(messages[1]))
+        outcome = session.finish()
+    assert outcome.failures == 0
+    assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+@pytest.mark.parametrize("newline", ["with the line", "after the line"])
+@pytest.mark.parametrize("length", [1024, 1025])
+def test_the_cap_counts_the_bytes_of_a_server_line_without_its_newline(
+    tmp_path, monkeypatch, length, newline
+):
+    """An answer of exactly the cap is read and extended, and one a byte longer is not, whether
+    the relay reads the newline together with the line or alone."""
+    monkeypatch.setattr(stdio, "MAX_LINE", 1024)
+    spy = Spy(monkeypatch)
+    text = as_server(answer([DELETE], pad="-"))
+    text = text.replace('"pad": "-"', f'"pad": "{"p" * (length - len(text) + 1)}"')
+    assert len(text) == length
+    pieces = [text + "\n"] if newline == "with the line" else [text, "\n"]
+    entry = {"pieces": pieces, "gates": str(tmp_path / "gates")}
+    with Session(tmp_path, config(), answers={"1": entry}) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        wait_until(lambda: spy.has_served(length), what="the relay to read the line")
+        (session.gates / "go-0").touch()
+        exact = length == 1024
+        session.shown.append(extended(json.loads(text)) if exact else text.encode() + b"\n")
+        assert session.read_line() == session.shown[0]
+        outcome = session.finish()
+    assert outcome.guard == (
+        GuardCounts(lists_extended=1) if exact else GuardCounts(lists_as_sent=1)
+    )
+
+
+@pytest.mark.parametrize("request_id", [1.5, None, True, -1, "", [1], {"a": 1}], ids=repr)
+def test_a_request_with_an_id_nobody_pairs_is_forwarded_and_not_remembered(
+    tmp_path, monkeypatch, request_id
+):
+    """A line over the cap is counted as a possible tool list while any request is remembered."""
+    monkeypatch.setattr(stdio, "MAX_LINE", 600)
+    long = as_server({"jsonrpc": "2.0", "id": 5, "result": {"text": "t" * 700}})
+    with Session(tmp_path, config(), answers={"5": long}) as session:
+        session.passes(line(listing(request_id)), stub_line(request_id, "tools/list"))
+        session.passes(line(ping(5)), long.encode() + b"\n")
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+def test_a_request_that_repeats_an_id_makes_it_the_newest_of_those_remembered(
+    tmp_path, monkeypatch
+):
+    """With room for two, the requests 1, 2, 1 and 3 leave 1 and 3."""
+    monkeypatch.setattr(stdio, "MAX_LISTS", 2)
+    messages = [answer([DELETE], number) for number in (1, 2, 3)]
+    answers: dict = {"1": [], "2": [], "3": [], "200": [as_server(each) for each in messages]}
+    with Session(tmp_path, config(), answers=answers) as session:
+        requests = [line(listing(number)) for number in (1, 2, 1, 3)] + [line(ping(200))]
+        session.send(b"".join(requests))
+        session.forwarded += requests
+        session.shown += [extended(messages[0]), as_sent(messages[1]), extended(messages[2])]
+        assert [session.read_line() for _ in range(3)] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_extended=2)
+
+
 NOT_REMEMBERED = {
     "a notification": {"jsonrpc": "2.0", "method": "tools/list"},
     "an id nobody pairs": listing(1.5),
     "a null id": listing(None),
     "another method": {"jsonrpc": "2.0", "id": 1, "method": "Tools/List"},
+    "a method that starts like it": {"jsonrpc": "2.0", "id": 1, "method": "tools/list/all"},
     "resources": {"jsonrpc": "2.0", "id": 1, "method": "resources/list"},
     "a batch": [listing(1)],
     "a response of the client": {"jsonrpc": "2.0", "id": 1, "result": {"method": "tools/list"}},

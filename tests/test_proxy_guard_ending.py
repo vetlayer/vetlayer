@@ -1,0 +1,329 @@
+"""How a guarded session ends: no line of the proxy's own stands on a line the server left
+unfinished, and the endings of `test_proxy_ending.py` hold with the guard on."""
+
+import contextlib
+import json
+import os
+import signal
+import sys
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+import test_proxy_ending as endings
+from guard_proxy_support import SHOP_UPSTREAM, Session, call, config, line, ping
+from proxy_support import (
+    WAIT,
+    Driven,
+    argv_for,
+    assert_dead,
+    drive_full,
+    kill_pid_file,
+    read_pid,
+    wait_until,
+)
+from test_guard import Clock
+from test_proxy_session_file import events
+
+from vetlayer.config import DEFAULT_MAX_FILE_BYTES
+from vetlayer.guard import Guard
+from vetlayer.proxy import stdio
+from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Outcome, Timings, relay_stdio
+
+ARGS = {"ticket_id": 7}
+CAP = 256
+GUARD_TABLE = '[guard]\ntools = ["delete_ticket"]\n'
+
+
+def pump_alive(name: str) -> bool:
+    """True while the relay's thread that reads the client ("in") or the server ("out") runs."""
+    return any(
+        thread.name == f"vetlayer-proxy-{name}" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
+
+
+def answer_waits(monkeypatch) -> threading.Event:
+    """An event that is set when an answer of the proxy has found the writers' lock taken: the
+    relay looks at the client's reader only after a wait for the lock."""
+    waiting = threading.Event()
+    real = stdio._Relay._reader_gone
+
+    def reader_gone(relay):
+        if threading.current_thread().name == "vetlayer-proxy-in":
+            waiting.set()
+        return real(relay)
+
+    monkeypatch.setattr(stdio._Relay, "_reader_gone", reader_gone)
+    return waiting
+
+
+class Ends(NamedTuple):
+    relay: stdio._GuardedRelay
+    client_in: int  # the client writes here
+    client_out: int  # and reads here
+
+
+@contextlib.contextmanager
+def guarded_relay(tmp_path: Path, argv: list[str], timings: Timings) -> Iterator[Ends]:
+    """A guarded relay between two pipes, for a test that drives it from inside."""
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    relay = stdio._GuardedRelay(
+        argv,
+        in_r,
+        out_w,
+        tmp_path / "recording",
+        timings,
+        NO_KEEP,
+        DEFAULT_MAX_FILE_BYTES,
+        config(),
+        Clock(),
+    )
+    try:
+        yield Ends(relay, in_w, out_r)
+    finally:
+        for descriptor in (in_r, in_w, out_r, out_w, relay.wake_r, relay.wake_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+
+
+# The server's stream ends inside a line: no line of the proxy's own is written after it
+
+UNFINISHED = {"under the cap": '{"partial":', "over the cap": '{"partial":"' + "u" * 2 * CAP}
+
+
+@pytest.mark.parametrize("size", UNFINISHED)
+def test_no_answer_is_written_after_the_servers_stream_ended_inside_a_line(
+    tmp_path, monkeypatch, size
+):
+    """The guard gives its decision about a guarded call only once the server's stream has
+    ended, and the client has the server's unfinished last line."""
+    monkeypatch.setattr(stdio, "MAX_LINE", CAP)
+    release = threading.Event()
+    real = Guard.decide_line
+
+    def decide_line(guard, text, max_line):
+        if b"delete_ticket" in text:
+            assert release.wait(WAIT)
+        return real(guard, text, max_line)
+
+    monkeypatch.setattr(Guard, "decide_line", decide_line)
+    with Session(tmp_path, config(), answers={"5": {"last": UNFINISHED[size]}}) as session:
+        session.works(100)
+        # One write, so the relay reads both lines before the server's stream can end.
+        session.send(line(ping(5)) + line(call("delete_ticket", ARGS, 1)))
+        session.forwarded.append(line(ping(5)))
+        session.shown.append(UNFINISHED[size].encode())
+        wait_until(lambda: not pump_alive("out"), what="the end of the server's stream")
+        release.set()
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1)
+
+
+def test_an_answer_that_waits_for_a_line_over_the_cap_is_not_written_when_the_stream_ends_in_it(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(stdio, "MAX_LINE", CAP)
+    waiting = answer_waits(monkeypatch)
+    last = UNFINISHED["over the cap"]
+    answers = {"5": {"last": last, "gates": str(tmp_path / "gates")}}
+    with Session(tmp_path, config(), answers=answers) as session:
+        session.works(100)
+        before = len(session.out)
+        session.send(line(ping(5)))
+        session.forwarded.append(line(ping(5)))
+        session.shown.append(last.encode())
+        wait_until(lambda: session.out[before:] == last.encode(), what="the unfinished line")
+        session.send(line(call("delete_ticket", ARGS, 1)))
+        assert waiting.wait(WAIT)
+        (session.gates / "go-last").touch()
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1)
+
+
+def test_an_answer_that_is_not_written_after_the_stream_does_not_say_that_the_client_is_gone(
+    tmp_path,
+):
+    with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+        assert relay._whole_lines([b"one\n", b"two\n"]) == "ok"
+        assert relay._own_to_client(b"own\n") == "ok"
+        assert relay._whole_lines([b"unfin"]) == "ok"
+        assert relay._own_to_client(b"own\n") == "stopped"
+        assert os.read(client_out, 100) == b"one\ntwo\nown\nunfin"
+
+
+# An answer that cannot be written
+
+
+@pytest.mark.parametrize("why", ["nobody reads", "the session is stopped"])
+def test_no_line_after_a_call_is_decided_when_its_answer_could_not_be_written(tmp_path, why):
+    sink_r, sink_w = os.pipe()
+    try:
+        with guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out):
+            if why == "nobody reads":
+                os.close(client_out)
+            else:
+                relay.stop_out.set()
+            lines = [line(call("delete_ticket", ARGS, 1))[:-1], line(ping(2))[:-1]]
+            assert relay._client_lines(sink_w, lines, b"\n", 65536) is False
+            assert relay.client_gone.is_set() is (why == "nobody reads")
+            assert relay.counts() == GuardCounts(held=1)
+        os.close(sink_w)
+        assert os.read(sink_r, 100) == b""
+    finally:
+        os.close(sink_r)
+
+
+def test_an_answer_that_waits_behind_a_blocked_write_gives_up_when_the_session_is_stopped(
+    tmp_path, monkeypatch
+):
+    """The client never reads, so the write of a long server line blocks with the writers' lock
+    held and an answer of the proxy waits for that lock. At a signal the thread that answers
+    ends; the blocked write ends when the client closes its end."""
+    waiting = answer_waits(monkeypatch)
+    pid_file = tmp_path / "pid"
+    monkeypatch.setenv("PROXY_PID_FILE", str(pid_file))
+    (tmp_path / "answers.json").write_text(json.dumps({"5": "s" * 1_000_000}))
+    argv = [sys.executable, str(SHOP_UPSTREAM)]
+    argv += [str(tmp_path / "upstream.log"), str(tmp_path / "answers.json")]
+    timings = Timings(grace=60.0, kill_after=5.0, drain=0.1, recorder=30.0)
+    outcomes = []
+    with guarded_relay(tmp_path, argv, timings) as (relay, client_in, client_out):
+        runner = threading.Thread(target=lambda: outcomes.append(relay.run()), daemon=True)
+        runner.start()
+        try:
+            os.write(client_in, line(ping(5)))
+            wait_until(relay.writing.locked, what="the write of the server's line")
+            os.write(client_in, line(call("delete_ticket", ARGS, 1)))
+            assert waiting.wait(WAIT)
+            relay.signals.append(signal.SIGTERM)  # as the handler of a signal does
+            runner.join(WAIT)
+            assert not runner.is_alive()
+            wait_until(lambda: not pump_alive("in"), timeout=20, what="the waiting thread to end")
+            assert pump_alive("out")
+        finally:
+            kill_pid_file(pid_file)
+            os.close(client_out)
+            wait_until(lambda: not pump_alive("out"), what="the blocked write to end")
+    assert_dead(read_pid(pid_file))
+    assert outcomes[0].code == 128 + signal.SIGTERM
+    assert outcomes[0].guard == GuardCounts(held=1)
+
+
+def guarded_stdio(*args, **options) -> Outcome:
+    return relay_stdio(*args, guard=config(), **options)
+
+
+def drive_guarded(mode: str, data: object, directory: Path, **options) -> Driven:
+    return drive_full(guarded_stdio, argv_for(mode), data, directory, endings.FAST, **options)
+
+
+# An interrupt out of the clock
+
+
+class Interrupt(BaseException):
+    pass
+
+
+def test_what_is_not_an_exception_ends_the_thread_and_nothing_more_is_forwarded(
+    tmp_path, monkeypatch
+):
+    def interrupted() -> float:
+        raise Interrupt
+
+    seen = []
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            threading, "excepthook", lambda args: seen.append((args.exc_type, args.thread.name))
+        )
+        with Session(tmp_path, config(), clock=interrupted) as session:
+            session.works(100)
+            session.send(line(call("delete_ticket", ARGS, 1)) + line(ping(2)))
+            wait_until(lambda: seen, what="the thread to end")
+            outcome = session.finish()
+    assert seen == [(Interrupt, "vetlayer-proxy-in")]
+    assert outcome.guard == GuardCounts()
+
+
+# The upstream closes its stdin
+
+
+def test_the_upstream_closing_its_stdin_is_noted_once_in_order(tmp_path, monkeypatch):
+    first = b'{"jsonrpc":"2.0","method":"notifications/first"}\n'
+    gate = tmp_path / "go"
+    monkeypatch.setenv("PROXY_GATE_FILE", str(gate))
+    driven = drive_guarded(
+        "closes",
+        [first, b"\n" * (2 * 1024 * 1024)],
+        tmp_path / "d",
+        gate_after=b"notifications/before",
+        on_write_failed=gate.touch,  # the note is queued before the client's write fails
+    )
+    assert driven.written is False
+    assert b"notifications/after" in driven.out
+    shown = [
+        (e["kind"], e.get("from"), e.get("what"))
+        for e in events(tmp_path / "d")
+        if e["kind"] in ("notification", "note")
+    ]
+    assert shown == [
+        ("notification", "client", None),
+        ("notification", "server", None),
+        ("note", None, "upstream_stdin_closed"),
+        ("notification", "server", None),
+    ]
+    assert driven.outcome.guard == GuardCounts()
+
+
+# The endings of `test_proxy_ending.py`, with the guard on. Not run again are the cases that
+# relay a line the guard drops or that never ends, and those that no code of the guard is in.
+
+IN_PROCESS = [
+    endings.test_a_response_is_whole_when_the_client_reads_long_after_the_child_exited,
+    endings.test_a_slow_reader_gets_a_whole_line_and_exit_0_after_the_client_closed_its_input,
+    endings.test_a_child_that_answers_long_after_client_eof_still_gets_its_answer_through,
+    endings.test_a_child_that_ignores_eof_is_left_to_the_client_while_the_client_reads,
+    endings.test_the_end_comes_within_grace_and_kill_after_of_the_client_being_gone,
+    endings.test_a_non_blocking_client_stdout_loses_nothing,
+    endings.test_a_non_blocking_client_stdin_is_not_taken_for_eof,
+    endings.test_a_signal_ends_the_childs_group_at_once_and_not_after_the_drain,
+]
+
+
+@pytest.mark.parametrize("ending", IN_PROCESS, ids=lambda ending: ending.__name__)
+def test_a_session_ends_with_the_guard_on_as_it_does_without(tmp_path, monkeypatch, ending):
+    outcomes = []
+
+    def keep(*args, **options):
+        outcomes.append(guarded_stdio(*args, **options))
+        return outcomes[-1]
+
+    monkeypatch.setattr(endings, "relay_stdio", keep)
+    ending(tmp_path)
+    assert len(outcomes) == 1 and type(outcomes[0].guard) is GuardCounts
+
+
+def test_descriptors_above_1024_are_relayed_with_the_guard_on(tmp_path):
+    data = line(ping(1)) * 10
+    driven = drive_guarded("echo", data, tmp_path / "d", wide_descriptors=True)
+    assert driven.out == data
+    assert driven.outcome.guard == GuardCounts()
+
+
+def test_through_the_command_a_wrapped_server_is_gone_when_the_proxy_is_signaled(tmp_path):
+    guard_the_command(tmp_path)
+    endings.test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signalled(False, tmp_path)
+
+
+def test_through_the_command_a_wrapped_server_is_gone_when_the_client_stops_reading(tmp_path):
+    guard_the_command(tmp_path)
+    endings.test_a_server_started_by_a_wrapper_is_gone_when_the_client_stops_reading(tmp_path)
+
+
+def guard_the_command(tmp_path: Path) -> None:
+    """Put a config file with a `[guard]` table where `running_proxy` is given its `--dir`."""
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "config.toml").write_text(GUARD_TABLE)

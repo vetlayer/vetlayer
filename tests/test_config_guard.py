@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from test_config import PREFIX, SECRET, SENTENCES, put, refusal
 from test_guard import (
+    ARGS,
     EXPIRES_MESSAGE,
     IDEMPOTENCY_MESSAGE,
     IDEMPOTENCY_TOKEN_MESSAGE,
@@ -18,14 +19,18 @@ from test_guard import (
     TEMPLATE_MESSAGE,
     TOKEN_PARAM_MESSAGE,
     TOOLS_MESSAGE,
+    Clock,
+    Tokens,
+    call,
 )
 from test_guard_proposal import NOT_TEMPLATES, TEMPLATES
 from test_record_property import PIECES
 
 import vetlayer.config as config_module
+import vetlayer.guard as guard_module
 from vetlayer.config import CONFIG_ERRORS, GUARD_CONFIG_ERRORS, Config, ConfigError, load_config
-from vetlayer.guard import GuardConfig, is_template, proposal
-from vetlayer.record import Allowlist
+from vetlayer.guard import MAX_FOLDED, Guard, GuardConfig, is_template, proposal
+from vetlayer.record import Allowlist, fold
 
 # A second marker, which is also a legal token parameter.
 MARK = SECRET.replace("-", "_")
@@ -1359,3 +1364,66 @@ def test_the_escape_of_a_control_character_is_refused_where_the_character_is(tmp
     error = refusal(put(tmp_path, '[record]\nkeep = ["*:args.a\\u0085b"]\n'))
     assert error.key == "keep_entry"
     assert str(error) == sentence("keep_entry", 0)
+
+
+# A name the file accepts is one the guard folds: a longer one is a look-alike to the guard
+
+
+def longest_token_param() -> int:
+    """The length of the longest token parameter the file accepts, of those up to one more
+    than the guard folds."""
+    pattern = config_module._TOKEN_PARAM
+    return max(n for n in range(1, MAX_FOLDED + 2) if pattern.fullmatch("t" * n))
+
+
+def of_length(word: str, length: int) -> str:
+    """`word`, repeated and cut to `length` characters."""
+    return (word * (length // len(word) + 1))[:length]
+
+
+def test_no_name_the_table_accepts_is_longer_than_the_guard_folds(tmp_path):
+    assert config_module.MAX_TOOL_NAME <= MAX_FOLDED
+    assert config_module.MAX_PARAMETER_NAME <= MAX_FOLDED
+    assert longest_token_param() <= MAX_FOLDED
+    long = of_length("delete_ticket_", MAX_FOLDED + 1)
+    assert loader_key(put(tmp_path, guard(f"tools = [{q(long)}]"))) == "tools_entry"
+    assert loader_key(put(tmp_path, guard(f"token_param = {q(long)}"))) == "token_param"
+    text = under("idempotency", f"delete_ticket = {q(long)}")
+    assert loader_key(put(tmp_path, text)) == "idempotency_name"
+
+
+def test_a_table_of_the_longest_names_holds_a_call_and_confirms_it(tmp_path, monkeypatch):
+    """An exact name is matched before anything is folded, so a call under a name too long to
+    fold would be held and confirmed as well: what such a name breaks is the cap of the fold,
+    and the lengths of everything the loader and the guard fold are looked at for that."""
+    folded: list[int] = []
+
+    def measured(text: str) -> str:
+        folded.append(len(text))
+        return fold(text)
+
+    monkeypatch.setattr(config_module, "fold", measured)
+    monkeypatch.setattr(guard_module, "fold", measured)
+    tool = of_length("delete_ticket_", config_module.MAX_TOOL_NAME)
+    token_param = of_length("confirm_token_", longest_token_param())
+    fill = of_length("idempotency_key_", config_module.MAX_PARAMETER_NAME)
+    text = (
+        guard(f"tools = [{q(tool)}]", f"token_param = {q(token_param)}")
+        + f"[guard.idempotency]\n{q(tool)} = {q(fill)}\n"
+    )
+    found = load_config(put(tmp_path, text)).guard
+    assert found is not None
+    assert (found.tools, found.token_param) == (frozenset({tool}), token_param)
+    assert dict(found.idempotency) == {tool: fill}
+    tokens = Tokens()
+    made = Guard(found, Clock(), tokens)
+    held = made.decide(call(tool, ARGS))
+    assert (held.kind, held.guard, held.cause, held.tool) == ("answer", "held", None, tool)
+    confirmed = made.decide(call(tool, {**ARGS, token_param: tokens.token(0)}, 2))
+    assert (confirmed.kind, confirmed.guard, confirmed.cause) == ("rewrite", "confirmed", None)
+    assert confirmed.tool == tool
+    sent = confirmed.message["params"]["arguments"]
+    assert list(sent) == [*ARGS, fill]
+    assert {key: sent[key] for key in ARGS} == ARGS
+    assert folded and max(folded) <= MAX_FOLDED
+    assert {len(tool), len(token_param), len(fill)} <= set(folded)
