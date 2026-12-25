@@ -122,11 +122,14 @@ The doors:
    in one of two places.
 
    `initialize`. The client's `initialize` request carries it in `params.clientInfo` and
-   `params.protocolVersion`. When the request is plain its event always writes `client` and
-   `protocol`, with markers for what is missing (a `clientInfo` that is not an exact `dict`
-   writes two `<redacted:null>` markers), and the client's identity is then written. A key of
-   `params` or of `clientInfo` that looks like one the recorder reads without being it makes
-   the request not plain, which writes nothing and closes nothing. The server's answer to it
+   `params.protocolVersion`. When the request is plain and the client's identity is still
+   open, its event writes `client` and `protocol`, with markers for what is missing (a
+   `clientInfo` that is not an exact `dict` writes two `<redacted:null>` markers), and the
+   client's identity is then written; otherwise the event writes neither. A key of `params`
+   or of `clientInfo` that looks like one the recorder reads without being it makes the
+   request not plain: the line is written as an event of kind `other` that carries no
+   identity, it stops the client's pairing (cause `lookalike`), and it leaves the client's
+   identity open. The server's answer to it
    carries the identity in `result.serverInfo` and `result.protocolVersion`, but only when
    `result` is an exact `dict`: an answer that is an error, or whose `result` is anything
    else, writes no `server` and no `protocol` and leaves the server's identity open.
