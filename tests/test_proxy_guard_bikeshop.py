@@ -4,10 +4,9 @@ Four tools of the shop are guarded. Each session runs `vetlayer proxy` as a clie
 it; what the shop holds is read back through the same session, and at the end the shop's process
 is gone.
 
-The SDK's client speaks its `legacy` protocol in these sessions, the one that starts with the
-`initialize` handshake. Under the protocol the client picks by itself against this server, a
-tool result must carry `resultType`; the guard's answers carry none, and the client refuses to
-read them. The last test is about that protocol: nothing is run under it either.
+The SDK's client speaks the protocol it picks by itself against this server, the one in which
+every result must carry `resultType`. One session runs in its `legacy` mode, which starts with
+the `initialize` handshake: a call is held, confirmed and run once there too.
 """
 
 import json
@@ -16,7 +15,6 @@ import sys
 from pathlib import Path
 
 import anyio
-import pydantic
 import pytest
 from guard_proxy_support import GUARDED, HELD_FIRST_LINE, held_token
 from mcp import Client, StdioServerParameters
@@ -41,6 +39,7 @@ TOOLS = ", ".join(json.dumps(name) for name in sorted(GUARDED))
 CONFIG = f"[guard]\ntools = [{TOOLS}]\n"
 COMMENT = "zq-comment-7741"
 PROBLEM = "zq-problem-2218"
+RESULT_TYPE_SINCE = "2026-07-28"  # the first protocol version that requires `resultType`
 NEW_TICKET = {
     "customer_name": "Robin Sample",
     "customer_phone": "555-0102",
@@ -96,17 +95,20 @@ class Shop:
         return self.out[label]
 
 
-async def session(params: StdioServerParameters, script, mode: str = "legacy") -> dict:
+async def session(params: StdioServerParameters, script, mode: str | None = None) -> dict:
+    """One session of the SDK's client: in the mode it picks by itself, or in `mode`."""
+    options = {} if mode is None else {"mode": mode}
     with anyio.fail_after(WAIT):
-        async with Client(params, mode=mode) as client:
+        async with Client(params, **options) as client:
             shop = Shop(client)
+            shop.out["protocol"] = client.protocol_version
             listing = await client.list_tools()
             shop.out["tools"] = [t.model_dump(mode="json", by_alias=True) for t in listing.tools]
             await script(shop)
     return shop.out
 
 
-def run_guarded(tmp_path: Path, script, config: str = CONFIG, mode: str = "legacy") -> dict:
+def run_guarded(tmp_path: Path, script, config: str = CONFIG, mode: str | None = None) -> dict:
     pid_file = tmp_path / "shop.pid"
     try:
         out = anyio.run(session, guarded_params(tmp_path / "d", pid_file, config), script, mode)
@@ -320,7 +322,11 @@ def test_lines_the_sdk_client_never_writes_are_refused_or_dropped_through_the_co
             assert answer == {
                 "jsonrpc": "2.0",
                 "id": 10 + number,
-                "result": {"content": [{"type": "text", "text": REFUSALS[cause]}], "isError": True},
+                "result": {
+                    "content": [{"type": "text", "text": REFUSALS[cause]}],
+                    "isError": True,
+                    "resultType": "complete",
+                },
             }
         for data in RAW_DROPPED:
             proc.stdin.write(data)
@@ -392,29 +398,32 @@ def test_reads_still_pass_at_the_end_of_the_session(direct, guarded):
     assert guarded["tickets at the end"] == guarded["after writes"]
 
 
-# The protocol the client picks by itself
+# The two protocols
 
 
-def test_under_the_protocol_the_client_picks_a_guarded_call_is_not_run_either(tmp_path):
-    """The client either reads the proxy's answer as the error result it is, or refuses to read
-    a result without `resultType`; the shop is the same in both cases, and reads go on."""
+def test_the_client_picked_the_protocol_that_requires_result_type(direct, guarded):
+    assert type(guarded["protocol"]) is str and guarded["protocol"] >= RESULT_TYPE_SINCE
+    assert direct["protocol"] == guarded["protocol"]
 
+
+def test_under_the_handshake_protocol_a_call_is_held_confirmed_and_run_once_too(tmp_path):
     async def script(shop: Shop) -> None:
         await shop.tickets("before")
-        for name, arguments in (
-            ("delete_ticket", {"ticket_id": 1}),
-            ("delete_ticket", {"ticket_id": 1, "confirm_token": "zq-none"}),
-            ("post_tickets", NEW_TICKET),
-            ("post_ticket_comments", {"ticket_id": 2, "comment": COMMENT}),
-        ):
-            try:
-                text, is_error = await shop.run("guarded", name, arguments)
-            except pydantic.ValidationError:
-                continue
-            assert is_error and text.startswith("Nothing was done. ")
-        await shop.tickets("after")
-        await shop.run("read", "get_ticket_by_id", {"ticket_id": 1})
+        token = await shop.hold("held", "delete_ticket", {"ticket_id": 1})
+        await shop.tickets("after held")
+        confirmed = {"ticket_id": 1, "confirm_token": token}
+        await shop.run("confirmed", "delete_ticket", confirmed)
+        await shop.tickets("after confirmed")
+        await shop.run("again", "delete_ticket", confirmed)
+        await shop.tickets("after again")
 
-    out = run_guarded(tmp_path, script, mode="auto")
-    assert out["after"] == out["before"] and len(out["before"]) == 4
-    assert out["read"][1] is False
+    out = run_guarded(tmp_path, script, mode="legacy")
+    assert type(out["protocol"]) is str and out["protocol"] < RESULT_TYPE_SINCE
+    assert out["after held"] == out["before"] and sorted(by_id(out["before"])) == [1, 2, 3, 4]
+    assert out["confirmed"] == (json.dumps({"deleted": 1}), False)
+    assert sorted(by_id(out["after confirmed"])) == [2, 3, 4]
+    assert out["again"] == (REFUSALS["used"], True)
+    assert out["after again"] == out["after confirmed"]
+    tools = {tool["name"]: tool for tool in out["tools"]}
+    assert tools["delete_ticket"]["description"] == "Delete ticket. " + B
+    assert list(tools["delete_ticket"]["inputSchema"]["properties"])[-1] == "confirm_token"
