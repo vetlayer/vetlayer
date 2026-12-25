@@ -581,6 +581,9 @@ def report(
     as_json: Annotated[
         bool, typer.Option("--json", help="Print one JSON object instead of text.")
     ] = False,
+    # Hidden, so the help does not name it: with NAME, every section counts only the sessions whose
+    # recorded client name is exactly NAME and one line counts the sessions with no recorded
+    # client. Given once; a repeat is refused below.
     client: Annotated[
         list[str] | None,
         typer.Option(
@@ -600,11 +603,8 @@ def report(
     requests (the sessions in which it stopped and the responses recorded as unpaired). A
     session is in the window when its last recorded event is at or after --since, and is then
     counted whole. When the folder holds more session files than the index reads, one line on
-    stderr gives both counts. With --client NAME every section counts only the sessions whose
-    recorded client name is exactly NAME, and one line says how many sessions of the window have
-    no recorded client and were left out. Exits 0 when the report was made and 2 when the
-    directory or the index cannot be used, --since or --client is not accepted, or --client is
-    given more than once.
+    stderr gives both counts. Exits 0 when the report was made and 2 when the directory or the
+    index cannot be used or --since is not accepted.
     """
     if client is not None and len(client) > 1:
         typer.echo("vetlayer: --client may be given once.", err=True)
