@@ -42,8 +42,8 @@ category starts with `C` (controls, format characters such as zero-width charact
 directional overrides, private use, unassigned), the line and paragraph separators, and the
 characters of other categories that show as nothing or as a blank, such as the Hangul fillers,
 the variation selectors and the blank Braille pattern. A space inside a name is part of the
-name. The list has no wildcard: an entry that is `*`,
-which in `keep` stands for every tool, is refused. `expires_s` is an integer from 30 to 3600
+name. The list has no wildcard: an entry that is `*`, which in `keep` stands for every tool, is
+refused. `expires_s` is an integer from 30 to 3600
 and `max_calls` an integer from 1 to 1,000,000,000 (a boolean or a float is refused for
 both). `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]`
 and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
@@ -463,8 +463,8 @@ def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[s
 
 def _keep_token_param(record: dict, token_param: str) -> None:
     """Refuse a `keep` entry whose path starts at the argument that carries the token, or at
-    an argument whose name looks like it, the Hangul fillers aside: `fold` keeps them and a
-    person reads the name without them. Every entry has been read by `_keep` before."""
+    an argument whose name looks like it, also with a Hangul filler in it, which `fold` keeps
+    and a person does not see. Every entry has been read by `_keep` before."""
     token = fold(token_param)
     for position, entry in enumerate(record.get("keep", [])):
         for _, path in Allowlist.parse([entry]).entries:
