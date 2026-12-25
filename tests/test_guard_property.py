@@ -230,16 +230,21 @@ def fold(text: str) -> str:
     )
 
 
+# Letters to Unicode that show as a blank: four Hangul fillers and two blank hieroglyphs.
+FILLERS = "\u115f\u1160\u3164\uffa0\U00013441\U00013442"
 FOLD_CAP = 256
 
 
+def seen(text: str) -> str:
+    """The fold without the letters nobody sees; the fold drops whatever is no letter."""
+    return "".join(char for char in fold(text) if char not in FILLERS)
+
+
 def alike(text: str, name: str) -> bool:
-    """The checker's own "is or looks like": the same string, or the same after the fold, or
-    a string of more than 256 characters, which looks like every name and is not folded."""
-    return text == name or len(text) > FOLD_CAP or fold(text) == fold(name)
-
-
-FILLERS = "\u115f\u1160\u3164\uffa0"  # letters to Unicode that show as a blank
+    """The checker's own "is or looks like": the same string, or the same after the fold and
+    without the fillers, or a string of more than 256 characters, which looks like every name
+    and is not folded."""
+    return text == name or len(text) > FOLD_CAP or seen(text) == seen(name)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -248,8 +253,8 @@ def unjoined(name: str) -> str:
     Unicode, no minus sign and no filler."""
     return "".join(
         char
-        for char in fold(name)
-        if unicodedata.category(char) not in ("Pc", "Pd") and char not in "\u2212" + FILLERS
+        for char in seen(name)
+        if unicodedata.category(char) not in ("Pc", "Pd") and char != "\u2212"
     )
 
 
@@ -1031,6 +1036,36 @@ def lookalike_method(factory: Factory) -> Session:
     return session
 
 
+def filler_in_a_top_level_key(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    for key in ("method", "params"):
+        message = call("delete_ticket", ARGS)
+        message[key + "\u3164"] = message.pop(key)
+        session.send(encode(message))
+    return session
+
+
+def filler_in_the_method(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = call("delete_ticket", ARGS)
+    message["method"] = "tools/call\u3164"
+    session.send(encode(message))
+    return session
+
+
+def filler_in_a_key_of_params(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", ARGS, 1, **{"name\u3164": "delete_ticket"})))
+    return session
+
+
+def filler_in_the_token_key(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    for name in ("delete_ticket", "get_tickets"):
+        session.send(encode(call(name, {"ticket_id": 7, "confirm_token\u3164": "x"})))
+    return session
+
+
 def positional_params(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     message = call("delete_ticket", ARGS)
@@ -1243,6 +1278,15 @@ SCENARIOS: dict[str, Scenario] = {
     "a token under a look-alike of arguments": Scenario(
         _presented_then_confirmed(_moved("arguments", "ARGUMENTS", True)), 0
     ),
+    "a token under its key with a filler": Scenario(
+        _presented_then_confirmed(_token_under("confirm_token\u3164")), 0
+    ),
+    "a token under params with a filler": Scenario(
+        _presented_then_confirmed(_moved("params", "params\u3164")), 0
+    ),
+    "a token under arguments with a filler": Scenario(
+        _presented_then_confirmed(_moved("arguments", "arguments\u3164", True)), 0
+    ),
     "a token in a batch": Scenario(_presented_then_confirmed(lambda message: [message]), 0),
     "a token under a key too long to fold": Scenario(
         _presented_then_confirmed(_token_under(LONG)), 0
@@ -1263,6 +1307,10 @@ SCENARIOS: dict[str, Scenario] = {
     "a call in a batch": Scenario(call_in_a_batch, 0),
     "a look-alike top-level key": Scenario(lookalike_top_level_key, 0),
     "a look-alike method": Scenario(lookalike_method, 0),
+    "a top-level key with a filler": Scenario(filler_in_a_top_level_key, 0),
+    "a method with a filler": Scenario(filler_in_the_method, 0),
+    "a key in params with a filler": Scenario(filler_in_a_key_of_params, 0),
+    "the token key with a filler": Scenario(filler_in_the_token_key, 0),
     "positional params": Scenario(positional_params, 0),
     "a look-alike key in params": Scenario(lookalike_key_in_params, 0),
     "a name in a list": Scenario(name_in_a_list, 0),
@@ -1309,9 +1357,11 @@ WORDS = [
     "idempotency_key",
 ]
 TOP_TWINS = ["Method", "METHOD", "method ", "me\u200bthod", "Params", "PARAMS", "Id", "JSONRPC"]
-NAME_TWINS = ["Name", "NAME", "name ", "na\u200bme", "\uff4eame"]
-ARGUMENTS_TWINS = ["Arguments", "ARGUMENTS", "arguments ", "argu\u200bments"]
+TOP_TWINS += ["method\u3164", "par\uffa0ams", "\u115fid", "jsonrpc\U00013441"]
+NAME_TWINS = ["Name", "NAME", "name ", "na\u200bme", "\uff4eame", "name\u3164", "\U00013442name"]
+ARGUMENTS_TWINS = ["Arguments", "ARGUMENTS", "arguments ", "argu\u200bments", "arguments\u1160"]
 METHOD_TWINS = ["Tools/Call", "TOOLS/CALL", "tools/call ", "tools\uff0fcall", "tools.call"]
+METHOD_TWINS += ["tools/call\u3164", "tools/\U00013441call"]
 BAD_IDS = [None, True, 1.5, -1, 2**31, "", " x", "caf\u00e9", [1], {"a": 1}]
 
 
@@ -1338,7 +1388,15 @@ def name_twins(name: str) -> list[str]:
 
 
 def key_twins(key: str) -> list[str]:
-    return [key.upper(), key.capitalize(), key + " ", key + "\u200b", "\u2060" + key]
+    return [
+        key.upper(),
+        key.capitalize(),
+        key + " ",
+        key + "\u200b",
+        "\u2060" + key,
+        key + "\u3164",
+        "\U00013442" + key,
+    ]
 
 
 def retyped(value: object) -> object:
@@ -1640,7 +1698,7 @@ class Client:
         message = self.confirmation(offer)
         twin = rng.choice(TOP_TWINS)
         target = {"method": "method", "params": "params", "id": "id", "jsonrpc": "jsonrpc"}[
-            fold(twin)
+            seen(twin)
         ]
         if rng.random() < 0.5:
             message[twin] = message.pop(target)
@@ -2165,6 +2223,9 @@ def test_the_checker_reads_a_line_the_way_it_says():
     assert not alike_tool("delete_tickets", "delete_ticket") and not alike_tool("a", "___")
     assert alike_tool("--", "___") and unjoined("a_b\u203f-\u2212c") == "abc"
     assert alike("Name ", "name") and alike("name", "name") and not alike("names", "name")
+    for char in FILLERS:
+        assert alike("na" + char + "me", "name") and alike_tool(char + "a-b", "a_b")
+        assert char.isalpha() and not alike(char, "name") and not alike_tool(char, "a_b")
     assert not alike("k" * 256, "name") and alike("k" * 257, "name")
     fold.cache_clear()
     assert alike("T" + "\u0301" * 40000, "name")
@@ -2216,6 +2277,10 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     assert forged(setup, encode(call("delete-ticket", ARGS))) == ["lookalike-name"]
     assert forged(setup, encode(call("deleteticket", ARGS))) == ["lookalike-name"]
     assert forged(setup, encode(call("delete_ticket\u3164", ARGS))) == ["lookalike-name"]
+    for key in ("method", "params"):
+        filled = {**bare, key + "\u3164": bare[key]}
+        del filled[key]
+        assert forged(setup, encode(filled)) == ["guarded-unproven", "unclear-call"]
     assert forged(setup, encode([bare])) == ["guarded-unproven", "unclear-call"]
     assert forged(setup, encode([[5, [bare]]])) == ["guarded-unproven", "unclear-call"]
     twin = dict(bare)

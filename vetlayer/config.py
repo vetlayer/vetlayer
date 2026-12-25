@@ -50,7 +50,7 @@ and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 char
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
 `{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
 a name of 1 to 200 characters without a control or invisible character, and is neither the
-token parameter nor a look-alike of it (`vetlayer.record.fold` says what looks alike). With a
+token parameter nor a look-alike of it (`vetlayer.guard.fold_shown` says what looks alike). With a
 `[guard]` table, a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is
 refused when `<key>` is the token parameter or a look-alike of it, a character that cannot be
 shown never making it another name; without the table `keep` is read as above.
@@ -108,9 +108,10 @@ from vetlayer.guard import (
     MIN_EXPIRES_S,
     GuardConfig,
     cannot_be_shown,
+    fold_shown,
     is_template,
 )
-from vetlayer.record import Allowlist, fold
+from vetlayer.record import Allowlist
 
 __all__ = [
     "CONFIG_ERRORS",
@@ -380,11 +381,6 @@ def _unseen(text: str) -> bool:
     return any(cannot_be_shown(char) for char in text)
 
 
-def _seen(text: str) -> str:
-    """`text` without the characters that cannot be shown."""
-    return "".join(char for char in text if not cannot_be_shown(char))
-
-
 def _guard_tools(table: dict) -> frozenset[str]:
     if "tools" not in table:
         return frozenset()
@@ -450,23 +446,23 @@ def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[s
     names = table.get("idempotency", {})
     if type(names) is not dict:
         raise ConfigError("idempotency_not_table")
-    token = fold(token_param)
+    token = fold_shown(token_param)
     for tool, name in names.items():
         if tool not in tools:
             raise ConfigError("idempotency_tool")
         if type(name) is not str or not 1 <= len(name) <= MAX_PARAMETER_NAME or _unseen(name):
             raise ConfigError("idempotency_name")
-        if fold(name) == token:
+        if fold_shown(name) == token:
             raise ConfigError("idempotency_token_param")
     return dict(names)
 
 
 def _keep_token_param(record: dict, token_param: str) -> None:
     """Refuse a `keep` entry whose path starts at the argument that carries the token, or at
-    an argument whose name looks like it, also with a Hangul filler in it, which `fold` keeps
-    and a person does not see. Every entry has been read by `_keep` before."""
-    token = fold(token_param)
+    an argument whose name looks like it by the guard's own fold. Every entry has been read by
+    `_keep` before."""
+    token = fold_shown(token_param)
     for position, entry in enumerate(record.get("keep", [])):
         for _, path in Allowlist.parse([entry]).entries:
-            if path[0] == "args" and _seen(fold(path[1])) == token:
+            if path[0] == "args" and fold_shown(path[1]) == token:
                 raise ConfigError("keep_token_param", position)

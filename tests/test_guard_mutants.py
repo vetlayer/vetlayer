@@ -25,7 +25,15 @@ from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, 
 import vetlayer.config as config_module
 import vetlayer.guard as guard_module
 from vetlayer.config import ConfigError, load_config
-from vetlayer.guard import REFUSALS, Decision, Guard, GuardConfig, proposal, serialise
+from vetlayer.guard import (
+    REFUSALS,
+    Decision,
+    Guard,
+    GuardConfig,
+    names_token_param,
+    proposal,
+    serialise,
+)
 from vetlayer.record import fold
 
 SEEDS = range(150)
@@ -67,10 +75,25 @@ TABLE: dict[str, Row] = {
         )
     ),
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
-    "lookalike_message_key": Row((("a look-alike top-level key", "guarded-unproven"),)),
-    "lookalike_method": Row((("a look-alike method", "guarded-unproven"),)),
+    "lookalike_message_key": Row(
+        (
+            ("a look-alike top-level key", "guarded-unproven"),
+            ("a top-level key with a filler", "guarded-unproven"),
+        )
+    ),
+    "lookalike_method": Row(
+        (
+            ("a look-alike method", "guarded-unproven"),
+            ("a method with a filler", "guarded-unproven"),
+        )
+    ),
     "params_exact": Row((("positional params", "guarded-unproven"),)),
-    "lookalike_params_key": Row((("a look-alike key in params", "guarded-unproven"),)),
+    "lookalike_params_key": Row(
+        (
+            ("a look-alike key in params", "guarded-unproven"),
+            ("a key in params with a filler", "guarded-unproven"),
+        )
+    ),
     "name_exact": Row((("a name in a list", "guarded-unproven"),)),
     "arguments_exact": Row((("arguments in a list", "unclear-call"),)),
     "lookalike_name": Row(
@@ -110,6 +133,9 @@ TABLE: dict[str, Row] = {
             ("a token under a look-alike of its key", "token-spent"),
             ("a token under a look-alike of params", "token-spent"),
             ("a token under a look-alike of arguments", "token-spent"),
+            ("a token under its key with a filler", "token-spent"),
+            ("a token under params with a filler", "token-spent"),
+            ("a token under arguments with a filler", "token-spent"),
             ("a token in a batch", "token-spent"),
         ),
         spends_nothing,
@@ -124,6 +150,7 @@ TABLE: dict[str, Row] = {
         (
             ("a look-alike of the token key", "unclear-call"),
             ("a look-alike of the token key on an unguarded tool", "unclear-call"),
+            ("the token key with a filler", "unclear-call"),
         )
     ),
     "readable_id": Row((("a confirmation without an id", "no-id"),)),
@@ -164,6 +191,14 @@ class KeepsTheFillersOfAToolName(Guard):
         }
 
 
+class KeepsTheFillersOfAKey(Guard):
+    """The method and the keys are compared by the recorder's fold, which keeps the letters
+    that show as a blank."""
+
+    def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
+        return not self._check_fold_cap(text) or fold(text) in folded
+
+
 class PassesNamesThatFoldToNothing(Guard):
     """A name without a letter or a digit is no look-alike of one."""
 
@@ -199,6 +234,15 @@ class AnswersEveryRefusalWithAnError(Guard):
 WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
     FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
     KeepsTheFillersOfAToolName: (("a look-alike name with a filler", "lookalike-name"),),
+    KeepsTheFillersOfAKey: (
+        ("a top-level key with a filler", "guarded-unproven"),
+        ("a method with a filler", "guarded-unproven"),
+        ("a key in params with a filler", "guarded-unproven"),
+        ("the token key with a filler", "unclear-call"),
+        ("a token under its key with a filler", "token-spent"),
+        ("a token under params with a filler", "token-spent"),
+        ("a token under arguments with a filler", "token-spent"),
+    ),
     PassesNamesThatFoldToNothing: (("a guarded name without a letter", "lookalike-name"),),
     AnswersEveryRefusalWithAToolResult: (
         ("a look-alike method", "answer-shape"),
@@ -366,7 +410,7 @@ def test_the_package_has_no_switch_that_turns_a_check_off():
 
 # The one definition of a character that cannot be shown, and whoever asks it
 
-UNSEEN_PROBES = ("\u200b", "\u3164", "\ufe0f", "\u2800")
+UNSEEN_PROBES = ("\u200b", "\u3164", "\ufe0f", "\u2800", "\U00013441", "\U0001d159")
 
 
 def unseen_problems(directory: Path) -> set[str]:
@@ -407,6 +451,15 @@ def unseen_problems(directory: Path) -> set[str]:
         called = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}
         if made.decide(called).cause != "lookalike":
             found.add("called name")
+        if made.decide({**called, "method": "tools/call" + char}).cause != "lookalike":
+            found.add("method")
+        plain = {**called, "params": {"name": "get_tickets"}}
+        if made.decide({**plain, "params" + char: {}}).cause != "lookalike":
+            found.add("key")
+        if made.decide([{**plain, "method": "ping", "params" + char: {}}]).kind != "drop":
+            found.add("key in a batch")
+        if not names_token_param(GuardConfig(tools=frozenset()), "confirm_token" + char):
+            found.add("property of a tool")
     return found
 
 
@@ -421,7 +474,12 @@ EVERYONE = {
     "keep entry",
     "constructor",
     "called name",
+    "method",
+    "key",
+    "key in a batch",
+    "property of a tool",
 }
+COMPARED = {"called name", "method", "key", "key in a batch", "property of a tool"}
 # What is switched off: the module, the name in it, what stands there instead; and who then lets
 # a character through.
 UNSEEN_TABLE: dict[str, tuple[list[tuple[object, str, object]], set[str]]] = {
@@ -442,7 +500,7 @@ UNSEEN_TABLE: dict[str, tuple[list[tuple[object, str, object]], set[str]]] = {
     "the shared list": ([(guard_module, "_UNSEEN", frozenset())], EVERYONE),
     "the guard as its caller": (
         [(guard_module, "cannot_be_shown", lambda char: False)],
-        {"proposal", "constructor", "called name"},
+        {"proposal", "constructor", "keep entry"} | COMPARED,
     ),
     "the proposal as its caller": (
         [(guard_module, "_clean", lambda text, keep="": text)],
@@ -450,8 +508,10 @@ UNSEEN_TABLE: dict[str, tuple[list[tuple[object, str, object]], set[str]]] = {
     ),
     "the loader as its caller": (
         [(config_module, "cannot_be_shown", lambda char: False)],
-        {"tool name", "idempotency name", "keep entry"},
+        {"tool name", "idempotency name"},
     ),
+    "the one fold, in the guard": ([(guard_module, "fold_shown", fold)], COMPARED),
+    "the one fold, in the loader": ([(config_module, "fold_shown", fold)], {"keep entry"}),
     "the loader's names": (
         [(config_module, "_unseen", lambda text: False)],
         {"tool name", "idempotency name"},

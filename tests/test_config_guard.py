@@ -211,6 +211,8 @@ INVISIBLE = {
     "hangul filler": "\u3164",
     "halfwidth hangul filler": "\uffa0",
     "hangul choseong filler": "\u115f",
+    "blank hieroglyph": "\U00013441",
+    "null notehead": "\U0001d159",
     "combining grapheme joiner": "\u034f",
     "variation selector 16": "\ufe0f",
     "variation selector 17": "\U000e0100",
@@ -650,6 +652,8 @@ def test_a_keep_entry_that_reads_as_the_token_parameter_is_refused(tmp_path, pla
 def test_the_package_says_once_which_characters_cannot_be_shown():
     """The rule and the list are in `vetlayer.guard`; the loader asks it."""
     assert config_module.cannot_be_shown is guard_module.cannot_be_shown
+    assert config_module.fold_shown is guard_module.fold_shown
+    assert not hasattr(config_module, "fold")
     assert "cannot_be_shown" in guard_module.__all__
     source = inspect.getsource(config_module)
     assert source.count("unicodedata.category(") == 1  # the control characters of `keep`
@@ -1494,7 +1498,6 @@ def test_a_table_of_the_longest_names_holds_a_call_and_confirms_it(tmp_path, mon
         folded.append(len(text))
         return fold(text)
 
-    monkeypatch.setattr(config_module, "fold", measured)
     monkeypatch.setattr(guard_module, "fold", measured)
     tool = of_length("delete_ticket_", config_module.MAX_TOOL_NAME)
     token_param = of_length("confirm_token_", longest_token_param())

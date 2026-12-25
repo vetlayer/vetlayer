@@ -109,7 +109,7 @@ def test_a_line_separator_stops_the_proxy_without_a_guard_table_too(tmp_path, se
 
 
 @pytest.mark.parametrize("place", PLACES_IN_A_NAME, ids=["start", "middle", "end"])
-@pytest.mark.parametrize("code", [0x3164, 0xFE0F, 0x2800, 0x115F, 0xE0100], ids=hex)
+@pytest.mark.parametrize("code", [0x3164, 0xFE0F, 0x2800, 0x115F, 0x13441, 0xE0100], ids=hex)
 def test_a_name_with_a_filler_a_selector_or_a_blank_stops_the_proxy(tmp_path, code, place):
     name = q(place.replace("{0}", chr(code)))
     for text, expected in (

@@ -115,15 +115,18 @@ between the two the token confirms nothing, and a later call that presents it re
 is not forwarded, and a token that was left outstanding confirms what it always could: the
 call it was issued for, once.
 
-"Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
-punctuation other than the underscore, Unicode compatibility forms and invisible characters
-all fold away, the four Hangul fillers aside, which are letters to Unicode. In rows 5, 7 and 10
-a key that is not exactly a str is taken for a look-alike. Every value read from a message is
-judged by its exact type, never as an instance of a subclass.
+"Looks like" is `fold_shown`, the one fold of the guard: the recorder's `vetlayer.record.fold`,
+in which case, white space, punctuation other than the underscore and Unicode compatibility
+forms fold away, and then without the characters for which `cannot_be_shown` is true. So no
+invisible character makes a name another one, and neither do the Hangul fillers and the blank
+hieroglyphs, which are letters to Unicode, show as a blank, and stay in the recorder's fold. A
+name of nothing but such characters folds to nothing and looks like none of the names of rows
+5, 6, 7 and 10. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
+Every value read from a message is judged by its exact type, never as an instance of a
+subclass.
 
 Tool names. A tool name is compared more widely than a key: in row 8 the underscore folds away
-too, so names that differ only by underscores, hyphens, dashes or spaces look alike, and so do
-the Hangul fillers, letters that show as a blank and that the fold of a key keeps. With
+too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
 `delete_ticket` guarded, `deleteticket`, `delete-ticket`, `deleteTicket` and `delete__ticket`
 are look-alikes of it. The reason is that a server may match names loosely: one that takes
 `delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
@@ -248,10 +251,12 @@ What the guard does not do
   two calls, a proposal to show, and a token that ties them.
 - It guards names. A tool that is not on the list passes, whatever it does.
 - It decides only `tools/call`. Every other method is relayed.
-- It reads a line as `parse_message` does and takes a look-alike to be what `fold` says. An
+- It reads a line as `parse_message` does and takes a look-alike to be what `fold_shown` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
+- It does not compare letters by their shape: a name written with look-alike letters of another
+  alphabet, such as a Cyrillic letter in `delete_ticket`, is a different name to the guard.
 - It does not bind or show `_meta`, the id, `jsonrpc`, or any other key of the message beside
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
@@ -287,6 +292,7 @@ __all__ = [
     "Guard",
     "GuardConfig",
     "cannot_be_shown",
+    "fold_shown",
     "is_template",
     "names_token_param",
     "proposal",
@@ -374,7 +380,10 @@ MAX_FOLDED = 256
 
 # Characters that show as nothing or as a blank and are not of a category `C`: the combining
 # grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
-# selectors and vowel separator, the blank Braille pattern and the variation selectors.
+# selectors and vowel separator, the blank Braille pattern, the variation selectors, the two
+# blank Egyptian hieroglyphs, the Khitan filler and the null notehead of musical notation.
+# White space is not here: a space in a name is seen by what stands around it. A character that
+# joins or stacks the letters of its script is not here either: what it does there is seen.
 _UNSEEN = frozenset(
     {
         0x034F,
@@ -387,6 +396,10 @@ _UNSEEN = frozenset(
         0x3164,
         *range(0xFE00, 0xFE10),
         0xFFA0,
+        0x13441,
+        0x13442,
+        0x16FE4,
+        0x1D159,
         *range(0xE0100, 0xE01F0),
     }
 )
@@ -400,24 +413,37 @@ def cannot_be_shown(char: str) -> bool:
 
     This is the one definition. A proposal shows such a character replaced, and `GuardConfig`
     and the loader of the config file refuse a name that holds one: the person who reads the
-    name would read another."""
+    name would read another. `fold_shown` leaves such a character out of a comparison."""
     category = unicodedata.category(char)
     return category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
 
 
+def fold_shown(text: str) -> str:
+    """The fold by which the guard compares names: `vetlayer.record.fold`, and then no
+    character that `cannot_be_shown`. Two names look alike when these folds are equal.
+
+    `fold` leaves letters, digits and the underscore, and some letters show as a blank. They
+    are dropped after the fold and not before it: a filler between a letter and an accent keeps
+    the two apart, and without it they would be one other letter. The caller sees to the length
+    of `text`, as for `fold`."""
+    folded = fold(text)
+    if folded.isascii():  # letters, digits and underscores, which all show
+        return folded
+    for char in set(folded):  # each character is asked about once, however often it stands there
+        if cannot_be_shown(char):
+            folded = folded.replace(char, "")
+    return folded
+
+
 def _folds(names: Iterable[str]) -> frozenset[str]:
     """The folds of names the guard knows: its own and those of its config."""
-    return frozenset(fold(name) for name in names)
+    return frozenset(fold_shown(name) for name in names)
 
 
 def _fold_name(name: str) -> str:
-    """The fold of a tool name: `fold`, and then no underscore and no character that
-    `cannot_be_shown` either.
-
-    `fold` leaves letters, digits and the underscore, so what is left here is letters and
-    digits, whatever connector, dash, minus sign or white space joined them. The Hangul
-    fillers are letters to Unicode and `fold` keeps them."""
-    return "".join(char for char in fold(name) if char != "_" and not cannot_be_shown(char))
+    """The fold of a tool name: `fold_shown` without the underscore. What is left is letters
+    and digits, whatever connector, dash, minus sign or white space joined them."""
+    return fold_shown(name).replace("_", "")
 
 
 def _foldable(text: str) -> bool:
@@ -434,7 +460,7 @@ def _looks_like(text: str, folded: frozenset[str]) -> bool:
     config. What a client sends goes through `Guard._looks_like`, where the same rule is a
     check of the guard.
     """
-    return not _foldable(text) or fold(text) in folded
+    return not _foldable(text) or fold_shown(text) in folded
 
 
 _CALL = "tools/call"
@@ -1079,7 +1105,7 @@ class Guard:
         `folded`. The guard folds what a client sent here and, for a tool name, in
         `_check_lookalike_name`, each behind the cap of the fold: a string too long to fold
         looks like every name."""
-        return not self._check_fold_cap(text) or fold(text) in folded
+        return not self._check_fold_cap(text) or fold_shown(text) in folded
 
     def _alike(self, mapping: object, name: str, folded: frozenset[str]) -> list[Any]:
         """The values of `mapping` under `name` and under every key that looks like it, when

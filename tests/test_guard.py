@@ -22,6 +22,7 @@ from mcp.types.version import (
     KNOWN_PROTOCOL_VERSIONS,
     MODERN_PROTOCOL_VERSIONS,
 )
+from test_guard_proposal import UNSEEN
 
 import vetlayer.guard as guard_module
 import vetlayer.record as record
@@ -33,6 +34,8 @@ from vetlayer.guard import (
     Decision,
     Guard,
     GuardConfig,
+    cannot_be_shown,
+    fold_shown,
     names_token_param,
     serialise,
 )
@@ -1028,7 +1031,7 @@ def test_every_connector_and_dash_of_unicode_is_ignored_in_a_tool_name():
 @pytest.mark.parametrize("char", NOT_SHOWN)
 @pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}_ticket", "delete_ticket{0}"])
 def test_a_name_that_differs_only_by_a_character_that_cannot_be_shown_is_a_lookalike(char, place):
-    """The Hangul fillers are letters to Unicode, and the fold of a key keeps them."""
+    """The Hangul fillers are letters to Unicode, and the recorder's fold keeps them."""
     made = make()
     assert_refused(made.decide(call(place.replace("{0}", char), ARGS)), "lookalike")
     assert made.forwarded_calls == 0
@@ -1049,7 +1052,7 @@ def test_a_guarded_name_that_folds_to_nothing_looks_like_the_names_that_do_and_n
     with one is not a look-alike of it."""
     tokens = Tokens()
     made = make(tokens=tokens, tools=frozenset({guarded}))
-    for name in {"_", "__", "-", "\u2010", "", " ", "!", "\U0001f6b2\U0001f6b2"} - {guarded}:
+    for name in {"_", "__", "-", "\u2010", "", " ", "\u3164", "\U0001f6b2\U0001f6b2"} - {guarded}:
         assert_refused(made.decide(call(name, ARGS)), "lookalike")
     assert made.forwarded_calls == 0
     for number, name in enumerate(("get_tickets", "delete_ticket", "a", "7", "_a_"), 1):
@@ -1089,8 +1092,8 @@ def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
 
 
 def test_only_a_tool_name_is_compared_without_its_underscores():
-    """Keys, the method and the token parameter are compared by the recorder's fold, which
-    keeps the underscore."""
+    """Keys, the method and the token parameter are compared with their underscores, as the
+    recorder's fold keeps them."""
     made = make()
     arguments = {"confirmtoken": 1, "confirm-token": 2, "confirm__token": 3}
     assert_forwarded(made.decide(call("get_tickets", arguments)))
@@ -1101,6 +1104,202 @@ def test_only_a_tool_name_is_compared_without_its_underscores():
     assert hold(made, arguments=arguments).tool == "delete_ticket"
     assert names_token_param(config(), "confirmtoken") is False
     assert record.fold("delete_ticket") == "delete_ticket"
+
+
+# A character that cannot be shown, in each name the guard compares
+
+SPOTS = {
+    "start": lambda name, char: char + name,
+    "middle": lambda name, char: name[:2] + char + name[2:],
+    "end": lambda name, char: name + char,
+}
+
+
+def dressing(spot: str, char: str):
+    return lambda name: SPOTS[spot](name, char)
+
+
+def renamed(mapping: dict, key: str, other: str) -> dict:
+    return {(other if name == key else name): value for name, value in mapping.items()}
+
+
+def dressed(place: str, tool: str, dress) -> dict | list:
+    """A call of `tool` in which the one name at `place` is dressed."""
+    message = call(tool, {"ticket_id": 7, "confirm_token": MARK})
+    params = message["params"]
+    kind, _, name = place.partition(" ")
+    if kind == "top":
+        return renamed(message, name, dress(name))
+    if kind == "beside":
+        return {**message, dress(name): message[name]}
+    if kind == "ping":
+        return {"jsonrpc": "2.0", "id": 1, "method": "ping", dress(name): MARK}
+    if kind == "batch":
+        return [[renamed({**message, "method": "ping"}, name, dress(name))]]
+    if kind == "params":
+        return {**message, "params": renamed(params, name, dress(name))}
+    if kind == "params-beside":
+        return {**message, "params": {**params, dress(name): params[name]}}
+    if kind == "argument":
+        arguments = renamed(params["arguments"], name, dress(name))
+        return {**message, "params": {**params, "arguments": arguments}}
+    if kind == "method":
+        return {**message, "method": dress("tools/call")}
+    if kind == "batch-method":
+        return [{**message, "method": dress("tools/call")}]
+    assert kind == "tool"
+    return {**message, "params": {**params, "name": dress("delete_ticket")}}
+
+
+KEYS_OF_A_MESSAGE = ("jsonrpc", "id", "method", "params")
+COMPARED_PLACES = [
+    *(f"{kind} {key}" for kind in ("top", "beside", "ping", "batch") for key in KEYS_OF_A_MESSAGE),
+    *(f"{kind} {key}" for kind in ("params", "params-beside") for key in ("name", "arguments")),
+    "argument confirm_token",
+    "method",
+    "batch-method",
+    "tool",
+]
+
+
+@pytest.mark.parametrize("tool", ["delete_ticket", "get_tickets"])
+@pytest.mark.parametrize("spot", SPOTS)
+@pytest.mark.parametrize("place", COMPARED_PLACES)
+def test_no_character_that_cannot_be_shown_makes_a_name_another_one(place, spot, tool):
+    """In every name the guard compares, and as a zero-width space does: the same refusal or
+    the same drop."""
+
+    def decided(char: str) -> tuple[Decision, Guard]:
+        made = make()
+        message = dressed(place, tool, dressing(spot, char))
+        return made.decide_line(serialise(message), 65536), made
+
+    expected, _ = decided("\u200b")
+    for code in UNSEEN:
+        decision, made = decided(chr(code))
+        assert decision.kind in ("answer", "drop"), hex(code)
+        assert decision.cause == ("unreadable" if "batch" in place else "lookalike"), hex(code)
+        assert decision == expected, hex(code)
+        assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("place", ["top params", "params arguments", "argument confirm_token"])
+def test_a_token_under_a_key_with_a_character_that_cannot_be_shown_is_spent(place):
+    for code in UNSEEN:
+        tokens = Tokens()
+        made = make(tokens=tokens)
+        hold(made, arguments={"ticket_id": 7})
+        message = dressed(place, "delete_ticket", dressing("end", chr(code)))
+        line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+        assert_refused(made.decide_line(line, 65536), "lookalike")
+        again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
+        assert_refused(again, "used", 2)
+
+
+def test_a_name_is_folded_before_the_characters_that_cannot_be_shown_are_dropped():
+    """A filler between a letter and its accent keeps the two apart, so the accent folds away
+    as it does alone; without the filler they are one letter."""
+    for char in ("\u3164", "\U00013441"):
+        assert_refused(
+            make().decide(call("get_tickets", ARGS, **{f"name{char}\u0301": 1})), "lookalike"
+        )
+    assert_forwarded(make().decide(call("get_tickets", ARGS, **{"name\u0301": 1})))
+
+
+def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
+    """It is no look-alike of a key, of the method, of the token parameter or of a guarded
+    tool, and it makes nothing else one."""
+    for code in UNSEEN:
+        for name in (chr(code), chr(code) * 3):
+            tokens = Tokens()
+            made = make(tokens=tokens)
+            arguments = {"ticket_id": 7, name: 1}
+            for message in (
+                {"jsonrpc": "2.0", "id": 1, "method": name},
+                {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
+                [{"jsonrpc": "2.0", "id": 1, "method": name, name: 1}],
+                {**call(name, arguments, **{name: 1}), name: 1},
+                {**call("get_tickets", arguments, **{name: 1}), name: 1},
+            ):
+                assert_forwarded(made.decide_line(serialise(message), 65536))
+            assert made.forwarded_calls == 2
+            made.decide_line(serialise(call("delete_ticket", arguments)), 65536)
+            confirmed = made.decide(confirming("delete_ticket", arguments, tokens.token(0)))
+            assert confirmed.kind == "rewrite"
+            assert confirmed.message["params"]["arguments"] == arguments
+
+
+def test_the_fold_of_the_guard_is_the_recorders_without_what_cannot_be_shown():
+    """For every character of Unicode, alone among ASCII and beside another letter. What
+    differs from the recorder's fold is a letter or a digit that shows as a blank."""
+    differs = set()
+    for code in range(0x110000):
+        for text in (f"a{chr(code)}_{chr(code)}b", f"\u00e9{chr(code)}"):
+            theirs = record.fold(text)
+            ours = fold_shown(text)
+            assert ours == "".join(char for char in theirs if not cannot_be_shown(char)), hex(code)
+            if ours != theirs:
+                differs.add(code)
+    assert differs == {0x115F, 0x1160, 0x3164, 0xFFA0, 0x13441, 0x13442}
+
+
+def test_a_long_name_of_nothing_but_such_characters_is_not_folded():
+    """The cap of 256 characters is asked first, for these characters as for any other."""
+    for char in ("\u3164", "\u200b"):
+        for name, passes in ((char * 256, True), (char * 257, False)):
+            for message in (
+                {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
+                {"jsonrpc": "2.0", "id": 1, "method": name},
+                call("get_tickets", {name: 1}),
+                call("get_tickets", ARGS, **{name: 1}),
+                call(name, ARGS),
+            ):
+                decision = make().decide(message)
+                assert decision.cause == (None if passes else "lookalike")
+                assert (decision.kind == "forward") is passes
+    padded = make().decide(call("get_tickets", {"confirm_token" + "\u3164" * 243: 1}))
+    assert_refused(padded, "lookalike")
+
+
+def test_a_token_parameter_of_underscores_is_not_what_shows_as_nothing():
+    made = make(token_param="_")
+    assert_forwarded(made.decide(call("get_tickets", {"\u3164": 1, "__": 2, "": 3})))
+    assert_refused(made.decide(call("get_tickets", {"_\u3164": 1})), "lookalike")
+
+
+ORDINARY_KEYS = [
+    "extra",
+    "ticket_ref",
+    "names",
+    "caf\u00e9",
+    "\ud55c\uae00",  # Hangul syllables
+    "\u1112\u1161\u11ab",  # the letters of one, apart
+    "\u3131",
+    "\u1797\u17b6\u179f\u17b6",  # Khmer
+    "\u0627\u0633\u0645",  # Arabic
+    "\U00013000",  # a hieroglyph that shows
+    "\u2764\ufe0f",
+    "\U0001d15e",  # a note that shows
+]
+
+
+@pytest.mark.parametrize("key", ORDINARY_KEYS)
+def test_a_request_with_an_ordinary_unknown_key_is_forwarded_as_the_client_sent_it(key):
+    """`Decision("forward")` has no line of its own: the caller relays the client's bytes."""
+    message = {**call("get_tickets", {key: 1, "ticket_id": 7}, **{key: 2}), key: 3}
+    line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
+    made = make()
+    assert_forwarded(made.decide_line(line, 65536))
+    assert made.forwarded_calls == 1
+
+
+def test_a_name_in_the_letters_of_another_alphabet_is_a_different_name():
+    """A limit the module names: Cyrillic letters that look like Latin ones do not fold to
+    them."""
+    made = make()
+    assert_forwarded(made.decide(call("d\u0435lete_ticket", ARGS)))
+    assert_forwarded(made.decide(call("get_tickets", ARGS, **{"n\u0430me": "delete_ticket"})))
+    assert made.forwarded_calls == 2
 
 
 @pytest.mark.parametrize(
@@ -1376,9 +1575,19 @@ def test_names_token_param_is_the_parameter_or_a_lookalike_of_it():
         "CONFIRM_TOKEN",
         " confirm_token",
         "confirm_token\u200b",
+        "confirm_token\u3164",
+        "\U00013441confirm_token",
     ):
         assert names_token_param(made, name) is True
-    for name in ("confirm", "token", "confirmtoken", "confirm-token", "confirm__token", ""):
+    for name in (
+        "\u3164",
+        "confirm",
+        "token",
+        "confirmtoken",
+        "confirm-token",
+        "confirm__token",
+        "",
+    ):
         assert names_token_param(made, name) is False
     for name in (5, None, StrSub("other")):
         assert names_token_param(made, name) is True
@@ -2806,6 +3015,8 @@ def test_the_specification_states_its_limits():
         "A string of more than `MAX_FOLDED` (256) characters is not folded",
         "A tool name is compared more widely than a key",
         "a server may match names loosely",
+        "a name written with look-alike letters of another alphabet",
+        "is a different name to the guard",
         "an unguarded tool whose name differs from a guarded one only that way cannot be called",
         "A guarded name with no letter and no digit",
         "A strong right-to-left letter in a value is kept",
@@ -3679,7 +3890,8 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
 def test_the_guard_folds_in_these_helpers_and_nowhere_else():
     """A string out of a message is folded by `_looks_like` alone, of the module and of the
     guard, and a tool name by `_fold_name`, each behind the cap; `_folds` folds the names the
-    guard knows. `record.lookalike` folds without a cap and is not used."""
+    guard knows. All of them go through `fold_shown`. `record.lookalike` folds without a cap
+    and is not used."""
     tree = ast.parse(open(guard_module.__file__, encoding="utf-8").read())
     callers: dict[str, int] = {}
 
@@ -3689,17 +3901,18 @@ def test_the_guard_folds_in_these_helpers_and_nowhere_else():
             if isinstance(child, ast.FunctionDef | ast.ClassDef):
                 name = (inside + "." if inside else "") + child.name
             is_call = isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-            if is_call and child.func.id in ("fold", "lookalike", "_fold_name"):
+            if is_call and child.func.id in ("fold", "fold_shown", "lookalike", "_fold_name"):
                 where = inside + ":" + child.func.id
                 callers[where] = callers.get(where, 0) + 1
             walk(child, name)
 
     walk(tree, "")
     assert callers == {
-        "_folds:fold": 1,
-        "_fold_name:fold": 1,
-        "_looks_like:fold": 1,
-        "Guard._looks_like:fold": 1,
+        "fold_shown:fold": 1,
+        "_folds:fold_shown": 1,
+        "_fold_name:fold_shown": 1,
+        "_looks_like:fold_shown": 1,
+        "Guard._looks_like:fold_shown": 1,
         "Guard.__init__:_fold_name": 1,
         "Guard._check_lookalike_name:_fold_name": 1,
     }
