@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from recorded_fixtures import surface_fixtures
 
 from vetlayer.render import build_report
 from vetlayer.report_json import report_json
@@ -15,7 +16,7 @@ from vetlayer.surface import load_file
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SURFACES = [
     "bikeshop.json",
-    *sorted(str(p.relative_to(FIXTURES)) for p in FIXTURES.glob("*/bad.json")),
+    *(str(p.relative_to(FIXTURES)) for p in surface_fixtures("bad.json")),
 ]
 
 

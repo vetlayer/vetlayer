@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
+from recorded_fixtures import surface_fixtures
 
 from vetlayer.rules import run
 from vetlayer.surface import load_file
@@ -18,7 +19,7 @@ BASELINE = json.loads((FIXTURES / "message_baseline.json").read_text())
 
 def test_the_baseline_covers_the_bike_shop_and_every_bad_fixture():
     expected = {"bikeshop.json"} | {
-        str(p.relative_to(FIXTURES)) for p in FIXTURES.glob("*/bad.json")
+        str(p.relative_to(FIXTURES)) for p in surface_fixtures("bad.json")
     }
     assert set(BASELINE) == expected
 
