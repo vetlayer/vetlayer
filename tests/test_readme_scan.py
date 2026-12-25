@@ -57,6 +57,14 @@ def test_it_states_the_limits_the_module_enforces():
     assert "vetlayer-scan/<version>" in text
 
 
+def test_it_says_a_resumed_scan_needs_the_same_timeout_given_again():
+    text = " ".join(section().split())
+    assert (
+        "A resumed run uses the timeout it is given and the summary does not record it, "
+        "so give the same value."
+    ) in text
+
+
 def test_it_gives_the_command_and_points_to_the_starting_list():
     text = section()
     assert "vetlayer scan --servers servers.yaml --out scan-out" in text
