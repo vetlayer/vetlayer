@@ -219,8 +219,10 @@ call and the call that confirms it have the same hash.
 The value of the token parameter of a call is therefore never written from its arguments. A
 token that a client puts anywhere else goes through the doors as any other text: in another
 argument it is written when the allowlist has an entry for that path, and so is one that a
-server repeats in a result or an error message. For a client's and a server's name and version,
-which need no such entry, there is one more rule: with `token_param`, a value that holds 43 or
+server repeats in a result or an error message. Some text needs no such entry. The names of the
+tools a server lists and of their properties are written when they are clean (doors 3 and 4),
+whatever they hold, so a token that a server repeats there is written. For a client's and a
+server's name and version there is one more rule: with `token_param`, a value that holds 43 or
 more characters of `A-Z`, `a-z`, `0-9`, `-` and `_` in a row (`TOKEN_SHAPE`, which every token
 of the guard has) is written as a marker. Without `token_param` there are no such rules.
 

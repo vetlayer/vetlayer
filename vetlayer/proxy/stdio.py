@@ -176,13 +176,16 @@ session starts.
 - When the client is not read any more (the child closed its stdin, an answer of the proxy could
   not be written, or the session is stopped), the lines that were read with the last decided one
   and an unfinished one are not decided and reach nobody. The lines are told with one
-  `lost("client")`, the unfinished one with another, both in order after the lines before them.
-  What the client sent and the proxy did not read is in no count.
+  `lost("client")`, the unfinished one with another, each in order after the lines before it.
+  Only when the queue does not take such a loss, for want of room or for a fault, is it told as a
+  line the queue does not take is: before anything later is handed over, and so ahead of the
+  lines before it that still wait. What the client sent and the proxy did not read is in no
+  count.
 - When the thread that reads the client is ended by something raised in it, whatever it is and
   wherever it was raised, nothing more is forwarded, the child's stdin is closed, and one
-  `lost("client")` stands for what may be missing: lines that were read and not decided, or the
-  end of the one in hand. When the line in hand has been counted as a lost line already, it is
-  not counted again.
+  `lost("client")`, told as the two above are, stands for what may be missing: lines that were
+  read and not decided, or the line in hand. When the line in hand has been counted as a lost
+  line already, no other loss is counted.
 - `Outcome.dropped` counts the lines of the two streams that were read and not handed over; the
   proxy's own lines and the client's blank lines are outside that count.
 - `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
@@ -1215,8 +1218,9 @@ class _GuardedRelay(_Relay):
             self.failures += 1
 
     def _undecided(self, lines: list[object]) -> None:
-        """Tell the recorder, once and in order with the lines before them, that `lines` were
-        read and will not be decided, unless every one of them is blank."""
+        """Tell the recorder, once, that `lines` were read and will not be decided, unless every
+        one of them is blank. It is told in order after the lines before them, or ahead of those
+        that still wait when the queue does not take it."""
         self.counted = False
         if self.worker is None:
             return
