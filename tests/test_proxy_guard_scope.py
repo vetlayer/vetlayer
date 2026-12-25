@@ -72,12 +72,27 @@ def assert_mark_nowhere(directory: Path, *streams: bytes) -> None:
             assert mark not in stream
 
 
+@pytest.fixture
+def marked_environment(monkeypatch):
+    """The marked variable is in the environment of this process; whatever a test leaves
+    changed in that environment is put back, so no later test starts from a changed one."""
+    monkeypatch.setenv(VARIABLE, MARK_VALUE)
+    before = dict(os.environ)
+    yield
+    # The test runner keeps one variable of its own, which it changes by itself.
+    for name in set(os.environ) - set(before) - {"PYTEST_CURRENT_TEST"}:
+        del os.environ[name]
+    for name, value in before.items():
+        if name != "PYTEST_CURRENT_TEST":
+            os.environ[name] = value
+
+
 @pytest.mark.parametrize("guarded", [False, True])
 def test_the_relay_gives_the_child_its_environment_and_exactly_the_argv_given(
-    tmp_path, monkeypatch, capfd, guarded
+    tmp_path, marked_environment, capfd, guarded
 ):
-    monkeypatch.setenv(VARIABLE, MARK_VALUE)
-    direct = started_directly(tmp_path, dict(os.environ))
+    before = dict(os.environ)
+    direct = started_directly(tmp_path, before)
     out = tmp_path / "seen.json"
     guard = config() if guarded else None
     with Session(tmp_path, guard, argv=command_line(out)) as session:
@@ -91,6 +106,7 @@ def test_the_relay_gives_the_child_its_environment_and_exactly_the_argv_given(
     else:
         assert answer == GUARDED_CALL
     assert (outcome.guard is not None) is guarded
+    assert dict(os.environ) == before  # the relay left its own environment alone
     seen = json.loads(out.read_text(encoding="utf-8"))
     assert_same_scope(seen, direct, out, session.pid_file)
     assert_mark_nowhere(session.directory, capfd.readouterr().err.encode(), session.out)
