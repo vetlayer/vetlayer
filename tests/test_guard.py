@@ -626,6 +626,9 @@ def test_a_batch_without_a_call_is_forwarded(batch):
         [{"jsonrpc": "2.0", "id": 1, "method": "ping", "ID": 2}],
         [{"jsonrpc": "2.0", "id": 1, "method": "ping", "para\u200bms": {}}],
         [{"jsonrpc": "2.0", "id": 1, "method": StrSub("tools/call")}],
+        [{"jsonrpc": "2.0", "id": 1, "method": StrSub("ping")}],
+        [{"jsonrpc": "2.0", "id": 1, "method": ("tools/call",)}],
+        [PING, [{"method": b"tools/call"}]],
         [PING, DictSub(PING)],
         [PING, ListSub([PING])],
         [PING, StrSub("x")],
@@ -2423,6 +2426,82 @@ def test_an_answer_carries_its_line_and_is_serialised_once(monkeypatch):
     assert dropped.line is None and forwarded.line is None
     for decision in (held_decision, refused):
         assert tokens.token(0) not in repr(decision)
+
+
+def test_a_rewritten_line_can_be_over_the_cap_of_the_line_the_client_sent():
+    """A limit, stated in the specification: the cap is on the client's line. A character
+    outside ASCII is two to four bytes there and six or twelve as an escape."""
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency={"delete_ticket": "idempotency_key"})
+    cap = 2000
+    arguments = {"t": "\u0080" * 900}
+    first = json.dumps(call("delete_ticket", arguments), ensure_ascii=False).encode() + b"\n"
+    assert made.decide_line(first, cap).guard == "held"
+    confirmation = confirming("delete_ticket", arguments, tokens.token(0))
+    second = json.dumps(confirmation, ensure_ascii=False).encode() + b"\n"
+    assert len(second) <= cap
+    decision = made.decide_line(second, cap)
+    assert decision.kind == "rewrite"
+    assert len(decision.line) > 2 * cap
+    assert decision.line.count(b"\\u0080") == 900
+
+
+class Interrupt(BaseException):
+    pass
+
+
+def test_what_is_not_an_exception_leaves_the_guard_and_nothing_was_decided():
+    """`decide` raises no `Exception`. A `BaseException` that is not one, such as a keyboard
+    interrupt out of the clock, is not the guard's to catch; no decision exists, so nothing
+    is forwarded, and what was spent stays spent."""
+    clock = Clock()
+    tokens = Tokens()
+
+    def interrupted() -> float:
+        if clock.now < 0:
+            raise Interrupt
+        return clock.now
+
+    made = Guard(config(), interrupted, tokens)
+    hold(made)
+    clock.now = -1.0
+    with pytest.raises(Interrupt):
+        made.decide(call("delete_ticket", {"ticket_id": 8}))
+    with pytest.raises(Interrupt):
+        made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    with pytest.raises(Interrupt):
+        made.decide_line(serialise(call("delete_ticket", {"ticket_id": 9})), 65536)
+    clock.now = 1000.0
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+def test_an_internal_refusal_names_no_tool():
+    made = Guard(config(), failing, Tokens())
+    decision = made.decide(call("delete_ticket", {"ticket_id": 7}))
+    assert_refused(decision, "internal")
+    assert decision.tool is None
+
+
+def test_the_specification_states_its_limits():
+    """The module docstring is the specification; these are the limits it must name."""
+    text = " ".join(guard_module.__doc__.split())
+    for words in (
+        "A `BaseException` that is not one",
+        "The rewritten line can be over the cap.",
+        "Not bound: `_meta`",
+        "a token in a line no strict reader read (row 1)",
+        "the guard failed on before it reached row 4",
+        "The fold keeps the underscore",
+        "A strong right-to-left letter in a value is kept",
+        "a batch inside a batch",
+        "The look-alike is named before a `name` that is missing",
+        "a dict whose `method` is of a type JSON does not have",
+        "A line that is not exactly `bytes`",
+        "A clock that does not return a finite int or float",
+    ):
+        assert words in text, words
+    assert "It is None on an `internal` refusal." in " ".join(Decision.__doc__.split())
 
 
 # Idempotency

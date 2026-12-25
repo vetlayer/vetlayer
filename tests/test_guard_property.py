@@ -44,6 +44,7 @@ of the token factory. `SCENARIOS` are the fixed sequences, one per attack.
 `VETLAYER_GUARD_SEEDS` sets the seeds of the long run: `N` for `range(N)`, or `A:B`.
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -212,6 +213,7 @@ TOP_KEYS = ("jsonrpc", "id", "method", "params")
 PARAMS_KEYS = ("name", "arguments")
 
 
+@functools.lru_cache(maxsize=4096)
 def fold(text: str) -> str:
     """The checker's own copy of "looks like": NFKC, upper-case, case-fold, then letters,
     digits and the underscore only."""
@@ -234,17 +236,26 @@ def has_surrogate(value: object) -> bool:
 
 
 def strict(line: bytes) -> object:
-    """What a strict reader takes from a line: one JSON value, `BLANK_LINE`, or `NotStrict`."""
+    """What a strict reader takes from a line: one JSON value, `BLANK_LINE`, or `NotStrict`.
+    Nothing may change the value that is returned: a line is read once and remembered."""
+    value, reason = _strict(line)
+    if reason is not None:
+        raise NotStrict(reason)
+    return value
+
+
+@functools.lru_cache(maxsize=16)
+def _strict(line: bytes) -> tuple[object, str | None]:
     try:
         text = line.decode("utf-8", "strict")
     except UnicodeDecodeError:
-        raise NotStrict("not UTF-8") from None
+        return None, "not UTF-8"
     if text.strip(" \t\r\n") == "":
-        return BLANK_LINE
+        return BLANK_LINE, None
     while text.endswith(("\r", "\n")):
         text = text[:-1]
     if "\r" in text or "\n" in text or text.startswith("\ufeff"):
-        raise NotStrict("a line break or a byte order mark inside the line")
+        return None, "a line break or a byte order mark inside the line"
 
     def pairs(items: list[tuple[str, object]]) -> Obj:
         if len({key for key, _ in items}) != len(items):
@@ -264,11 +275,13 @@ def strict(line: bytes) -> object:
         value = json.loads(
             text, object_pairs_hook=pairs, parse_constant=constant, parse_float=number
         )
+    except NotStrict as reason:
+        return None, str(reason)
     except (ValueError, RecursionError):
-        raise NotStrict("not JSON") from None
-    if has_surrogate(value):
-        raise NotStrict("a lone surrogate")
-    return value
+        return None, "not JSON"
+    if "\\ud" in text.lower() and has_surrogate(value):
+        return None, "a lone surrogate"
+    return value, None
 
 
 def lenient(line: bytes) -> list[object]:
@@ -1810,6 +1823,37 @@ def test_the_client_reaches_every_decision_and_every_cause():
     assert floods >= 5, floods
 
 
+def test_the_client_presents_tokens_in_every_way_and_carries_keys_beside_the_arguments():
+    elsewhere = late = carrying = carried_confirmed = handmade = 0
+    for seed in range(400):
+        session = Client(seed).run()
+        issued: set[str] = set()
+        shown: set[str] = set()  # tokens presented in a line that was no call of a guarded tool
+        for step, decision in zip(session.steps, session.decisions, strict=True):
+            assert decision is not None
+            handmade += step.handmade
+            token = token_of(step)
+            call_of = None if step.handmade else client_call(step.line, session.setup)
+            if token is not None:
+                issued.add(token)
+                carrying += bool(call_of is not None and beside(call_of))
+            if step.handmade:
+                continue
+            guarded = call_of is not None and call_of.name in session.setup.tools
+            presented = set(presented_tokens(step.line, session.setup)) & issued
+            if guarded and decision.cause == "used" and presented & shown:
+                late += 1
+            if guarded and decision.guard == "confirmed" and beside(call_of):  # type: ignore[arg-type]
+                carried_confirmed += 1
+            if presented and not guarded:
+                elsewhere += 1
+                shown |= presented
+    assert elsewhere >= 1000, elsewhere
+    assert late >= 300, late
+    assert carrying >= 800 and carried_confirmed >= 150, (carrying, carried_confirmed)
+    assert handmade >= 300, handmade
+
+
 def test_the_checker_reads_a_line_the_way_it_says():
     assert strict(b" \r\n") is BLANK_LINE
     assert plain(strict(b'{"a":[1,{"b":null}]}\r\n')) == {"a": [1, {"b": None}]}
@@ -1823,10 +1867,14 @@ def test_the_checker_reads_a_line_the_way_it_says():
         b'{"a":1e999}',
         b'{"a":\r1}',
         b'{"a":"\\udc00"}',
+        b'{"a":"\\uD800"}',
+        b'{"a":"\\ud83d"}',
+        b'{"\\ude00":1}',
         b"nope",
     ):
         with pytest.raises(NotStrict):
             strict(line)
+    assert plain(strict(b'{"a":"\\ud83d\\ude00 \\\\ud800"}')) == {"a": "\U0001f600 \\ud800"}
     assert same({"a": 1, "b": [1.0]}, {"b": [1.0], "a": 1})
     for left, right in (
         (1, 1.0),

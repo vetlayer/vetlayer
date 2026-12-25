@@ -57,9 +57,10 @@ flag, option or setting turns a check off. The rows, in order:
    inside a batch.
 5. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
    being it is refused, cause `lookalike`.
-6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
-   message with any other `method`, or with none, is forwarded: the guard decides `tools/call`
-   and nothing else, so responses, notifications and every other request pass.
+6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`,
+   and so is a `method` of a type JSON does not have. A message with any other `method`, or
+   with none, is forwarded: the guard decides `tools/call` and nothing else, so responses,
+   notifications and every other request pass.
 7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
@@ -97,16 +98,17 @@ flag, option or setting turns a check off. The rows, in order:
     h. The proposal is `expires_s` old or older on the clock: `expired`.
     i. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
 
-    From row e on, the proposal has already been spent by row 4, so every one of these
-    refusals, and a fault in any of them, costs the token.
+    A token the call presents was spent by row 4 before this row began, so every refusal
+    in it, and a fault in it, costs the token.
 
 Two things are not spent, because nothing is read out of them: a token in a line no strict
 reader read (row 1), and a token in a message the guard failed on before it reached row 4.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
-all fold away. Every value read from a message is judged by its exact type, never as an
-instance of a subclass.
+all fold away. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
+Every value read from a message is judged by its exact type, never as an instance of a
+subclass.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
