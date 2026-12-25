@@ -226,7 +226,7 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than `fold`, reads lines the guard did not. The fold keeps the underscore: with
   `delete_ticket` guarded, `deleteticket` and `delete-ticket` are names of other tools.
-- It does not bind `_meta`, the id, `jsonrpc`, or a key of the message beside those and
+- It does not bind `_meta`, the id, `jsonrpc`, or any other key of the message beside
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
