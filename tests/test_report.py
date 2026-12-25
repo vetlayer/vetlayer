@@ -85,6 +85,7 @@ def test_totals_count_sessions_calls_errors_and_missing_responses(tmp_path):
         "tool_calls": 4,
         "errors": 2,
         "no_response": 1,
+        "pairing_stopped": 0,
         "unpaired": 0,
         "first_session_start": "2026-03-01T00:00:00.000Z",
         "last_session_start": "2026-03-02T00:00:00.000Z",
@@ -97,6 +98,7 @@ def test_totals_of_nothing_are_zero_and_null(tmp_path):
         "tool_calls": 0,
         "errors": 0,
         "no_response": 0,
+        "pairing_stopped": 0,
         "unpaired": 0,
         "first_session_start": None,
         "last_session_start": None,
@@ -482,6 +484,8 @@ def test_a_cause_outside_the_fixed_set_is_reported_as_other(tmp_path):
     ]
 
 
-def test_totals_carry_the_unpaired_count(tmp_path):
-    stops = {"a": (None, None, 4, 3), "b": (None, None, 1, 1)}
-    assert totals(source(tmp_path, sessions=s("a", "b"), pairing=stops))["unpaired"] == 4
+def test_totals_carry_the_unpaired_count_and_the_sessions_in_which_pairing_stopped(tmp_path):
+    stops = {"a": (None, None, 4, 3), "b": ("lost", "lost", 1, 1), "c": (None, "keys", 0, 0)}
+    found = totals(source(tmp_path, sessions=s("a", "b", "c"), pairing=stops))
+    assert found["unpaired"] == 4 and found["pairing_stopped"] == 2
+    assert list(found).index("pairing_stopped") + 1 == list(found).index("unpaired")

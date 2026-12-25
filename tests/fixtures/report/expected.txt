@@ -5,6 +5,7 @@ Vetlayer report
   Tool calls: 32
   Calls that returned an error: 2
   Calls with no recorded response: 4
+  Sessions in which pairing stopped: 3
   Responses recorded as unpaired: 4
   First session start: 2026-03-01T09:30:00.001Z
   Last session start: 2026-03-10T09:30:00.001Z
@@ -89,12 +90,16 @@ Vetlayer report
 
 8. Pairing of responses with requests
   The recorder pairs a response with its request while every line of the requesting side was plain
-  and none was reported lost. A response it did not pair is recorded as unpaired, and the call it
-  answers is counted above as a call with no recorded response.
+  and none was reported lost. A response it did not pair is recorded as unpaired. A tool call
+  whose response was not paired is counted above as a call with no recorded response: whether it
+  returned an error is not known.
 
   Sessions in which pairing stopped: 3 of 10
   Responses recorded: 52
   Responses recorded as unpaired: 4
+
+  Side is the sender of the line that stopped pairing; from that line on, that side's requests
+  have no paired response.
 
   Side    Cause  Sessions
   client  keys          1

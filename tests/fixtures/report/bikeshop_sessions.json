@@ -7,6 +7,7 @@
     "tool_calls": 13,
     "errors": 2,
     "no_response": 0,
+    "pairing_stopped": 0,
     "unpaired": 0,
     "first_session_start": "2026-12-25T00:15:58.617Z",
     "last_session_start": "2026-12-25T00:16:01.531Z"

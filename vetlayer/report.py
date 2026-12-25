@@ -359,6 +359,7 @@ def totals(source: Source) -> dict[str, Any]:
         "tool_calls": scan.calls,
         "errors": scan.errors,
         "no_response": scan.no_response,
+        "pairing_stopped": pairing(source)["sessions_stopped"],
         "unpaired": pairing(source)["unpaired"],
         "first_session_start": first if isinstance(first, str) else None,
         "last_session_start": last if isinstance(last, str) else None,
@@ -516,6 +517,7 @@ def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
             "tool_calls": 0,
             "errors": 0,
             "no_response": 0,
+            "pairing_stopped": 0,
             "unpaired": 0,
             "first_session_start": None,
             "last_session_start": None,
@@ -708,9 +710,14 @@ SENTENCES = {
     "pairing": (
         "The recorder pairs a response with its request while every line of the requesting side "
         "was plain and none was reported lost. A response it did not pair is recorded as "
-        "unpaired, and the call it answers is counted above as a call with no recorded response."
+        "unpaired. A tool call whose response was not paired is counted above as a call with no "
+        "recorded response: whether it returned an error is not known."
     ),
     "pairing_none": "No session records a stop of pairing.",
+    "side": (
+        "Side is the sender of the line that stopped pairing; from that line on, that side's "
+        "requests have no paired response."
+    ),
     "causes": "Meaning of the causes shown:",
     "repeats_empty": "No call was repeated with the same tool and the same arguments in a session.",
 }
@@ -825,7 +832,13 @@ def _pairing_body(found: dict[str, Any]) -> list[str]:
     if not found["causes"]:
         return [*body, *_paragraph(SENTENCES["pairing_none"])]
     rows = [[row["side"], row["cause"], str(row["sessions"])] for row in found["causes"]]
-    body += [*_table(["Side", "Cause", "Sessions"], rows, 2), "", f"  {SENTENCES['causes']}"]
+    body += [
+        *_paragraph(SENTENCES["side"]),
+        "",
+        *_table(["Side", "Cause", "Sessions"], rows, 2),
+        "",
+        f"  {SENTENCES['causes']}",
+    ]
     shown = {row["cause"] for row in found["causes"]}
     for cause, meaning in CAUSE_MEANINGS.items():
         if cause in shown:
@@ -854,6 +867,7 @@ def render_text(data: dict[str, Any]) -> str:
             f"  Tool calls: {head['tool_calls']}",
             f"  Calls that returned an error: {head['errors']}",
             f"  Calls with no recorded response: {head['no_response']}",
+            f"  Sessions in which pairing stopped: {head['pairing_stopped']}",
             f"  Responses recorded as unpaired: {head['unpaired']}",
             f"  First session start: {_show(head['first_session_start'] or 'none')}",
             f"  Last session start: {_show(head['last_session_start'] or 'none')}",

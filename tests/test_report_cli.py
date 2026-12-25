@@ -79,6 +79,7 @@ def test_the_json_has_the_pinned_keys_in_order(shop):
         "tool_calls",
         "errors",
         "no_response",
+        "pairing_stopped",
         "unpaired",
         "first_session_start",
         "last_session_start",
@@ -446,3 +447,10 @@ def test_a_session_file_dated_in_the_future_gives_a_correct_report_each_time(sho
         assert report(shop).stdout == golden
         seen.append((shop / "index.db").stat().st_mtime_ns)
     assert seen[0] != seen[1]
+
+
+def test_totals_say_in_how_many_sessions_pairing_stopped_before_the_unpaired_count(shop):
+    text = report(shop).stdout
+    assert "  Sessions in which pairing stopped: 3\n  Responses recorded as unpaired: 4\n" in text
+    data = json.loads(report(shop, "--json").stdout)
+    assert data["totals"]["pairing_stopped"] == data["pairing"]["sessions_stopped"] == 3
