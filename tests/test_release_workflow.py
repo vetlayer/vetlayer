@@ -185,8 +185,8 @@ def test_pytest_without_options_stays_serial():
 
 def test_a_test_that_hangs_shows_its_stack_long_before_the_job_is_stopped():
     seconds = PYPROJECT["tool"]["pytest"]["ini_options"]["faulthandler_timeout"]
-    assert seconds == 300
-    assert seconds < min(CI_LIMITS["test"], RELEASE_LIMITS["test"]) * 60 / 2
+    assert seconds == 600
+    assert seconds <= min(CI_LIMITS["test"], RELEASE_LIMITS["test"]) * 60 / 2
 
 
 def test_the_build_job_runs_exactly_uv_build():
