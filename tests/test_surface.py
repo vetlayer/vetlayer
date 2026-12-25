@@ -11,16 +11,29 @@ from pathlib import Path
 import anyio
 import pytest
 from pydantic import ValidationError
+from url_servers import GENEROUS_TIMEOUT_S
 
+from vetlayer import surface as surface_module
 from vetlayer.surface import (
     Surface,
     SurfaceError,
     _program_label,
     load_file,
-    load_stdio,
     one_line,
-    read_stdio,
 )
+
+
+def load_stdio(command: str, **kwargs) -> Surface:
+    """`vetlayer.surface.load_stdio`, with a start-up allowance a loaded machine cannot exceed
+    unless a test passes the timeout it is about."""
+    kwargs.setdefault("timeout_s", GENEROUS_TIMEOUT_S)
+    return surface_module.load_stdio(command, **kwargs)
+
+
+async def read_stdio(command: str, **kwargs) -> Surface:
+    kwargs.setdefault("timeout_s", GENEROUS_TIMEOUT_S)
+    return await surface_module.read_stdio(command, **kwargs)
+
 
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
 
@@ -248,7 +261,7 @@ def test_server_that_never_answers_times_out():
         shlex.join([sys.executable, "-c", "import time; time.sleep(60)"]), timeout_s=2
     )
     assert time.monotonic() - started < 15
-    assert "2" in message
+    assert "within 2s" in message
 
 
 def test_environment_is_inherited(tmp_path, monkeypatch):
@@ -282,7 +295,9 @@ def test_pagination_is_followed_to_the_end(tmp_path):
 
 def test_a_server_that_never_stops_paginating_is_bounded(tmp_path):
     message = raises_surface_error(
-        command_for(write_paging_server(tmp_path, pages=None)), chained=False, timeout_s=60
+        command_for(write_paging_server(tmp_path, pages=None)),
+        chained=False,
+        timeout_s=GENEROUS_TIMEOUT_S,
     )
     assert "page" in message.lower()
 
@@ -662,7 +677,7 @@ for line in sys.stdin:
 STDIO_LOGGING_SCRIPT = """
 import sys
 from vetlayer.surface import load_stdio
-print([tool.name for tool in load_stdio(sys.argv[1], timeout_s=60).tools])
+print([tool.name for tool in load_stdio(sys.argv[1], timeout_s=120).tools])
 """
 
 
@@ -675,7 +690,7 @@ def test_nothing_reaches_stderr_when_a_stdio_server_sends_a_bad_notification(tmp
         [sys.executable, "-c", STDIO_LOGGING_SCRIPT, command_for(script)],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=600,
     )
     assert done.stderr == ""
     assert done.stdout == "['t0']\n"

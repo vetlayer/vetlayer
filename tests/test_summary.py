@@ -467,7 +467,7 @@ def test_the_steps_of_the_bike_shop():
     assert [s.heading for s in result.steps] == [
         "Add a confirmation step to 4 tools that look like writes",
         "Name tools for tasks, not endpoints",
-        "Say when to use each tool",
+        "Write fuller descriptions for 9 tools",
     ]
     assert [s.sentence for s in result.steps] == [
         "None has a confirmation parameter, and no propose or confirm tool sits beside it.",
@@ -818,7 +818,7 @@ WORDING_ROWS = {
         "Three of shop’s nine tools look like the same action as another tool.",
     ),
     "R5": (
-        "Say when to use each tool",
+        "Write fuller descriptions for 4 tools",
         "4 descriptions are under 20 words. None of them says when to reach for the tool.",
         "Four of shop’s nine tools have a description under 20 words.",
     ),
@@ -846,7 +846,7 @@ WORDING_ROWS = {
 }
 WORDING_ONE = {
     "R5": (
-        "Say when to use the tool",
+        "Write a fuller description for one tool",
         "1 description is under 20 words. It does not say when to reach for the tool.",
         "One of shop’s nine tools has a description under 20 words.",
         "shop’s only tool has a description under 20 words.",
