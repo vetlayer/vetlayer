@@ -135,11 +135,32 @@ def by_script(paths: list[Path]) -> dict[str, list[dict]]:
 # Refusals first: what must not be in a committed file
 
 
+def with_the_shape_of_a_token(folder: Path) -> tuple[int, list[str]]:
+    """How many files under `folder` were looked at, scripts and `__pycache__` left out, and the
+    names of those that hold anything of the shape of a token."""
+    files = [
+        path
+        for path in folder.rglob("*")
+        if path.is_file()
+        and path.suffix != ".py"
+        and "__pycache__" not in path.relative_to(folder).parts
+    ]
+    return len(files), [path.name for path in files if TOKEN_SHAPE.search(path.read_bytes())]
+
+
+def test_what_python_leaves_beside_a_script_is_not_taken_for_a_session_file(tmp_path):
+    """Compiled code holds the path of the checkout, which can have the shape of a token."""
+    folder = tmp_path / "__pycache__" / "sessions"  # a checkout may stand anywhere
+    (folder / "bikeshop" / "__pycache__").mkdir(parents=True)
+    (folder / "bikeshop" / "__pycache__" / "script.pyc").write_bytes(b"x" * 43)
+    (folder / "bikeshop" / "s_1.jsonl").write_bytes(b"x" * 43)
+    (folder / "bikeshop" / "s_2.jsonl").write_bytes(b"x" * 42)
+    assert with_the_shape_of_a_token(folder) == (2, ["s_1.jsonl"])
+
+
 def test_no_committed_session_file_holds_anything_of_the_shape_of_a_token():
-    files = [path for path in SESSIONS.rglob("*") if path.is_file() and path.suffix != ".py"]
-    assert len(files) >= 11
-    for path in files:
-        assert TOKEN_SHAPE.search(path.read_bytes()) is None, path.name
+    looked_at, found = with_the_shape_of_a_token(SESSIONS)
+    assert looked_at >= 11 and found == []
 
 
 def test_the_shape_finds_a_token_the_guard_makes():
