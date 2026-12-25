@@ -36,10 +36,13 @@ left out; it is off without the table, and nothing but the table turns it on. Wh
 settings mean is in `vetlayer.guard`. `tools` holds at most 1,000 names, each 1 to 200
 characters, none twice. A name is compared exactly, so the file must show the name that is
 guarded: a name with white space at either end, or with a control or invisible character, is
-refused. Those characters are the ones a proposal shows replaced: every character whose
-Unicode category starts with `C` (controls, format characters such as zero-width characters
-and directional overrides, private use, unassigned) and the line and paragraph separators. A
-space inside a name is part of the name. The list has no wildcard: an entry that is `*`,
+refused. Those characters are the ones a proposal shows replaced, and
+`vetlayer.guard.cannot_be_shown` is the one definition of both: every character whose Unicode
+category starts with `C` (controls, format characters such as zero-width characters and
+directional overrides, private use, unassigned), the line and paragraph separators, and the
+characters of other categories that show as nothing or as a blank, such as the Hangul fillers,
+the variation selectors and the blank Braille pattern. A space inside a name is part of the
+name. The list has no wildcard: an entry that is `*`,
 which in `keep` stands for every tool, is refused. `expires_s` is an integer from 30 to 3600
 and `max_calls` an integer from 1 to 1,000,000,000 (a boolean or a float is refused for
 both). `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]`
@@ -49,8 +52,8 @@ and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 char
 a name of 1 to 200 characters without a control or invisible character, and is neither the
 token parameter nor a look-alike of it (`vetlayer.record.fold` says what looks alike). With a
 `[guard]` table, a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is
-refused when `<key>` is the token parameter or a look-alike of it; without the table `keep` is
-read as above.
+refused when `<key>` is the token parameter or a look-alike of it, a character that cannot be
+shown never making it another name; without the table `keep` is read as above.
 
 `vetlayer proxy` does not enforce the guard. Given a file with a `[guard]` table it refuses to
 start, with exit code 2 and before it starts the upstream or records anything, so a file that
@@ -100,7 +103,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from vetlayer.guard import MAX_EXPIRES_S, MIN_EXPIRES_S, GuardConfig, is_template
+from vetlayer.guard import (
+    MAX_EXPIRES_S,
+    MIN_EXPIRES_S,
+    GuardConfig,
+    cannot_be_shown,
+    is_template,
+)
 from vetlayer.record import Allowlist, fold
 
 __all__ = [
@@ -366,15 +375,14 @@ def _guard(document: dict, record: dict) -> GuardConfig | None:
 
 
 def _unseen(text: str) -> bool:
-    """True when `text` holds a control or invisible character: one whose Unicode category
-    starts with `C` (controls, format characters such as directional overrides and zero-width
-    characters, private use, unassigned), or a line or paragraph separator. They are the
-    characters a proposal shows replaced."""
-    for char in text:
-        category = unicodedata.category(char)
-        if category[0] == "C" or category in ("Zl", "Zp"):
-            return True
-    return False
+    """True when `text` holds a control or invisible character: one that a person
+    `cannot_be_shown`, which is one that a proposal shows replaced."""
+    return any(cannot_be_shown(char) for char in text)
+
+
+def _seen(text: str) -> str:
+    """`text` without the characters that cannot be shown."""
+    return "".join(char for char in text if not cannot_be_shown(char))
 
 
 def _guard_tools(table: dict) -> frozenset[str]:
@@ -455,9 +463,10 @@ def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[s
 
 def _keep_token_param(record: dict, token_param: str) -> None:
     """Refuse a `keep` entry whose path starts at the argument that carries the token, or at
-    an argument whose name looks like it. Every entry has been read by `_keep` before."""
+    an argument whose name looks like it, the Hangul fillers aside: `fold` keeps them and a
+    person reads the name without them. Every entry has been read by `_keep` before."""
     token = fold(token_param)
     for position, entry in enumerate(record.get("keep", [])):
         for _, path in Allowlist.parse([entry]).entries:
-            if path[0] == "args" and fold(path[1]) == token:
+            if path[0] == "args" and _seen(fold(path[1])) == token:
                 raise ConfigError("keep_token_param", position)

@@ -8,19 +8,24 @@ seeds as well. The table and the methods are compared both ways, so a check cann
 without a row, and a row needs a scenario that catches it.
 
 `WEAKENED` are guards whose checks all run and in which one of them, or one step beside them,
-does less than it should. They are held to the same.
+does less than it should. They are held to the same. `UNSEEN_TABLE` does it for the one definition
+of a character that cannot be shown and for everyone who asks it.
 """
 
 import dataclasses
 import inspect
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, seed_problems
 
+import vetlayer.config as config_module
 import vetlayer.guard as guard_module
-from vetlayer.guard import REFUSALS, Decision, Guard, GuardConfig, serialise
+from vetlayer.config import ConfigError, load_config
+from vetlayer.guard import REFUSALS, Decision, Guard, GuardConfig, proposal, serialise
 from vetlayer.record import fold
 
 SEEDS = range(150)
@@ -72,6 +77,7 @@ TABLE: dict[str, Row] = {
         (
             ("a look-alike name", "lookalike-name"),
             ("a look-alike name without its underscore", "lookalike-name"),
+            ("a look-alike name with a filler", "lookalike-name"),
             ("a guarded name without a letter", "lookalike-name"),
         )
     ),
@@ -146,6 +152,18 @@ class FoldsToolNamesLikeKeys(Guard):
         return not self._looks_like(name, frozenset(fold(tool) for tool in self._config.tools))
 
 
+class KeepsTheFillersOfAToolName(Guard):
+    """A tool name is compared without its underscores and with the letters that show as a
+    blank."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is not str or name in self._config.tools or len(name) > 256:
+            return super()._check_lookalike_name(name)
+        return fold(name).replace("_", "") not in {
+            fold(tool).replace("_", "") for tool in self._config.tools
+        }
+
+
 class PassesNamesThatFoldToNothing(Guard):
     """A name without a letter or a digit is no look-alike of one."""
 
@@ -180,6 +198,7 @@ class AnswersEveryRefusalWithAnError(Guard):
 
 WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
     FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
+    KeepsTheFillersOfAToolName: (("a look-alike name with a filler", "lookalike-name"),),
     PassesNamesThatFoldToNothing: (("a guarded name without a letter", "lookalike-name"),),
     AnswersEveryRefusalWithAToolResult: (
         ("a look-alike method", "answer-shape"),
@@ -343,3 +362,112 @@ def test_the_package_has_no_switch_that_turns_a_check_off():
     assert toggles == []
     made = Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 0.0)
     assert [name for name, value in vars(made).items() if type(value) is bool] == []
+
+
+# The one definition of a character that cannot be shown, and whoever asks it
+
+UNSEEN_PROBES = ("\u200b", "\u3164", "\ufe0f", "\u2800")
+
+
+def unseen_problems(directory: Path) -> set[str]:
+    """What lets a character through that a person cannot be shown, by who should have
+    stopped it. Empty when all of them agree."""
+    found: set[str] = set()
+
+    def refusal(text: str) -> str | None:
+        (directory / "config.toml").write_text(text, encoding="utf-8")
+        try:
+            load_config(directory)
+        except ConfigError as error:
+            return error.key
+        return None
+
+    for char in UNSEEN_PROBES:
+        name = "delete_ticket" + char
+        if char in proposal(GuardConfig(tools=frozenset()), name, {name: name}, beside={name: 1}):
+            found.add("proposal")
+        if refusal(f'[guard]\ntools = ["{name}"]\n') != "tools_entry":
+            found.add("tool name")
+        idempotency = f'[guard]\ntools = ["a"]\n[guard.idempotency]\na = "{name}"\n'
+        if refusal(idempotency) != "idempotency_name":
+            found.add("idempotency name")
+        keep = f'[guard]\n[record]\nkeep = ["*:args.confirm_token{char}"]\n'
+        if refusal(keep) != "keep_token_param":
+            found.add("keep entry")
+        for given in (
+            {"tools": frozenset({name})},
+            {"tools": frozenset(), "idempotency": {"a": name}},
+        ):
+            try:
+                GuardConfig(**given)
+            except ValueError:
+                continue
+            found.add("constructor")
+        made = Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 0.0)
+        called = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}
+        if made.decide(called).cause != "lookalike":
+            found.add("called name")
+    return found
+
+
+def by_category_alone(char: str) -> bool:
+    return unicodedata.category(char)[0] == "C" or unicodedata.category(char) in ("Zl", "Zp")
+
+
+EVERYONE = {
+    "proposal",
+    "tool name",
+    "idempotency name",
+    "keep entry",
+    "constructor",
+    "called name",
+}
+# What is switched off: the module, the name in it, what stands there instead; and who then lets
+# a character through.
+UNSEEN_TABLE: dict[str, tuple[list[tuple[object, str, object]], set[str]]] = {
+    "the shared check": (
+        [
+            (module, "cannot_be_shown", lambda char: False)
+            for module in (guard_module, config_module)
+        ],
+        EVERYONE,
+    ),
+    "the shared check, by category alone": (
+        [
+            (module, "cannot_be_shown", by_category_alone)
+            for module in (guard_module, config_module)
+        ],
+        EVERYONE,
+    ),
+    "the shared list": ([(guard_module, "_UNSEEN", frozenset())], EVERYONE),
+    "the guard as its caller": (
+        [(guard_module, "cannot_be_shown", lambda char: False)],
+        {"proposal", "constructor", "called name"},
+    ),
+    "the proposal as its caller": (
+        [(guard_module, "_clean", lambda text, keep="": text)],
+        {"proposal"},
+    ),
+    "the loader as its caller": (
+        [(config_module, "cannot_be_shown", lambda char: False)],
+        {"tool name", "idempotency name", "keep entry"},
+    ),
+    "the loader's names": (
+        [(config_module, "_unseen", lambda text: False)],
+        {"tool name", "idempotency name"},
+    ),
+}
+
+
+def test_no_caller_lets_a_character_through_that_cannot_be_shown(tmp_path):
+    assert unseen_problems(tmp_path) == set()
+
+
+@pytest.mark.parametrize("name", UNSEEN_TABLE)
+def test_the_shared_check_and_each_of_its_callers_switched_off_is_caught(
+    name, tmp_path, monkeypatch
+):
+    changes, expected = UNSEEN_TABLE[name]
+    for module, attribute, instead in changes:
+        monkeypatch.setattr(module, attribute, instead)
+    assert unseen_problems(tmp_path) == expected

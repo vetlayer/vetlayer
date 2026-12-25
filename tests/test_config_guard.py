@@ -4,7 +4,6 @@ import dataclasses
 import inspect
 import json
 import stat
-import unicodedata
 from pathlib import Path
 
 import pytest
@@ -19,11 +18,13 @@ from test_guard import (
     TEMPLATE_MESSAGE,
     TOKEN_PARAM_MESSAGE,
     TOOLS_MESSAGE,
+    UNSEEN_PARAMETER_MESSAGE,
+    UNSEEN_TOOL_MESSAGE,
     Clock,
     Tokens,
     call,
 )
-from test_guard_proposal import NOT_TEMPLATES, TEMPLATES
+from test_guard_proposal import NOT_TEMPLATES, TEMPLATES, UNSEEN
 from test_record_property import PIECES
 
 import vetlayer.config as config_module
@@ -206,6 +207,14 @@ INVISIBLE = {
     "paragraph separator": "\u2029",
     "next line": "\u0085",
     "null": "\u0000",
+    # Of no category `C`: letters, marks and a symbol that show as nothing or as a blank.
+    "hangul filler": "\u3164",
+    "halfwidth hangul filler": "\uffa0",
+    "hangul choseong filler": "\u115f",
+    "combining grapheme joiner": "\u034f",
+    "variation selector 16": "\ufe0f",
+    "variation selector 17": "\U000e0100",
+    "blank braille pattern": "\u2800",
 }
 
 # Characters that stay: they can be seen, or they are a space inside a name.
@@ -522,22 +531,31 @@ def test_the_sentence_for_an_unknown_table_names_both_tables(tmp_path):
 # A name holds no character that cannot be seen
 
 
-def test_the_characters_called_invisible_are_the_ones_a_proposal_shows_replaced():
+def test_a_proposal_shows_the_characters_called_invisible_replaced_and_no_other():
     shown = GuardConfig(tools=frozenset())
     for name, char in INVISIBLE.items():
-        category = unicodedata.category(char)
-        assert category[0] == "C" or category in ("Zl", "Zp"), name
         assert "\ufffd" in proposal(shown, "delete" + char + "ticket", {}), name
     for name, char in SEEN_INSIDE.items():
         assert "\ufffd" not in proposal(shown, "delete" + char + "ticket", {}), name
-    assert {unicodedata.category(char) for char in INVISIBLE.values()} == {
-        "Cc",
-        "Cf",
-        "Co",
-        "Cn",
-        "Zl",
-        "Zp",
-    }
+
+
+PLACES_IN_A_NAME = ["{0}" + SECRET, SECRET[:6] + "{0}" + SECRET[6:], SECRET + "{0}"]
+
+
+@pytest.mark.parametrize("place", PLACES_IN_A_NAME, ids=["start", "middle", "end"])
+def test_a_filler_a_selector_or_a_blank_anywhere_in_a_name_is_refused(tmp_path, place):
+    """Every character that shows as nothing or as a blank without being of a category `C`: a
+    person reads `delete_ticket`, and a call of `delete_ticket` is a call of another tool."""
+    assert len(UNSEEN) > 260 and {0x3164, 0xFE0F, 0x2800, 0x115F, 0xE0100} <= set(UNSEEN)
+    for code in UNSEEN:
+        name = place.replace("{0}", chr(code))
+        for text, expected in (
+            (guard(f'tools = ["delete_ticket", {q(name)}]'), sentence("tools_entry", 1)),
+            (under("idempotency", f"delete_ticket = {q(name)}"), sentence("idempotency_name")),
+        ):
+            error = refusal(put(tmp_path, text))
+            assert str(error) == expected, hex(code)
+            assert SECRET not in repr(error)
 
 
 @pytest.mark.parametrize("name", INVISIBLE)
@@ -568,29 +586,76 @@ def test_a_space_or_a_character_that_can_be_seen_inside_a_name_is_read(tmp_path,
     assert dict(found.idempotency) == {tool: parameter}
 
 
-def one_of_each_category() -> dict[str, str]:
-    """The first three characters of every Unicode category, surrogates aside."""
-    found: dict[str, str] = {}
-    for code in range(0x110000):
-        category = unicodedata.category(chr(code))
-        if category != "Cs" and len(found.get(category, "")) < 3:
-            found[category] = found.get(category, "") + chr(code)
-    return found
-
-
 def test_the_loader_refuses_in_a_name_exactly_what_a_proposal_shows_replaced(tmp_path):
+    """Over every code point, inside a name: white space at its ends has a rule of its own."""
     shown = GuardConfig(tools=frozenset())
-    categories = one_of_each_category()
-    assert len(categories) >= 29
-    for category, chars in categories.items():
-        for char in chars:
-            tool = "delete" + char + "ticket"
-            replaced = "\ufffd" in proposal(shown, tool, {})
-            key = loader_key(put(tmp_path, guard(f"tools = [{q(tool)}]")))
-            assert (key == "tools_entry") is replaced, (category, hex(ord(char)))
-            text = under("idempotency", f"delete_ticket = {q(tool)}")
-            key = loader_key(put(tmp_path, text))
-            assert (key == "idempotency_name") is replaced, (category, hex(ord(char)))
+    replaced: set[int] = set()
+    for start in range(0, 0x110000, 200):  # as many as a proposal shows of one tool name
+        chars = "".join(chr(code) for code in range(start, min(start + 200, 0x110000)))
+        head = proposal(shown, chars, {}).removeprefix("Tool: ")[: len(chars)]
+        replaced |= {ord(a) for a, b in zip(chars, head, strict=True) if a != b}
+    assert set(UNSEEN) < replaced
+
+    def refuses(read, key: str) -> set[int]:
+        found: set[int] = set()
+        for code in range(0x110000):
+            try:
+                read("delete" + chr(code) + "ticket")
+            except ConfigError as error:
+                assert error.key == key
+                found.add(code)
+        return found
+
+    def as_tool(name: str) -> None:
+        config_module._guard_tools({"tools": [name]})
+
+    def as_parameter(name: str) -> None:
+        table = {"idempotency": {"post_tickets": name}}
+        config_module._idempotency(table, frozenset({"post_tickets"}), "confirm_token")
+
+    assert refuses(as_tool, "tools_entry") == replaced
+    assert refuses(as_parameter, "idempotency_name") == replaced
+    # What is left is read out of a file, a thousand names at a time.
+    names = ["delete" + chr(code) + "ticket" for code in range(0x110000) if code not in replaced]
+    assert len(names) > 100_000
+    for start in range(0, len(names), 1000):
+        some = names[start : start + 1000]
+        found = loaded(tmp_path, guard("tools = [" + ",".join(q(name) for name in some) + "]"))
+        assert found.tools == frozenset(some)
+        lines = "".join(f"t{index}={q(name)}\n" for index, name in enumerate(some))
+        tools = ",".join(f'"t{index}"' for index in range(len(some)))
+        text = f"[guard]\ntools = [{tools}]\n[guard.idempotency]\n{lines}"
+        assert list(loaded(tmp_path, text).idempotency.values()) == some
+
+
+@pytest.mark.parametrize("place", ["{0}confirm_token", "confirm{0}_token", "confirm_token{0}"])
+def test_a_keep_entry_that_reads_as_the_token_parameter_is_refused(tmp_path, place):
+    """With a `[guard]` table; a character that cannot be shown does not make it another name
+    for the person who reads the file."""
+    codes = [*UNSEEN, *(ord(char) for char in INVISIBLE.values())]
+    for code in codes:
+        char = chr(code)
+        if char == "\u0000" or char == "\u0085":
+            continue  # a control character is refused in any `keep` entry
+        entry = "*:args." + place.replace("{0}", char)
+        text = f'[record]\nkeep = ["*:args.status", {q(entry)}]\n'
+        with_guard = refusal(put(tmp_path, text + "[guard]\n"))
+        if entry != entry.strip():  # the separators are white space, which has its own rule
+            assert with_guard.key == "keep_entry"
+            continue
+        assert str(with_guard) == sentence("keep_token_param", 1), hex(code)
+        assert load_config(put(tmp_path, text)).guard is None
+
+
+def test_the_package_says_once_which_characters_cannot_be_shown():
+    """The rule and the list are in `vetlayer.guard`; the loader asks it."""
+    assert config_module.cannot_be_shown is guard_module.cannot_be_shown
+    assert "cannot_be_shown" in guard_module.__all__
+    source = inspect.getsource(config_module)
+    assert source.count("unicodedata.category(") == 1  # the control characters of `keep`
+    for words in ('"Zl"', '"Zp"', '[0] == "C"', "0x3164"):
+        assert words not in source
+        assert inspect.getsource(guard_module).count(words) == 1
 
 
 # The guard list has no wildcard
@@ -803,6 +868,24 @@ CONSTRUCTOR: list[tuple[str, dict, str, str]] = [
         "tools_type",
     ),
     *[
+        (
+            f"tools = [{q(name)}]",
+            {"tools": frozenset({name})},
+            UNSEEN_TOOL_MESSAGE,
+            "tools_entry",
+        )
+        for name in ("delete_ticket\u3164", "delete\ufe0f_ticket", "\u200bdelete_ticket")
+    ],
+    *[
+        (
+            f"{TOOLS_LINE}\n[guard.idempotency]\npost_tickets = {q(name)}",
+            {"idempotency": {"post_tickets": name}},
+            UNSEEN_PARAMETER_MESSAGE,
+            "idempotency_name",
+        )
+        for name in ("idempotency_key\u3164", "\u2800idempotency_key", "idempotency\u200b_key")
+    ],
+    *[
         (f"{TOOLS_LINE}\nexpires_s = {text}", {"expires_s": value}, EXPIRES_MESSAGE, "expires_s")
         for text, value in (
             ("29", 29),
@@ -913,6 +996,8 @@ def test_what_the_constructor_refuses_the_loader_refused_first(
 def test_the_rows_above_hold_every_refusal_the_constructor_has():
     assert {message for _, _, message, _ in CONSTRUCTOR} == {
         TOOLS_MESSAGE,
+        UNSEEN_TOOL_MESSAGE,
+        UNSEEN_PARAMETER_MESSAGE,
         EXPIRES_MESSAGE,
         MAX_CALLS_MESSAGE,
         TOKEN_PARAM_MESSAGE,
@@ -922,7 +1007,7 @@ def test_the_rows_above_hold_every_refusal_the_constructor_has():
         IDEMPOTENCY_TOKEN_MESSAGE,
     }
     source = inspect.getsource(GuardConfig.__post_init__)
-    assert source.count("raise ValueError(") == 5
+    assert source.count("raise ValueError(") == 7
     assert source.count("_text_mapping(") == 2
     assert source.count("_scan(") == 1
 
@@ -984,6 +1069,8 @@ def test_the_loader_and_the_constructor_agree_on_an_idempotency_parameter(tmp_pa
     assert key != "idempotency_token_param" or refused
     if refused:
         assert key in ("idempotency_token_param", "idempotency_name")
+    else:
+        assert key != "idempotency_name" or not 1 <= len(text) <= 200
 
 
 # Without the table the guard is off and a keep entry names any argument

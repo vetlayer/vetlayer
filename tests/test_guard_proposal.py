@@ -76,6 +76,14 @@ def unshowable(text: str) -> list[str]:
     ]
 
 
+def test_the_characters_that_cannot_be_shown_are_these_and_no_other():
+    """Every code point, against the list and the categories of these tests."""
+    for code in range(0x110000):
+        char = chr(code)
+        expected = char == "\n" or bool(unshowable(char))
+        assert guard_module.cannot_be_shown(char) is expected, hex(code)
+
+
 # Without a template
 
 
@@ -275,7 +283,7 @@ def test_the_replacement_character_itself_is_left_alone_and_not_reported():
 
 
 def test_the_tool_name_is_cleaned_and_cut_too():
-    made = GuardConfig(tools=frozenset({"del\u202eete", "t" * 300}))
+    made = GuardConfig(tools=frozenset({"t" * 300}))
     assert (
         proposal(made, "del\u202eete", {}) == "Tool: del" + BOX + "ete\nNo arguments.\n" + REPLACED
     )
@@ -837,6 +845,8 @@ NOT_TEMPLATES = [
     "Delete {a{b}}",
     "Delete {ticket_id}}",
     "Delete {ticket_id\n}",
+    "Delete {ticket_id\u3164}",
+    "Delete {ticket_id\ufe0f}",
 ]
 
 TEMPLATES = [
@@ -1092,7 +1102,7 @@ def test_a_proposal_shows_every_value_it_binds_or_says_how_much_it_left_out():
     for seed in PROPOSAL_SEEDS:
         tool, template, arguments, beside = Caller(seed).call()
         made = GuardConfig(
-            tools=frozenset({tool}), proposals={} if template is None else {tool: template}
+            tools=frozenset(), proposals={} if template is None else {tool: template}
         )
         text = proposal(made, tool, arguments, beside=beside)
         found = Reader(tool, template, arguments, beside).problems(text)
@@ -1120,6 +1130,8 @@ def test_a_held_answer_shows_every_value_its_token_binds_or_says_how_much_it_lef
     for seed in PROPOSAL_SEEDS:
         caller = Caller(seed)
         tool, template, arguments, beside = caller.call()
+        if unshowable(tool):  # no such tool can be guarded
+            tool = "delete_ticket"
         params = [("name", tool), ("arguments", arguments), ("_meta", {"k": 1}), *beside.items()]
         caller.rng.shuffle(params)
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": dict(params)}

@@ -117,12 +117,13 @@ call it was issued for, once.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
-all fold away. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
-Every value read from a message is judged by its exact type, never as an instance of a
-subclass.
+all fold away, the four Hangul fillers aside, which are letters to Unicode. In rows 5, 7 and 10
+a key that is not exactly a str is taken for a look-alike. Every value read from a message is
+judged by its exact type, never as an instance of a subclass.
 
 Tool names. A tool name is compared more widely than a key: in row 8 the underscore folds away
-too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
+too, so names that differ only by underscores, hyphens, dashes or spaces look alike, and so do
+the Hangul fillers, letters that show as a blank and that the fold of a key keeps. With
 `delete_ticket` guarded, `deleteticket`, `delete-ticket`, `deleteTicket` and `delete__ticket`
 are look-alikes of it. The reason is that a server may match names loosely: one that takes
 `delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
@@ -285,6 +286,7 @@ __all__ = [
     "Decision",
     "Guard",
     "GuardConfig",
+    "cannot_be_shown",
     "is_template",
     "names_token_param",
     "proposal",
@@ -370,17 +372,52 @@ MAX_FIXED_CHARS = 200
 MAX_FOLDED = 256
 
 
+# Characters that show as nothing or as a blank and are not of a category `C`: the combining
+# grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
+# selectors and vowel separator, the blank Braille pattern and the variation selectors.
+_UNSEEN = frozenset(
+    {
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        *range(0x180B, 0x1810),
+        0x2800,
+        0x3164,
+        *range(0xFE00, 0xFE10),
+        0xFFA0,
+        *range(0xE0100, 0xE01F0),
+    }
+)
+
+
+def cannot_be_shown(char: str) -> bool:
+    """True when a person cannot be shown `char`, one character, safely: its Unicode category
+    starts with `C` (controls, format characters such as directional overrides and zero-width
+    characters, surrogates, private use, unassigned), it is a line or paragraph separator, or
+    it is one of `_UNSEEN`, which show as nothing or as a blank.
+
+    This is the one definition. A proposal shows such a character replaced, and `GuardConfig`
+    and the loader of the config file refuse a name that holds one: the person who reads the
+    name would read another."""
+    category = unicodedata.category(char)
+    return category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
+
+
 def _folds(names: Iterable[str]) -> frozenset[str]:
     """The folds of names the guard knows: its own and those of its config."""
     return frozenset(fold(name) for name in names)
 
 
 def _fold_name(name: str) -> str:
-    """The fold of a tool name: `fold`, and then no underscore either.
+    """The fold of a tool name: `fold`, and then no underscore and no character that
+    `cannot_be_shown` either.
 
     `fold` leaves letters, digits and the underscore, so what is left here is letters and
-    digits, whatever connector, dash, minus sign or white space joined them."""
-    return fold(name).replace("_", "")
+    digits, whatever connector, dash, minus sign or white space joined them. The Hangul
+    fillers are letters to Unicode and `fold` keeps them."""
+    return "".join(char for char in fold(name) if char != "_" and not cannot_be_shown(char))
 
 
 def _foldable(text: str) -> bool:
@@ -508,8 +545,10 @@ class GuardConfig:
     template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
     of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
     that is the token parameter or looks like it (one of more than 256 characters does, see
-    `MAX_FOLDED`), an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings
-    are copied and cannot be changed afterwards.
+    `MAX_FOLDED`), a tool name or an idempotency parameter with a character that
+    `cannot_be_shown` (a person reads another name, and that one is not guarded or filled), an
+    `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings are copied and
+    cannot be changed afterwards.
     """
 
     tools: frozenset[str]
@@ -522,6 +561,8 @@ class GuardConfig:
     def __post_init__(self) -> None:
         if type(self.tools) is not frozenset or any(type(name) is not str for name in self.tools):
             raise ValueError("guard: tools must be a frozenset of strings")
+        if any(cannot_be_shown(char) for name in self.tools for char in name):
+            raise ValueError("guard: a tool name must not hold a character that cannot be shown")
         if type(self.expires_s) is not int or not MIN_EXPIRES_S <= self.expires_s <= MAX_EXPIRES_S:
             raise ValueError("guard: expires_s must be an integer from 30 to 3600")
         if self.max_calls is not None and (type(self.max_calls) is not int or self.max_calls < 1):
@@ -542,6 +583,10 @@ class GuardConfig:
             raise ValueError(
                 "guard: an idempotency parameter must not be the token parameter or look like it"
             )
+        if any(cannot_be_shown(char) for name in idempotency.values() for char in name):
+            raise ValueError(
+                "guard: an idempotency parameter must not hold a character that cannot be shown"
+            )
         object.__setattr__(self, "proposals", proposals)
         object.__setattr__(self, "idempotency", idempotency)
 
@@ -555,38 +600,10 @@ _BESIDE_HEAD = "Beside its arguments the call carries, as part of what is confir
 _BESIDE_LEFT_OUT = "More beside its arguments, not shown: "
 
 
-# Characters that show as nothing or as a blank and are not of a category `C`: the combining
-# grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
-# selectors and vowel separator, the blank Braille pattern and the variation selectors.
-_UNSEEN = frozenset(
-    {
-        0x034F,
-        0x115F,
-        0x1160,
-        0x17B4,
-        0x17B5,
-        *range(0x180B, 0x1810),
-        0x2800,
-        0x3164,
-        *range(0xFE00, 0xFE10),
-        0xFFA0,
-        *range(0xE0100, 0xE01F0),
-    }
-)
-
-
 def _clean(text: str, keep: str = "") -> str:
-    """`text` with every character a person cannot be shown safely replaced by U+FFFD: those
-    whose Unicode category starts with `C` (controls, format characters such as directional
-    overrides and zero-width characters, surrogates, private use, unassigned), the line and
-    paragraph separators, and the characters of `_UNSEEN`, which show as nothing or as a
-    blank. Characters in `keep` are left alone."""
-    out: list[str] = []
-    for char in text:
-        category = unicodedata.category(char)
-        unshowable = category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
-        out.append(_BOX if unshowable and char not in keep else char)
-    return "".join(out)
+    """`text` with every character that `cannot_be_shown` replaced by U+FFFD. Characters in
+    `keep` are left alone."""
+    return "".join(_BOX if char not in keep and cannot_be_shown(char) else char for char in text)
 
 
 def _cut(text: str) -> tuple[str, str]:
@@ -631,13 +648,11 @@ def proposal(
 
     Client text is shown to a person here, so it is cut and cleaned first. A value is rendered
     as compact JSON with sorted keys, cut at 200 characters with the number left out stated,
-    and cleaned: every character whose Unicode category starts with `C`, every line or
-    paragraph separator, and every filler, variation selector or blank that shows as nothing
-    becomes U+FFFD. JSON has already escaped the ASCII controls, so a newline inside a value
-    is the two characters of its escape. A name is rendered as a JSON string, cut and cleaned
-    the same way, so it starts with a quotation mark wherever it stands and cannot read as
-    words of the guard. The tool name, which is a configured one, is cut and cleaned without
-    the JSON.
+    and cleaned: every character that `cannot_be_shown` becomes U+FFFD. JSON has already
+    escaped the ASCII controls, so a newline inside a value is the two characters of its
+    escape. A name is rendered as a JSON string, cut and cleaned the same way, so it starts
+    with a quotation mark wherever it stands and cannot read as words of the guard. The tool
+    name, which is a configured one, is cut and cleaned without the JSON.
 
     Without a template for the tool: a first line with the tool name, then one line per
     top-level argument, `"name": value`, in the client's order, or a line that says there are

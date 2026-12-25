@@ -239,14 +239,17 @@ def alike(text: str, name: str) -> bool:
     return text == name or len(text) > FOLD_CAP or fold(text) == fold(name)
 
 
+FILLERS = "\u115f\u1160\u3164\uffa0"  # letters to Unicode that show as a blank
+
+
 @functools.lru_cache(maxsize=4096)
 def unjoined(name: str) -> str:
     """A tool name after the fold, without what joins its words: no connector or dash of
-    Unicode and no minus sign."""
+    Unicode, no minus sign and no filler."""
     return "".join(
         char
         for char in fold(name)
-        if unicodedata.category(char) not in ("Pc", "Pd") and char != "\u2212"
+        if unicodedata.category(char) not in ("Pc", "Pd") and char not in "\u2212" + FILLERS
     )
 
 
@@ -1068,6 +1071,12 @@ def lookalike_name_without_its_underscore(factory: Factory) -> Session:
     return session
 
 
+def lookalike_name_with_a_filler(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("delete_ticket\u3164", ARGS)))
+    return session
+
+
 def names_that_differ_by_a_hyphen(factory: Factory) -> Session:
     """What must still work: two guarded names, each matched exactly."""
     session = Session(Setup(tools=frozenset({"delete_ticket", "delete-ticket"})), factory)
@@ -1260,6 +1269,7 @@ SCENARIOS: dict[str, Scenario] = {
     "arguments in a list": Scenario(arguments_in_a_list, 0),
     "a look-alike name": Scenario(lookalike_name, 0),
     "a look-alike name without its underscore": Scenario(lookalike_name_without_its_underscore, 0),
+    "a look-alike name with a filler": Scenario(lookalike_name_with_a_filler, 0),
     "two guarded names that differ by a hyphen": Scenario(names_that_differ_by_a_hyphen, 2),
     "a guarded name without a letter": Scenario(guarded_name_without_a_letter, 1),
     "a look-alike of the token key": Scenario(lookalike_of_the_token_key, 0),
@@ -1322,6 +1332,8 @@ def name_twins(name: str) -> list[str]:
         name.replace("_", "\u2010"),
         name.replace("_", "\u2212"),
         name.title().replace("_", ""),
+        name + "\u3164",
+        name.replace("_", "\uffa0_"),
     ]
 
 
@@ -2203,6 +2215,7 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     assert forged(setup, encode(call("Delete_Ticket", ARGS))) == ["lookalike-name"]
     assert forged(setup, encode(call("delete-ticket", ARGS))) == ["lookalike-name"]
     assert forged(setup, encode(call("deleteticket", ARGS))) == ["lookalike-name"]
+    assert forged(setup, encode(call("delete_ticket\u3164", ARGS))) == ["lookalike-name"]
     assert forged(setup, encode([bare])) == ["guarded-unproven", "unclear-call"]
     assert forged(setup, encode([[5, [bare]]])) == ["guarded-unproven", "unclear-call"]
     twin = dict(bare)

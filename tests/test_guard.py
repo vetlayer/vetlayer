@@ -340,6 +340,10 @@ TOOLS_MESSAGE = "guard: tools must be a frozenset of strings"
 EXPIRES_MESSAGE = "guard: expires_s must be an integer from 30 to 3600"
 MAX_CALLS_MESSAGE = "guard: max_calls must be None or an integer from 1"
 TOKEN_PARAM_MESSAGE = "guard: token_param must be 1 to 64 letters, digits or underscores"
+UNSEEN_TOOL_MESSAGE = "guard: a tool name must not hold a character that cannot be shown"
+UNSEEN_PARAMETER_MESSAGE = (
+    "guard: an idempotency parameter must not hold a character that cannot be shown"
+)
 PROPOSALS_MESSAGE = "guard: proposals must map tool names to templates, all strings"
 TEMPLATE_MESSAGE = "guard: a template may hold text and {name} placeholders and no other brace"
 IDEMPOTENCY_MESSAGE = "guard: idempotency must map tool names to parameter names, all strings"
@@ -415,6 +419,22 @@ def test_the_config_refuses_what_would_make_the_guard_unsound(changes, message):
     with pytest.raises(ValueError) as caught:
         config(**changes)
     assert str(caught.value) == message
+
+
+NOT_SHOWN = ["\u3164", "\uffa0", "\u115f", "\u1160", "\ufe0f", "\U000e0100", "\u2800", "\u200b"]
+
+
+@pytest.mark.parametrize("char", [*NOT_SHOWN, "\u202e", "\x00", "\u2028", "\ue000", "\ud800"])
+@pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}_ticket", "delete_ticket{0}"])
+def test_the_config_refuses_a_name_that_reads_as_another_one(char, place):
+    """A person reads `delete_ticket` and calls of `delete_ticket` would not be held."""
+    name = place.replace("{0}", char)
+    with pytest.raises(ValueError) as caught:
+        config(tools=frozenset({"post_tickets", name}))
+    assert str(caught.value) == UNSEEN_TOOL_MESSAGE
+    with pytest.raises(ValueError) as caught:
+        config(idempotency={"post_tickets": name})
+    assert str(caught.value) == UNSEEN_PARAMETER_MESSAGE
 
 
 def test_an_idempotency_parameter_that_folds_to_another_name_is_accepted():
@@ -1003,6 +1023,15 @@ def test_every_connector_and_dash_of_unicode_is_ignored_in_a_tool_name():
         made = make(tools=frozenset({joined}))
         assert_refused(made.decide(call("deleteticket", ARGS)), "lookalike")
         assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("char", NOT_SHOWN)
+@pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}_ticket", "delete_ticket{0}"])
+def test_a_name_that_differs_only_by_a_character_that_cannot_be_shown_is_a_lookalike(char, place):
+    """The Hangul fillers are letters to Unicode, and the fold of a key keeps them."""
+    made = make()
+    assert_refused(made.decide(call(place.replace("{0}", char), ARGS)), "lookalike")
+    assert made.forwarded_calls == 0
 
 
 def test_a_token_on_a_name_that_differs_only_by_its_underscore_is_refused_and_spent():
