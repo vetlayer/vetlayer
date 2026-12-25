@@ -4,6 +4,7 @@ import dataclasses
 import inspect
 import json
 import stat
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ from test_record_property import PIECES
 
 import vetlayer.config as config_module
 from vetlayer.config import CONFIG_ERRORS, GUARD_CONFIG_ERRORS, Config, ConfigError, load_config
-from vetlayer.guard import GuardConfig, is_template
+from vetlayer.guard import GuardConfig, is_template, proposal
 from vetlayer.record import Allowlist
 
 # A second marker, which is also a legal token parameter.
@@ -39,7 +40,7 @@ GUARD_SENTENCES = {
     "tools_many": FILE + "[guard] tools holds more than 1000 entries.",
     "tools_entry": FILE
     + "[guard] tools entry {0} is not a tool name of 1 to 200 characters without a control "
-    "character and without white space at either end.",
+    "or invisible character and without white space at either end.",
     "tools_repeat": FILE + "[guard] tools entry {0} repeats an earlier entry.",
     "tools_star": FILE
     + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
@@ -57,7 +58,7 @@ GUARD_SENTENCES = {
     + "[guard.idempotency] has a key that is not an entry of [guard] tools.",
     "idempotency_name": FILE
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to 200 "
-    "characters without a control character.",
+    "characters without a control or invisible character.",
     "idempotency_token_param": FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": FILE
@@ -171,6 +172,49 @@ TOOLS_TYPE = [
     f"[guard.tools]\n{SECRET} = 1\n",
 ]
 
+# A look-alike of the token parameter by a character that cannot be seen.
+UNSEEN_LOOKALIKE = "confirm\u200b_token"
+
+# Characters a reader of the file cannot see or cannot be shown: every Unicode category that
+# starts with `C`, and the line and paragraph separators. A surrogate cannot stand in a file.
+INVISIBLE = {
+    "zero width space": "\u200b",
+    "zero width non-joiner": "\u200c",
+    "zero width joiner": "\u200d",
+    "word joiner": "\u2060",
+    "byte order mark": "\ufeff",
+    "soft hyphen": "\u00ad",
+    "left-to-right mark": "\u200e",
+    "arabic letter mark": "\u061c",
+    "right-to-left override": "\u202e",
+    "left-to-right embedding": "\u202a",
+    "pop directional formatting": "\u202c",
+    "left-to-right isolate": "\u2066",
+    "pop directional isolate": "\u2069",
+    "mongolian vowel separator": "\u180e",
+    "tag letter": "\U000e0041",
+    "private use": "\ue000",
+    "private use in plane 15": "\U000f0000",
+    "not assigned": "\u0378",
+    "noncharacter": "\uffff",
+    "line separator": "\u2028",
+    "paragraph separator": "\u2029",
+    "next line": "\u0085",
+    "null": "\u0000",
+}
+
+# Characters that stay: they can be seen, or they are a space inside a name.
+SEEN_INSIDE = {
+    "space": " ",
+    "no-break space": "\u00a0",
+    "ideographic space": "\u3000",
+    "letter with a diaeresis": "\u00f6",
+    "combining acute accent": "\u0301",
+    "bicycle": "\U0001f6b2",
+    "full stop": ".",
+    "colon": ":",
+}
+
 BAD_TOOL_NAMES = [
     "",
     " ",
@@ -186,6 +230,10 @@ BAD_TOOL_NAMES = [
     "\u001b[31m" + SECRET,
     SECRET + "x" * (201 - len(SECRET)),
     "x" * 201,
+    *["delete" + char + "ticket" for char in INVISIBLE.values()],
+    SECRET + "\u200b",
+    "\ufeff" + SECRET,
+    "\u202e" + SECRET + "\u202c",
 ]
 
 NOT_WHOLE_NUMBERS = [
@@ -227,13 +275,16 @@ LOOKS_LIKE_THE_TOKEN_PARAM = [
     "CONFIRM_TOKEN",
     "confirm_token ",
     " confirm_token",
-    "confirm\u200b_token",
     "con-firm_token",
     "confirm_token!",
     "\uff43\uff4f\uff4e\uff46\uff49\uff52\uff4d_\uff54\uff4f\uff4b\uff45\uff4e",
 ]
 
 BAD_PARAMETER_NAMES = [
+    *[q("idempotency" + char + "key") for char in INVISIBLE.values()],
+    q(UNSEEN_LOOKALIKE),
+    q(SECRET + "\u200b"),
+    q("\ufeff" + SECRET),
     "5",
     "true",
     "1.5",
@@ -373,6 +424,7 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
         (f"[guard]\n[record]\nkeep = [{q(entry)}]\n", "keep_token_param", 0)
         for entry in [
             *["delete_ticket:args." + name.strip() for name in LOOKS_LIKE_THE_TOKEN_PARAM],
+            "delete_ticket:args." + UNSEEN_LOOKALIKE,
             "*:args.CONFIRM_TOKEN." + SECRET,
             "*:args.confirm_token.value",
             SECRET + ":with:colons:args.confirm_token",
@@ -457,6 +509,80 @@ def test_the_sentence_for_an_unknown_table_names_both_tables(tmp_path):
         PREFIX + "config.toml has a table or key that is not known; "
         "the tables are [record] and [guard]."
     )
+
+
+# A name holds no character that cannot be seen
+
+
+def test_the_characters_called_invisible_are_the_ones_a_proposal_shows_replaced():
+    shown = GuardConfig(tools=frozenset())
+    for name, char in INVISIBLE.items():
+        category = unicodedata.category(char)
+        assert category[0] == "C" or category in ("Zl", "Zp"), name
+        assert "\ufffd" in proposal(shown, "delete" + char + "ticket", {}), name
+    for name, char in SEEN_INSIDE.items():
+        assert "\ufffd" not in proposal(shown, "delete" + char + "ticket", {}), name
+    assert {unicodedata.category(char) for char in INVISIBLE.values()} == {
+        "Cc",
+        "Cf",
+        "Co",
+        "Cn",
+        "Zl",
+        "Zp",
+    }
+
+
+@pytest.mark.parametrize("name", INVISIBLE)
+@pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}ticket", "delete_ticket{0}"])
+def test_a_tool_name_with_a_character_that_cannot_be_seen_is_refused(tmp_path, name, place):
+    tool = place.replace("{0}", INVISIBLE[name])
+    error = refusal(put(tmp_path, guard(f'tools = ["delete_ticket", {q(tool)}]')))
+    assert str(error) == sentence("tools_entry", 1)
+
+
+@pytest.mark.parametrize("name", INVISIBLE)
+@pytest.mark.parametrize("place", ["{0}idempotency_key", "idempotency{0}key", "idempotency_key{0}"])
+def test_an_idempotency_parameter_with_a_character_that_cannot_be_seen_is_refused(
+    tmp_path, name, place
+):
+    parameter = place.replace("{0}", INVISIBLE[name])
+    text = under("idempotency", f"delete_ticket = {q(parameter)}")
+    assert str(refusal(put(tmp_path, text))) == sentence("idempotency_name")
+
+
+@pytest.mark.parametrize("name", SEEN_INSIDE)
+def test_a_space_or_a_character_that_can_be_seen_inside_a_name_is_read(tmp_path, name):
+    tool = "delete" + SEEN_INSIDE[name] + "ticket"
+    parameter = "idempotency" + SEEN_INSIDE[name] + "key"
+    text = f"[guard]\ntools = [{q(tool)}]\n[guard.idempotency]\n{q(tool)} = {q(parameter)}\n"
+    found = load_config(put(tmp_path, text)).guard
+    assert found.tools == frozenset({tool})
+    assert dict(found.idempotency) == {tool: parameter}
+
+
+def one_of_each_category() -> dict[str, str]:
+    """The first three characters of every Unicode category, surrogates aside."""
+    found: dict[str, str] = {}
+    for code in range(0x110000):
+        category = unicodedata.category(chr(code))
+        if category != "Cs" and len(found.get(category, "")) < 3:
+            found[category] = found.get(category, "") + chr(code)
+    return found
+
+
+def test_the_loader_refuses_in_a_name_exactly_what_a_proposal_shows_replaced(tmp_path):
+    shown = GuardConfig(tools=frozenset())
+    categories = one_of_each_category()
+    assert len(categories) >= 29
+    for category, chars in categories.items():
+        for char in chars:
+            tool = "delete" + char + "ticket"
+            replaced = "\ufffd" in proposal(shown, tool, {})
+            key = loader_key(put(tmp_path, guard(f"tools = [{q(tool)}]")))
+            assert (key == "tools_entry") is replaced, (category, hex(ord(char)))
+            text = under("idempotency", f"delete_ticket = {q(tool)}")
+            key = loader_key(put(tmp_path, text))
+            assert (key == "idempotency_name") is replaced, (category, hex(ord(char)))
 
 
 # The guard list has no wildcard
@@ -744,6 +870,12 @@ CONSTRUCTOR: list[tuple[str, dict, str, str]] = [
         for name in LOOKS_LIKE_THE_TOKEN_PARAM
     ],
     (
+        f"{TOOLS_LINE}\n[guard.idempotency]\npost_tickets = {q(UNSEEN_LOOKALIKE)}",
+        {"idempotency": {"post_tickets": UNSEEN_LOOKALIKE}},
+        IDEMPOTENCY_TOKEN_MESSAGE,
+        "idempotency_name",
+    ),
+    (
         f'{TOOLS_LINE}\ntoken_param = "vl_token"\n[guard.idempotency]\npost_tickets = "VL_token"',
         {"token_param": "vl_token", "idempotency": {"post_tickets": "VL_token"}},
         IDEMPOTENCY_TOKEN_MESSAGE,
@@ -800,6 +932,7 @@ CANDIDATES = [
     *NOT_TEMPLATES,
     *TEMPLATES,
     *LOOKS_LIKE_THE_TOKEN_PARAM,
+    UNSEEN_LOOKALIKE,
     "a",
     "A1_" * 21 + "b",
     "A1_" * 21 + "bc",
