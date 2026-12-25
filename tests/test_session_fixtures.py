@@ -6,10 +6,12 @@ first, and a guard at the end of the module fails if anything under `tests/fixtu
 changed while it ran.
 """
 
+import getpass
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -140,6 +142,18 @@ def test_the_script_takes_one_argument_and_refuses_a_used_directory(script, tmp_
     with pytest.raises(SystemExit) as refused:
         script.main([])
     assert refused.value.code == 2
+
+
+@pytest.mark.parametrize("name", ["salt", "config.toml"])
+def test_the_script_never_replaces_a_salt_or_a_config(script, tmp_path, capsys, name):
+    (tmp_path / name).write_bytes(b"mine")
+    with pytest.raises(SystemExit) as refused:
+        script.main([str(tmp_path)])
+    assert refused.value.code == 2
+    assert (tmp_path / name).read_bytes() == b"mine"
+    assert not (tmp_path / "sessions").exists()
+    err = capsys.readouterr().err
+    assert len(err.strip().splitlines()) == 1 and str(tmp_path) not in err
 
 
 def test_the_committed_config_is_the_one_the_script_writes(recorded):
@@ -303,6 +317,41 @@ def test_no_value_a_peer_chose_is_in_the_files_except_the_kept_ones(script, serv
             assert value not in text, f"{value!r} is in {name}"
 
 
+def test_every_number_and_string_in_a_call_is_a_marker_unless_its_path_is_kept(script):
+    allowed = Allowlist.parse(script.KEEP).entries
+    kept = {value for _, _, value in kept_values(script)}
+    for path in committed_paths():
+        events = read_events(path)
+        declared = next(e for e in events if e["kind"] == "tools")["params"]
+        for event in events:
+            if event["kind"] == "request" and event["method"] == "tools/call":
+                for key, value in event.get("args", {}).items():
+                    if key == "<redacted:key>":
+                        assert type(value) is int  # a count of undeclared keys
+                        continue
+                    assert event["tool"] != "<unlisted>"
+                    assert key in declared[event["tool"]]
+                    on_list = (event["tool"], ("args", key)) in allowed
+                    if on_list:
+                        assert value in kept
+                    else:
+                        assert type(value) is str and value.startswith("<redacted"), (key, value)
+            if event["kind"] == "response":
+                if "result" in event:
+                    assert type(event["result"]) is str and event["result"].startswith("<redacted")
+                if "error" in event:
+                    message = event["error"]["message"]
+                    assert type(message) is str and message.startswith("<redacted")
+
+
+def test_the_sessions_folder_holds_only_session_files():
+    entries = list((COMMITTED / "sessions").iterdir())
+    assert entries
+    for entry in entries:
+        assert entry.is_file()
+        assert re.fullmatch(r"s_[0-9A-Z]+\.jsonl", entry.name), entry.name
+
+
 def test_kept_values_appear_and_only_at_their_path(script, server):
     kept = kept_values(script)
     values = {value for _, _, value in kept}
@@ -338,6 +387,14 @@ def test_nothing_of_this_machine_is_in_the_files(script, recorded):
         host.split(".")[0],
     }
     forbidden |= {v for v in os.environ.values() if len(v) >= 8}
+    # A user name that is also a word of the format (a CI runner named "tools", say) would match
+    # the files by accident; it is left out then, and only then.
+    user = getpass.getuser()
+    format_words = {
+        w for text in committed_text().values() for w in re.findall(r"[A-Za-z_]+", text)
+    }
+    if len(user) >= 3 and user not in format_words:
+        forbidden.add(user)
     forbidden = {v for v in forbidden if len(v) >= 4}
     fresh = {
         str(p.relative_to(out)): p.read_text()

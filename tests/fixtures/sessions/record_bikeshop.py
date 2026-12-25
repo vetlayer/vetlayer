@@ -167,8 +167,12 @@ def main(argv: Sequence[str]) -> int:
         print("usage: record_bikeshop.py OUT_DIR", file=sys.stderr)
         raise SystemExit(2)
     out = Path(argv[0])
-    if (out / "sessions").exists() and any((out / "sessions").iterdir()):
-        print("record_bikeshop.py: OUT_DIR already holds sessions.", file=sys.stderr)
+    holds = (out / "sessions", out / "salt", out / "config.toml")
+    if any(path.exists() and (path.is_file() or any(path.iterdir())) for path in holds):
+        print(
+            "record_bikeshop.py: OUT_DIR already holds sessions, a salt or a config.",
+            file=sys.stderr,
+        )
         raise SystemExit(2)
     for name, path in record_all(out).items():
         print(f"{name}: {path.relative_to(out)}")
