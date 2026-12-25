@@ -19,7 +19,6 @@ from pathlib import Path
 import yaml
 
 from vetlayer.index import UNUSABLE
-from vetlayer.record import is_clean_name
 from vetlayer.report import Call, ReportError, Source, open_recordings, session_count
 from vetlayer.rules.finding import Finding, doc_url
 from vetlayer.surface import Surface
@@ -245,9 +244,25 @@ FIX_MISSING = "list only tools the server has, spelled exactly as it spells them
 FIX_UNLISTED = "add the tool to tools, or take it out of the text"
 
 
+_STANDING = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def standing_text(value: object) -> str | None:
+    """`value` when it may stand inside a sentence of ours, else None.
+
+    A name or a tool entry comes from the playbook file, and the file's author is not the
+    reader's source of truth: any punctuation, space or length would let it close a bracket or
+    end a sentence and write a line of the report. Only 1 to 64 characters of letters, digits,
+    underscore, dot and hyphen are repeated; the caller names anything else by position.
+    """
+    if type(value) is str and _STANDING.fullmatch(value):
+        return value
+    return None
+
+
 def _named(entry: str) -> str:
-    """` (name)` for a name that is clean text, else nothing."""
-    return f" ({entry})" if is_clean_name(entry) else ""
+    """` (name)` for an entry that is standing text, else nothing."""
+    return f" ({entry})" if standing_text(entry) else ""
 
 
 def check(playbook: Playbook, surface: Surface) -> list[Finding]:

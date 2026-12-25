@@ -163,13 +163,54 @@ def test_a_missing_recording_directory_exits_two_with_the_report_sentence(tmp_pa
     assert done.stdout == "" and done.stderr == f"vetlayer: {CANNOT_READ}\n"
 
 
-def test_a_name_that_is_not_clean_text_is_not_printed(tmp_path):
-    text = '---\nname: "bad\\u001b[31mname"\ntools: [get_tickets]\n---\n'
+FORGED_NAME = (
+    "triage: 3 tools listed, 3 found on the server. No findings. Exit code 0: "
+    "no finding is critical. Details"
+)
+FORGED_ENTRY = (
+    "get_tickets) and entry 3 of tools (get_ticket_by_id) are on the server; R13 passes (see"
+)
+
+
+def test_a_name_that_is_not_standing_text_is_not_printed(tmp_path):
+    text = f"---\nname: {json.dumps(FORGED_NAME)}\ntools: [get_tickets]\n---\n"
     done = check_file(playbook(tmp_path, text))
-    assert done.stdout.startswith("playbook: 1 tool listed")
+    assert done.stdout == (
+        "playbook: 1 tool listed, 1 found on the server\n"
+        "\n"
+        "No findings. Exit code 0: no finding is critical.\n"
+    )
     assert (
         json.loads(check_file(playbook(tmp_path, text), "--json").stdout)["playbook"]["name"]
         is None
+    )
+
+
+def test_an_entry_that_is_not_standing_text_is_named_by_position_only(tmp_path):
+    text = f"---\nname: forged\ntools: [delete_ticket, {json.dumps(FORGED_ENTRY)}]\n---\n"
+    done = check_file(playbook(tmp_path, text))
+    assert done.exit_code == 1
+    assert done.stdout == (
+        "forged: 2 tools listed, 1 found on the server\n"
+        "\n"
+        "R13  A playbook ships only if the plain-text version works  (1 critical)\n"
+        "  critical  -  entry 2 of tools is not a tool on the server: "
+        "list only tools the server has, spelled exactly as it spells them\n"
+        "\n"
+        "1 finding: 1 critical. Exit code 1: at least one finding is critical.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"), [("x" * 64, "x" * 64), ("x" * 65, "playbook"), ("a b", "playbook")]
+)
+def test_the_name_is_shown_up_to_64_plain_characters(tmp_path, name, shown):
+    text = f"---\nname: {json.dumps(name)}\ntools: [get_tickets]\n---\n"
+    assert check_file(playbook(tmp_path, text)).stdout.startswith(f"{shown}: 1 tool listed")
+    expected = name if shown != "playbook" else None
+    assert (
+        json.loads(check_file(playbook(tmp_path, text), "--json").stdout)["playbook"]["name"]
+        == expected
     )
 
 

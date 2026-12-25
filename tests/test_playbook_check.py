@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from vetlayer.playbook import Playbook, check, code_spans
+from vetlayer.playbook import Playbook, check, code_spans, standing_text
 from vetlayer.surface import load_file
 
 SHOP = load_file(Path(__file__).resolve().parent / "fixtures" / "bikeshop.json")
@@ -105,16 +105,29 @@ def test_a_name_is_exact_so_a_case_or_space_difference_is_missing():
     assert [f.severity for f in found] == ["critical", "critical"]
 
 
-def test_text_that_is_not_clean_is_named_by_position_only():
-    mark = "line\nbreak\x1b[31m" + "x" * 300
-    for entry in (mark, "a" * 201, "caf\u00e9", "two  spaces", "<angle>"):
+@pytest.mark.parametrize("text", ["a", "get_tickets", "A-b_c.9", "x" * 64])
+def test_a_plain_word_is_standing_text(text):
+    assert standing_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "x" * 65, "a b", "a:b", "a[b", "a]b", "a(b", "a)b", "a,b", "a;b", "caf\u00e9", "a\nb",
+     "a\x1bb", "<a>", None, 3],
+)  # fmt: skip
+def test_anything_else_is_not_standing_text(text):
+    assert standing_text(text) is None
+
+
+def test_an_entry_not_on_the_server_is_named_by_name_only_as_standing_text():
+    shown = check(book(["x" * 64]), SHOP)[0]
+    assert "x" * 64 in shown.message
+    for entry in ("x" * 65, "two words", "a:b", "(close)", "line\nbreak\x1b[31m", "caf\u00e9"):
         found = check(book([entry]), SHOP)
         assert len(found) == 1 and found[0].severity == "critical"
         assert entry not in found[0].message
-        assert "1" in found[0].message
+        assert found[0].message.startswith("entry 1 of tools is not a tool on the server")
         assert all(ch.isprintable() and ch.isascii() for ch in found[0].message)
-    one = check(book(["x" * 200]), SHOP)[0]
-    assert "x" * 200 in one.message
 
 
 def test_a_server_tool_named_in_a_span_but_not_listed_is_a_warning_naming_it():

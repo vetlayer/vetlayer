@@ -17,9 +17,8 @@ from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
-from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook
+from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
 from vetlayer.proxy import stdio as proxy_stdio
-from vetlayer.record import is_clean_name
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
 from vetlayer.report import ReportError, make_report, render_json, render_text
 from vetlayer.report_json import report_json
@@ -813,7 +812,7 @@ def playbook_test(
         except ReportError as exc:
             typer.echo(f"vetlayer: {exc}", err=True)
             raise typer.Exit(2) from None
-    shown_name = book.name if book.name and is_clean_name(book.name) else None
+    shown_name = standing_text(book.name)
     if as_json:
         report = _playbook_json(shown_name, listed, found, findings, sessions)
     else:
