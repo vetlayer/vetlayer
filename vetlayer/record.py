@@ -114,8 +114,9 @@ The doors:
    letter or digit, else as a marker. Each can therefore carry up to 64 characters of that
    alphabet chosen by the peer. In a session with the guard on, one that holds something in the
    shape of a confirmation token is a marker too (see "The token parameter"). A protocol
-   version is written when it is `YYYY-MM-DD` or a dotted number of at most three parts of at most four digits, else `"other"`. Capability
-   names are written only from the SDK's fixed set.
+   version is written when it is `YYYY-MM-DD` or a dotted number of at most three parts of at
+   most four digits, else `"other"`. Capability names are written only from the SDK's fixed
+   set.
 
    Each side's identity is written once per session, on the event of the first message that
    carries it, in the fields `client` and `protocol` of a request event and `server` of a
@@ -1011,9 +1012,10 @@ class Recorder:
     a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
     string that is not empty. With `token_param`, the argument of that name is never written,
     nor a name or version in a token's shape (see "The token parameter" in the module
-    docstring). An unusable directory of any kind never raises; the recorder then only counts dropped events. After a failed write the next line
-    starts on a new line, so a torn line stands alone (a blank line is possible). There is no
-    parameter for headers, URLs, environment variables or a command line.
+    docstring). An unusable directory of any kind never raises; the recorder then only counts
+    dropped events. After a failed write the next line starts on a new line, so a torn line
+    stands alone (a blank line is possible). There is no parameter for headers, URLs,
+    environment variables or a command line.
     """
 
     def __init__(
