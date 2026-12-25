@@ -42,8 +42,10 @@ is a tool result with `isError` true and one fixed sentence from `REFUSALS`, whi
 repeats anything the client sent.
 """
 
+import json
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -59,6 +61,7 @@ __all__ = [
     "Decision",
     "Guard",
     "GuardConfig",
+    "proposal",
 ]
 
 KINDS = ("forward", "rewrite", "answer", "drop")
@@ -125,6 +128,9 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
 
 MIN_EXPIRES_S = 30
 MAX_EXPIRES_S = 3600
+MAX_VALUE_CHARS = 200
+MAX_PROPOSAL_CHARS = 4000
+MAX_TEMPLATE_CHARS = 3000
 
 _CALL = "tools/call"
 _CALL_FOLDED = fold(_CALL)
@@ -258,6 +264,166 @@ class GuardConfig:
             )
         object.__setattr__(self, "proposals", proposals)
         object.__setattr__(self, "idempotency", idempotency)
+
+
+_BOX = "\ufffd"
+_REPLACED_NOTE = "Characters that cannot be shown were replaced with " + _BOX + "."
+_NOT_GIVEN = "[not given]"
+
+
+def _clean(text: str, keep: str = "") -> str:
+    """`text` with every character a person cannot be shown safely replaced by U+FFFD: those
+    whose Unicode category starts with `C` (controls, format characters such as directional
+    overrides and zero-width characters, surrogates, private use, unassigned) and the line and
+    paragraph separators. Characters in `keep` are left alone."""
+    out: list[str] = []
+    for char in text:
+        category = unicodedata.category(char)
+        unshowable = category[0] == "C" or category in ("Zl", "Zp")
+        out.append(_BOX if unshowable and char not in keep else char)
+    return "".join(out)
+
+
+def _cut(text: str) -> tuple[str, str]:
+    """The first MAX_VALUE_CHARS characters of `text`, and the fixed words that say how many
+    were left out (empty when none were)."""
+    if len(text) <= MAX_VALUE_CHARS:
+        return text, ""
+    return text[:MAX_VALUE_CHARS], _cut_note(len(text) - MAX_VALUE_CHARS)
+
+
+def _cut_note(left_out: int) -> str:
+    return " [cut; characters left out: " + str(left_out) + "]"
+
+
+def _piece(text: str) -> tuple[str, bool]:
+    """`text` as a proposal shows it, cut and then cleaned, and whether cleaning changed it."""
+    head, note = _cut(text)
+    cleaned = _clean(head)
+    return cleaned + note, cleaned != head
+
+
+def _json(value: object) -> str:
+    """A value as compact JSON, keys sorted, characters outside ASCII as they are."""
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+
+
+def proposal(config: GuardConfig, tool: str, arguments: dict[str, Any]) -> str:
+    """What a person is shown for a held call of `tool` with `arguments`.
+
+    Client text is shown to a person here, so it is cut and cleaned first. A value is rendered
+    as compact JSON with sorted keys, cut at 200 characters with the number left out stated,
+    and cleaned: every character whose Unicode category starts with `C`, and every line or
+    paragraph separator, becomes U+FFFD. JSON has already escaped the ASCII controls, so a
+    newline inside a value is the two characters of its escape. An argument name and the tool
+    name are cut and cleaned the same way, without the JSON.
+
+    Without a template for the tool: a first line with the tool name, then one line per
+    top-level argument, `name: value`, in the client's order, or a line that says there are no
+    arguments.
+
+    With a template: the text of the template, each `{name}` replaced by the rendered value of
+    the top-level argument `name`, or by fixed words when the call has none. The template's own
+    text is cleaned too, line feeds aside, and the rendering is cut at 3,000 characters. Then
+    one line names every top-level argument that is not shown above it. A rendered value is
+    never read again as a template, and no text is ever given to `str.format`, to `%` or to
+    any other evaluation.
+
+    The whole proposal is at most 4,000 characters. A proposal that left anything out says so:
+    a cut value or name says how many characters, the lines say how many arguments are not
+    shown or not named, and a last line says that characters were replaced.
+    """
+    if type(arguments) is not dict or any(type(name) is not str for name in arguments):
+        raise TypeError("arguments are a dict with string keys")
+    template = config.proposals.get(tool)
+    if template is None:
+        return _listed(tool, arguments)
+    return _templated(_scan(template), arguments)
+
+
+def _tail(not_shown: int, replaced: bool) -> list[str]:
+    """The closing lines of a proposal without a template."""
+    lines = []
+    if not_shown:
+        lines.append("Arguments not shown: " + str(not_shown) + ".")
+    if replaced:
+        lines.append(_REPLACED_NOTE)
+    return lines
+
+
+def _listed(tool: str, arguments: dict[str, Any]) -> str:
+    head, replaced = _piece(tool)
+    lines = ["Tool: " + head]
+    if not arguments:
+        return "\n".join([*lines, "No arguments.", *_tail(0, replaced)])
+    length = len(lines[0])
+    for index, (name, value) in enumerate(arguments.items()):
+        shown_name, in_name = _piece(name)
+        shown_value, in_value = _piece(_json(value))
+        line = shown_name + ": " + shown_value
+        with_line = replaced or in_name or in_value
+        closing = _tail(len(arguments) - index - 1, with_line)
+        if length + 1 + len(line) + sum(1 + len(item) for item in closing) > MAX_PROPOSAL_CHARS:
+            break
+        lines.append(line)
+        length += 1 + len(line)
+        replaced = with_line
+    return "\n".join([*lines, *_tail(len(arguments) - (len(lines) - 1), replaced)])
+
+
+def _templated(parts: tuple[tuple[bool, str], ...], arguments: dict[str, Any]) -> str:
+    # `shown` and `given` are the same text after and before cleaning, of equal length, so
+    # comparing their kept parts says whether a replaced character is among what is shown.
+    shown: list[str] = []
+    given: list[str] = []
+    length = 0
+    ends: list[tuple[str, int]] = []
+    for is_placeholder, text in parts:
+        if not is_placeholder:
+            shown.append(_clean(text, keep="\n"))
+            given.append(text)
+        elif text in arguments:
+            head, note = _cut(_json(arguments[text]))
+            shown.append(_clean(head) + note)
+            given.append(head + note)
+        else:
+            shown.append(_NOT_GIVEN)
+            given.append(_NOT_GIVEN)
+        length += len(shown[-1])
+        if is_placeholder and text in arguments:
+            ends.append((text, length))
+    kept = min(length, MAX_TEMPLATE_CHARS)
+    body = "".join(shown)[:kept]
+    replaced = body != "".join(given)[:kept]
+    if length > kept:
+        body += _cut_note(length - kept)
+    whole = {name for name, end in ends if end <= kept}
+    rest = [name for name in arguments if name not in whole]
+    if not rest:
+        return "\n".join([body, *([_REPLACED_NOTE] if replaced else [])])
+    named: list[str] = []
+    line = ""
+    for index, name in enumerate(rest):
+        piece, in_name = _piece(name)
+        candidate = _not_shown_line([*named, piece], len(rest) - index - 1)
+        note = 1 + len(_REPLACED_NOTE) if replaced or in_name else 0
+        if len(body) + 1 + len(candidate) + note > MAX_PROPOSAL_CHARS:
+            break
+        named.append(piece)
+        line = candidate
+        replaced = replaced or in_name
+    if len(named) < len(rest):
+        line = _not_shown_line(named, len(rest) - len(named))
+    return "\n".join([body, line, *([_REPLACED_NOTE] if replaced else [])])
+
+
+def _not_shown_line(named: list[str], not_named: int) -> str:
+    line = "Arguments not shown above: " + ", ".join(named) + "."
+    if not_named:
+        line += " More not named: " + str(not_named) + "."
+    return line
 
 
 @dataclass(frozen=True)

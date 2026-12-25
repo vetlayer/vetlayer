@@ -1,0 +1,384 @@
+"""The proposal: what a person is shown for a held call, and what is done to client text first."""
+
+import json
+import unicodedata
+
+import pytest
+from test_record_property import PIECES
+
+import vetlayer.guard as guard_module
+from vetlayer.guard import GuardConfig, proposal
+
+TOOLS = frozenset({"delete_ticket", "post_tickets", "put_ticket_by_id"})
+BOX = "\ufffd"
+REPLACED = "Characters that cannot be shown were replaced with " + BOX + "."
+
+
+def config(template: str | None = None, tool: str = "delete_ticket") -> GuardConfig:
+    return GuardConfig(tools=TOOLS, proposals={} if template is None else {tool: template})
+
+
+def shown(arguments: dict, template: str | None = None, tool: str = "delete_ticket") -> str:
+    return proposal(config(template, tool), tool, arguments)
+
+
+def unshowable(text: str) -> list[str]:
+    """The characters of `text` a proposal must never hold, the line feed aside."""
+    return [
+        char
+        for char in text
+        if char != "\n"
+        and (unicodedata.category(char)[0] == "C" or unicodedata.category(char) in ("Zl", "Zp"))
+    ]
+
+
+# Without a template
+
+
+def test_the_tool_then_one_line_per_argument_in_the_clients_order():
+    text = shown({"ticket_id": 7, "reason": "duplicate", "force": True, "note": None})
+    assert text == 'Tool: delete_ticket\nticket_id: 7\nreason: "duplicate"\nforce: true\nnote: null'
+
+
+def test_a_call_without_arguments_says_so():
+    assert shown({}) == "Tool: delete_ticket\nNo arguments."
+
+
+def test_values_are_compact_json_with_sorted_keys_and_their_own_letters():
+    text = shown({"ticket": {"b": [1, 2.5, {"z": None, "a": "caf\u00e9 \u4e2d"}], "a": False}})
+    assert text == (
+        'Tool: delete_ticket\nticket: {"a":false,"b":[1,2.5,{"a":"caf\u00e9 \u4e2d","z":null}]}'
+    )
+
+
+def test_numbers_that_differ_as_json_are_shown_differently():
+    text = shown({"a": 1, "b": 1.0, "c": True, "d": "1", "e": 10**30, "f": -0.0, "g": 1e100})
+    assert text.split("\n")[1:] == [
+        "a: 1",
+        "b: 1.0",
+        "c: true",
+        'd: "1"',
+        "e: 1000000000000000000000000000000",
+        "f: -0.0",
+        "g: 1e+100",
+    ]
+
+
+def test_a_value_of_200_characters_is_whole_and_a_longer_one_is_cut_with_the_count():
+    whole = shown({"note": "x" * 198})  # 200 with its quotes
+    assert whole == 'Tool: delete_ticket\nnote: "' + "x" * 198 + '"'
+    cut = shown({"note": "x" * 199})
+    assert cut == 'Tool: delete_ticket\nnote: "' + "x" * 199 + " [cut; characters left out: 1]"
+    long = shown({"note": "y" * 100_000})
+    assert long == 'Tool: delete_ticket\nnote: "' + "y" * 199 + " [cut; characters left out: 99802]"
+
+
+def test_a_structured_value_is_cut_like_any_other():
+    text = shown({"items": list(range(1000))})
+    line = text.split("\n")[1]
+    rendered = json.dumps(list(range(1000)), separators=(",", ":"))
+    assert (
+        line == "items: " + rendered[:200] + f" [cut; characters left out: {len(rendered) - 200}]"
+    )
+
+
+def test_an_argument_name_is_cut_the_same_way():
+    assert shown({"k" * 200: 1}) == "Tool: delete_ticket\n" + "k" * 200 + ": 1"
+    text = shown({"k" * 260: 1})
+    assert text == "Tool: delete_ticket\n" + "k" * 200 + " [cut; characters left out: 60]: 1"
+
+
+@pytest.mark.parametrize(
+    ("char", "name"),
+    [
+        ("\u202e", "a right-to-left override"),
+        ("\u200b", "a zero-width space"),
+        ("\u0085", "a next-line control"),
+        ("\u007f", "a delete control"),
+        ("\u2028", "a line separator"),
+        ("\u2029", "a paragraph separator"),
+        ("\ue000", "a private-use character"),
+        ("\ufeff", "a byte order mark"),
+        ("\U000e0041", "a tag character"),
+        ("\uffff", "a noncharacter"),
+        ("\ud800", "a lone surrogate"),
+        ("\u2066", "a directional isolate"),
+    ],
+)
+def test_a_character_that_cannot_be_shown_is_replaced_and_the_proposal_says_so(char, name):
+    in_value = shown({"note": "pay" + char + "load"})
+    assert in_value == 'Tool: delete_ticket\nnote: "pay' + BOX + 'load"\n' + REPLACED
+    in_name = shown({"no" + char + "te": 1})
+    assert in_name == "Tool: delete_ticket\nno" + BOX + "te: 1\n" + REPLACED
+    nested = shown({"note": {"k" + char: [char]}})
+    assert nested == 'Tool: delete_ticket\nnote: {"k' + BOX + '":["' + BOX + '"]}\n' + REPLACED
+
+
+def test_a_control_character_json_escapes_is_shown_as_its_escape():
+    """A NUL, a newline and an escape inside a value arrive as JSON escapes: visible text."""
+    text = shown({"note": "a\x00b\nc\x1b[31md\te"})
+    assert text == 'Tool: delete_ticket\nnote: "a\\u0000b\\nc\\u001b[31md\\te"'
+
+
+def test_a_control_character_in_a_name_is_replaced():
+    text = shown({"a\x00b\nc\rd\te\x1bf": 1})
+    name = "a" + BOX + "b" + BOX + "c" + BOX + "d" + BOX + "e" + BOX + "f"
+    assert text == "Tool: delete_ticket\n" + name + ": 1\n" + REPLACED
+
+
+def test_a_name_cannot_start_a_line_of_its_own():
+    text = shown({"ticket_id: 7\nforce": True})
+    assert text.split("\n") == [
+        "Tool: delete_ticket",
+        "ticket_id: 7" + BOX + "force: true",
+        REPLACED,
+    ]
+
+
+def test_a_replaced_character_beyond_the_cut_is_not_reported():
+    text = shown({"note": "x" * 300 + "\u202e"})
+    assert REPLACED not in text
+    assert BOX not in text
+
+
+def test_the_replacement_character_itself_is_left_alone_and_not_reported():
+    assert shown({"note": BOX}) == 'Tool: delete_ticket\nnote: "' + BOX + '"'
+
+
+def test_the_tool_name_is_cleaned_and_cut_too():
+    made = GuardConfig(tools=frozenset({"del\u202eete", "t" * 300}))
+    assert (
+        proposal(made, "del\u202eete", {}) == "Tool: del" + BOX + "ete\nNo arguments.\n" + REPLACED
+    )
+    assert proposal(made, "t" * 300, {}) == (
+        "Tool: " + "t" * 200 + " [cut; characters left out: 100]\nNo arguments."
+    )
+
+
+FORMAT_SYNTAX = [
+    "{0.__class__}",
+    "{ticket_id}",
+    "{ticket_id.__class__.__mro__}",
+    "{0}",
+    "{}",
+    "{{}}",
+    "%s",
+    "%(ticket_id)s",
+    "%n",
+    "${ticket_id}",
+    "{ticket_id!r:>99999}",
+]
+
+
+@pytest.mark.parametrize("text", FORMAT_SYNTAX)
+def test_format_syntax_in_a_value_or_a_name_is_text(text):
+    assert shown({"ticket_id": 7, "note": text}) == (
+        "Tool: delete_ticket\nticket_id: 7\nnote: " + json.dumps(text)
+    )
+    assert shown({"ticket_id": 7, text: 1}) == "Tool: delete_ticket\nticket_id: 7\n" + text + ": 1"
+
+
+@pytest.mark.parametrize("text", FORMAT_SYNTAX)
+def test_format_syntax_in_a_value_is_text_under_a_template_too(text):
+    """A rendered value is not scanned again: `{ticket_id}` inside a value stays as it is."""
+    out = shown({"ticket_id": 7, "note": text}, "Delete {ticket_id}: {note} ({ticket_id})")
+    assert out == "Delete 7: " + json.dumps(text) + " (7)"
+    named = shown({"ticket_id": 7, text: 1}, "Delete {ticket_id}")
+    assert named == "Delete 7\nArguments not shown above: " + text + "."
+
+
+def test_the_renderer_does_not_use_format_or_percent_on_text():
+    source = open(guard_module.__file__, encoding="utf-8").read()
+    assert ".format(" not in source
+    assert ".format_map(" not in source
+    assert "Template(" not in source
+    assert '" %' not in source and "' %" not in source
+
+
+# The whole proposal
+
+
+def lines_of(count: int, width: int = 40) -> dict:
+    return {f"k{index:04d}": "v" * width for index in range(count)}
+
+
+def test_the_proposal_is_at_most_4000_characters_and_says_how_many_arguments_it_left_out():
+    arguments = lines_of(500)
+    text = shown(arguments)
+    assert len(text) <= 4000
+    lines = text.split("\n")
+    assert lines[0] == "Tool: delete_ticket"
+    kept = lines[1:-1]
+    assert kept == [f'k{index:04d}: "{"v" * 40}"' for index in range(len(kept))]
+    assert lines[-1] == f"Arguments not shown: {500 - len(kept)}."
+    assert 60 < len(kept) < 500
+    # One more line would not have fitted.
+    more = "\n".join([*lines[:-1], f'k{len(kept):04d}: "{"v" * 40}"', lines[-1]])
+    assert len(more) > 4000
+
+
+def exact(total: int) -> dict:
+    """Arguments whose proposal is exactly `total` characters long when nothing is left out."""
+    head = len("Tool: delete_ticket")
+    arguments: dict[str, str] = {}
+    length = head
+    index = 0
+    while total - length > 150:
+        arguments[f"k{index:03d}"] = "v" * 90  # "\nkNNN: " + quotes + 90 = 99
+        length += 99
+        index += 1
+    rest = total - length - len('\nlast: ""')
+    arguments["last"] = "w" * rest
+    return arguments
+
+
+def test_a_proposal_of_exactly_4000_characters_is_whole_and_one_more_is_not():
+    whole = shown(exact(4000))
+    assert len(whole) == 4000
+    assert "Arguments not shown" not in whole
+    over = shown(exact(4001))
+    assert len(over) <= 4000
+    assert over.split("\n")[-1] == "Arguments not shown: 1."
+    assert over.split("\n")[:-1] == whole.split("\n")[:-1]
+
+
+def test_cut_values_cut_names_and_replaced_characters_still_fit():
+    arguments = {("n\u202e" * 150) + str(index): "\u200b" * 500 for index in range(200)}
+    text = shown(arguments)
+    assert len(text) <= 4000
+    assert text.split("\n")[-1] == REPLACED
+    assert text.split("\n")[-2].startswith("Arguments not shown: 19")
+    assert unshowable(text) == []
+
+
+def test_ten_thousand_arguments_are_counted():
+    text = shown({f"a{index}": index for index in range(10_000)})
+    assert len(text) <= 4000
+    kept = len(text.split("\n")) - 2
+    assert text.split("\n")[-1] == f"Arguments not shown: {10_000 - kept}."
+
+
+# With a template
+
+
+def test_a_template_shows_the_arguments_it_names():
+    out = shown(
+        {"ticket_id": 7, "reason": "duplicate"}, "Delete ticket {ticket_id} because {reason}."
+    )
+    assert out == 'Delete ticket 7 because "duplicate".'
+
+
+def test_a_template_is_followed_by_one_line_naming_what_it_did_not_show():
+    out = shown({"force": True, "ticket_id": 7, "note": "x"}, "Delete ticket {ticket_id}.")
+    assert out == "Delete ticket 7.\nArguments not shown above: force, note."
+
+
+def test_a_placeholder_without_an_argument_says_so_in_fixed_words():
+    out = shown({"force": True}, "Delete ticket {ticket_id}.")
+    assert out == "Delete ticket [not given].\nArguments not shown above: force."
+
+
+def test_a_template_without_placeholders_names_every_argument():
+    out = shown({"ticket_id": 7}, "Delete a ticket.")
+    assert out == "Delete a ticket.\nArguments not shown above: ticket_id."
+    assert shown({}, "Delete a ticket.") == "Delete a ticket."
+
+
+def test_a_placeholder_may_repeat_and_touch_its_neighbour():
+    out = shown({"a": 1, "b": "x"}, "{a}{b}{a}\n{b}")
+    assert out == '1"x"1\n"x"'
+
+
+def test_only_a_top_level_argument_is_named_by_a_placeholder():
+    out = shown({"ticket": {"id": 7}, "id": 8}, "Delete {id} of {ticket}")
+    assert out == 'Delete 8 of {"id":7}'
+
+
+def test_a_template_value_is_cleaned_and_cut_like_any_other():
+    out = shown({"note": "a\u202eb" + "x" * 300}, "Note {note} end")
+    assert out == (
+        'Note "a' + BOX + "b" + "x" * 196 + " [cut; characters left out: 105] end\n" + REPLACED
+    )
+
+
+def test_the_text_of_a_template_keeps_its_line_feeds_and_nothing_else_that_cannot_be_shown():
+    out = shown({"ticket_id": 7}, "Delete\n\tticket\u202e {ticket_id}\r\n\u2028now")
+    assert out == ("Delete\n" + BOX + "ticket" + BOX + " 7" + BOX + "\n" + BOX + "now\n" + REPLACED)
+
+
+def test_a_name_in_the_not_shown_line_is_cleaned_and_cut():
+    out = shown({"a\nb": 1, "k" * 250: 2, "ticket_id": 7}, "Delete {ticket_id}")
+    assert out == (
+        "Delete 7\nArguments not shown above: a"
+        + BOX
+        + "b, "
+        + "k" * 200
+        + " [cut; characters left out: 50].\n"
+        + REPLACED
+    )
+
+
+def test_an_argument_no_placeholder_can_name_is_in_the_not_shown_line():
+    out = shown({"ticket-id": 7, "": 1, "t\u00efcket": 2}, "Delete {ticket_id}")
+    assert out == "Delete [not given]\nArguments not shown above: ticket-id, , t\u00efcket."
+
+
+def test_a_long_template_is_cut_and_what_fell_away_counts_as_not_shown():
+    template = "Delete {first} " + "x" * 3100 + " {second}"
+    out = shown({"first": 1, "second": 2}, template)
+    assert len(out) <= 4000
+    body, tail = out.split("\n")
+    assert body == ("Delete 1 " + "x" * 2991 + " [cut; characters left out: 111]")
+    assert tail == "Arguments not shown above: second."
+
+
+def test_a_placeholder_the_cut_goes_through_counts_as_not_shown():
+    template = "x" * 2990 + "{note}"
+    out = shown({"note": "abcdefghijklmnop"}, template)
+    body, tail = out.split("\n")
+    assert body == "x" * 2990 + '"abcdefghi' + " [cut; characters left out: 8]"
+    assert tail == "Arguments not shown above: note."
+
+
+def test_many_arguments_a_template_does_not_show_are_named_while_they_fit_then_counted():
+    arguments = {"ticket_id": 7, **{f"extra_{index:04d}": index for index in range(2000)}}
+    out = shown(arguments, "Delete {ticket_id}")
+    assert len(out) <= 4000
+    body, tail = out.split("\n")
+    assert body == "Delete 7"
+    assert tail.startswith("Arguments not shown above: extra_0000, extra_0001, ")
+    named, _, rest = tail.rpartition(". More not named: ")
+    count = len(named.removeprefix("Arguments not shown above: ").split(", "))
+    assert rest == f"{2000 - count}."
+    assert 200 < count < 2000
+
+
+def test_a_long_template_and_many_long_names_still_fit():
+    arguments = {("n\u202e" * 150) + str(index): 1 for index in range(300)}
+    out = shown(arguments, "y" * 5000)
+    assert len(out) <= 4000
+    assert out.split("\n")[-1] == REPLACED
+    assert ". More not named: 29" in out.split("\n")[-2]
+    assert unshowable(out) == []
+
+
+# Hostile text
+
+
+def test_no_hostile_piece_leaves_a_character_that_cannot_be_shown():
+    for piece in PIECES:
+        for arguments in ({"note": piece}, {piece: 1}, {"note": {piece: [piece, {"k": piece}]}}):
+            plain = shown(arguments)
+            assert unshowable(plain) == [], (piece, plain)
+            templated = shown(arguments, "Note {note}.")
+            assert unshowable(templated) == [], (piece, templated)
+            assert len(plain) <= 4000 and len(templated) <= 4000
+
+
+def test_the_input_is_not_changed():
+    arguments = {"ticket_id": 7, "note": {"b": [1, 2], "a": "x\u202e"}}
+    before = json.dumps(arguments)
+    shown(arguments)
+    shown(arguments, "Delete {ticket_id}")
+    assert json.dumps(arguments) == before
+    assert list(arguments) == ["ticket_id", "note"]
