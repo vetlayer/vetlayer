@@ -27,7 +27,6 @@ def test_a_deprecation_warning_from_the_package_is_an_error(module):
 @pytest.mark.parametrize("module", ["mcp.client", "vetlayerish", "tests.test_x"])
 def test_a_deprecation_warning_from_elsewhere_is_not(module):
     with warnings.catch_warnings(record=True) as seen:
-        warnings.simplefilter("default")
         warn_from(module)
     assert len(seen) == 1
 
