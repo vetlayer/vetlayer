@@ -1,5 +1,6 @@
 """Command line entry point."""
 
+import math
 import os
 from collections import Counter
 from datetime import UTC, datetime
@@ -104,8 +105,11 @@ def _repeats_header(headers: list[tuple[str, str]], *texts: str) -> bool:
 
 
 def _positive(value: float) -> float:
+    """A `--timeout`: greater than zero and finite, so that no server can be waited on forever."""
     if not value > 0:
         raise typer.BadParameter("must be greater than zero.")
+    if not math.isfinite(value):
+        raise typer.BadParameter("must be a finite number.")
     return value
 
 
@@ -586,14 +590,18 @@ def report(
     listed and never called, repeated identical calls, and the pairing of responses with
     requests (the sessions in which it stopped and the responses recorded as unpaired). A
     session is in the window when its last recorded event is at or after --since, and is then
-    counted whole. Exits 0 when the report was made and 2 when the directory or the index cannot
-    be used or --since is not accepted.
+    counted whole. When the folder holds more session files than the index reads, one line on
+    stderr gives both counts. Exits 0 when the report was made and 2 when the directory or the
+    index cannot be used or --since is not accepted.
     """
     try:
         result = make_report(directory, since, _now())
     except ReportError as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
+    if result.session_files > result.session_files_read:
+        counts = f"{result.session_files} in the folder, {result.session_files_read} read"
+        typer.echo(f"vetlayer: {OVER_CAP} ({counts})", err=True)
     left_out = result.skipped + (result.ids_left_out if as_json else 0)
     if left_out:
         typer.echo(
