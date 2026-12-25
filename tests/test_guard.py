@@ -279,7 +279,10 @@ def test_the_ten_refusals_are_these_sentences():
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
             "another one without being it. "
-            "Send the request again with every key and name spelled exactly."
+            "Send the request again with every key and name spelled exactly. "
+            "If they already are, this request cannot be made here, because a name in it is too "
+            "close to that of a guarded tool or to a name VetLayer uses. "
+            "Tell the user, and do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
@@ -1104,6 +1107,34 @@ def test_a_name_with_other_letters_or_digits_is_another_tool(name):
     made = make()
     assert_forwarded(made.decide(call(name, {"ticket_id": 7})))
     assert made.forwarded_calls == 1
+
+
+@pytest.mark.parametrize("name", ["delete-ticket", "deleteTicket"])
+def test_a_tool_the_server_lists_under_a_name_too_close_is_told_what_to_do(name):
+    """The agent spelled the name as the server lists it, so to spell it exactly changes
+    nothing: the text says so, and names nothing of the request."""
+    made = make()
+    for _ in range(2):
+        decision = made.decide(call(name, {"ticket_id": MARK}))
+        assert_refused(decision, "lookalike")
+        text = decision.message["result"]["content"][0]["text"]
+        assert text.endswith(
+            "If they already are, this request cannot be made here, because a name in it is too "
+            "close to that of a guarded tool or to a name VetLayer uses. "
+            "Tell the user, and do not try again."
+        )
+        assert name not in text and "delete_ticket" not in text and MARK not in text
+
+
+def test_a_tool_the_server_lists_under_a_name_too_close_works_once_it_is_guarded_too():
+    tokens = Tokens()
+    names = ("delete_ticket", "delete-ticket", "deleteTicket")
+    made = make(tokens=tokens, tools=frozenset(names))
+    for number, name in enumerate(names):
+        hold(made, name, ARGS)
+        decision = made.decide(confirming(name, ARGS, tokens.token(number)))
+        assert decision.guard == "confirmed" and decision.tool == name
+        assert decision.message["params"] == {"name": name, "arguments": ARGS}
 
 
 def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
@@ -3197,6 +3228,7 @@ def test_the_specification_states_its_limits():
         "a server may match names loosely",
         "a name written with look-alike letters of another alphabet",
         "`c++_run` and `c#_run`",
+        "It can be called again only when it is on the list of guarded tools itself",
         "differ only in a vowel sign",
         "newer than the Python that runs the guard cannot be called",
         "What bounds the time of a decision is the length of the line",

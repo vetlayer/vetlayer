@@ -1116,6 +1116,19 @@ def test_without_a_guard_table_a_keep_entry_may_name_any_argument(tmp_path):
     assert load_config(put(tmp_path, text)).allowlist == Allowlist.parse(entries)
 
 
+def test_two_names_with_one_fold_are_two_guarded_tools_of_the_file(tmp_path):
+    """As a server may list them: each is held and confirmed under its own name."""
+    names = ["delete_ticket", "delete-ticket"]
+    found = loaded(tmp_path, guard(f"tools = {json.dumps(names)}"))
+    assert found.tools == frozenset(names)
+    tokens = Tokens()
+    made = Guard(found, Clock(), tokens)
+    for number, name in enumerate(names):
+        assert made.decide(call(name, ARGS)).guard == "held"
+        confirmed = made.decide(call(name, {**ARGS, "confirm_token": tokens.token(number)}, 2))
+        assert (confirmed.guard, confirmed.tool) == ("confirmed", name)
+
+
 def test_the_word_guard_in_a_comment_or_a_keep_entry_is_not_a_guard_table(tmp_path):
     text = '# [guard]\n[record]\nkeep = ["guard:args.guard", "*:result.guard"]  # guard\n'
     made = load_config(put(tmp_path, text))

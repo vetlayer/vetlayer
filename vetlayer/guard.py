@@ -144,8 +144,9 @@ too, so names that differ only by underscores, hyphens, dashes or spaces look al
 are look-alikes of it. The reason is that a server may match names loosely: one that takes
 `delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
 The cost is that an unguarded tool whose name differs from a guarded one only that way cannot
-be called while the guard is on. It can be put on the list of guarded tools, where its name is
-matched exactly and its calls are held. Keys, the method and the token parameter keep the
+be called while the guard is on, however exactly a client spells it. It can be called again only
+when it is on the list of guarded tools itself, where its name is matched exactly and its calls
+are held. Keys, the method and the token parameter keep the
 underscore of the fold. A guarded name with no letter and no digit, such as `___`, folds to
 nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
 
@@ -371,7 +372,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
             "another one without being it. "
-            "Send the request again with every key and name spelled exactly."
+            "Send the request again with every key and name spelled exactly. "
+            "If they already are, this request cannot be made here, because a name in it is too "
+            "close to that of a guarded tool or to a name VetLayer uses. "
+            "Tell the user, and do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
