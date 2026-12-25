@@ -51,6 +51,16 @@ def test_the_help_of_the_command_names_its_options():
     assert "--dir" in out
 
 
+def test_the_page_opens_by_saying_the_command_is_not_released():
+    lines = (ROOT / "docs" / "playbook.md").read_text(encoding="utf-8").splitlines()
+    assert lines[:4] == [
+        "# Playbooks",
+        "",
+        "`vetlayer playbook test` is not released yet and may change.",
+        "",
+    ]
+
+
 def test_the_command_is_not_in_the_readme():
     assert "playbook" not in (ROOT / "README.md").read_text().lower()
 

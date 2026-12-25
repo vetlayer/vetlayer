@@ -24,8 +24,10 @@ KEY_SENTENCE = "Each run used a key with the narrowest scope the vendor's dashbo
 LINT_SENTENCE = (
     "A lint run connects, asks for the tool list and disconnects. It never calls a tool."
 )
+EXAMPLES_URL = "https://github.com/vetlayer/vetlayer/blob/main/docs/examples"
 POINTER_SENTENCE = (
-    "The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys)."
+    "The exact request sequence is in "
+    f"[docs/examples/README.md]({EXAMPLES_URL}/README.md#the-keys)."
 )
 READ_ONLY_KEY_CLAIMS = [r"read-only key", r"key was read-only", r"keys were read-only"]
 
@@ -109,7 +111,7 @@ def test_no_token_shaped_text_in_reports(path):
 
 
 def _section(readme: str) -> str:
-    m = re.search(r"^## Three real reports\n(.*?)(?=^## |^Status:|\Z)", readme, re.M | re.S)
+    m = re.search(r"^## Three real reports\n(.*?)(?=^## |^License:|\Z)", readme, re.M | re.S)
     assert m, "README.md has no '## Three real reports' section"
     return m.group(1)
 
@@ -118,7 +120,7 @@ def _section(readme: str) -> str:
 def test_readme_section_links_and_numbers(host):
     section = _section(_read(ROOT / "README.md"))
     for name in ("report.json", "report.md"):
-        link = f"](docs/examples/{host}/{name})"
+        link = f"]({EXAMPLES_URL}/{host}/{name})"
         assert link in section
         assert (ROOT / "docs" / "examples" / host / name).is_file()
     rows = [line for line in section.splitlines() if f"docs/examples/{host}/" in line]
