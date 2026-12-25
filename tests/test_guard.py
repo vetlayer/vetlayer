@@ -452,6 +452,21 @@ def test_decide_line_never_raises():
     assert made.dropped == 4
 
 
+@pytest.mark.parametrize(
+    "max_line",
+    [float("nan"), float("inf"), 65536.0, 1.5, True, False, -1, "65536", None, [65536], IntSub(9)],
+)
+def test_decide_line_refuses_a_cap_that_is_not_exactly_a_non_negative_int(max_line):
+    """A cap of another type measures nothing: every length is "not over" a NaN."""
+    made = make()
+    line = b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
+    assert_dropped(made.decide_line(line, max_line), "internal")
+    assert_dropped(made.decide_line(b"", max_line), "internal")
+    assert made.dropped == 2
+    assert_forwarded(made.decide_line(line, len(line)))
+    assert_forwarded(made.decide_line(b"", 0))
+
+
 # Row 1: lines a strict reader did not read
 
 

@@ -691,10 +691,14 @@ class Guard:
 
     def decide_line(self, line: bytes, max_line: int) -> Decision:
         """The decision for one line of bytes: `OVERSIZE` when it is longer than `max_line`
-        bytes, else what `parse_message` reads from it. It never raises."""
+        bytes, else what `parse_message` reads from it. A line that is not exactly `bytes`,
+        and a `max_line` that is not exactly an int of 0 or more, give the `internal` drop.
+        It raises no `Exception`."""
         try:
             if type(line) is not bytes:
                 raise TypeError("a line is bytes")
+            if type(max_line) is not int or max_line < 0:
+                raise ValueError("the cap of a line is an int of 0 or more")
             message = OVERSIZE if len(line) > max_line else parse_message(line)
         except Exception:
             return self._check_exception_refuses(None)
