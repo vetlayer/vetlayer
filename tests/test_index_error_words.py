@@ -103,3 +103,59 @@ def test_no_character_of_a_message_is_in_what_is_yielded(tmp_path):
     failed(made, "delete_ticket", PLANTED)
     made.close()
     assert "PLANTED" not in repr(list(error_words(tmp_path)))
+
+
+def edited(made, message):
+    """The session file with the message of its error replaced as the recorder never would."""
+    path = made.recorder.path
+    lines = []
+    for line in path.read_text().splitlines():
+        event = json.loads(line)
+        if event.get("kind") == "response" and event.get("error"):
+            event["error"]["message"] = message
+        lines.append(json.dumps(event))
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_a_message_of_exactly_the_limit_is_kept_and_one_more_is_not(tmp_path):
+    made = session(tmp_path)
+    failed(made, "get_ticket", "a" * MAX_KEPT_STRING)
+    made.close()
+    assert list(error_words(tmp_path)) == [("get_ticket", 1)]
+    edited(made, "a" * (MAX_KEPT_STRING + 1))
+    assert list(error_words(tmp_path)) == [("get_ticket", None)]
+
+
+def test_the_unlisted_marker_is_not_a_message(tmp_path):
+    made = session(tmp_path)
+    failed(made, "get_ticket", "placeholder")
+    made.close()
+    edited(made, "<unlisted>")
+    assert list(error_words(tmp_path)) == [("get_ticket", None)]
+
+
+@pytest.mark.parametrize(
+    ("message", "words"), [("<redacted:4> then text", None), ("see <redacted", 2)]
+)
+def test_only_a_message_that_starts_like_a_marker_is_one(tmp_path, message, words):
+    made = session(tmp_path)
+    failed(made, "get_ticket", "placeholder")
+    made.close()
+    edited(made, message)
+    assert list(error_words(tmp_path)) == [("get_ticket", words)]
+
+
+def test_a_file_that_is_not_a_session_does_not_stop_the_files_after_it(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "0000.jsonl").write_text("not json at all\n")
+    made = session(tmp_path)
+    failed(made, "get_ticket", "no such ticket")
+    made.close()
+    assert sorted(p.name for p in (tmp_path / "sessions").iterdir())[0] == "0000.jsonl"
+    assert list(error_words(tmp_path)) == [("get_ticket", 3)]
+
+
+def test_a_sessions_folder_that_cannot_be_listed_is_an_error_not_an_empty_answer(tmp_path):
+    (tmp_path / "sessions").write_text("a file where the folder should be")
+    with pytest.raises(OSError):
+        list(error_words(tmp_path))

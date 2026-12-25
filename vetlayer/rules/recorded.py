@@ -38,8 +38,10 @@ class Recorded:
 
 
 class Checked(NamedTuple):
-    """The outcome of a rule that may be unable to decide: whether it could check anything, and
-    what it found."""
+    """The outcome of a rule that reads recordings: whether it had anything to check, what it
+    found, and when it did not, the fixed sentence that says why (None when it has no sentence
+    of its own)."""
 
     checked: bool
     findings: list[Finding]
+    note: str | None = None

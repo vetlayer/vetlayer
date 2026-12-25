@@ -885,12 +885,11 @@ def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
 
     The session files are read as `reindex` reads them (the same files, the same checks, one
     session in memory at a time) and nothing is written. Only a tool name the index accepts and
-    a count leave this function: the text of a message is counted and dropped.
+    a count leave this function: the text of a message is counted and dropped. A folder that
+    cannot be listed raises `OSError`; a file that cannot be read is skipped, as `reindex`
+    skips it.
     """
-    try:
-        names, _ = _session_files(directory)
-    except OSError:
-        return
+    names, _ = _session_files(directory)
     for name in names:
         session = _load(directory, name)
         if session is None:

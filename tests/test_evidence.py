@@ -27,6 +27,7 @@ def item(**kwargs):
         {"field": "surface"},
         {"tool": "other", "field": "name"},
         {"field": "description", "start": None, "end": None},
+        {"field": "recording"},
     ],
 )
 def test_accepted_combinations(kwargs):
@@ -48,6 +49,8 @@ def test_accepted_combinations(kwargs):
         {"field": "required", "start": 0, "end": 1},
         {"field": "annotations", "start": 0, "end": 1},
         {"field": "surface", "start": 0, "end": 1},
+        {"field": "recording", "start": 0, "end": 1},
+        {"field": "recording", "parameter": "id"},
         {"field": "parameter", "start": 0, "end": 1},
         {"note": ""},
         {"field": "other"},
