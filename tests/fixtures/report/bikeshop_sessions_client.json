@@ -12,7 +12,7 @@
     "unpaired": 0,
     "first_session_start": "2026-12-25T00:15:58.617Z",
     "last_session_start": "2026-12-25T04:15:38.380Z",
-    "sessions_without_client": 0
+    "sessions_without_client_name": 0
   },
   "tools": [
     {

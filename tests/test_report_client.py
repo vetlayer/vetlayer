@@ -234,7 +234,7 @@ SECTIONS = {
 def settled(value):
     """A section without the count of sessions with no recorded client."""
     if isinstance(value, dict):
-        return {k: v for k, v in value.items() if k != "sessions_without_client"}
+        return {k: v for k, v in value.items() if k != "sessions_without_client_name"}
     return value
 
 
@@ -267,19 +267,23 @@ def test_a_window_alone_still_counts_every_client(tmp_path):
 
 
 def test_the_totals_carry_the_count_only_with_a_client(tmp_path):
-    assert "sessions_without_client" not in totals(source(tmp_path))
-    assert totals(source(tmp_path, client="alpha"))["sessions_without_client"] == 2
+    assert "sessions_without_client_name" not in totals(source(tmp_path))
+    assert totals(source(tmp_path, client="alpha"))["sessions_without_client_name"] == 2
     keys = list(totals(source(tmp_path, client="alpha")))
-    assert keys[-1] == "sessions_without_client"
+    assert keys[-1] == "sessions_without_client_name"
 
 
 def test_the_sessions_without_a_client_are_counted_in_the_window_only(tmp_path):
-    assert totals(source(tmp_path, client="alpha"))["sessions_without_client"] == 2
-    assert totals(source(tmp_path, since=day(3), client="alpha"))["sessions_without_client"] == 1
-    assert totals(source(tmp_path, since=day(5), client="alpha"))["sessions_without_client"] == 0
+    assert totals(source(tmp_path, client="alpha"))["sessions_without_client_name"] == 2
+    assert (
+        totals(source(tmp_path, since=day(3), client="alpha"))["sessions_without_client_name"] == 1
+    )
+    assert (
+        totals(source(tmp_path, since=day(5), client="alpha"))["sessions_without_client_name"] == 0
+    )
     # sessions of another client are left out and not counted
-    assert totals(source(tmp_path, client="beta"))["sessions_without_client"] == 2
-    assert totals(source(tmp_path, client="nobody"))["sessions_without_client"] == 2
+    assert totals(source(tmp_path, client="beta"))["sessions_without_client_name"] == 2
+    assert totals(source(tmp_path, client="nobody"))["sessions_without_client_name"] == 2
 
 
 def test_the_name_is_a_bound_value_never_part_of_the_sql(tmp_path):
@@ -296,7 +300,11 @@ def test_the_name_is_a_bound_value_never_part_of_the_sql(tmp_path):
 
 def test_the_match_is_exact_with_no_pattern_and_no_folding(tmp_path):
     for name in ("Alpha", "alpha ", "alph", "alpha%", "al_ha", "alp*", "ALPHA"):
-        assert totals(source(tmp_path, client=name))["sessions"] == 0, name
+        src = source(tmp_path, client=name)
+        assert totals(src)["sessions"] == 0 and totals(src)["tool_calls"] == 0, name
+        assert build_data(src, "/x") == report_module.empty_data(
+            None, Path("/x"), name, totals(src)["sessions_without_client_name"]
+        ), name
     assert totals(source(tmp_path, client="alpha"))["sessions"] == 2
 
 
@@ -311,7 +319,7 @@ def test_a_client_that_is_not_text_is_skipped_and_counted(tmp_path):
     OPENED.append(connection)
     src = Source(connection, None, "alpha")
     head = totals(src)
-    assert head["sessions"] == 2 and head["sessions_without_client"] == 1
+    assert head["sessions"] == 2 and head["sessions_without_client_name"] == 1
     build_data(src, "/somewhere")
     assert src.skipped == 1
     plain = Source(sqlite3.connect(path), None, None)
@@ -343,15 +351,16 @@ def test_a_session_without_a_client_is_left_out_and_counted(tmp_path):
     data = json.loads(report(tmp_path, "--client", "alpha", "--json").stdout)
     assert data["client"] == "alpha"
     assert data["totals"]["sessions"] == 2 and data["totals"]["tool_calls"] == 2
-    assert data["totals"]["sessions_without_client"] == 1
+    assert data["totals"]["sessions_without_client_name"] == 1
     assert [row["tool"] for row in data["tools"]] == ["get_customers", "list_tickets"]
     text = report(tmp_path, "--client", "alpha").stdout
     assert text.splitlines()[1] == (
-        "Sessions recorded for the client alpha: 2. Sessions with no recorded client, left out: 1."
+        "Sessions recorded for the client alpha: 2. "
+        "Sessions with no recorded client name, left out: 1."
     )
     windowed = report(tmp_path, "--client", "alpha", "--since", "2026-03-04").stdout
     assert (
-        "Sessions recorded for the client alpha: 1. Sessions with no recorded client, left "
+        "Sessions recorded for the client alpha: 1. Sessions with no recorded client name, left "
         "out: 0." in windowed
     )
 
@@ -369,7 +378,7 @@ def test_the_line_sits_directly_under_the_first_lines(tmp_path):
 def test_the_text_without_a_client_is_unchanged(tmp_path):
     shop_sessions(tmp_path)
     data = json.loads(report(tmp_path, "--json").stdout)
-    assert "client" not in data and "sessions_without_client" not in data["totals"]
+    assert "client" not in data and "sessions_without_client_name" not in data["totals"]
     assert "Sessions recorded for the client" not in report(tmp_path).stdout
 
 
@@ -397,7 +406,7 @@ def test_no_session_of_the_client_says_so_and_does_not_deny_the_other_sessions(t
     assert result.stdout == (
         f"No recorded session in {folder_of(tmp_path)} has the recorded client name alpha.\n"
         "Sessions recorded for the client alpha: 0. "
-        "Sessions with no recorded client, left out: 1.\n"
+        "Sessions with no recorded client name, left out: 1.\n"
     )
 
 
@@ -409,7 +418,7 @@ def test_the_same_with_a_window(tmp_path):
         f"No recorded session in {folder_of(tmp_path)} with a last recorded event at or after "
         "2026-03-02T00:00:00.000Z has the recorded client name alpha.\n"
         "Sessions recorded for the client alpha: 0. "
-        "Sessions with no recorded client, left out: 1.\n"
+        "Sessions with no recorded client name, left out: 1.\n"
     )
 
 
@@ -420,7 +429,7 @@ def test_a_folder_with_no_sessions_at_all_says_the_same(tmp_path):
     assert result.stdout == (
         f"No recorded session in {folder_of(tmp_path)} has the recorded client name alpha.\n"
         "Sessions recorded for the client alpha: 0. "
-        "Sessions with no recorded client, left out: 0.\n"
+        "Sessions with no recorded client name, left out: 0.\n"
     )
 
 
@@ -438,7 +447,7 @@ def test_the_json_of_no_session_of_the_client(tmp_path):
     other_clients(tmp_path)
     data = json.loads(report(tmp_path, "--client", "alpha", "--json").stdout)
     assert data["client"] == "alpha" and data["totals"]["sessions"] == 0
-    assert data["totals"]["sessions_without_client"] == 1 and data["tools"] == []
+    assert data["totals"]["sessions_without_client_name"] == 1 and data["tools"] == []
 
 
 def test_without_a_client_the_two_sentences_of_an_empty_report_are_unchanged(tmp_path):
@@ -463,7 +472,7 @@ def copy(tmp_path):
 
 def test_the_committed_sessions_hold_one_client_name(copy):
     data = json.loads(report(copy, "--client", "bikeshop-script", "--json").stdout)
-    assert data["totals"]["sessions"] == 4 and data["totals"]["sessions_without_client"] == 0
+    assert data["totals"]["sessions"] == 4 and data["totals"]["sessions_without_client_name"] == 0
 
 
 def test_the_text_report_for_the_committed_client_matches_its_golden(copy):
@@ -487,13 +496,13 @@ def test_the_filtered_report_is_the_whole_report_plus_the_two_additions(copy):
     filtered = report(copy, "--client", "bikeshop-script").stdout.split("\n")
     line = (
         "Sessions recorded for the client bikeshop-script: 4. "
-        "Sessions with no recorded client, left out: 0."
+        "Sessions with no recorded client name, left out: 0."
     )
     assert filtered[1] == line and filtered[:1] + filtered[2:] == plain
     whole = json.loads(report(copy, "--json").stdout)
     kept = json.loads(report(copy, "--client", "bikeshop-script", "--json").stdout)
     assert kept.pop("client") == "bikeshop-script"
-    assert kept["totals"].pop("sessions_without_client") == 0
+    assert kept["totals"].pop("sessions_without_client_name") == 0
     assert kept == whole
 
 
@@ -514,8 +523,128 @@ def test_render_functions_take_the_data_with_or_without_the_client_keys():
     assert "client" not in empty
     with_client = report_module.empty_data(None, Path("/x"), "alpha", 3)
     assert with_client["client"] == "alpha"
-    assert with_client["totals"]["sessions_without_client"] == 3
+    assert with_client["totals"]["sessions_without_client_name"] == 3
     assert render_text(with_client).splitlines()[1] == (
-        "Sessions recorded for the client alpha: 0. Sessions with no recorded client, left out: 3."
+        "Sessions recorded for the client alpha: 0. "
+        "Sessions with no recorded client name, left out: 3."
     )
     assert json.loads(render_json(with_client))["client"] == "alpha"
+
+
+# A declared column does not change what "exact" means
+
+DECLARATIONS = {
+    "nocase": "client TEXT COLLATE NOCASE",
+    "rtrim": "client TEXT COLLATE RTRIM",
+    "integer": "client INTEGER",
+}
+
+
+def redeclared(path, declaration):
+    """The index at `path` with the `client` column of `sessions` declared as `declaration`."""
+    connection = sqlite3.connect(path)
+    try:
+        (sql,) = connection.execute("SELECT sql FROM sqlite_master WHERE name = 'sessions'")
+        connection.execute("ALTER TABLE sessions RENAME TO old_sessions")
+        connection.execute(sql[0].replace("client TEXT", declaration, 1))
+        connection.execute("INSERT INTO sessions SELECT * FROM old_sessions")
+        connection.execute("DROP TABLE old_sessions")
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def declared_source(tmp_path, kind, clients, client):
+    path = hand_index(tmp_path / f"declared-{kind}.db", **tables())
+    set_clients(path, clients)
+    redeclared(path, DECLARATIONS[kind])
+    connection = sqlite3.connect(path)
+    OPENED.append(connection)
+    return Source(connection, None, client)
+
+
+@pytest.mark.parametrize(
+    ("kind", "other", "name"),
+    [("nocase", "Alpha", "alpha"), ("rtrim", "alpha ", "alpha"), ("integer", 7, "7")],
+)
+def test_the_declaration_of_the_column_cannot_widen_the_match(tmp_path, kind, other, name):
+    clients = {A1: "alpha", A2: "alpha", B: other}
+    if kind == "integer":
+        clients = {A1: 7, A2: "alpha", B: "beta"}
+        mine = {A1}
+    else:
+        mine = {A1, A2}
+    data = build_data(declared_source(tmp_path, kind, clients, name), "/x")
+    expected = report_module.empty_data(None, Path("/x"), name, 2)
+    if kind == "integer":
+        assert data == expected  # a row that is not text is never matched
+        return
+    assert data["totals"]["sessions"] == len(mine)
+    assert {row["tool"] for row in data["tools"]} == {"a_put", "a_get"}
+    assert data["totals"]["tool_calls"] == 9
+    assert data["never_called"]["tools"] == ["a_other", "a_unused"]
+
+
+def test_an_integer_client_is_left_out_by_the_count_and_never_matched(tmp_path):
+    clients = {A1: 7, A2: "alpha", B: "beta"}
+    src = declared_source(tmp_path, "integer", clients, "7")
+    assert totals(src)["sessions"] == 0 and totals(src)["tool_calls"] == 0
+    build_data(src, "/x")
+    assert src.skipped == 1
+
+
+def test_an_empty_client_is_another_client(tmp_path):
+    path = hand_index(tmp_path / "empty.db", **tables())
+    set_clients(path, {**CLIENTS, N: ""})
+    connection = sqlite3.connect(path)
+    OPENED.append(connection)
+    head = totals(Source(connection, None, "alpha"))
+    assert head["sessions"] == 2 and head["sessions_without_client_name"] == 1  # N2 only
+    for name in ("alpha", "a", "0", "a b"):
+        assert totals(Source(connection, None, name))["sessions"] <= 2
+    with pytest.raises(ClientError):
+        make_report(tmp_path, client="")
+
+
+# The names a recording holds
+
+
+def test_a_client_whose_name_the_recorder_wrote_as_a_marker_has_no_recorded_name(tmp_path):
+    from report_sessions import day as moment
+
+    named = started(tmp_path, moment(1), client={"name": "alpha", "version": "1"})
+    run(named, "get_customers", {})
+    named.close("close")
+    marked = started(tmp_path, moment(2), client={"name": "Bike Caf\u00e9 Till", "version": "2.0"})
+    run(marked, "get_customers", {})
+    marked.close("close")
+    result = report(tmp_path, "--client", "alpha")
+    assert result.stdout.splitlines()[1] == (
+        "Sessions recorded for the client alpha: 1. "
+        "Sessions with no recorded client name, left out: 1."
+    )
+    data = json.loads(report(tmp_path, "--client", "alpha", "--json").stdout)
+    assert data["totals"]["sessions_without_client_name"] == 1
+    assert "sessions_without_client" not in data["totals"]
+
+
+# The whole name is printed
+
+
+def test_two_long_names_that_differ_at_the_end_print_differently(tmp_path):
+    first, second = "a" * 57 + "1234567", "a" * 57 + "7654321"
+    lines = []
+    for name in (first, second):
+        assert len(name) == 64
+        data = report_module.empty_data(None, Path("/x"), name, 0)
+        text = render_text(data)
+        assert name in text.splitlines()[0]
+        lines.append(text)
+    assert lines[0] != lines[1]
+    path = hand_index(tmp_path / "long.db", **tables())
+    set_clients(path, {A1: first, A2: second, B: "..." + "b" * 61})
+    connection = sqlite3.connect(path)
+    OPENED.append(connection)
+    for name in (first, second):
+        text = render_text(build_data(Source(connection, None, name), "/x"))
+        assert text.splitlines()[1].startswith(f"Sessions recorded for the client {name}: 1.")

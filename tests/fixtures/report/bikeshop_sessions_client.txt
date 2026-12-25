@@ -1,5 +1,5 @@
 VetLayer report
-Sessions recorded for the client bikeshop-script: 4. Sessions with no recorded client, left out: 0.
+Sessions recorded for the client bikeshop-script: 4. Sessions with no recorded client name, left out: 0.
 
 1. Totals
   Sessions: 4

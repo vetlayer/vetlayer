@@ -130,9 +130,14 @@ def parse_since(value: str, now: datetime) -> str:
 # The sessions in scope are the window and, when one is given, the client. The four placeholders
 # are bound with `Source.scope`: `(since, since, client, client)`. `client` is bound, never
 # formatted into the SQL, and is matched exactly.
-_IN_WINDOW = "(? IS NULL OR last_event >= ?) AND (? IS NULL OR client = ?)"
+# The match ignores how the column is declared: only a text value, compared byte for byte.
+_IN_WINDOW = (
+    "(? IS NULL OR last_event >= ?) AND "
+    "(? IS NULL OR (typeof(client) = 'text' AND client = ? COLLATE BINARY))"
+)
 _SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
-# Sessions of the window with no recorded client, and those with a client that is not text.
+# Sessions of the window with no recorded client name (NULL: the recording holds no name the
+# recorder kept), and those with a client that is not text.
 _WITHOUT_CLIENT = (
     "SELECT COUNT(*) FROM sessions WHERE (? IS NULL OR last_event >= ?) AND client IS NULL"
 )
@@ -148,7 +153,8 @@ _SESSION_SPAN = (
 _CALLS = (
     "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash FROM calls AS c "
     "CROSS JOIN sessions AS s ON s.id = c.session "
-    "WHERE (? IS NULL OR s.last_event >= ?) AND (? IS NULL OR s.client = ?) "
+    "WHERE (? IS NULL OR s.last_event >= ?) AND "
+    "(? IS NULL OR (typeof(s.client) = 'text' AND s.client = ? COLLATE BINARY)) "
     "ORDER BY c.session, c.seq"
 )
 _PAIRING = (
@@ -161,7 +167,8 @@ _ORPHANS = (
 )
 _LISTED = (
     "SELECT DISTINCT t.name FROM session_tools AS t CROSS JOIN sessions AS s ON s.id = t.session "
-    "WHERE (? IS NULL OR s.last_event >= ?) AND (? IS NULL OR s.client = ?)"
+    "WHERE (? IS NULL OR s.last_event >= ?) AND "
+    "(? IS NULL OR (typeof(s.client) = 'text' AND s.client = ? COLLATE BINARY))"
 )
 _ORPHAN_LISTINGS = (
     "SELECT COUNT(*) FROM session_tools AS t "
@@ -396,7 +403,7 @@ def _scan(source: Source) -> Scan:
 
 def totals(source: Source) -> dict[str, Any]:
     """Section 1: sessions, calls, calls that returned an error, calls with no response. With a
-    client, also how many sessions of the window have no recorded client."""
+    client, also how many sessions of the window have no recorded client name."""
     (count,) = source.connection.execute(_SESSION_COUNT, source.scope).fetchone()
     first, last = source.connection.execute(_SESSION_SPAN, source.scope).fetchone()
     scan = source.result()
@@ -411,7 +418,7 @@ def totals(source: Source) -> dict[str, Any]:
         "last_session_start": last if isinstance(last, str) else None,
     }
     if source.client is not None:
-        head["sessions_without_client"] = without_client(source)
+        head["sessions_without_client_name"] = without_client(source)
     return head
 
 
@@ -596,7 +603,7 @@ def empty_data(
     since: str | None, folder: Path, client: str | None = None, without: int = 0
 ) -> dict[str, Any]:
     """The report of no sessions: zeros and empty lists. With a `client` it names it and holds
-    the count of sessions with no recorded client (`without`)."""
+    the count of sessions with no recorded client name (`without`)."""
     data = {
         "schema": SCHEMA_NUMBER,
         "since": since,
@@ -630,7 +637,7 @@ def empty_data(
         },
     }
     if client is not None:
-        data["totals"]["sessions_without_client"] = without
+        data["totals"]["sessions_without_client_name"] = without
     return data
 
 
@@ -643,7 +650,7 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
     head = totals(source)
     if head["sessions"] == 0:
         return empty_data(
-            source.since, Path(folder), source.client, head.get("sessions_without_client", 0)
+            source.since, Path(folder), source.client, head.get("sessions_without_client_name", 0)
         )
     scan = source.result()
     (orphans,) = source.connection.execute(_ORPHANS).fetchone()
@@ -757,7 +764,7 @@ def make_report(
     whose recorded client name is exactly it. A `client` the recorder could not have written
     raises `ClientError` before the index is looked at. Every section then counts only those
     sessions, `totals` and the report carry the client name, and `totals` counts the sessions of
-    the window that have no recorded client and were left out.
+    the window that have no recorded client name and were left out.
 
     Raises `ReportError` with a fixed sentence when `since` is not accepted, the directory
     cannot be read, the index cannot be rebuilt or used, or the index is locked. A directory
@@ -946,16 +953,16 @@ def _client_line(data: dict[str, Any]) -> str:
     """The line that says which client the report is for and how many sessions with no recorded
     client it leaves out."""
     return (
-        f"Sessions recorded for the client {_show(data['client'])}: {data['totals']['sessions']}. "
-        "Sessions with no recorded client, left out: "
-        f"{data['totals']['sessions_without_client']}."
+        f"Sessions recorded for the client {_ascii(data['client'])}: {data['totals']['sessions']}. "
+        "Sessions with no recorded client name, left out: "
+        f"{data['totals']['sessions_without_client_name']}."
     )
 
 
 def _empty_sentence(data: dict[str, Any]) -> str:
     folder = _ascii(data["directory"])
     if "client" in data:
-        name = _show(data["client"])
+        name = _ascii(data["client"])
         if data["since"] is None:
             sentence = f"No recorded session in {folder} has the recorded client name {name}.\n"
         else:
