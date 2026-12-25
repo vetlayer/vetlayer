@@ -15,6 +15,11 @@ method. An entry is one of:
                       the pieces written as they are, without a newline added; after piece i
                       the file DIR/wrote-i is created and, but for the last piece, the
                       upstream waits, bounded, for DIR/go-i
+  {"last": "...", "gates": DIR}
+                      the text written as it is, without a newline added, as the last thing
+                      the upstream writes: it then closes its output and answers nothing more.
+                      With "gates", the file DIR/wrote-last is created after the text and the
+                      upstream waits, bounded, for DIR/go-last before it closes its output
 
 Other lines get no answer. It writes its pid to the file named by PROXY_PID_FILE, and it ends
 at the end of its input.
@@ -42,7 +47,8 @@ def wait_for(path: str) -> None:
         time.sleep(0.005)
 
 
-def answer(entry: object) -> None:
+def answer(entry: object) -> bool:
+    """Write one answer; False when the upstream closed its output with it."""
     if isinstance(entry, str):
         write(entry.encode() + b"\n")
     elif isinstance(entry, list):
@@ -50,6 +56,13 @@ def answer(entry: object) -> None:
             write(line.encode() + b"\n")
     elif "hex" in entry:
         write(bytes.fromhex(entry["hex"]))
+    elif "last" in entry:
+        write(entry["last"].encode())
+        if "gates" in entry:
+            open(os.path.join(entry["gates"], "wrote-last"), "w").close()
+            wait_for(os.path.join(entry["gates"], "go-last"))
+        os.close(1)
+        return False
     else:
         pieces, gates = entry["pieces"], entry["gates"]
         for index, piece in enumerate(pieces):
@@ -57,6 +70,7 @@ def answer(entry: object) -> None:
             open(os.path.join(gates, f"wrote-{index}"), "w").close()
             if index < len(pieces) - 1:
                 wait_for(os.path.join(gates, f"go-{index}"))
+    return True
 
 
 def main() -> int:
@@ -70,6 +84,7 @@ def main() -> int:
         with open(pid_file, "w") as handle:
             handle.write(str(os.getpid()))
     buffer = b""
+    writing = True
     while True:
         data = os.read(0, 65536)
         if not data:
@@ -84,9 +99,11 @@ def main() -> int:
                 continue
             if not isinstance(message, dict) or "id" not in message or "method" not in message:
                 continue
+            if not writing:
+                continue
             key = json.dumps(message["id"])
             if key in answers:
-                answer(answers[key])
+                writing = answer(answers[key])
             else:
                 reply = {
                     "jsonrpc": "2.0",

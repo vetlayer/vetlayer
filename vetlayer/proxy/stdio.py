@@ -111,10 +111,14 @@ session starts.
   last line at the server's EOF is relayed as it is. One lock orders the two writers to the
   client, the thread that relays the server and the thread that answers for the guard, and
   each writes whole lines under it, so an answer of the proxy stands between two lines of the
-  server, never inside one, and does not wait for a server that is slow inside a line. Waiting
-  for that lock and writing under it end when the session is stopped; waiting for it to answer
-  also ends when nobody can read the client's output. The lock and the one that is held for
-  every call into the guard are never held together.
+  server, never inside one, and does not wait for a server that is slow inside a line. When the
+  server's stream ends inside a line, the client's stream ends there too: no newline is added,
+  an answer of the proxy that has not been written by then is not written, though its call is
+  counted as held or refused, and the client is not read any more. Waiting for that lock ends
+  when the session is stopped, and so does writing under it, except a write that is blocked on
+  a blocking descriptor: it ends when the client reads or closes its end. Waiting for the lock
+  to answer also ends when nobody can read the client's output. The lock and the one that is
+  held for every call into the guard are never held together.
 - A server line over `MAX_LINE` cannot be kept whole. From the byte that passes the cap, what
   was kept and what follows up to the line's newline are relayed as they arrive, unchanged,
   with the writers' lock held throughout: an answer of the proxy waits for the end of that
@@ -885,6 +889,7 @@ class _GuardedRelay(_Relay):
         # server line over the cap. Never held together with `deciding`.
         self.writing = threading.Lock()
         self.streaming = False  # the server-side pump holds `writing` inside a line over the cap
+        self.cut = False  # the server's stream ended inside a line; `writing` is held to use it
         # The ids of the forwarded `tools/list` requests that have not been answered, oldest
         # first, each as `(id_kind(id), id)`; `listing` is held for every use of it.
         self.lists: dict[tuple[str, object], None] = {}
@@ -1044,18 +1049,21 @@ class _GuardedRelay(_Relay):
         return "ok"
 
     def _own_to_client(self, data: bytes) -> Written:
-        """Write one line of the proxy's own to the client, between two lines of the server."""
+        """Write one line of the proxy's own to the client, between two lines of the server:
+        "stopped", with nothing written, when the server's stream ended inside a line."""
         taken = self._take(watch_reader=True)
         if taken != "ok":
             return taken
         try:
+            if self.cut:
+                return "stopped"
             return _write_all(self.client_out, data, self.stop_out)
         finally:
             self.writing.release()
 
     def _whole_lines(self, lines: list[bytes]) -> Written:
         """Write whole lines of the server's stream to the client in one piece, and forget
-        them."""
+        them. The one line without a newline is the unfinished last line of the stream."""
         if not lines:
             return "ok"
         data = b"".join(lines)
@@ -1064,6 +1072,7 @@ class _GuardedRelay(_Relay):
         if taken != "ok":
             return taken
         try:
+            self.cut = not data.endswith(b"\n")
             return _write_all(self.client_out, data, self.stop_out)
         finally:
             self.writing.release()
@@ -1096,6 +1105,7 @@ class _GuardedRelay(_Relay):
         finally:
             if self.streaming:
                 self.streaming = False
+                self.cut = True
                 self.writing.release()
             try:
                 stdout.close()
