@@ -7,6 +7,7 @@ recording off and with the recorder's queue full.
 """
 
 import dataclasses
+import json
 import threading
 
 import pytest
@@ -153,6 +154,26 @@ def test_cap_at_the_cap_no_call_is_forwarded_guarded_or_not(shop):
         session.works(101)
         outcome = session.finish()
     assert outcome.guard == GuardCounts(refused=2)
+
+
+TAKEN = {"the parameter itself": "confirm_token", "a look-alike of it": "Confirm_Token"}
+
+
+@pytest.mark.parametrize("what", TAKEN)
+def test_token_param_taken_a_tool_with_a_parameter_named_like_the_token_is_never_run(shop, what):
+    properties = {"ticket_id": {"type": "integer"}, TAKEN[what]: {"type": "string"}}
+    entry = {"name": "delete_ticket", "inputSchema": {"type": "object", "properties": properties}}
+    listed = json.dumps({"jsonrpc": "2.0", "id": 9, "result": {"tools": [entry]}})
+    request = {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}
+    with shop.start(answers={"9": listed}) as session:
+        session.works(100)
+        session.passes(line(request), listed.encode() + b"\n")
+        session.refused(line(call("delete_ticket", ARGS, 1)), 1, "token_param_taken")
+        session.refused(confirming("delete_ticket", ARGS, "zq-own", 2), 2, "token_param_taken")
+        session.held(line(call("post_tickets", {}, 3)), 3)
+        session.works(101)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, refused=2, tools_left=1)
 
 
 UNREADABLE = {

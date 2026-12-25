@@ -94,7 +94,7 @@ from typing import Final, Literal
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
 from vetlayer.guard import Decision, Guard, GuardConfig, serialise
-from vetlayer.record import Allowlist, Recorder, load_salt, parse_message
+from vetlayer.record import Allowlist, Recorder, id_kind, load_salt, parse_message
 
 __all__ = [
     "DIAGNOSTICS",
@@ -112,6 +112,7 @@ MAX_LINE = 16 * 1024 * 1024
 CHUNK = 64 * 1024
 QUEUE_CHUNKS = 256
 POLL = 0.02
+MAX_LISTS = 64  # `tools/list` requests whose answers the guarded relay looks for, at most
 
 DIAGNOSTICS: Final = {
     "recording_off": ("vetlayer proxy: recording is off: the session directory cannot be used."),
@@ -792,21 +793,30 @@ class _GuardedRelay(_Relay):
         # server line over the cap. Never held together with `deciding`.
         self.writing = threading.Lock()
         self.streaming = False  # the server-side pump holds `writing` inside a line over the cap
+        # The ids of the forwarded `tools/list` requests that have not been answered, oldest
+        # first, each as `(id_kind(id), id)`; `listing` is held for every use of it.
+        self.lists: dict[tuple[str, object], None] = {}
+        self.listing = threading.Lock()
         self.held = 0
         self.confirmed = 0
         self.refused = 0
         self.dropped_lines = 0
+        self.lists_over_cap = 0
 
     def run(self) -> Outcome:
         return replace(super().run(), guard=self.counts())
 
     def counts(self) -> GuardCounts:
-        return GuardCounts(
-            held=self.held,
-            confirmed=self.confirmed,
-            refused=self.refused,
-            dropped=self.dropped_lines,
-        )
+        with self.deciding:
+            return GuardCounts(
+                held=self.held,
+                confirmed=self.confirmed,
+                refused=self.refused,
+                dropped=self.dropped_lines,
+                lists_extended=self.guard.lists_extended,
+                tools_left=self.guard.tools_left,
+                lists_as_sent=self.guard.lists_unreadable + self.lists_over_cap,
+            )
 
     # Client to upstream
 
@@ -889,6 +899,7 @@ class _GuardedRelay(_Relay):
             if type(decision) is not Decision:
                 raise TypeError("the guard gave no decision")
             if decision.kind == "forward" and type(line) is bytes:
+                self._remember_list(line)
                 return "upstream", line + end
             if decision.kind == "rewrite":
                 data = _own_line(decision)
@@ -907,6 +918,25 @@ class _GuardedRelay(_Relay):
         if self.dropped_lines == 1:
             _say("guard_dropped")
         return "nowhere", b""
+
+    def _remember_list(self, line: bytes) -> None:
+        """Remember the id of a `tools/list` request that is about to be forwarded: a dict
+        whose `method` is exactly `"tools/list"`, with an id that pairing accepts."""
+        message = parse_message(line)
+        if type(message) is not dict or "id" not in message:
+            return
+        method = message.get("method")
+        if type(method) is not str or method != "tools/list":
+            return
+        kind = id_kind(message["id"])
+        if kind is None:
+            return
+        key = (kind, message["id"])
+        with self.listing:
+            self.lists.pop(key, None)
+            self.lists[key] = None
+            while len(self.lists) > MAX_LISTS:
+                del self.lists[next(iter(self.lists))]
 
     # Upstream to client
 
@@ -1011,6 +1041,9 @@ class _GuardedRelay(_Relay):
                 if result != "ok":
                     return result
                 self.streaming = True
+                with self.listing:
+                    if self.lists:
+                        self.lists_over_cap += 1
                 result = _write_all(self.client_out, bytes(unfinished) + piece, self.stop_out)
                 unfinished.clear()
                 if result != "ok":
@@ -1026,8 +1059,36 @@ class _GuardedRelay(_Relay):
         return self._whole_lines(ready)
 
     def _server_line(self, line: bytes) -> bytes:
-        """What the client gets for one whole line of the server, newline included."""
-        return line
+        """What the client gets for one whole line of the server, newline included: the line
+        as the server sent it or, for the answer to a remembered `tools/list` that the guard
+        extends, what `serialise` gives for the extended message.
+
+        No line is parsed while no request is remembered. A dict whose id is remembered, by
+        kind and by value, is the answer to that request, whatever it holds, and the id is
+        forgotten. It never raises: a line it fails on is the server's.
+        """
+        try:
+            with self.listing:
+                if not self.lists:
+                    return line
+            message = parse_message(line)
+            if type(message) is not dict or "id" not in message:
+                return line
+            kind = id_kind(message["id"])
+            if kind is None:
+                return line
+            key = (kind, message["id"])
+            with self.listing:
+                if key not in self.lists:
+                    return line
+                del self.lists[key]
+            with self.deciding:
+                changed = self.guard.tool_list_answer(message)
+            if changed is None:
+                return line
+            return serialise(changed)
+        except Exception:
+            return line
 
 
 def relay_stdio(

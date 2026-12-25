@@ -1,0 +1,297 @@
+"""The guarded relay and `tools/list`: which answer is the one to a request the proxy saw, and
+what the client gets in its place."""
+
+import copy
+import json
+import threading
+
+import pytest
+from guard_proxy_support import Session, call, config, line, ping, refusal_line, stub_line
+from test_guard_tool_list import LEFT, A, B
+
+from vetlayer.guard import serialise
+from vetlayer.proxy import stdio
+from vetlayer.proxy.stdio import GuardCounts
+
+ARGS = {"ticket_id": 7}
+TOKEN_PROPERTY = {"type": "string", "description": A}
+
+
+def listing(request_id: object, **params: object) -> dict:
+    message: dict = {"jsonrpc": "2.0", "id": request_id, "method": "tools/list"}
+    if params:
+        message["params"] = params
+    return message
+
+
+def tool(name: str, description: str | None = None, **properties: object) -> dict:
+    entry: dict = {"name": name}
+    if description is not None:
+        entry["description"] = description
+    entry["inputSchema"] = {"type": "object", "properties": dict(properties)}
+    return entry
+
+
+READ = tool("get_tickets", "Get tickets.", status={"type": "string"})
+DELETE = tool("delete_ticket", "Delete ticket.", ticket_id={"type": "integer"})
+POST = tool("post_tickets", None, problem={"type": "string"})
+
+
+def answer(tools: list, request_id: object = 1, **result: object) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools, **result}}
+
+
+def as_server(message: object) -> str:
+    """A message as a server that puts spaces after its separators writes it."""
+    return json.dumps(message, ensure_ascii=False)
+
+
+def extended(message: dict) -> bytes:
+    """The line the client gets for a server's answer whose guarded entries are all extended."""
+    changed = copy.deepcopy(message)
+    for entry in changed["result"]["tools"]:
+        if entry["name"] in config().tools:
+            entry["inputSchema"]["properties"]["confirm_token"] = TOKEN_PROPERTY
+            entry["description"] = (
+                entry["description"] + " " if "description" in entry else ""
+            ) + B
+    return serialise(changed)
+
+
+def as_sent(message: object) -> bytes:
+    return as_server(message).encode() + b"\n"
+
+
+def asks(session: Session, request: dict, expected: bytes) -> None:
+    """The client asks for the tool list and gets `expected`."""
+    session.passes(line(request), expected)
+
+
+# Refusals first: answers that are not touched
+
+
+@pytest.mark.parametrize(
+    "shape", ["the key oneOf", "no type", "no properties", "no inputSchema", "description null"]
+)
+def test_an_entry_that_cannot_be_extended_safely_reaches_the_client_as_the_server_sent_it(
+    tmp_path, shape
+):
+    message = answer([READ, LEFT[shape]])
+    with Session(tmp_path, config(), answers={"1": as_server(message)}) as session:
+        asks(session, listing(1), as_sent(message))
+        session.held(line(call("delete_ticket", ARGS, 2)), 2)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, tools_left=1)
+
+
+UNREADABLE = {
+    "an error": {"jsonrpc": "2.0", "id": 1, "error": {"code": -32603, "message": "delete_ticket"}},
+    "a result without tools": {"jsonrpc": "2.0", "id": 1, "result": {}},
+    "tools that are no list": {"jsonrpc": "2.0", "id": 1, "result": {"tools": {"a": DELETE}}},
+    "a result that is no object": {"jsonrpc": "2.0", "id": 1, "result": [DELETE]},
+    "a request of the server with the same id": {"jsonrpc": "2.0", "id": 1, "method": "roots/list"},
+}
+
+
+@pytest.mark.parametrize("what", UNREADABLE)
+def test_an_answer_that_cannot_be_read_is_relayed_as_it_is_and_its_id_is_forgotten(tmp_path, what):
+    """Whatever comes back under the id is the answer; a second line with that id is not."""
+    first, later = UNREADABLE[what], answer([DELETE])
+    answers = {"1": [as_server(first), as_server(later)]}
+    with Session(tmp_path, config(), answers=answers) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        session.shown += [as_sent(first), as_sent(later)]
+        assert [session.read_line(), session.read_line()] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_as_sent=1)
+
+
+def test_an_answer_over_the_cap_is_relayed_as_it_is_and_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(stdio, "MAX_LINE", 600)
+    padded = tool("delete_ticket", "Delete ticket. " + "d" * 600, ticket_id={"type": "integer"})
+    message = answer([padded])
+    answers = {"1": as_server(message), "2": as_server(answer([DELETE], 2))}
+    with Session(tmp_path, config(), answers=answers) as session:
+        session.works(100)
+        asks(session, listing(1), as_sent(message))
+        asks(session, listing(2), extended(answer([DELETE], 2)))
+        outcome = session.finish()
+    assert len(as_sent(message)) > 600
+    assert outcome.guard == GuardCounts(lists_as_sent=1, lists_extended=1)
+
+
+def test_a_line_over_the_cap_while_no_tool_list_is_awaited_is_not_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(stdio, "MAX_LINE", 600)
+    long = as_server({"jsonrpc": "2.0", "id": 5, "result": {"text": "t" * 700}})
+    with Session(tmp_path, config(), answers={"5": long}) as session:
+        session.passes(line(ping(5)), long.encode() + b"\n")
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+NOT_REMEMBERED = {
+    "a notification": {"jsonrpc": "2.0", "method": "tools/list"},
+    "an id nobody pairs": listing(1.5),
+    "a null id": listing(None),
+    "another method": {"jsonrpc": "2.0", "id": 1, "method": "Tools/List"},
+    "resources": {"jsonrpc": "2.0", "id": 1, "method": "resources/list"},
+    "a batch": [listing(1)],
+    "a response of the client": {"jsonrpc": "2.0", "id": 1, "result": {"method": "tools/list"}},
+}
+
+
+@pytest.mark.parametrize("what", NOT_REMEMBERED)
+def test_an_answer_to_a_request_the_proxy_did_not_take_for_a_tool_list_is_not_touched(
+    tmp_path, what
+):
+    """The upstream sends a tool list under the id 1 all the same, when the client pings."""
+    message = answer([DELETE])
+    with Session(tmp_path, config(), answers={"9": as_server(message)}) as session:
+        session.send(line(NOT_REMEMBERED[what]))
+        session.forwarded.append(line(NOT_REMEMBERED[what]))
+        session.send(line(ping(9)))
+        session.forwarded.append(line(ping(9)))
+        got = session.read_line()
+        while got != as_sent(message):
+            session.shown.append(got)
+            got = session.read_line()
+        session.shown.append(got)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+def test_an_id_of_another_kind_or_value_is_not_the_answer(tmp_path):
+    others = [answer([DELETE], "1"), answer([DELETE], 2), answer([DELETE], 1.0)]
+    mine = answer([DELETE], 1)
+    answers = {"1": [as_server(message) for message in [*others, mine, mine]]}
+    with Session(tmp_path, config(), answers=answers) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        session.shown += [as_sent(message) for message in others] + [extended(mine), as_sent(mine)]
+        assert [session.read_line() for _ in range(5)] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+def test_no_line_of_the_server_is_parsed_while_no_tool_list_is_awaited(tmp_path, monkeypatch):
+    parsed: list[bytes] = []
+    real = stdio.parse_message
+
+    def parse(text):
+        if threading.current_thread().name == "vetlayer-proxy-out":
+            parsed.append(bytes(text))
+        return real(text)
+
+    monkeypatch.setattr(stdio, "parse_message", parse)
+    message = answer([DELETE], 2)
+    with Session(tmp_path, config(), answers={"2": as_server(message)}) as session:
+        for number in range(20):
+            session.works(100 + number)
+        asks(session, listing(2), extended(message))
+        for number in range(20):
+            session.works(200 + number)
+        outcome = session.finish()
+    assert parsed == [as_sent(message)]
+    assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+def test_at_most_64_requests_are_remembered_and_the_oldest_goes(tmp_path):
+    """65 requests go unanswered; then the answers come, and the one to the first is not
+    touched."""
+    answers: dict = {str(number): [] for number in range(1, 66)}
+    answers["200"] = [as_server(answer([DELETE], number)) for number in range(1, 66)]
+    with Session(tmp_path, config(), answers=answers) as session:
+        for number in range(1, 66):
+            session.send(line(listing(number)))
+            session.forwarded.append(line(listing(number)))
+        session.send(line(ping(200)))
+        session.forwarded.append(line(ping(200)))
+        session.shown.append(as_sent(answer([DELETE], 1)))
+        session.shown += [extended(answer([DELETE], number)) for number in range(2, 66)]
+        assert [session.read_line() for _ in range(65)] == session.shown
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_extended=64)
+
+
+# The extended answer
+
+
+def test_an_answer_without_a_guarded_tool_is_relayed_as_the_servers_own_bytes(tmp_path):
+    raw = (
+        ' {"jsonrpc" : "2.0", "id":1, "result":{"tools":[ {"name":"get_tickets","inputSchema":'
+        '{"type":"object","properties":{"limit":{"maximum":1.10,"title":"caf\\u00e9"}}}} ]}} \r'
+    )
+    with Session(tmp_path, config(), answers={"1": raw}) as session:
+        asks(session, listing(1), raw.encode() + b"\n")
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+def test_a_guarded_tool_gets_the_token_parameter_and_the_sentence_and_the_rest_is_the_servers(
+    tmp_path,
+):
+    message = answer([READ, DELETE, POST], nextCursor="page-2", _meta={"n": 1.5, "t": "caf\u00e9"})
+    with Session(tmp_path, config(), answers={"1": as_server(message)}) as session:
+        asks(session, listing(1), extended(message))
+        outcome = session.finish()
+    got = json.loads(session.out)
+    expected = copy.deepcopy(message)
+    expected["result"]["tools"][1]["inputSchema"]["properties"]["confirm_token"] = TOKEN_PROPERTY
+    expected["result"]["tools"][1]["description"] = "Delete ticket. " + B
+    expected["result"]["tools"][2]["inputSchema"]["properties"]["confirm_token"] = TOKEN_PROPERTY
+    expected["result"]["tools"][2]["description"] = B
+    assert got == expected
+    assert session.out.isascii() and b"caf\\u00e9" in session.out
+    assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+def test_two_pages_are_each_extended(tmp_path):
+    first = answer([READ, DELETE], 1, nextCursor="page-2")
+    last = answer([POST], 2)
+    answers = {"1": as_server(first), "2": as_server(last)}
+    with Session(tmp_path, config(), answers=answers) as session:
+        asks(session, listing(1), extended(first))
+        asks(session, listing(2, cursor="page-2"), extended(last))
+        session.held(line(call("delete_ticket", ARGS, 3)), 3)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, lists_extended=2)
+
+
+def test_a_request_spelled_with_escapes_and_a_string_id_is_a_tool_list_request_too(tmp_path):
+    raw = b' {"method":"tools\\/l\\u0069st","id":"list one","jsonrpc":"2.0"}\r\n'
+    message = answer([DELETE], "list one")
+    with Session(tmp_path, config(), answers={'"list one"': as_server(message)}) as session:
+        session.passes(raw, extended(message))
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+def test_an_extended_and_a_left_entry_in_one_answer(tmp_path):
+    message = answer([DELETE, LEFT["the key anyOf"] | {"name": "post_tickets"}])
+    with Session(tmp_path, config(), answers={"1": as_server(message)}) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        got = session.read_line()
+        session.shown.append(got)
+        outcome = session.finish()
+    tools = json.loads(got)["result"]["tools"]
+    assert "confirm_token" in tools[0]["inputSchema"]["properties"]
+    assert tools[1] == message["result"]["tools"][1]
+    assert outcome.guard == GuardCounts(lists_extended=1, tools_left=1)
+
+
+def test_the_tool_list_changes_nothing_about_what_is_held(tmp_path):
+    """A tool on the list is held whatever the server's list says, also when it is not on it."""
+    with Session(tmp_path, config(), answers={"1": as_server(answer([READ]))}) as session:
+        asks(session, listing(1), as_sent(answer([READ])))
+        session.held(line(call("delete_ticket", ARGS, 2)), 2)
+        session.refused(
+            line(call("delete_ticket", {**ARGS, "confirm_token": "zq-none"}, 3)),
+            3,
+            "unknown_token",
+        )
+        outcome = session.finish()
+    assert refusal_line(3, "unknown_token") in session.out
+    assert stub_line(2, "tools/call") not in session.out
+    assert outcome.guard == GuardCounts(held=1, refused=1)
