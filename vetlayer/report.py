@@ -649,8 +649,9 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 def _open(directory: Path) -> sqlite3.Connection | None:
     """The index of `directory`, rebuilt first when it is missing, older than the sessions
-    directory or any session file (an equal time counts as older), or not usable while session
-    files exist. None when there is no index and no sessions directory: nothing is built then."""
+    directory or any session file (an equal time counts as older; the index carries the file
+    system's time at which its build began), or not usable while session files exist. None
+    when there is no index and no sessions directory: nothing is built then."""
     if not directory.is_dir():
         raise ReportError(CANNOT_READ)
     path = directory / "index.db"
