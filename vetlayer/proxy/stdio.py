@@ -178,6 +178,11 @@ session starts.
   and an unfinished one are not decided and reach nobody. The lines are told with one
   `lost("client")`, the unfinished one with another, both in order after the lines before them.
   What the client sent and the proxy did not read is in no count.
+- When the thread that reads the client is ended by something raised in it, whatever it is and
+  wherever it was raised, nothing more is forwarded, the child's stdin is closed, and one
+  `lost("client")` stands for what may be missing: lines that were read and not decided, or the
+  end of the one in hand. When the line in hand has been counted as a lost line already, it is
+  not counted again.
 - `Outcome.dropped` counts the lines of the two streams that were read and not handed over; the
   proxy's own lines and the client's blank lines are outside that count.
 - `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
@@ -989,6 +994,8 @@ class _GuardedRelay(_Relay):
         self.verdict: tuple[str | None, str | None] = (None, None)
         self.queue = _LineQueue()  # type: ignore[assignment]
         self.blank_lines = 0  # of the client; written by the thread that reads the client only
+        # The client line in hand is counted in `drops`; of the thread that reads the client only.
+        self.counted = False
         self.deciding = threading.Lock()  # held for every call into the guard
         # Held for every write to the client, and from the first byte to the newline of a
         # server line over the cap. Never held together with `deciding`.
@@ -1073,8 +1080,13 @@ class _GuardedRelay(_Relay):
                 if not self._client_lines(sink, splitter.feed(data), b"\n", cap):
                     break
             self._undecided(splitter.flush())
-        except Exception:
-            self.failures += 1
+        except BaseException as fault:
+            if isinstance(fault, Exception):
+                self.failures += 1
+            if not self.counted:
+                self._hand_over(OVERSIZE, "nowhere", b"")
+            if not isinstance(fault, Exception):
+                raise
         finally:
             try:
                 stdin.close()
@@ -1085,10 +1097,14 @@ class _GuardedRelay(_Relay):
     def _client_lines(self, sink: int, lines: list[object], end: bytes, cap: int) -> bool:
         """Carry out the decision for each line, in order; False when the client is not to be
         read any more, and the lines after that one are then not decided. `end` is what followed
-        each line in the client's stream."""
+        each line in the client's stream. `counted` says, when this raises, whether the line in
+        hand has been counted as a loss."""
         for place, line in enumerate(lines, 1):
+            self.counted = False
             target, data = self._decided(line, end, cap)
+            drops = self.drops["client"]
             self._hand_over(line, target, data)
+            self.counted = self.drops["client"] != drops
             if target == "upstream":
                 result = _write_all(sink, data, self.stop_in)
                 if result == "gone":
@@ -1108,6 +1124,7 @@ class _GuardedRelay(_Relay):
                 if result != "ok":
                     self._undecided(lines[place:])
                     return False
+        self.counted = False
         return True
 
     def _decided(self, line: object, end: bytes, cap: int) -> tuple[str, bytes]:
@@ -1200,6 +1217,7 @@ class _GuardedRelay(_Relay):
     def _undecided(self, lines: list[object]) -> None:
         """Tell the recorder, once and in order with the lines before them, that `lines` were
         read and will not be decided, unless every one of them is blank."""
+        self.counted = False
         if self.worker is None:
             return
         blank = sum(type(line) is bytes and not line.strip(_JSON_SPACE) for line in lines)
