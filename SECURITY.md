@@ -12,7 +12,7 @@ These help in a report:
 
 Put no real key or token in it; write a placeholder instead.
 
-Fixes are made for the latest release, not for older ones. Findings in unreleased code on `main` are welcome the same way.
+Findings in unreleased code on `main` are welcome too.
 
 ## Anything else
 

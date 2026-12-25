@@ -17,7 +17,7 @@ Example data in this repository is for an invented product (a bike-shop ticketin
 
 ## Security
 
-Report a vulnerability in private, as [SECURITY.md](SECURITY.md) says, not in a public issue. A way for the proxy to leak credentials, widen scope, or execute a guarded write without confirmation is one.
+Report a vulnerability in private, as [SECURITY.md](SECURITY.md) says, not in a public issue. Examples are a way for `lint` or `scan` to leak a key and, in the unreleased proxy and guarded writes, a way to leak credentials, widen scope, or execute a write without confirmation.
 
 ## Maintainer
 
