@@ -574,6 +574,18 @@ def test_many_names_beside_the_arguments_are_named_while_they_fit_then_counted()
     assert len(one_more + CONFIRMED_TOO) > 500
 
 
+def test_under_a_template_a_replaced_character_in_a_name_beside_the_arguments_is_reported():
+    """Also when nothing in the template's own text or values was replaced."""
+    line = BESIDE + '"ta' + BOX + 'sk".' + CONFIRMED_TOO
+    assert carrying({"ticket_id": 7}, ["ta\u202esk"], "Delete {ticket_id}") == "\n".join(
+        ["Delete 7", line, REPLACED]
+    )
+    assert carrying({"ticket_id": 7, "force": True}, ["ta\u202esk"], "Delete {ticket_id}") == (
+        "\n".join(["Delete 7", 'Arguments not shown above: "force".', line, REPLACED])
+    )
+    assert REPLACED not in carrying({"ticket_id": 7}, ["task"], "Delete {ticket_id}")
+
+
 def test_the_longest_names_arguments_and_template_still_fit_in_4000_characters():
     names = [("n\u202e" * 150) + str(index) for index in range(300)]
     arguments = {("a\u202e" * 150) + str(index): "\u200b" * 500 for index in range(300)}
