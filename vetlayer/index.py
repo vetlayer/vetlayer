@@ -853,8 +853,9 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
     Nothing is opened that could block or be created: the path must be a regular file by
     `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
     The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen`,
-    `session_tools` and `guard_other` as ordinary tables, and hold no view and no trigger at all; it may hold
-    other tables, and the columns of the tables are the reader's concern. The returned
+    `session_tools` and `guard_other` as ordinary tables, and hold no view and no trigger at
+    all; it may hold other tables, and the columns of the tables are the reader's concern. The
+    returned
     connection cannot load extensions and aborts any statement once the connection has run
     `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`
     ("interrupted") from the query that crossed the limit.
