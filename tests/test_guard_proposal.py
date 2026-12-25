@@ -14,7 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 
 import pytest
-from test_guard_property import UNSEEN, UNSEEN_CODES, seeds_from_environment
+from test_guard_property import UNSEEN, UNSEEN_CODES, seeds_from_environment, unsure
 from test_record_property import PIECES
 
 import vetlayer.guard as guard_module
@@ -1167,9 +1167,13 @@ def test_a_held_answer_shows_every_value_its_token_binds_or_says_how_much_it_lef
     held = 0
     for seed in PROPOSAL_SEEDS:
         caller = Caller(seed)
-        tool, template, arguments, beside = caller.call()
+        tool, template, *mappings = caller.call()
         if unshowable(tool):  # no such tool can be guarded
             tool = "delete_ticket"
+        arguments, beside = (  # and no call with such a name is held
+            {name: item for name, item in mapping.items() if not unsure(name)}
+            for mapping in mappings
+        )
         params = [("name", tool), ("arguments", arguments), ("_meta", {"k": 1}), *beside.items()]
         caller.rng.shuffle(params)
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": dict(params)}

@@ -498,15 +498,39 @@ def _short(text: str) -> bool:
     return len(text) <= MAX_FOLDED
 
 
+_OLDER = unicodedata.ucd_3_2_0
+
+
+@functools.lru_cache(maxsize=65536)
+def _settled(char: str) -> bool:
+    """Every server that this guard is made for reads `char`, one character, as `_letters` does.
+
+    Not so for U+0000, where a string ends for a server written in C; for a character this
+    Python's Unicode data does not know, which may be a letter in a later version; and for one
+    that folds to something here and that Unicode 3.2, the older data Python keeps, does not
+    know, has as no letter or digit, or takes apart in another way: a server with older data may
+    drop it, and reads the name without it."""
+    category = unicodedata.category(char)
+    if char == "\0" or category == "Cn":
+        return False
+    if not _letters(char):
+        return True
+    then = _OLDER.category(char)
+    if then == "Cn" or (char.isalnum() and then[0] not in "LN"):
+        return False
+    return _OLDER.normalize("NFKD", char) == unicodedata.normalize("NFKD", char)
+
+
 def _known(text: str) -> bool:
-    """This Python's Unicode data knows every character of `text`: none is of category `Cn`.
-    What another one folds to in a later version of Unicode cannot be told."""
-    return text.isascii() or "Cn" not in map(unicodedata.category, text)
+    """It is certain how a server reads every character of `text` (`_settled`)."""
+    if text.isascii():
+        return "\0" not in text
+    return all(map(_settled, text))
 
 
 def looks_like(text: str, name: str) -> bool:
     """True when `text` is `name` or looks like it: their folds are equal, or `text` is one the
-    guard does not fold, because it is too long or has a character not known here.
+    guard does not fold, because it is too long or has a character servers read differently.
 
     This is for the places that have no session: a property of a tool, a name of the config and
     an entry of the config file. What a client sends goes through `Guard._looks_like`, where
@@ -1057,7 +1081,13 @@ class Guard:
         self._config = config
         self._clock = clock
         self._new_token = new_token
-        self._guarded_folded = frozenset(_fold_name(name) for name in config.tools)
+        # A server that drops a letter it does not know drops it from the names of its own
+        # tools as well, so a guarded name with such letters is there without them too.
+        self._guarded_folded = frozenset(
+            _fold_name(name)
+            for tool in config.tools
+            for name in (tool, "".join(filter(_settled, tool)))
+        )
         self._token_folded = _folds((config.token_param,))
         self._outstanding: dict[int, _Entry] = {}
         self._spent: dict[bytes, None] = {}
@@ -1329,8 +1359,9 @@ class Guard:
 
     # The checks. Each returns True for what it lets pass, but for two: the first returns the
     # refusal a failure of the guard itself gets, and `_check_single_use` returns nothing,
-    # because it refuses nothing: it is the step that spends. `_check_fold_cap` is asked about
-    # one string, wherever a string out of a message is compared with a name.
+    # because it refuses nothing: it is the step that spends. `_check_fold_cap` and
+    # `_check_fold_known` are asked about one string, wherever a string out of a message is
+    # compared with a name.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
@@ -1427,10 +1458,11 @@ class Guard:
         return _short(text)
 
     def _check_fold_known(self, text: str) -> bool:
-        """This Python's Unicode data knows every character of the string.
+        """It is certain how a server reads every character of the string (`_settled`).
 
         A string with another one is taken for a look-alike of whatever it is compared with: a
-        server with a later version of Unicode may read a letter there."""
+        server with a later or an older version of Unicode, or one written in C, may read a
+        guarded name there."""
         return _known(text)
 
     def _check_cap(self) -> bool:
