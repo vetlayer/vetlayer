@@ -76,6 +76,7 @@ def shop(request, tmp_path, monkeypatch):
         options["directory"] = blocker
     elif mode == "queue full":
         monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 1)
+        monkeypatch.setattr(stdio, "LINE_OVERHEAD", stdio.CHUNK)  # one line fills the queue
         monkeypatch.setattr(Recorder, "message", lambda self, sender, message: release.wait(WAIT))
         options["timings"] = dataclasses.replace(PATIENT, recorder=0.2)
     yield Shop(tmp_path, mode, options)

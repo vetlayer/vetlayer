@@ -1,13 +1,14 @@
-"""The guarded relay's queue to the recorder holds whole lines, so it is bounded by bytes too.
+"""The guarded relay's queue to the recorder: lines bounded by weight, chunks by count.
 
-A line the queue does not take is a lost line: the relay goes on as if nothing had happened,
-the recorder is told once, before anything later is handed over, and the proxy's answer to a
-lost line is not handed over either.
+A decided line and the proxy's own answer to it are one item. An item the queue does not take is
+a lost line: the relay goes on as if nothing had happened, and the recorder is told, before
+anything later is handed over. Short lines are not lost because there are many of them.
 """
 
 import json
 import os
 import threading
+from typing import NamedTuple
 
 import pytest
 from guard_proxy_support import Session, call, config, line, ping, stub_line
@@ -18,6 +19,7 @@ from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Timings
 from vetlayer.record import Recorder
+from vetlayer.report import make_report
 
 MIB = 1024 * 1024
 ARGS = {"ticket_id": 7}
@@ -45,9 +47,11 @@ class Told:
 
 @pytest.fixture
 def relay(tmp_path, monkeypatch):
-    """A guarded relay that is never run: its queue takes 4 items and 200 bytes of lines."""
+    """A guarded relay that is never run: its queue takes 4 chunks of the server, and lines
+    that weigh 200 together, where a line weighs 10 more than its bytes."""
     monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 4)
     monkeypatch.setattr(stdio, "CHUNK", 50)
+    monkeypatch.setattr(stdio, "LINE_OVERHEAD", 10)
     in_r, in_w = os.pipe()
     out_r, out_w = os.pipe()
     made = stdio._GuardedRelay(
@@ -88,131 +92,279 @@ def sized(request_id: int, size: int) -> bytes:
     return data
 
 
+def over(relay, line: object, answer: bytes | None = None, verdict=(None, None)) -> None:
+    """Hand a decided line over, with the proxy's answer to it if there is one."""
+    relay.verdict = verdict
+    relay._hand_over(line, "upstream" if answer is None else "client", answer or b"")
+
+
 # Refusals first
 
 
-def test_a_line_that_would_pass_the_byte_bound_is_not_taken(relay):
-    assert relay._queue_line("client", sized(1, 199), None, None) is True
-    assert relay._queue_line("client", sized(2, 199), None, None) is False
-    assert relay.waiting == 199 and relay.queue.qsize() == 1
-    assert [call[:3] for call in drain(relay)] == [("message", "client", 1), ("close", "close")]
-    assert relay.waiting == 0
-
-
-def test_the_bound_is_passed_by_one_byte_and_not_by_none(relay):
-    assert relay._queue_line("client", sized(1, 198), None, None) is True
-    assert relay._queue_line("client", b"", None, None) is True
-    assert relay._queue_line("client", b"{}", None, None) is True
-    assert relay.waiting == 200
-    assert relay._queue_line("client", b"7", None, None) is False
-    assert relay._queue_line("client", b"", None, None) is True
-    assert relay.waiting == 200 and relay.queue.qsize() == 4
-
-
-def test_a_line_longer_than_the_whole_bound_is_taken_when_nothing_is_waiting(relay):
-    assert relay._queue_line("client", sized(1, 500), None, None) is True
-    assert relay.waiting == 500
-    assert relay._queue_line("client", b"", None, None) is False
-    assert relay._queue_line("proxy", b"{}", None, None) is False
-    assert relay.waiting == 500 and relay.queue.qsize() == 1
-
-
-def test_the_count_of_items_bounds_the_queue_as_before(relay):
-    for _ in range(4):
-        assert relay._queue_line("client", b"7", None, None) is True
-    assert relay._queue_line("client", b"7", None, None) is False
-    assert relay.waiting == 4 and relay.queue.qsize() == 4
-
-
-def test_a_line_over_the_limit_weighs_nothing(relay):
-    assert relay._queue_line("client", sized(1, 200), None, None) is True
-    assert relay._queue_line("client", stdio.OVERSIZE, "refused", "unreadable") is True
-    assert relay.waiting == 200
-    assert drain(relay) == [("message", "client", 1, {}), ("lost", "client"), ("close", "close")]
-
-
-def test_a_line_that_is_not_taken_is_counted_and_told_before_anything_later(relay):
-    relay.verdict = (None, None)
-    relay._hand_over(sized(1, 120), "upstream", b"")
-    relay._hand_over(sized(2, 120), "upstream", b"")
-    relay._hand_over(sized(3, 60), "upstream", b"")
-    assert relay.drops == {"client": 1, "server": 0}
+def test_a_line_that_would_pass_the_bound_is_not_taken_and_the_bound_itself_is(relay):
+    over(relay, sized(1, 120))  # 130 with the overhead
+    over(relay, sized(2, 61))
+    assert relay.queue.weight == 130 and relay.drops == {"client": 1, "server": 0}
+    over(relay, sized(3, 60))
+    assert relay.queue.weight == 200 and relay.drops == {"client": 1, "server": 0}
+    over(relay, b"7")
+    assert relay.queue.weight == 200 and relay.drops == {"client": 2, "server": 0}
     assert drain(relay) == [
         ("lost", "client"),
         ("message", "client", 1, {}),
         ("message", "client", 3, {}),
         ("close", "close"),
     ]
-    assert relay.waiting == 0
+    assert relay.queue.weight == 0
 
 
-def test_the_answer_to_a_line_that_is_not_taken_is_not_handed_over_either(relay):
-    relay.verdict = (None, None)
-    relay._hand_over(sized(1, 120), "upstream", b"")
-    relay.verdict = ("held", None)
-    relay._hand_over(sized(2, 120), "client", b'{"id":2}\n')  # the answer alone would fit
-    relay._hand_over(b'{"id":3}', "client", b"{}\n")
+def test_a_line_longer_than_the_whole_bound_is_taken_when_no_line_waits(relay):
+    relay._record("server", b"{}\n")  # a chunk of the server is no line that waits
+    over(relay, sized(1, 500))
+    assert relay.queue.weight == 510 and relay.drops["client"] == 0
+    over(relay, b"7")
+    assert relay.queue.weight == 510 and relay.drops["client"] == 1
+
+
+def test_lines_are_bounded_by_weight_and_not_by_a_count_of_chunks(relay):
+    for _ in range(18):
+        over(relay, b"7")
+    assert relay.queue.weight == 18 * 11 and relay.drops["client"] == 0
+    over(relay, b"7")
+    assert relay.queue.weight == 18 * 11 and relay.drops["client"] == 1
+
+
+def test_the_answer_weighs_with_its_line(relay):
+    over(relay, sized(1, 60), b"a" * 30, ("held", None))
+    assert relay.queue.weight == 100
+    over(relay, sized(2, 60), b"a" * 31, ("held", None))  # the line alone would fit
+    assert relay.queue.weight == 100 and relay.drops["client"] == 1
+    over(relay, sized(3, 60), b"a" * 30, ("held", None))
+    assert relay.queue.weight == 200 and relay.queue.qsize() == 2
+
+
+def test_a_line_over_the_limit_weighs_the_overhead(relay):
+    over(relay, sized(1, 180))
+    over(relay, stdio.OVERSIZE, None, ("refused", "unreadable"))
+    assert relay.queue.weight == 200
+    assert drain(relay) == [("message", "client", 1, {}), ("lost", "client"), ("close", "close")]
+    assert relay.queue.weight == 0
+
+
+def test_the_lines_do_not_use_up_the_room_of_the_servers_chunks(relay):
+    over(relay, sized(1, 190))
+    for _ in range(5):
+        relay._record("server", b"{}\n")
+    assert relay.queue.qsize() == 5 and relay.queue.chunks == 4
+    assert relay.drops == {"client": 0, "server": 1}
+
+
+def test_the_servers_chunks_do_not_use_up_the_room_of_the_lines(relay):
+    for _ in range(5):
+        relay._record("server", b"{}\n")
+    over(relay, sized(1, 90))
+    over(relay, sized(2, 90))
+    assert relay.queue.weight == 200 and relay.queue.chunks == 4
+    assert relay.drops == {"client": 0, "server": 1}
+
+
+def test_the_order_is_kept_over_both_sides(relay):
+    relay._record("server", b'{"id":1}\n')
+    over(relay, b'{"id":2}')
+    relay._note_upstream_stdin_closed()
+    relay._record("server", b'{"id":3}\n')
+    over(relay, b'{"id":4}', b'{"id":4}\n', ("held", None))
+    over(relay, b'{"id":5}')
+    assert drain(relay) == [
+        ("message", "server", 1, {}),
+        ("message", "client", 2, {}),
+        ("note", "upstream_stdin_closed"),
+        ("message", "server", 3, {}),
+        ("message", "client", 4, {"guard": "held", "cause": None}),
+        ("message", "proxy", 4, {}),
+        ("message", "client", 5, {}),
+        ("close", "close"),
+    ]
+    assert (relay.queue.weight, relay.queue.chunks, relay.queue.qsize()) == (0, 0, 0)
+
+
+def test_a_line_that_is_not_taken_is_told_before_anything_later_and_its_answer_is_lost_too(relay):
+    """The line and the answer are recorded together or not at all, and a pair is one loss."""
+    over(relay, sized(1, 120))
+    over(relay, b'{"id":2}', b"x" * 60 + b"\n", ("held", None))  # each of the two would fit
+    over(relay, b'{"id":3}', b"{}\n", ("refused", "used"))
     assert relay.drops == {"client": 1, "server": 0}
     assert drain(relay) == [
         ("lost", "client"),
         ("message", "client", 1, {}),
-        ("message", "client", 3, {"guard": "held", "cause": None}),
+        ("message", "client", 3, {"guard": "refused", "cause": "used"}),
         ("message", "proxy", None, {}),
         ("close", "close"),
     ]
-    assert relay.waiting == 0
+    assert relay.queue.weight == 0
 
 
-def test_an_answer_the_queue_does_not_take_leaves_its_call_recorded_and_is_not_counted(relay):
-    relay.verdict = ("refused", "used")
-    relay._hand_over(sized(1, 198), "client", b'{"id":1,"result":{}}\n')
-    assert relay.drops == {"client": 0, "server": 0} and relay.queue.qsize() == 1
-    assert drain(relay) == [
-        ("message", "client", 1, {"guard": "refused", "cause": "used"}),
-        ("close", "close"),
-    ]
-    assert relay.waiting == 0
+@pytest.mark.parametrize("blank", [b"", b" ", b"\r", b" \t \r"])
+def test_a_blank_line_is_not_queued_and_is_not_lost(relay, blank):
+    relay._seen(blank + b"\n" + b"7\n")
+    over(relay, blank)
+    over(relay, b"7")
+    assert relay.queue.qsize() == 1 and relay.drops == {"client": 0, "server": 0}
+    assert relay.lines_not_recorded() == 1  # the line that still waits
+    assert drain(relay) == [("message", "client", None, {}), ("close", "close")]
+    assert relay.lines_not_recorded() == 0
+
+
+@pytest.mark.parametrize("line", [b"\x0b", b"\x0c", b"\xc2\xa0", b"\x00"])
+def test_a_line_that_is_no_json_white_space_is_queued(relay, line):
+    over(relay, line)
+    assert relay.queue.qsize() == 1
 
 
 # Through a session
 
 
-def test_two_lines_of_nine_mebibytes_with_the_worker_held_back_lose_one(tmp_path, monkeypatch):
-    """The relay forwards both and both are answered; the recording holds the first."""
-    entered, release = threading.Event(), threading.Event()
-    real = Recorder.message
-    relays = []
-    real_run = stdio._GuardedRelay.run
+class Held(NamedTuple):
+    relays: list  # the relays that were run
+    entered: threading.Event  # the worker has the ping with id 100 in hand and waits
+    release: threading.Event
+
+
+@pytest.fixture
+def held_back(monkeypatch):
+    """The recorder's worker stops at the client's ping with id 100 until it is released."""
+    held = Held([], threading.Event(), threading.Event())
+    real_message, real_run = Recorder.message, stdio._GuardedRelay.run
 
     def message(self, sender, message, **decided):
         if sender == "client" and type(message) is dict and message.get("id") == 100:
-            entered.set()
-            release.wait(WAIT)
-        return real(self, sender, message, **decided)
+            held.entered.set()
+            held.release.wait(WAIT)
+        return real_message(self, sender, message, **decided)
 
     def run(self):
-        relays.append(self)
+        held.relays.append(self)
         return real_run(self)
 
     monkeypatch.setattr(Recorder, "message", message)
     monkeypatch.setattr(stdio._GuardedRelay, "run", run)
+    yield held
+    held.release.set()
+
+
+def recorded(session: Session) -> list[dict]:
+    (path,) = (session.directory / "sessions").glob("*.jsonl")
+    return [json.loads(text) for text in path.read_text().splitlines() if text]
+
+
+def notification(number: int) -> bytes:
+    params = {"progressToken": 1, "progress": number}
+    return line({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
+
+
+def burst(session: Session, held: Held, data: bytes) -> None:
+    """Send `data` in one piece while the worker is held back; it is all decided and forwarded
+    when this returns, and the worker goes on."""
+    session.works(100)
+    assert held.entered.wait(WAIT)
+    session.send(data)
+    session.forwarded.append(data)
+    session.works(101)
+    held.release.set()
+
+
+NOTHING_STOPPED = {"client": None, "server": None}
+NOTHING_LOST = {"client": 0, "server": 0}
+
+
+@pytest.mark.parametrize("count", [1_000, 20_000])
+def test_a_burst_of_short_lines_is_recorded_whole_with_a_slow_worker(tmp_path, held_back, count):
+    with Session(tmp_path, config()) as session:
+        burst(session, held_back, b"".join(notification(number) for number in range(count)))
+        outcome = session.finish()
+    assert outcome.dropped == 0 and outcome.failures == 0 and outcome.guard == GuardCounts()
+    events = recorded(session)
+    kinds = [event["kind"] for event in events]
+    assert kinds.count("notification") == count
+    assert events[-1]["lost"] == NOTHING_LOST and events[-1]["pairing_stopped"] == NOTHING_STOPPED
+    assert events[-1]["dropped"] == 0
+    answered = [event["id"] for event in events if event["kind"] == "response"]
+    assert answered == [100, 101] and all("unpaired" not in event for event in events)
+
+
+def test_a_burst_of_blank_lines_is_no_loss_and_leaves_the_pairing_intact(tmp_path, held_back):
+    with Session(tmp_path, config()) as session:
+        burst(session, held_back, b"\n" * 1_000 + b" \r\n" * 1_000)
+        assert held_back.relays[0].drops == NOTHING_LOST
+        outcome = session.finish()
+    assert outcome.dropped == 0 and outcome.failures == 0
+    events = recorded(session)
+    assert [event["kind"] for event in events[1:-1]] == ["request", "response"] * 2
+    assert events[-1]["lost"] == NOTHING_LOST and events[-1]["pairing_stopped"] == NOTHING_STOPPED
+    assert all("unpaired" not in event for event in events)
+
+
+def test_a_confirmed_write_after_a_thousand_notifications_is_recorded_as_confirmed(
+    tmp_path, held_back
+):
+    with Session(tmp_path, config()) as session:
+        token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
+        burst(session, held_back, b"".join(notification(number) for number in range(1_000)))
+        session.passes_rewritten(
+            line(call("delete_ticket", {**ARGS, "confirm_token": token}, 2)),
+            line(call("delete_ticket", ARGS, 2)),
+            stub_line(2, "tools/call"),
+        )
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, confirmed=1) and outcome.dropped == 0
+    calls = [event for event in recorded(session) if event.get("method") == "tools/call"]
+    assert [(event["kind"], event.get("guard")) for event in calls] == [
+        ("request", "held"),
+        ("response", None),
+        ("request", "confirmed"),
+        ("response", None),
+    ]
+    found = make_report(session.directory).data["guard"]
+    assert (found["held"], found["confirmed"]) == (1, 1)
+    assert found["never_confirmed"]["never_confirmed"] == 0
+
+
+def test_a_burst_past_the_bound_is_told_as_lost_and_the_relay_carries_every_line(
+    tmp_path, held_back, monkeypatch
+):
+    monkeypatch.setattr(stdio, "LINE_OVERHEAD", stdio.CHUNK)  # room for 255 lines
+    with Session(tmp_path, config()) as session:
+        burst(session, held_back, b"".join(notification(number) for number in range(2_000)))
+        session.held(line(call("delete_ticket", ARGS, 3)), 3)
+        outcome = session.finish()  # compares what the server received with every line
+    assert outcome.guard == GuardCounts(held=1) and outcome.failures == 0
+    events = recorded(session)
+    taken = [event["kind"] for event in events].count("notification")
+    assert 255 <= taken < 2_000
+    # The client sent the burst, two pings and a call; every line that was lost is counted once.
+    asked = [event["kind"] for event in events if event.get("from") == "client"].count("request")
+    assert outcome.dropped == 2_000 + 3 - taken - asked
+    assert events[-1]["lost"]["client"] >= 1 and events[-1]["lost"]["server"] == 0
+    assert events[-1]["pairing_stopped"]["client"]["cause"] == "lost"
+    assert events[-1]["pairing_stopped"]["server"] is None
+    assert held_back.relays[0].queue.weight == 0
+
+
+def test_two_lines_of_nine_mebibytes_with_the_worker_held_back_lose_one(tmp_path, held_back):
+    """The relay forwards both and both are answered; the recording holds the first."""
     big = [sized(number, 9 * MIB) + b"\n" for number in (1, 2)]
-    try:
-        with Session(tmp_path, config()) as session:
-            session.works(100)
-            assert entered.wait(WAIT)
-            session.passes(big[0], stub_line(1, "ping"))
-            session.passes(big[1], stub_line(2, "ping"))
-            session.held(line(call("delete_ticket", ARGS, 3)), 3)  # a short line still fits
-            release.set()
-            session.works(101)
-            outcome = session.finish()
-    finally:
-        release.set()
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        assert held_back.entered.wait(WAIT)
+        session.passes(big[0], stub_line(1, "ping"))
+        session.passes(big[1], stub_line(2, "ping"))
+        session.held(line(call("delete_ticket", ARGS, 3)), 3)  # a short line still fits
+        held_back.release.set()
+        session.works(101)
+        outcome = session.finish()
     assert outcome.guard == GuardCounts(held=1)
     assert outcome.dropped == 1 and outcome.failures == 0
-    (path,) = (session.directory / "sessions").glob("*.jsonl")
-    events = [json.loads(text) for text in path.read_text().splitlines() if text]
+    events = recorded(session)
     end = events[-1]
     assert end["kind"] == "session_end" and end["lost"] == {"client": 1, "server": 0}
     assert end["pairing_stopped"]["client"]["cause"] == "lost"
@@ -225,20 +377,12 @@ def test_two_lines_of_nine_mebibytes_with_the_worker_held_back_lose_one(tmp_path
     assert lost_at < [event.get("id") for event in events].index(1)
     answers = [event for event in events if event.get("from") == "proxy"]
     assert [(event["id"], event["unpaired"]) for event in answers] == [(3, "gap")]
-    (relay,) = relays
-    assert relay.waiting == 0 and relay.queue.qsize() == 0
+    (relay,) = held_back.relays
+    assert (relay.queue.weight, relay.queue.chunks, relay.queue.qsize()) == (0, 0, 0)
     assert relay.drops == {"client": 1, "server": 0}
 
 
-def test_the_waiting_bytes_are_exact_after_a_session(tmp_path, monkeypatch):
-    relays = []
-    real_run = stdio._GuardedRelay.run
-
-    def run(self):
-        relays.append(self)
-        return real_run(self)
-
-    monkeypatch.setattr(stdio._GuardedRelay, "run", run)
+def test_the_waiting_weight_is_exact_after_a_session(tmp_path, held_back):
     with Session(tmp_path, config()) as session:
         for number in range(40):
             session.works(number)
@@ -249,17 +393,21 @@ def test_the_waiting_bytes_are_exact_after_a_session(tmp_path, monkeypatch):
         session.works(999)
         outcome = session.finish()
     assert outcome.dropped == 0 and outcome.guard == GuardCounts(held=40, dropped=1)
-    (relay,) = relays
-    assert relay.waiting == 0 and relay.queue.qsize() == 0
+    (relay,) = held_back.relays
+    assert (relay.queue.weight, relay.queue.chunks, relay.queue.qsize()) == (0, 0, 0)
 
 
 def test_a_fault_while_handing_a_line_over_does_not_stop_or_change_the_relay(tmp_path, monkeypatch):
     """The recorder's side fails open: the guard's decisions are carried out all the same."""
 
-    def boom(self, sender, line, guard, cause):
-        raise RuntimeError("the queue is broken")
+    real = stdio._LineQueue.put_nowait
 
-    monkeypatch.setattr(stdio._GuardedRelay, "_queue_line", boom)
+    def boom(self, item):
+        if item[0] == "line":
+            raise RuntimeError("the queue is broken")
+        real(self, item)
+
+    monkeypatch.setattr(stdio._LineQueue, "put_nowait", boom)
     with Session(tmp_path, config()) as session:
         session.works(100)
         session.held(line(call("delete_ticket", ARGS, 3)), 3)
