@@ -75,6 +75,7 @@ def make_too_long(path):
         make_short,
         make_empty,
         make_too_long,
+        make_stdin,
     ],
 )
 def test_a_salt_that_cannot_be_used_turns_recording_off_and_the_relay_works(tmp_path, make):
