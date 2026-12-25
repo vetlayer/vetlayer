@@ -200,7 +200,8 @@ gap in the server's does not. It never gives identity, never registers a tool an
 writes a `tools` event. A message of the proxy that is not a plain response is written as an
 `other` event with `from` `proxy` and stops nobody's pairing. The text of such an answer, the
 proposal and the token in it, has no door: the event holds the types and lengths of its
-content blocks and nothing else of it.
+content blocks and nothing else of it, and the allowlist does not apply to it, so a value of
+its `structuredContent` or of an error object is a marker whatever the allowlist names.
 
 The token parameter. A recorder that is given `token_param`, the name of the argument a
 confirming call carries its token in, applies one more rule to every `tools/call` of the
@@ -1591,7 +1592,9 @@ class Recorder:
         elapsed = self._elapsed_ms(pending)
         if elapsed is not None:
             event["ms"] = elapsed
-        walk = _Walk(self._view(tool) if pending is not None else _NO_VIEW)
+        # Nothing of a line the proxy wrote itself passes the allowlist: it can hold a token.
+        kept = pending is not None and side != _PROXY
+        walk = _Walk(self._view(tool) if kept else _NO_VIEW)
         if not ok:
             event["error"] = self._error_event(walk, error)
         if call and type(result) is dict:

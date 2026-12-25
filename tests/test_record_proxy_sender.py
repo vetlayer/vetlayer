@@ -215,6 +215,37 @@ def test_neither_the_token_nor_the_proposal_is_in_the_file(tmp_path):
     assert b"Proposal" not in raw and b"Nothing was done" not in raw
 
 
+def test_nothing_of_an_answer_of_the_proxy_passes_the_keep_list_whatever_its_shape(tmp_path):
+    """An answer that carried its text in `structuredContent` or in an error object, at a path
+    the keep list names, is written as markers all the same."""
+    keep = Allowlist.parse(
+        ["*:error.message", "*:result.token", "delete_ticket:result.proposal.token"]
+    )
+    session = Session(tmp_path, keep)
+    session.list_tools()
+    shaped = answer(1)
+    shaped["result"]["structuredContent"] = {"token": TOKEN, "proposal": {"token": TOKEN}}
+    session.recorder.message("client", call(1), guard="held")
+    proxy(session, shaped)
+    session.recorder.message("client", call(2), guard="refused", cause="used")
+    proxy(session, {"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": TOKEN}})
+    session.close()
+    raw = session.raw()
+    assert not any(piece in raw for piece in pieces(TOKEN))
+    held, refused = [event for event in session.events() if event.get("from") == "proxy"]
+    assert held["result"] == "<redacted:object:2>"
+    assert refused["error"] == {"code": -32000, "message": "<redacted:45>"}
+
+
+def test_a_servers_answer_still_passes_the_keep_list(tmp_path):
+    session = Session(tmp_path, Allowlist.parse(["*:result.status"]))
+    session.list_tools()
+    session.client(call(1))
+    kept = {"content": [], "structuredContent": {"status": "open"}}
+    session.server({"jsonrpc": "2.0", "id": 1, "result": kept})
+    assert session.last()["result"] == {"status": "open"}
+
+
 def test_the_servers_stopped_pairing_does_not_unpair_an_answer_of_the_proxy(session):
     session.server(AMBIGUOUS)
     session.recorder.message("client", call(1), guard="refused", cause="used")
