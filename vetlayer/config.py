@@ -35,7 +35,8 @@ The guard. The guard is on when the file has a `[guard]` table, also when `tools
 left out; it is off without the table, and nothing but the table turns it on. What the
 settings mean is in `vetlayer.guard`. `tools` holds at most 1,000 names, each 1 to 200
 characters, none twice; a name is compared exactly, so one with white space at either end or
-with a control character could never match and is refused. `expires_s` is an integer from 30
+with a control character could never match and is refused. The list has no wildcard: an entry
+that is `*`, which in `keep` stands for every tool, is refused. `expires_s` is an integer from 30
 to 3600 and `max_calls` an integer from 1 (a boolean or a float is refused for both).
 `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of
 `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
@@ -170,6 +171,8 @@ GUARD_CONFIG_ERRORS: Final = {
     + f"[guard] tools entry {{0}} is not a tool name of 1 to {MAX_TOOL_NAME} characters "
     "without a control character and without white space at either end.",
     "tools_repeat": _FILE + "[guard] tools entry {0} repeats an earlier entry.",
+    "tools_star": _FILE
+    + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
     "expires_s": _FILE
     + f"[guard] expires_s must be a whole number from {MIN_EXPIRES_S} to {MAX_EXPIRES_S}.",
     "max_calls": _FILE + "[guard] max_calls must be a whole number from 1.",
@@ -374,6 +377,8 @@ def _guard_tools(table: dict) -> frozenset[str]:
     for position, name in enumerate(tools):
         if not 1 <= len(name) <= MAX_TOOL_NAME or name != name.strip() or _has_control(name):
             raise ConfigError("tools_entry", position)
+        if name == "*":
+            raise ConfigError("tools_star", position)
         if name in seen:
             raise ConfigError("tools_repeat", position)
         seen.add(name)

@@ -41,6 +41,8 @@ GUARD_SENTENCES = {
     + "[guard] tools entry {0} is not a tool name of 1 to 200 characters without a control "
     "character and without white space at either end.",
     "tools_repeat": FILE + "[guard] tools entry {0} repeats an earlier entry.",
+    "tools_star": FILE
+    + "[guard] tools entry {0} is *; the guard list holds exact tool names and has no wildcard.",
     "expires_s": FILE + "[guard] expires_s must be a whole number from 30 to 3600.",
     "max_calls": FILE + "[guard] max_calls must be a whole number from 1.",
     "token_param": FILE
@@ -296,6 +298,11 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
     (guard(f"tools = [{q(SECRET + ' ')}]"), "tools_entry", 0),
     (guard(f'tools = ["{SECRET}", "delete_ticket", "{SECRET}"]'), "tools_repeat", 2),
     (guard('tools = ["delete_ticket", "delete_ticket"]'), "tools_repeat", 1),
+    (guard('tools = ["*"]'), "tools_star", 0),
+    (guard(f'tools = ["{SECRET}", "delete_ticket", "*"]'), "tools_star", 2),
+    (guard('tools = ["*", "*"]'), "tools_star", 0),
+    (under("proposal", '"*" = "Delete"', tools=f'["{SECRET}", "*"]'), "tools_star", 1),
+    (under("idempotency", '"*" = "key"', tools=f'["{SECRET}", "*"]'), "tools_star", 1),
     *[(guard(f"expires_s = {value}"), "expires_s", None) for value in NOT_WHOLE_NUMBERS],
     *[
         (guard(f"expires_s = {value}"), "expires_s", None)
@@ -416,6 +423,8 @@ def test_more_than_a_thousand_tools_are_refused_before_any_is_looked_at(tmp_path
         (guard('tools = ["a", "a", ""]'), "tools_repeat", 1),
         (guard('tools = ["a", "", "a"]'), "tools_entry", 1),
         (guard('tools = ["a", " a"]'), "tools_entry", 1),
+        (guard('tools = ["*", ""]'), "tools_star", 0),
+        (guard('tools = ["a", "a", "*"]'), "tools_repeat", 1),
         (guard("tools = 5", f"{SECRET} = 1"), "unknown_guard_key", None),
         (guard("tools = 5", "expires_s = 1"), "tools_type", None),
         (guard("expires_s = 1", "max_calls = 0"), "expires_s", None),
@@ -448,6 +457,27 @@ def test_the_sentence_for_an_unknown_table_names_both_tables(tmp_path):
         PREFIX + "config.toml has a table or key that is not known; "
         "the tables are [record] and [guard]."
     )
+
+
+# The guard list has no wildcard
+
+
+@pytest.mark.parametrize(
+    ("table", "key"), [("proposal", "proposal_tool"), ("idempotency", "idempotency_tool")]
+)
+def test_a_star_is_a_key_of_neither_table_of_tools(tmp_path, table, key):
+    """A key of either table is an entry of `tools`, and `*` is never an entry of `tools`."""
+    listed = refusal(put(tmp_path, under(table, '"*" = "x"', tools='["delete_ticket", "*"]')))
+    assert str(listed) == sentence("tools_star", 1)
+    alone = refusal(put(tmp_path, under(table, '"*" = "x"', tools='["delete_ticket"]')))
+    assert str(alone) == sentence(key)
+    assert refusal(put(tmp_path, f'[guard.{table}]\n"*" = "x"\n')).key == key
+
+
+def test_a_star_means_every_tool_in_keep_and_nothing_in_the_guard_list(tmp_path):
+    text = '[record]\nkeep = ["*:args.status"]\n[guard]\ntools = ["*"]\n'
+    assert str(refusal(put(tmp_path, text))) == sentence("tools_star", 0)
+    assert str(ConfigError("tools_star", 3)).startswith(FILE + "[guard] tools entry 3 is *; ")
 
 
 # A line separator that TOML does not read as the end of a line
@@ -938,6 +968,10 @@ ACCEPTED: list[tuple[str, GuardConfig]] = [
     (
         guard('tools = ["delete_ticket", "Delete_Ticket"]'),
         made(tools=frozenset({"delete_ticket", "Delete_Ticket"})),
+    ),
+    (
+        guard('tools = ["delete_*", "**", "*_ticket", "*.*"]'),
+        made(tools=frozenset({"delete_*", "**", "*_ticket", "*.*"})),
     ),
     (guard("expires_s = 30"), made(expires_s=30)),
     (guard("expires_s = 3600"), made(expires_s=3600)),
