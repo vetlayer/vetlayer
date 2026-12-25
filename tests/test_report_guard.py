@@ -452,3 +452,10 @@ def test_the_section_function_reads_the_calls_once_with_the_others(shop):
         assert guard(source) == first and source.skipped == 0
     finally:
         connection.close()
+
+
+def test_the_help_of_report_names_the_guard_section():
+    from test_cli import invoke
+
+    helped = " ".join(invoke("report", "--help").stdout.split())
+    assert "what the guard held, confirmed and refused" in helped

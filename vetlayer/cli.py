@@ -595,11 +595,12 @@ def report(
     totals, calls per tool, the most frequent pairs and triples of calls, sessions whose last
     recorded tool call returned an error, calls to write tools with no earlier read, tools
     listed and never called, repeated identical calls, and the pairing of responses with
-    requests (the sessions in which it stopped and the responses recorded as unpaired). A
-    session is in the window when its last recorded event is at or after --since, and is then
-    counted whole. When the folder holds more session files than the index reads, one line on
-    stderr gives both counts. Exits 0 when the report was made and 2 when the directory or the
-    index cannot be used or --since is not accepted.
+    requests (the sessions in which it stopped and the responses recorded as unpaired), and
+    what the guard held, confirmed and refused in the sessions recorded with it on. A session
+    is in the window when its last recorded event is at or after --since, and is then counted
+    whole. When the folder holds more session files than the index reads, one line on stderr
+    gives both counts. Exits 0 when the report was made and 2 when the directory or the index
+    cannot be used or --since is not accepted.
     """
     try:
         result = make_report(directory, since, _now())
