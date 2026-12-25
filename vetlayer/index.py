@@ -23,9 +23,12 @@ sorted name order and nothing else enters the rows, so the same files give the s
 
 Tables (a `NULL` is an unknown):
 
-- `sessions`: one row per indexed file. `client`, `client_version` and `protocol` come from
-  the session's `initialize` exchange; the protocol is the server's answer when it gave a
-  usable one, else the client's offer; a marker such as `<redacted:9>` is never stored.
+- `sessions`: one row per indexed file. `client`, `client_version` and the client's offered
+  protocol come from the first request event of the client that has a `client` or a `protocol`
+  field, whatever its method (the recorder writes them on the `initialize` request, or on the
+  first request of a client that carries them in `_meta`, such as the one that opens with
+  `server/discover`). `protocol` is the server's answer to `initialize` when it gave a usable
+  one, else that offer; a marker such as `<redacted:9>` is never stored.
   Beyond the design's columns, `last_event` is the timestamp of the last event of the file that
   was accepted and whose timestamp has the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`); for
   a closed session it equals `ended`. It is NULL when no accepted event had one.
@@ -310,6 +313,7 @@ class _Session:
     _seqs: set[int] = field(default_factory=set)
     _open: dict[tuple[str, object], _Open] = field(default_factory=dict)
     _initialized: bool = False
+    _identified: bool = False
     _ended: bool = False
 
     @property
@@ -361,18 +365,27 @@ class _Session:
         key = (side, pair_id[0]) if isinstance(side, str) else None
         if key is not None:
             self._open.pop(key, None)
+        if side == "client":
+            self._identify(event)
         if side == "client" and method == "tools/call":
             return self._call(event, moment, key if pair_id[1] else None)
         if side == "client" and method == "initialize" and not self._initialized:
             self._initialized = True
-            client = event.get("client")
-            if isinstance(client, dict):
-                self.client = _label(client.get("name"))
-                self.client_version = _label(client.get("version"))
-            self.offered = _label(event.get("protocol"), "other")
             if key is not None and pair_id[1]:
                 self._open[key] = _Open(method)
         return True
+
+    def _identify(self, event: dict[str, Any]) -> None:
+        """Take the client's name, version and offered protocol from the first request event
+        that has a `client` or a `protocol` field, whatever its method."""
+        if self._identified or not ("client" in event or "protocol" in event):
+            return
+        self._identified = True
+        client = event.get("client")
+        if isinstance(client, dict):
+            self.client = _label(client.get("name"))
+            self.client_version = _label(client.get("version"))
+        self.offered = _label(event.get("protocol"), "other")
 
     def _call(
         self, event: dict[str, Any], moment: str | None, key: tuple[Any, object] | None
