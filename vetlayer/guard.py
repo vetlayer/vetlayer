@@ -180,8 +180,10 @@ The held answer and the proposal
 ================================
 
 The text of a held answer says, in this order: that nothing was done; the proposal; the token;
-how many seconds it lasts; and what to do next (show the proposal to the user, then call the
-same tool again with the same arguments and the token in the token parameter, which is named).
+how many seconds it lasts; and what to do next (show the proposal to the user, then send the
+same call again with the token added as the token parameter, which is named). "The same call"
+is what the token is bound to: the tool, the arguments and whatever else the call carries in
+`params`, `_meta` aside.
 Every line of the proposal is indented, so no client text starts a line at the margin, where
 the guard's own lines are.
 
@@ -272,9 +274,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
             "spent. Call this tool again without a token to get a proposal for it."
         ),
         "other_arguments": (
-            "Nothing was done. The arguments are not the ones the confirmation token was given "
-            "for, and the token is now spent. Call the tool again without a token to get a "
-            "proposal for these arguments, then confirm with exactly the same arguments."
+            "Nothing was done. The call is not the one the confirmation token was given for: "
+            "its arguments, or something else it carries in params, differ, and the token is "
+            "now spent. Call the tool again without a token to get a proposal for this call, "
+            "then confirm with exactly the same call and the token."
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
@@ -752,8 +755,8 @@ def _held_text(shown: str, token: str, expires_s: int, token_param: str) -> str:
             "Confirmation token: " + token,
             "The token works once and lasts " + str(expires_s) + " seconds.",
             "",
-            "Next: show the proposal to the user. If the user agrees, call the same tool again "
-            'with the same arguments and add the token as the argument "' + token_param + '".',
+            "Next: show the proposal to the user. If the user agrees, send the same call again "
+            'with the token added as the argument "' + token_param + '".',
         ]
     )
 

@@ -230,9 +230,10 @@ def test_the_ten_refusals_are_these_sentences():
             "spent. Call this tool again without a token to get a proposal for it."
         ),
         "other_arguments": (
-            "Nothing was done. The arguments are not the ones the confirmation token was given "
-            "for, and the token is now spent. Call the tool again without a token to get a "
-            "proposal for these arguments, then confirm with exactly the same arguments."
+            "Nothing was done. The call is not the one the confirmation token was given for: "
+            "its arguments, or something else it carries in params, differ, and the token is "
+            "now spent. Call the tool again without a token to get a proposal for this call, "
+            "then confirm with exactly the same call and the token."
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
@@ -1033,8 +1034,8 @@ def held_text(shown: str, token: str, seconds: int = 300, param: str = "confirm_
         "Confirmation token: " + token + "\n"
         "The token works once and lasts " + str(seconds) + " seconds.\n"
         "\n"
-        "Next: show the proposal to the user. If the user agrees, call the same tool again "
-        'with the same arguments and add the token as the argument "' + param + '".'
+        "Next: show the proposal to the user. If the user agrees, send the same call again "
+        'with the token added as the argument "' + param + '".'
     )
 
 
@@ -1129,8 +1130,8 @@ def test_no_client_text_can_write_a_line_of_the_held_answer():
         "Proposal:",
         "Confirmation token: " + tokens.token(0),
         "The token works once and lasts 300 seconds.",
-        "Next: show the proposal to the user. If the user agrees, call the same tool again "
-        'with the same arguments and add the token as the argument "confirm_token".',
+        "Next: show the proposal to the user. If the user agrees, send the same call again "
+        'with the token added as the argument "confirm_token".',
     ]
     assert text.split("\n") == text.splitlines()
 
