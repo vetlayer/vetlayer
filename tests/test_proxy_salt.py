@@ -194,6 +194,25 @@ def test_a_refusal_of_the_salt_is_a_salt_refused_and_a_value_error(tmp_path):
     assert str(tmp_path) not in str(caught.value)
 
 
+def stat_of(mode, size=32, uid=None):
+    return os.stat_result((mode, 0, 0, 1, os.geteuid() if uid is None else uid, 0, size, 0, 0, 0))
+
+
+def test_the_check_passes_an_own_private_regular_file_of_32_bytes():
+    record._check_salt_status(stat_of(stat.S_IFREG | 0o600))
+
+
+def test_the_check_refuses_a_fifo_of_the_right_size_owner_and_mode():
+    with pytest.raises(SaltRefused):
+        record._check_salt_status(stat_of(stat.S_IFIFO | 0o600))
+
+
+@pytest.mark.parametrize("size", [0, 31, 33])
+def test_the_check_refuses_a_regular_file_of_another_size(size):
+    with pytest.raises(SaltRefused):
+        record._check_salt_status(stat_of(stat.S_IFREG | 0o600, size))
+
+
 def test_a_salt_owned_by_someone_else_is_refused(tmp_path, monkeypatch):
     # The end-to-end case needs another account (root); the check is run here with the
     # effective user id of this process replaced.
@@ -208,7 +227,9 @@ def test_a_salt_owned_by_someone_else_is_refused(tmp_path, monkeypatch):
 TWO_LINES = DATA + b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
 
 
-def test_a_salt_that_leads_to_standard_input_moves_no_read_position(tmp_path):
+def test_a_salt_that_is_a_symlink_to_standard_input_is_refused_and_leaves_its_position(tmp_path):
+    """The symlink is refused before any read, so standard input is where it was: both lines
+    reach the upstream and come back."""
     directory = proxied(tmp_path)
     (directory / "salt").symlink_to("/dev/stdin")
     client = tmp_path / "client.jsonl"
