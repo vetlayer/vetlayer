@@ -53,6 +53,7 @@ __all__ = [
     "build_data",
     "empty_data",
     "last_call_errors",
+    "left_out_line",
     "make_report",
     "never_called",
     "open_recordings",
@@ -363,6 +364,11 @@ def _scan(source: Source) -> Scan:
 
 
 # Sections
+
+
+def left_out_line(count: int) -> str:
+    """The line a command prints on stderr when `count` rows of the index could not be used."""
+    return f"vetlayer: Rows of the index left out because a value cannot be used: {count}."
 
 
 def session_count(source: Source) -> int:

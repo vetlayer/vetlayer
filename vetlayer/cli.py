@@ -20,7 +20,7 @@ from vetlayer.index import reindex as rebuild_index
 from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
-from vetlayer.report import ReportError, make_report, render_json, render_text
+from vetlayer.report import ReportError, left_out_line, make_report, render_json, render_text
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
     NOT_RUN,
@@ -631,10 +631,7 @@ def report(
         typer.echo(f"vetlayer: {OVER_CAP} ({counts})", err=True)
     left_out = result.skipped + (result.ids_left_out if as_json else 0)
     if left_out:
-        typer.echo(
-            f"vetlayer: Rows of the index left out because a value cannot be used: {left_out}.",
-            err=True,
-        )
+        typer.echo(left_out_line(left_out), err=True)
     typer.echo(render_json(result.data) if as_json else render_text(result.data), nl=False)
 
 
@@ -706,16 +703,20 @@ def _playbook_json(
     return json.dumps(data, indent=2) + "\n"
 
 
-def _refuse_playbook(text: str, header: list[str] | None) -> typer.Exit:
-    """Print a refusal of the playbook file, or the header notice when the text repeats a header
-    value, and give the exit. A header that cannot be parsed is not checked here: nothing has
-    been sent with it."""
+def _parsed_headers(header: list[str] | None) -> list[tuple[str, str]]:
+    """The headers that parse; one that does not is left out, as nothing was sent with it."""
     headers: list[tuple[str, str]] = []
     for item in header or []:
         try:
             headers.append(parse_header(item))
         except SurfaceError:
             continue
+    return headers
+
+
+def _refuse_playbook(text: str, headers: list[tuple[str, str]]) -> typer.Exit:
+    """Print a refusal, or the header notice when the text repeats a header value, and give the
+    exit 2."""
     typer.echo(ECHOED_HEADER_MESSAGE if _repeats_header(headers, text) else text, err=True)
     return typer.Exit(2)
 
@@ -799,7 +800,7 @@ def playbook_test(
     try:
         book = load_playbook(path)
     except PlaybookError as exc:
-        raise _refuse_playbook(str(exc), header) from None
+        raise _refuse_playbook(str(exc), _parsed_headers(header)) from None
     surface, headers = _load_surface(stdio, file, url, header, timeout)
     findings = check(book, surface)
     on_server = {tool.name for tool in surface.tools}
@@ -808,10 +809,12 @@ def playbook_test(
     sessions: tuple[int, int] | None = None
     if directory is not None:
         try:
-            sessions = count_followed(directory, book.tools)
+            counted = count_followed(directory, book.tools)
         except ReportError as exc:
-            typer.echo(f"vetlayer: {exc}", err=True)
-            raise typer.Exit(2) from None
+            raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
+        sessions = (counted.following, counted.total)
+        if counted.skipped:
+            typer.echo(left_out_line(counted.skipped), err=True)
     shown_name = standing_text(book.name)
     if as_json:
         report = _playbook_json(shown_name, listed, found, findings, sessions)

@@ -15,6 +15,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -310,15 +311,42 @@ def check(playbook: Playbook, surface: Surface) -> list[Finding]:
     return findings
 
 
+_LISTABLE = re.compile(r"[!-~]+(?: [!-~]+)*")
+MAX_TOOL_NAME = 200
+
+
+def _listable(name: str) -> bool:
+    """Whether the recorder could have written `name` as a listed tool: printable ASCII of at
+    most 200 characters, with no `<` or `>` (the markers `<unlisted>` and `<redacted:N>` are
+    spelled with them)."""
+    return (
+        len(name) <= MAX_TOOL_NAME
+        and _LISTABLE.fullmatch(name) is not None
+        and "<" not in name
+        and ">" not in name
+    )
+
+
+class Counted(NamedTuple):
+    """`following` of `total` sessions, and `skipped` index rows that could not be used."""
+
+    following: int
+    total: int
+    skipped: int
+
+
 def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
     """How many sessions among `calls` have `tools` as a subsequence of their calls (other calls
     may come between, a repeated name needs a call for each repeat), and how many sessions the
     calls come from.
 
     `calls` is ordered by session and then by position in the session, as the index gives it.
-    One pass; memory for one session.
+    One pass; memory for one session. An entry that is not a name the recorder could have
+    listed (the `<unlisted>` marker, a marker of redaction, a name that is too long or not
+    printable ASCII) never matches, so no session follows such a list.
     """
     following = total = 0
+    possible = all(_listable(tool) for tool in tools)
     session: str | None = None
     matched = 0
     for call in calls:
@@ -327,25 +355,25 @@ def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
                 following += matched == len(tools)
             session, matched = call.session, 0
             total += 1
-        if matched < len(tools) and call.tool == tools[matched]:
+        if possible and matched < len(tools) and call.tool == tools[matched]:
             matched += 1
     if session is not None:
         following += matched == len(tools)
     return following, total
 
 
-def count_followed(directory: Path, tools: Sequence[str]) -> tuple[int, int]:
+def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
     """`followed` over the recordings in `directory`, as the report reads them: the index is
-    rebuilt when it is stale and is otherwise opened read-only. The second number counts every
-    session of the index, those with no tool call too. A directory with no recordings gives
-    (0, 0) and nothing is written.
+    rebuilt when it is stale and is otherwise opened read-only. `total` counts every session of
+    the index, those with no tool call too, and `skipped` the rows that could not be used. A
+    directory with no recordings gives zeros and nothing is written.
 
     Raises `ReportError` with the report's fixed sentences when the directory or the index
     cannot be used.
     """
     connection = open_recordings(Path(directory))
     if connection is None:
-        return 0, 0
+        return Counted(0, 0, 0)
     try:
         source = Source(connection)
         following, _ = followed(tools, source.calls())
@@ -356,4 +384,4 @@ def count_followed(directory: Path, tools: Sequence[str]) -> tuple[int, int]:
         connection.close()
     if type(total) is not int:
         total = 0
-    return following, total
+    return Counted(following, total, source.skipped)

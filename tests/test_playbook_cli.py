@@ -349,3 +349,64 @@ def test_a_playbook_run_through_the_console_script_matches_the_in_process_run(sh
     done = run(script(), "playbook", "test", str(EXAMPLE), "--file", str(BIKESHOP_FILE),
                "--dir", str(shop), env=plain_env())  # fmt: skip
     assert done.returncode == 0 and "2 of 4 recorded sessions" in done.stdout
+
+
+def test_a_repeated_entry_is_one_tool_listed(tmp_path):
+    path = playbook(tmp_path, "---\nname: twice\ntools: [get_tickets, get_tickets]\n---\n")
+    assert check_file(path).stdout == (
+        "twice: 1 tool listed, 1 found on the server\n"
+        "\n"
+        "No findings. Exit code 0: no finding is critical.\n"
+    )
+    assert json.loads(check_file(path, "--json").stdout)["playbook"] == {
+        "name": "twice",
+        "tools_listed": 1,
+        "tools_found": 1,
+    }
+
+
+def test_the_unlisted_marker_as_an_entry_is_followed_by_no_session(tmp_path, shop):
+    path = playbook(tmp_path, '---\ntools: ["<unlisted>"]\n---\n')
+    done = check_file(path, "--dir", str(shop))
+    assert "0 of 4 recorded sessions called the listed tools" in done.stdout
+
+
+def test_a_refused_file_with_a_bad_header_gives_the_fixed_refusal(tmp_path):
+    done = invoke(
+        "playbook", "test", str(playbook(tmp_path, "x\n")), "--url", "https://example.invalid/m",
+        "--header", "bad",
+    )  # fmt: skip
+    assert done.exit_code == 2 and done.stdout == ""
+    assert done.stderr == PLAYBOOK_ERRORS["no_front_matter"] + "\n"
+
+
+def test_rows_left_out_are_reported_as_the_report_reports_them(tmp_path, shop):
+    import sqlite3
+
+    from vetlayer.report import left_out_line
+
+    path = playbook(tmp_path, CLEAN)
+    check_file(path, "--dir", str(shop))
+    connection = sqlite3.connect(shop / "index.db")
+    connection.execute(
+        "UPDATE calls SET tool = X'0102' WHERE rowid = (SELECT MIN(rowid) FROM calls)"
+    )
+    connection.commit()
+    connection.close()
+    done = check_file(path, "--dir", str(shop))
+    assert done.exit_code == 0
+    assert done.stderr == left_out_line(1) + "\n"
+    assert "recorded sessions called the listed tools" in done.stdout
+    assert left_out_line(1) == (
+        "vetlayer: Rows of the index left out because a value cannot be used: 1."
+    )
+
+
+def test_the_directory_error_is_checked_for_a_repeated_header_value(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_module, "load_url", lambda *a, **k: surface_named("get_tickets"))
+    done = invoke(
+        "playbook", "test", str(playbook(tmp_path, CLEAN)), "--url", "https://example.invalid/m",
+        "--header", "Authorization: cannot be read", "--dir", str(tmp_path / "gone"),
+    )  # fmt: skip
+    assert done.exit_code == 2
+    assert done.stderr == cli_module.ECHOED_HEADER_MESSAGE + "\n"

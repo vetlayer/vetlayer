@@ -1,9 +1,11 @@
 """`followed` and `count_followed`: how many recorded sessions called the listed tools in order."""
 
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
+from report_sessions import day, started
 
 from vetlayer.index import CANNOT_READ
 from vetlayer.playbook import count_followed, followed
@@ -55,20 +57,20 @@ def test_the_calls_are_read_once_and_in_a_single_pass():
 
 
 def test_the_fixture_sessions_are_counted(shop):
-    assert count_followed(shop, TRIAGE) == (2, 4)
-    assert count_followed(shop, ("get_ticket_by_id", "get_ticket_by_id")) == (1, 4)
-    assert count_followed(shop, ("get_tickets", "put_ticket_by_id")) == (1, 4)
-    assert count_followed(shop, ("put_ticket_by_id", "get_tickets")) == (0, 4)
+    assert count_followed(shop, TRIAGE)[:2] == (2, 4)
+    assert count_followed(shop, ("get_ticket_by_id", "get_ticket_by_id"))[:2] == (1, 4)
+    assert count_followed(shop, ("get_tickets", "put_ticket_by_id"))[:2] == (1, 4)
+    assert count_followed(shop, ("put_ticket_by_id", "get_tickets"))[:2] == (0, 4)
 
 
 def test_an_empty_directory_gives_no_sessions_and_writes_nothing(tmp_path):
-    assert count_followed(tmp_path, TRIAGE) == (0, 0)
+    assert count_followed(tmp_path, TRIAGE)[:2] == (0, 0)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_an_index_with_no_sessions_gives_none(tmp_path):
     (tmp_path / "sessions").mkdir()
-    assert count_followed(tmp_path, TRIAGE) == (0, 0)
+    assert count_followed(tmp_path, TRIAGE)[:2] == (0, 0)
 
 
 def test_a_missing_directory_is_refused_with_the_report_sentence(tmp_path):
@@ -78,12 +80,12 @@ def test_a_missing_directory_is_refused_with_the_report_sentence(tmp_path):
 
 
 def test_a_stale_index_is_rebuilt_first(shop):
-    assert count_followed(shop, TRIAGE) == (2, 4)
+    assert count_followed(shop, TRIAGE)[:2] == (2, 4)
     extra = next((shop / "sessions").glob("*.jsonl"))
     (shop / "sessions" / "s_01MAN8VW4PQJVZKGGGKTP36QJC.jsonl").write_text(
         extra.read_text().replace(extra.stem, "s_01MAN8VW4PQJVZKGGGKTP36QJC")
     )
-    assert count_followed(shop, TRIAGE)[1] == 5
+    assert count_followed(shop, TRIAGE).total == 5
 
 
 def test_session_count_is_the_number_of_session_rows_in_scope(shop):
@@ -110,3 +112,33 @@ def test_open_recordings_refuses_a_missing_directory(tmp_path):
     with pytest.raises(ReportError) as caught:
         open_recordings(tmp_path / "gone")
     assert str(caught.value) == CANNOT_READ
+
+
+def test_a_session_with_no_tool_call_is_in_the_total(shop):
+    started(shop, day(5)).close("close")
+    assert count_followed(shop, TRIAGE)[:2] == (2, 5)
+
+
+@pytest.mark.parametrize(
+    "entry", ["<unlisted>", "<redacted:9>", "x" * 201, "a\x1bb", "a<b", "caf\u00e9"]
+)
+def test_an_entry_the_recorder_cannot_have_listed_never_matches(entry):
+    recorded = calls(s1=[entry, "a"], s2=["a", entry])
+    assert followed((entry,), recorded) == (0, 2)
+    assert followed(("a", entry), calls(s1=["a", entry])) == (0, 1)
+
+
+def test_the_unlisted_marker_in_the_fixtures_matches_no_session(shop):
+    assert count_followed(shop, ("<unlisted>",))[:2] == (0, 4)
+
+
+def test_rows_with_a_value_that_cannot_be_used_are_counted(shop):
+    assert count_followed(shop, TRIAGE).skipped == 0
+    connection = sqlite3.connect(shop / "index.db")
+    connection.execute(
+        "UPDATE calls SET tool = X'0102' WHERE rowid = (SELECT MIN(rowid) FROM calls)"
+    )
+    connection.commit()
+    connection.close()
+    got = count_followed(shop, TRIAGE)
+    assert got.skipped == 1 and got.total == 4
