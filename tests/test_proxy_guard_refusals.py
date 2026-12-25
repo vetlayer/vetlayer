@@ -13,6 +13,7 @@ import pytest
 from guard_proxy_support import (
     PATIENT,
     Session,
+    Spy,
     call,
     config,
     held_token,
@@ -451,34 +452,6 @@ def test_a_forward_for_a_line_over_the_cap_forwards_nothing(shop, capfd, monkeyp
 
 
 # A line that arrives in pieces
-
-
-class Spy:
-    """Counts the client's bytes the relay has read, and notes every write that is not to the
-    client together with that count."""
-
-    def __init__(self, monkeypatch) -> None:
-        self.read = 0
-        self.writes: list[tuple[bytes, int]] = []
-        self.client_out: int | None = None
-        real_write, real_record = stdio._write_all, stdio._Relay._record
-        spy = self
-
-        def write_all(descriptor, data, stop):
-            if descriptor != spy.client_out:
-                spy.writes.append((bytes(data), spy.read))
-            return real_write(descriptor, data, stop)
-
-        def record(relay, sender, data):
-            if sender == "client":
-                spy.read += len(data)
-            return real_record(relay, sender, data)
-
-        monkeypatch.setattr(stdio, "_write_all", write_all)
-        monkeypatch.setattr(stdio._Relay, "_record", record)
-
-    def has_read(self, count: int) -> bool:
-        return self.read == count
 
 
 def in_pieces(session: Session, spy: Spy, data: bytes, cuts: list[int]) -> None:

@@ -11,6 +11,7 @@ ended and that no child is left.
 import json
 import os
 import re
+import select
 import sys
 import threading
 from pathlib import Path
@@ -18,7 +19,8 @@ from pathlib import Path
 from proxy_support import WAIT, assert_dead, kill_pid_file, read_pid, wait_until
 from test_guard import refusal
 
-from vetlayer.guard import GuardConfig, serialise
+from vetlayer.guard import Guard, GuardConfig, serialise
+from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import Outcome, Timings, relay_stdio
 
 SHOP_UPSTREAM = Path(__file__).resolve().parent / "fixtures" / "proxy" / "shop_upstream.py"
@@ -77,6 +79,53 @@ def held_token(answer: bytes, request_id: object) -> str:
     return found[0]
 
 
+class Spy:
+    """Watches a relay from inside, for tests that must know how far it has come: how many
+    bytes it has read from each side, how many client lines the guard has decided, and every
+    write that is not to the client together with the client's bytes read until then."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.read = 0  # bytes read from the client
+        self.served = 0  # bytes read from the server
+        self.decided = 0  # calls of `Guard.decide_line` that have returned
+        self.writes: list[tuple[bytes, int]] = []
+        self.client_out: int | None = None
+        real_write, real_record = stdio._write_all, stdio._Relay._record
+        real_decide = Guard.decide_line
+        spy = self
+
+        def write_all(descriptor, data, stop):
+            if descriptor != spy.client_out:
+                spy.writes.append((bytes(data), spy.read))
+            return real_write(descriptor, data, stop)
+
+        def record(relay, sender, data):
+            if sender == "client":
+                spy.read += len(data)
+            else:
+                spy.served += len(data)
+            return real_record(relay, sender, data)
+
+        def decide_line(guard, line, max_line):
+            try:
+                return real_decide(guard, line, max_line)
+            finally:
+                spy.decided += 1
+
+        monkeypatch.setattr(stdio, "_write_all", write_all)
+        monkeypatch.setattr(stdio._Relay, "_record", record)
+        monkeypatch.setattr(Guard, "decide_line", decide_line)
+
+    def has_read(self, count: int) -> bool:
+        return self.read == count
+
+    def has_served(self, count: int) -> bool:
+        return self.served >= count
+
+    def has_decided(self, count: int) -> bool:
+        return self.decided >= count
+
+
 class Session:
     """One guarded session between a test, as the client, and the upstream that keeps a log.
 
@@ -120,6 +169,7 @@ class Session:
         self._eof = False
         self._arrived = threading.Condition()
         self._returned = threading.Event()
+        self._leave = threading.Event()
         self._open: dict[str, int] = {}
         self._finished = False
 
@@ -154,6 +204,13 @@ class Session:
 
     def _read(self) -> None:
         while True:
+            # The reader never blocks inside a read, so `stop_reading` can close the read end
+            # from this thread, and the proxy then sees that nobody reads.
+            if not select.select([self.out_r], [], [], 0.02)[0]:
+                if self._leave.is_set():
+                    self._shut("out_r")
+                    return
+                continue
             try:
                 chunk = os.read(self.out_r, 65536)
             except OSError:
@@ -231,6 +288,12 @@ class Session:
         """The client closes its input."""
         self._shut("in_w")
 
+    def stop_reading(self) -> None:
+        """The client closes its end of the proxy's output, with whatever is unread in it."""
+        self._leave.set()
+        self._reader.join(WAIT)
+        assert not self._reader.is_alive()
+
     # Steps that say what they expect
 
     def passes(self, data: bytes, answer: bytes) -> None:
@@ -272,7 +335,7 @@ class Session:
 
     # Ending
 
-    def finish(self, code: int = 0) -> Outcome:
+    def finish(self, code: int = 0, compare_out: bool = True) -> Outcome:
         """End the session as a client does, and compare what both sides received."""
         self._finished = True
         self.close()
@@ -296,5 +359,6 @@ class Session:
         assert self.outcome is not None
         assert self.outcome.code == code
         assert self.upstream == b"".join(self.forwarded)
-        assert self.out == b"".join(self.shown)
+        if compare_out:
+            assert self.out == b"".join(self.shown)
         return self.outcome

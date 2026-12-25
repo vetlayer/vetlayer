@@ -788,6 +788,10 @@ class _GuardedRelay(_Relay):
         self.guard = Guard(guard, clock)
         super().__init__(argv, client_in, client_out, directory, timings, allowlist, max_file_bytes)
         self.deciding = threading.Lock()  # held for every call into the guard
+        # Held for every write to the client, and from the first byte to the newline of a
+        # server line over the cap. Never held together with `deciding`.
+        self.writing = threading.Lock()
+        self.streaming = False  # the server-side pump holds `writing` inside a line over the cap
         self.held = 0
         self.confirmed = 0
         self.refused = 0
@@ -859,7 +863,7 @@ class _GuardedRelay(_Relay):
                 if result != "ok":
                     return False
             elif target == "client":
-                result = _write_all(self.client_out, data, self.stop_out)
+                result = self._own_to_client(data)
                 if result == "gone":
                     self.client_gone.set()
                 if result != "ok":
@@ -903,6 +907,127 @@ class _GuardedRelay(_Relay):
         if self.dropped_lines == 1:
             _say("guard_dropped")
         return "nowhere", b""
+
+    # Upstream to client
+
+    def _take(self, *, watch_reader: bool = False) -> Written:
+        """Wait for the lock of the writers to the client: "ok" with the lock held, "stopped"
+        when the session is stopped first and, with `watch_reader`, "gone" when nobody can
+        read the client's output any more."""
+        while not self.writing.acquire(timeout=POLL):
+            if self.stop_out.is_set():
+                return "stopped"
+            if watch_reader and self._reader_gone():
+                return "gone"
+        return "ok"
+
+    def _own_to_client(self, data: bytes) -> Written:
+        """Write one line of the proxy's own to the client, between two lines of the server."""
+        taken = self._take(watch_reader=True)
+        if taken != "ok":
+            return taken
+        try:
+            return _write_all(self.client_out, data, self.stop_out)
+        finally:
+            self.writing.release()
+
+    def _whole_lines(self, lines: list[bytes]) -> Written:
+        """Write whole lines of the server's stream to the client in one piece, and forget
+        them."""
+        if not lines:
+            return "ok"
+        data = b"".join(lines)
+        lines.clear()
+        taken = self._take()
+        if taken != "ok":
+            return taken
+        try:
+            return _write_all(self.client_out, data, self.stop_out)
+        finally:
+            self.writing.release()
+
+    def _pump_out(self) -> None:
+        stdout = self.child.stdout
+        assert stdout is not None
+        source = stdout.fileno()
+        try:
+            cap = MAX_LINE
+            unfinished = bytearray()  # a line whose newline has not come; at most `cap` bytes
+            result: Written = "ok"
+            while result == "ok":
+                try:
+                    data = os.read(source, CHUNK)
+                except InterruptedError:
+                    continue
+                except OSError:
+                    break
+                if not data:
+                    break
+                self._record("server", data)
+                result = self._server_chunk(data, unfinished, cap)
+            if result == "ok" and unfinished:
+                result = self._whole_lines([bytes(unfinished)])
+            if result == "gone":
+                self.client_gone.set()
+        except Exception:
+            self.failures += 1
+        finally:
+            if self.streaming:
+                self.streaming = False
+                self.writing.release()
+            try:
+                stdout.close()
+            except OSError:
+                pass
+            self.out_done.set()
+            self.wake.set()
+
+    def _server_chunk(self, data: bytes, unfinished: bytearray, cap: int) -> Written:
+        """Relay what one chunk from the server completes, and keep the rest in `unfinished`.
+
+        The lines the chunk completes go to the client in one write, so the client's stream
+        is at a line boundary after it. A line longer than `cap` cannot be kept whole: from
+        the byte that passes the cap, what was kept and what follows are written as they
+        arrive, with the writers' lock held until the line's newline has been written.
+        """
+        ready: list[bytes] = []
+        start = 0
+        while start < len(data):
+            newline = data.find(b"\n", start)
+            stop = len(data) if newline < 0 else newline + 1
+            piece = data[start:stop]
+            start = stop
+            if self.streaming:
+                result = _write_all(self.client_out, piece, self.stop_out)
+                if result != "ok":
+                    return result
+                if newline >= 0:
+                    self.streaming = False
+                    self.writing.release()
+            elif len(unfinished) + len(piece) - (1 if newline >= 0 else 0) > cap:
+                result = self._whole_lines(ready)
+                if result == "ok":
+                    result = self._take()
+                if result != "ok":
+                    return result
+                self.streaming = True
+                result = _write_all(self.client_out, bytes(unfinished) + piece, self.stop_out)
+                unfinished.clear()
+                if result != "ok":
+                    return result
+                if newline >= 0:
+                    self.streaming = False
+                    self.writing.release()
+            elif newline < 0:
+                unfinished += piece
+            else:
+                ready.append(self._server_line(bytes(unfinished) + piece if unfinished else piece))
+                unfinished.clear()
+        return self._whole_lines(ready)
+
+    def _server_line(self, line: bytes) -> bytes:
+        """What the client gets for one whole line of the server, newline included."""
+        return line
 
 
 def relay_stdio(

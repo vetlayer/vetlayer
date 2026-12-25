@@ -10,6 +10,7 @@ method. An entry is one of:
 
   a string            written as one line
   a list of strings   each written as one line, in order
+  {"hex": "..."}      the bytes the hexadecimal digits stand for, written as they are
   {"pieces": [...], "gates": DIR}
                       the pieces written as they are, without a newline added; after piece i
                       the file DIR/wrote-i is created and, but for the last piece, the
@@ -47,6 +48,8 @@ def answer(entry: object) -> None:
     elif isinstance(entry, list):
         for line in entry:
             write(line.encode() + b"\n")
+    elif "hex" in entry:
+        write(bytes.fromhex(entry["hex"]))
     else:
         pieces, gates = entry["pieces"], entry["gates"]
         for index, piece in enumerate(pieces):
