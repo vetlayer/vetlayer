@@ -26,6 +26,10 @@ ID = "R8"
 TITLE = "Errors are instructions"
 SEVERITY: Severity = "info"
 NO_ERRORS = "R8 was not checked: no recorded tool call returned an error."
+NOT_READ = (
+    "R8 could not see every error: the index counts more calls that returned an error "
+    "than the session files could be read for."
+)
 NOT_KEPT = (
     "R8 was not checked: no error message was kept in the recordings. A recording keeps only "
     "the message of a protocol error, of at most 256 characters, and only with error.message "
@@ -33,9 +37,15 @@ NOT_KEPT = (
 )
 
 
-def check(recorded: Recorded) -> Checked:
+def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     """Whether any kept message was read, and one finding per tool with kept messages of fewer
-    than `MIN_WORDS` words, in tool name order."""
+    than `MIN_WORDS` words, in tool name order.
+
+    `indexed` is how many calls answered with an error the index counts. When the session files
+    gave fewer than that, some could not be read: the rule says so (`NOT_READ`) in place of
+    saying that there were none or that none was kept, and beside its findings when it has
+    some.
+    """
     seen = 0
     kept: dict[str, int] = {}
     short: dict[str, int] = {}
@@ -66,6 +76,8 @@ def check(recorded: Recorded) -> Checked:
         )
         for tool in sorted(short)
     ]
+    short_read = indexed is not None and seen < indexed
     if not kept:
-        return Checked(False, [], NOT_KEPT if seen else NO_ERRORS)
-    return Checked(True, findings)
+        reason = NOT_READ if short_read else NOT_KEPT if seen else NO_ERRORS
+        return Checked(False, [], reason)
+    return Checked(True, findings, NOT_READ if short_read else None)

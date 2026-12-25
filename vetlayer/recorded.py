@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from vetlayer.index import CANNOT_READ, MAX_COUNT, UNUSABLE, error_words
+from vetlayer.index import CANNOT_READ, MAX_COUNT, MAX_FILES, UNUSABLE, error_words
 from vetlayer.record import MAX_NAME
 from vetlayer.report import ReportError, Source, open_recordings_counted
 from vetlayer.rules import r8, r12, r14, sort_findings
@@ -26,9 +26,14 @@ from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
 
 __all__ = ["SENTENCES", "Loaded", "RecordingRun", "read_recordings", "run_recording_rules"]
 
-# The sentences of `lint --from-recording` that are fixed text: two refusals and two statements.
+# The sentences of `lint --from-recording` that are fixed text: its refusals and the statements
+# its reports make.
 SENTENCES = {
     "empty": "--from-recording needs the name of a directory.",
+    "over_cap": (
+        "The folder holds {files} session files and the index reads {read} of them, "
+        "so the rest are left out of this report."
+    ),
     "none_read": "No recorded session was read, so R8, R12 and R14 were not checked.",
     "twice": "--from-recording was given more than once; give it once.",
     "limits_alone": "--max-calls and --max-result-bytes are valid only with --from-recording.",
@@ -73,6 +78,21 @@ def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
         raise ReportError(UNUSABLE) from None
 
 
+_ERROR_CALLS = (
+    "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
+    "WHERE c.ok = 0 AND (? IS NULL OR s.last_event >= ?)"
+)
+
+
+def _indexed_errors(source: Source) -> int:
+    """How many calls the index records as answered with an error."""
+    try:
+        (count,) = source.connection.execute(_ERROR_CALLS, (source.since, source.since)).fetchone()
+    except sqlite3.Error:
+        raise ReportError(UNUSABLE) from None
+    return count if type(count) is int and count >= 0 else 0
+
+
 def _errors(directory: Path) -> Iterator[ErrorFact]:
     try:
         for tool, words in error_words(directory):
@@ -89,6 +109,9 @@ class Loaded:
     recorded: Recorded
     skipped: Callable[[], int]
     files: int = 0  # how many session files the folder holds; the index reads at most MAX_FILES
+    indexed_errors: Callable[[], int] = lambda: (
+        0
+    )  # calls the index says were answered with an error
 
 
 @contextmanager
@@ -101,7 +124,7 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
     directory = Path(directory)
     connection, files = open_recordings_counted(directory)
     if connection is None:
-        yield Loaded(Recorded([], [], []), lambda: 0)
+        yield Loaded(Recorded([], [], []), lambda: 0, 0)
         return
     try:
         source = Source(connection)
@@ -110,7 +133,7 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
             answers=_unusable(source.rows("answers", _ANSWERS, _answer)),
             errors=_errors(directory),
         )
-        yield Loaded(recorded, lambda: source.skipped, files)
+        yield Loaded(recorded, lambda: source.skipped, files, lambda: _indexed_errors(source))
     finally:
         connection.close()
 
@@ -118,30 +141,36 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
 class RecordingRun(NamedTuple):
     """What R8, R12 and R14 made of a directory: the findings (sorted), the ids of the rules that
     could check something, the fixed sentences about those that could not, how many index rows
-    could not be used, and how many session files the folder holds."""
+    could not be used, how many session files the folder holds and how many of them the index
+    reads."""
 
     findings: list[Finding]
     ran: frozenset[str]
     notes: tuple[str, ...]
     skipped: int
     files: int
+    files_read: int
 
 
 def run_recording_rules(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
     """R12 with a limit of `max_calls`, R14 with a limit of `max_result_bytes` and R8 over the
-    recordings in `directory`. With no session read, none of them is checked. Raises
-    `ReportError` as `read_recordings` does."""
+    recordings in `directory`. With no session read, none of them is checked. A folder with more
+    session files than the index reads says so in the notes. Raises `ReportError` as
+    `read_recordings` does."""
     with read_recordings(directory) as loaded:
+        read = min(loaded.files, MAX_FILES)
+        notes: list[str] = []
+        if loaded.files > read:
+            notes.append(SENTENCES["over_cap"].format(files=loaded.files, read=read))
         calls = r12.check(loaded.recorded, limit=max_calls)
         if not calls.checked:
-            return RecordingRun(
-                [], frozenset(), (SENTENCES["none_read"],), loaded.skipped(), loaded.files
-            )
+            notes.insert(0, SENTENCES["none_read"])
+            return RecordingRun([], frozenset(), tuple(notes), loaded.skipped(), loaded.files, read)
         results = r14.check(loaded.recorded, limit=max_result_bytes)
-        errors = r8.check(loaded.recorded)
+        errors = r8.check(loaded.recorded, indexed=loaded.indexed_errors())
         skipped = loaded.skipped()
         files = loaded.files
     ran = {"R12"} | ({"R14"} if results.checked else set()) | ({"R8"} if errors.checked else set())
-    notes = tuple(c.note for c in (errors, results) if not c.checked and c.note)
+    said = tuple(c.note for c in (errors, results) if c.note)
     findings = sort_findings([*calls.findings, *results.findings, *errors.findings])
-    return RecordingRun(findings, frozenset(ran), notes, skipped, files)
+    return RecordingRun(findings, frozenset(ran), (*said, *notes), skipped, files, read)

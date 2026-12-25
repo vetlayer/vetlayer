@@ -82,7 +82,7 @@ def test_the_default_limit_of_bytes_is_50000_and_exactly_that_is_clean(tmp_path,
 def test_past_the_cap_the_report_line_is_printed_with_both_counts(tmp_path, monkeypatch):
     for _ in range(3):
         calls_session(tmp_path, 1)
-    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.cli"):
+    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
         monkeypatch.setattr(f"{module}.MAX_FILES", 2)
     result = lint(tmp_path)
     assert result.stderr == f"vetlayer: {OVER_CAP} (3 in the folder, 2 read)\n"

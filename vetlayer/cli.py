@@ -15,7 +15,7 @@ import typer
 from vetlayer import __version__
 from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
-from vetlayer.index import MAX_FILES, OVER_CAP, ReindexError
+from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
 from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
 from vetlayer.proxy import stdio as proxy_stdio
@@ -178,8 +178,8 @@ def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> R
     except ReportError as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
-    if result.files > MAX_FILES:
-        typer.echo(over_cap_line(result.files, MAX_FILES), err=True)
+    if result.files > result.files_read:
+        typer.echo(over_cap_line(result.files, result.files_read), err=True)
     if result.skipped:
         typer.echo(left_out_line(result.skipped), err=True)
     return result

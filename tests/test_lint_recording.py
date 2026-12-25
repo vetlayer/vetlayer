@@ -55,6 +55,10 @@ def test_the_table_of_fixed_sentences_is_pinned():
         "twice": "--from-recording was given more than once; give it once.",
         "limits_alone": "--max-calls and --max-result-bytes are valid only with --from-recording.",
         "empty": "--from-recording needs the name of a directory.",
+        "over_cap": (
+            "The folder holds {files} session files and the index reads {read} of them, "
+            "so the rest are left out of this report."
+        ),
         "none_read": "No recorded session was read, so R8, R12 and R14 were not checked.",
         "needs_tool_list": ("R1 to R7, R9 and R11 need a tool list, which this run did not read."),
         "no_list": "no tool list was read",
@@ -286,7 +290,7 @@ def test_beside_a_file_the_three_rules_are_clean_not_waiting_for_a_session(recor
     plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
     assert plain != text
     assert r8.NOT_KEPT in text
-    assert text.count("Needs a session") == plain.count("Needs a session") - 3
+    assert text.count("Needs a session") == plain.count("Needs a session") - 4
 
 
 def test_beside_stdio_the_same_rules_are_added(recordings):
