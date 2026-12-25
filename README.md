@@ -17,6 +17,8 @@ Not released yet:
 - a report over the recordings
 - holding writes until a person confirms them
 
+The code for these is in the package behind hidden commands; it is unfinished and unsupported, and will change.
+
 ## Install
 
 VetLayer needs Python 3.12 or later. There are two ways to get it.

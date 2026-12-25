@@ -197,6 +197,15 @@ def test_the_parts_that_are_not_released_are_named_in_that_section_only():
         assert README.count(part) == 1, part
 
 
+def test_one_line_after_the_list_says_the_code_is_there_and_unsupported():
+    _, waiting = released_and_not()
+    after = waiting.split(bullets(waiting)[-1], 1)[1].strip()
+    assert after == (
+        "The code for these is in the package behind hidden commands; it is unfinished and "
+        "unsupported, and will change."
+    )
+
+
 def test_the_opening_says_what_the_release_does_and_nothing_else():
     opening = " ".join(README.split("\n## ", 1)[0].split())
     assert "tools" in opening and "design rules" in opening
@@ -350,6 +359,12 @@ def missing_from_the_tree(text: str) -> list[str]:
 def test_every_link_in_the_readme_is_absolute():
     assert link_targets(README)
     assert relative_links(README) == []
+
+
+def test_the_readme_does_not_link_to_the_playbook_page():
+    """The page describes a command that is not released."""
+    assert (ROOT / "docs" / "playbook.md").is_file()
+    assert [target for target in link_targets(README) if "playbook" in target.lower()] == []
 
 
 def test_every_repository_file_the_readme_links_to_is_in_the_tree():
