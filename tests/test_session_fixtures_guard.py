@@ -36,6 +36,7 @@ from vetlayer.index import reindex
 
 COMMITTED = SESSIONS / "bikeshop_guard"
 GOLDEN = SESSIONS.parent / "report"
+GUARDED_NAMES = ["delete_ticket", "post_tickets", "put_ticket_by_id"]
 # A token is 32 random bytes in the URL-safe alphabet: 43 characters.
 TOKEN_SHAPE = re.compile(rb"[A-Za-z0-9_-]{43}")
 # The session files that were committed before the guarded ones, by the SHA-256 of their bytes.
@@ -217,6 +218,8 @@ def test_a_new_recording_equals_the_committed_one_but_for_the_varying_fields(rec
 def test_each_file_is_one_whole_paired_session_recorded_with_the_guard_on(path):
     events = read_events(path)
     assert events[0]["kind"] == "session_start" and events[0]["guard"] is True
+    assert [event["kind"] for event in events].count("guard") == 1
+    assert events[1]["kind"] == "guard" and events[1]["tools"] == GUARDED_NAMES
     end = events[-1]
     assert end["kind"] == "session_end" and end["reason"] == "close"
     assert end["dropped"] == 0 and end["lost"] == {"client": 0, "server": 0}
@@ -262,6 +265,9 @@ def test_the_index_of_the_committed_sessions(copy):
         ("post_tickets", "held", None, 0): 1,
     }
     assert table(copy / "index.db", "guard_other") == []
+    names = Counter(row["name"] for row in table(copy / "index.db", "guarded_tools"))
+    assert names == dict.fromkeys(GUARDED_NAMES, 3)
+    assert [row["tool_lists"] for row in table(copy / "index.db", "sessions")] == [1, 1, 1]
 
 
 def test_the_text_report_of_the_guarded_sessions_matches_its_golden(copy):

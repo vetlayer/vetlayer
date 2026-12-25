@@ -32,11 +32,12 @@ also classes `post_ticket_comments` as a write, and it is left off the guard lis
   guard never gave (`unknown_token`); and a `post_ticket_comments`, which is not guarded and
   goes through.
 
-In each file `session_start` has `"guard": true`. The request event of a call the guard
-decided has `guard` (`held`, `confirmed` or `refused`) and, when refused, `cause`. The proxy's
-own answer to a held or refused call is the `response` event with `"from": "proxy"` right
-after it: `ok` false, the size, and the types and lengths of its content, with nothing of the
-proposal's text. A confirming call has the same `args_hash` as the held call it confirms.
+In each file `session_start` has `"guard": true`, and the `guard` event right after it has the
+names on the guard list. The request event of a call the guard decided has `guard` (`held`,
+`confirmed` or `refused`) and, when refused, `cause`. The proxy's own answer to a held or
+refused call is the `response` event with `"from": "proxy"` right after it: `ok` false, the
+size, and the types and lengths of its content, with nothing of the proposal's text. A
+confirming call has the same `args_hash` as the held call it confirms.
 
 ## No token, no real data
 
