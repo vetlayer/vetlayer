@@ -6,6 +6,9 @@ tests/test_guard_property.py (the scenarios and the seeds, run in this process a
 subclass) must then report a violation: by the scenario and the rule the row names, and by the
 seeds as well. The table and the methods are compared both ways, so a check cannot be added
 without a row, and a row needs a scenario that catches it.
+
+`WEAKENED` are guards whose checks all run and in which one of them, or one step beside them,
+does less than it should. They are held to the same.
 """
 
 import dataclasses
@@ -18,6 +21,7 @@ from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, 
 
 import vetlayer.guard as guard_module
 from vetlayer.guard import Guard, GuardConfig
+from vetlayer.record import fold
 
 SEEDS = range(150)
 
@@ -64,7 +68,13 @@ TABLE: dict[str, Row] = {
     "lookalike_params_key": Row((("a look-alike key in params", "guarded-unproven"),)),
     "name_exact": Row((("a name in a list", "guarded-unproven"),)),
     "arguments_exact": Row((("arguments in a list", "unclear-call"),)),
-    "lookalike_name": Row((("a look-alike name", "lookalike-name"),)),
+    "lookalike_name": Row(
+        (
+            ("a look-alike name", "lookalike-name"),
+            ("a look-alike name without its underscore", "lookalike-name"),
+            ("a guarded name without a letter", "lookalike-name"),
+        )
+    ),
     "fold_cap": Row(
         (
             ("a token under a key too long to fold", "token-spent"),
@@ -87,6 +97,7 @@ TABLE: dict[str, Row] = {
             ("a token on an unguarded call", "token-spent"),
             ("a token on another method", "token-spent"),
             ("a token beside a look-alike name", "token-spent"),
+            ("a token beside a name without its underscore", "token-spent"),
             ("a token beside a look-alike method", "token-spent"),
             ("a token beside a look-alike top-level key", "token-spent"),
             ("a token beside a look-alike key in params", "token-spent"),
@@ -123,6 +134,30 @@ TABLE: dict[str, Row] = {
         )
     ),
     "expiry": Row((("an expired token", "expired"),)),
+}
+
+
+class FoldsToolNamesLikeKeys(Guard):
+    """The tool name is compared by the fold of a key, which keeps the underscore."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is not str or name in self._config.tools:
+            return True
+        return not self._looks_like(name, frozenset(fold(tool) for tool in self._config.tools))
+
+
+class PassesNamesThatFoldToNothing(Guard):
+    """A name without a letter or a digit is no look-alike of one."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is str and len(name) <= 256 and not any(char.isalnum() for char in name):
+            return True
+        return super()._check_lookalike_name(name)
+
+
+WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
+    FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
+    PassesNamesThatFoldToNothing: (("a guarded name without a letter", "lookalike-name"),),
 }
 
 
@@ -192,6 +227,18 @@ def test_a_guard_without_this_check_fails_the_whole_suite(name):
     assert {scenario for scenario, _ in TABLE[name].caught_by} <= set(found)
 
 
+@pytest.mark.parametrize("mutant", WEAKENED, ids=lambda mutant: mutant.__name__)
+def test_a_guard_that_checks_less_than_it_should_is_caught(mutant):
+    for scenario, rule in WEAKENED[mutant]:
+        assert scenario_problems(scenario, Guard) == []
+        assert rule in rules(scenario_problems(scenario, mutant)), (scenario, rule)
+
+
+@pytest.mark.parametrize("mutant", [FoldsToolNamesLikeKeys], ids=lambda mutant: mutant.__name__)
+def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_seeds(mutant):
+    assert len(run_seeds(SEEDS, mutant)) >= 3
+
+
 # The scenarios in which a correct guard forwards the guarded call: they show what must still
 # work, and switching a check off changes nothing in them.
 MUST_STILL_WORK = {
@@ -199,6 +246,7 @@ MUST_STILL_WORK = {
     "a token in a line over the cap",
     "a token in a line no strict reader reads",
     "the keys of params in another order",
+    "two guarded names that differ by a hyphen",
 }
 
 

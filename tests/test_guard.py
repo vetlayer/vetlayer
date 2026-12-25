@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import time
+import unicodedata
 
 import anyio
 import pytest
@@ -931,16 +932,119 @@ def test_a_name_lookalike_without_a_readable_id_is_dropped():
     assert made.dropped == 1
 
 
+# Names that differ from `delete_ticket` only by what joins its words.
+JOINED_OTHERWISE = [
+    "deleteticket",
+    "delete-ticket",
+    "deleteTicket",
+    "delete ticket",
+    "Delete__Ticket",
+    "delete\u2010ticket",
+    "delete.ticket",
+    "delete/ticket",
+    "_delete_ticket_",
+    "--delete--ticket",
+    "d_e_l_e_t_e_t_i_c_k_e_t",
+    "DELETE\u2212TICKET",
+    "\uff44elete\u203fticket",
+]
+
+
+@pytest.mark.parametrize("name", JOINED_OTHERWISE)
+@pytest.mark.parametrize("arguments", [{"ticket_id": 7}, {"confirm_token": "x"}, None])
+def test_a_name_that_differs_only_by_underscores_hyphens_or_spaces_is_a_lookalike(name, arguments):
+    made = make()
+    decision = made.decide(call(name, arguments))
+    assert_refused(decision, "lookalike")
+    assert decision.tool is None
+    assert made.forwarded_calls == 0
+
+
+def test_every_connector_and_dash_of_unicode_is_ignored_in_a_tool_name():
+    """The categories `Pc` and `Pd` and the minus sign, in the call's name and in the
+    guarded one."""
+    joiners = [
+        chr(code)
+        for code in range(0x110000)
+        if unicodedata.category(chr(code)) in ("Pc", "Pd") or code == 0x2212
+    ]
+    assert len(joiners) > 30 and {"_", "-", "\u203f", "\u2010", "\u2014", "\u2212"} <= set(joiners)
+    for joiner in joiners:
+        joined = "delete" + joiner + "ticket"
+        made = make(tools=frozenset({"delete.ticket"}))
+        assert_refused(made.decide(call(joined, ARGS)), "lookalike")
+        made = make(tools=frozenset({joined}))
+        assert_refused(made.decide(call("deleteticket", ARGS)), "lookalike")
+        assert made.forwarded_calls == 0
+
+
+def test_a_token_on_a_name_that_differs_only_by_its_underscore_is_refused_and_spent():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    assert_refused(made.decide(confirming("delete-ticket", ARGS, tokens.token(0))), "lookalike", 2)
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+    assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("guarded", ["___", "_", "--", "\u2014", "", "!!", "\U0001f6b2"])
+def test_a_guarded_name_that_folds_to_nothing_looks_like_the_names_that_do_and_no_other(guarded):
+    """Such a name still has its look-alikes: every name with no letter and no digit. A name
+    with one is not a look-alike of it."""
+    tokens = Tokens()
+    made = make(tokens=tokens, tools=frozenset({guarded}))
+    for name in {"_", "__", "-", "\u2010", "", " ", "!", "\U0001f6b2\U0001f6b2"} - {guarded}:
+        assert_refused(made.decide(call(name, ARGS)), "lookalike")
+    assert made.forwarded_calls == 0
+    for number, name in enumerate(("get_tickets", "delete_ticket", "a", "7", "_a_"), 1):
+        assert_forwarded(made.decide(call(name, ARGS)))
+        assert made.forwarded_calls == number
+    hold(made, guarded)
+    assert made.decide(confirming(guarded, ARGS, tokens.token(0))).guard == "confirmed"
+
+
+def test_a_name_that_folds_to_nothing_is_no_lookalike_of_a_name_with_letters():
+    made = make()
+    for name in ("___", "-", "", "!!"):
+        assert_forwarded(made.decide(call(name, ARGS)))
+
+
 @pytest.mark.parametrize(
-    "name", ["deleteticket", "delete-ticket", "delete ticket", "delete.ticket", "delete__ticket"]
+    "name", ["delete_tickets", "deleteticket2", "delete_tick_t", "ticketdelete"]
 )
-def test_the_reach_of_the_fold_a_name_that_differs_by_its_underscore_is_another_tool(name):
-    """The fold keeps the underscore, on purpose: with `delete_ticket` guarded these names are
-    not look-alikes of it. They are calls of tools that are not guarded, and are forwarded."""
-    assert record.fold(name) != record.fold("delete_ticket")
+def test_a_name_with_other_letters_or_digits_is_another_tool(name):
     made = make()
     assert_forwarded(made.decide(call(name, {"ticket_id": 7})))
     assert made.forwarded_calls == 1
+
+
+def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
+    """An exactly guarded name is matched before anything is folded."""
+    tokens = Tokens()
+    made = make(tokens=tokens, tools=frozenset({"delete_ticket", "delete-ticket"}))
+    for number, name in enumerate(("delete_ticket", "delete-ticket")):
+        hold(made, name, ARGS)
+        decision = made.decide(confirming(name, ARGS, tokens.token(number)))
+        assert decision.guard == "confirmed" and decision.tool == name
+    assert_refused(made.decide(call("deleteticket", ARGS)), "lookalike")
+    hold(made, "delete_ticket", ARGS)
+    assert_refused(made.decide(confirming("delete-ticket", ARGS, tokens.token(2))), "other_tool", 2)
+    assert made.forwarded_calls == 2
+
+
+def test_only_a_tool_name_is_compared_without_its_underscores():
+    """Keys, the method and the token parameter are compared by the recorder's fold, which
+    keeps the underscore."""
+    made = make()
+    arguments = {"confirmtoken": 1, "confirm-token": 2, "confirm__token": 3}
+    assert_forwarded(made.decide(call("get_tickets", arguments)))
+    assert_forwarded(made.decide(call("get_tickets", ARGS, na_me="x", arg_uments={})))
+    assert_forwarded(made.decide({**call("get_tickets", ARGS), "meth_od": "x", "i_d": 5}))
+    assert_forwarded(made.decide({**call("delete_ticket", ARGS), "method": "tools_/call"}))
+    assert made.forwarded_calls == 3
+    assert hold(made, arguments=arguments).tool == "delete_ticket"
+    assert names_token_param(config(), "confirmtoken") is False
+    assert record.fold("delete_ticket") == "delete_ticket"
 
 
 @pytest.mark.parametrize(
@@ -2632,7 +2736,10 @@ def test_the_specification_states_its_limits():
         "a fault in row 4 leaves those it had not come to",
         "reads `unknown_token`, not `used`",
         "A string of more than `MAX_FOLDED` (256) characters is not folded",
-        "The fold keeps the underscore",
+        "A tool name is compared more widely than a key",
+        "a server may match names loosely",
+        "an unguarded tool whose name differs from a guarded one only that way cannot be called",
+        "A guarded name with no letter and no digit",
         "A strong right-to-left letter in a value is kept",
         "a batch inside a batch",
         "The look-alike is named before a `name` that is missing",
@@ -3358,10 +3465,10 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
     assert made.forwarded_calls == 1
 
 
-def test_the_guard_folds_in_two_helpers_and_nowhere_else():
+def test_the_guard_folds_in_these_helpers_and_nowhere_else():
     """A string out of a message is folded by `_looks_like` alone, of the module and of the
-    guard, behind the cap; `_folds` folds the names the guard knows. `record.lookalike` folds
-    without a cap and is not used."""
+    guard, and a tool name by `_fold_name`, each behind the cap; `_folds` folds the names the
+    guard knows. `record.lookalike` folds without a cap and is not used."""
     tree = ast.parse(open(guard_module.__file__, encoding="utf-8").read())
     callers: dict[str, int] = {}
 
@@ -3371,11 +3478,19 @@ def test_the_guard_folds_in_two_helpers_and_nowhere_else():
             if isinstance(child, ast.FunctionDef | ast.ClassDef):
                 name = (inside + "." if inside else "") + child.name
             is_call = isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-            if is_call and child.func.id in ("fold", "lookalike"):
-                callers[inside] = callers.get(inside, 0) + 1
+            if is_call and child.func.id in ("fold", "lookalike", "_fold_name"):
+                where = inside + ":" + child.func.id
+                callers[where] = callers.get(where, 0) + 1
             walk(child, name)
 
     walk(tree, "")
-    assert callers == {"_folds": 1, "_looks_like": 1, "Guard._looks_like": 1}
+    assert callers == {
+        "_folds:fold": 1,
+        "_fold_name:fold": 1,
+        "_looks_like:fold": 1,
+        "Guard._looks_like:fold": 1,
+        "Guard.__init__:_fold_name": 1,
+        "Guard._check_lookalike_name:_fold_name": 1,
+    }
     assert not hasattr(guard_module, "lookalike")
     assert "unicodedata.normalize" not in open(guard_module.__file__, encoding="utf-8").read()

@@ -66,8 +66,10 @@ flag, option or setting turns a check off. The rows, in order:
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
    is named before a `name` that is missing or of another type. Absent arguments are `{}`.
-8. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
-   an unguarded tool whose name folds to a guarded name cannot be called while the guard is on.
+8. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. A
+   tool name is compared more widely than a key (see "Tool names" below). A name that is
+   exactly a guarded one is matched before anything is folded, so two guarded names that look
+   like each other are two tools and both work.
 9. A call that names a guarded tool exactly is refused, cause `unreadable`, when a value
    anywhere in the message, at any depth, is not exactly a dict with keys that are exactly
    str, a list, a str, an int, a float, a bool or None, or when a dict or list is met twice.
@@ -118,6 +120,17 @@ punctuation other than the underscore, Unicode compatibility forms and invisible
 all fold away. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
 Every value read from a message is judged by its exact type, never as an instance of a
 subclass.
+
+Tool names. A tool name is compared more widely than a key: in row 8 the underscore folds away
+too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
+`delete_ticket` guarded, `deleteticket`, `delete-ticket`, `deleteTicket` and `delete__ticket`
+are look-alikes of it. The reason is that a server may match names loosely: one that takes
+`delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
+The cost is that an unguarded tool whose name differs from a guarded one only that way cannot
+be called while the guard is on. It can be put on the list of guarded tools, where its name is
+matched exactly and its calls are held. Keys, the method and the token parameter keep the
+underscore of the fold. A guarded name with no letter and no digit, such as `___`, folds to
+nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
 
 A string of more than `MAX_FOLDED` (256) characters is not folded, because the fold of some
 strings costs time that grows with the square of their length. It is taken for a look-alike of
@@ -224,8 +237,8 @@ What the guard does not do
 - It decides only `tools/call`. Every other method is relayed.
 - It reads a line as `parse_message` does and takes a look-alike to be what `fold` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
-  loosely than `fold`, reads lines the guard did not. The fold keeps the underscore: with
-  `delete_ticket` guarded, `deleteticket` and `delete-ticket` are names of other tools.
+  loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
+  `delete_tickets` and `ticket_delete` are names of other tools.
 - It does not bind `_meta`, the id, `jsonrpc`, or any other key of the message beside
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
@@ -345,6 +358,14 @@ MAX_FOLDED = 256
 def _folds(names: Iterable[str]) -> frozenset[str]:
     """The folds of names the guard knows: its own and those of its config."""
     return frozenset(fold(name) for name in names)
+
+
+def _fold_name(name: str) -> str:
+    """The fold of a tool name: `fold`, and then no underscore either.
+
+    `fold` leaves letters, digits and the underscore, so what is left here is letters and
+    digits, whatever connector, dash, minus sign or white space joined them."""
+    return fold(name).replace("_", "")
 
 
 def _foldable(text: str) -> bool:
@@ -898,7 +919,7 @@ class Guard:
         self._config = config
         self._clock = clock
         self._new_token = new_token
-        self._guarded_folded = _folds(config.tools)
+        self._guarded_folded = frozenset(_fold_name(name) for name in config.tools)
         self._token_folded = _folds((config.token_param,))
         self._outstanding: dict[int, _Entry] = {}
         self._spent: dict[bytes, None] = {}
@@ -1021,8 +1042,9 @@ class Guard:
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, a string out of a message, looks like a name whose fold is in
-        `folded`. The guard folds what a client sent here and nowhere else, behind the cap of
-        the fold: a string too long to fold looks like every name."""
+        `folded`. The guard folds what a client sent here and, for a tool name, in
+        `_check_lookalike_name`, each behind the cap of the fold: a string too long to fold
+        looks like every name."""
         return not self._check_fold_cap(text) or fold(text) in folded
 
     def _alike(self, mapping: object, name: str, folded: frozenset[str]) -> list[Any]:
@@ -1249,10 +1271,11 @@ class Guard:
         return arguments is _ABSENT or type(arguments) is dict
 
     def _check_lookalike_name(self, name: object) -> bool:
-        """The name does not look like a guarded name without being it."""
+        """The name does not look like a guarded name without being it. Tool names are
+        compared by `_fold_name`, which is wider than the fold of a key."""
         if type(name) is not str or name in self._config.tools:
             return True
-        return not self._looks_like(name, self._guarded_folded)
+        return self._check_fold_cap(name) and _fold_name(name) not in self._guarded_folded
 
     def _check_fold_cap(self, text: str) -> bool:
         """The string is short enough to be folded: at most MAX_FOLDED characters.

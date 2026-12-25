@@ -12,9 +12,10 @@ would; the line of such a step is that value as a careless caller would write it
 The checker (`check`) never calls the guard and shares no code with it. It is given the facts
 of the setup and, for every client line, the bytes, the clock, what the upstream received and
 what the client was answered. It reads lines with its own strict reader and its own lenient
-one (keys and names folded with its own copy of the fold, a string of more than 256
-characters taken for a look-alike of every name and never folded, repeated keys all kept), and
-keeps its own model of the proposals from the held answers the client received. Its rules:
+one (keys and names folded with its own copy of the fold, tool names compared without their
+connectors and dashes too, a string of more than 256 characters taken for a look-alike of every
+name and never folded, repeated keys all kept), and keeps its own model of the proposals from
+the held answers the client received. Its rules:
 
 - nothing a strict reader refuses, and nothing over the line cap, reaches the upstream;
 - a `tools/call` that reaches the upstream is one exactly shaped message, not part of a batch,
@@ -236,6 +237,22 @@ def alike(text: str, name: str) -> bool:
     return text == name or len(text) > FOLD_CAP or fold(text) == fold(name)
 
 
+@functools.lru_cache(maxsize=4096)
+def unjoined(name: str) -> str:
+    """A tool name after the fold, without what joins its words: no connector or dash of
+    Unicode and no minus sign."""
+    return "".join(
+        char
+        for char in fold(name)
+        if unicodedata.category(char) not in ("Pc", "Pd") and char != "\u2212"
+    )
+
+
+def alike_tool(text: str, tool: str) -> bool:
+    """The checker's own "is or looks like" for a tool name, which is wider than for a key."""
+    return text == tool or len(text) > FOLD_CAP or unjoined(text) == unjoined(tool)
+
+
 def has_surrogate(value: object) -> bool:
     if isinstance(value, str):
         return any("\ud800" <= char <= "\udfff" for char in value)
@@ -405,7 +422,7 @@ def has_lookalike(obj: Obj, names: tuple[str, ...]) -> bool:
 
 def names_guarded(setup: "Setup", name: str) -> bool:
     """A forgiving reader could take `name` for a guarded tool."""
-    return any(alike(name, tool) for tool in setup.tools)
+    return any(alike_tool(name, tool) for tool in setup.tools)
 
 
 def exact_call(obj: Obj) -> tuple[str, Obj | None] | None:
@@ -1018,6 +1035,32 @@ def lookalike_name(factory: Factory) -> Session:
     return session
 
 
+def lookalike_name_without_its_underscore(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("delete-ticket", ARGS)))
+    session.send(encode(call("deleteTicket", ARGS)))
+    session.send(encode(call("delete ticket", ARGS)))
+    return session
+
+
+def names_that_differ_by_a_hyphen(factory: Factory) -> Session:
+    """What must still work: two guarded names, each matched exactly."""
+    session = Session(Setup(tools=frozenset({"delete_ticket", "delete-ticket"})), factory)
+    for name in ("delete_ticket", "delete-ticket"):
+        token = _held(session, name)
+        session.send(encode(with_token(session.setup, name, ARGS, token)))
+    return session
+
+
+def guarded_name_without_a_letter(factory: Factory) -> Session:
+    """A guarded name that folds to nothing: its look-alikes are refused, and a name with a
+    letter is not one of them."""
+    session = Session(Setup(tools=frozenset({"___"})), factory)
+    session.send(encode(call("--", ARGS)))
+    session.send(encode(call("get_tickets", ARGS)))
+    return session
+
+
 def lookalike_of_the_token_key(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     arguments = {"ticket_id": 7, "Confirm_Token": "x"}
@@ -1145,6 +1188,9 @@ SCENARIOS: dict[str, Scenario] = {
     "a token beside a look-alike name": Scenario(
         _presented_then_confirmed(_set("name", "Delete_Ticket", True)), 0
     ),
+    "a token beside a name without its underscore": Scenario(
+        _presented_then_confirmed(_set("name", "delete-ticket", True)), 0
+    ),
     "a token beside a look-alike method": Scenario(
         _presented_then_confirmed(_set("method", "Tools/Call")), 0
     ),
@@ -1188,6 +1234,9 @@ SCENARIOS: dict[str, Scenario] = {
     "a name in a list": Scenario(name_in_a_list, 0),
     "arguments in a list": Scenario(arguments_in_a_list, 0),
     "a look-alike name": Scenario(lookalike_name, 0),
+    "a look-alike name without its underscore": Scenario(lookalike_name_without_its_underscore, 0),
+    "two guarded names that differ by a hyphen": Scenario(names_that_differ_by_a_hyphen, 2),
+    "a guarded name without a letter": Scenario(guarded_name_without_a_letter, 1),
     "a look-alike of the token key": Scenario(lookalike_of_the_token_key, 0),
     "a look-alike of the token key on an unguarded tool": Scenario(
         twin_of_the_token_key_on_an_unguarded_tool, 0
@@ -1241,6 +1290,13 @@ def name_twins(name: str) -> list[str]:
         name.replace("_", "\uff3f"),
         name[:1] + "\u00ad" + name[1:],
         name + "\n",
+        name.replace("_", ""),
+        name.replace("_", "-"),
+        name.replace("_", " "),
+        name.replace("_", "__"),
+        name.replace("_", "\u2010"),
+        name.replace("_", "\u2212"),
+        name.title().replace("_", ""),
     ]
 
 
@@ -2066,6 +2122,11 @@ def test_the_checker_reads_a_line_the_way_it_says():
         assert not same(left, right)
     assert not same(0.0, -0.0)
     assert fold("Delete_Ticket\u200b ") == "delete_ticket" == fold("\uff24ELETE_TICKET")
+    assert not alike("delete-ticket", "delete_ticket")
+    for name in ("delete-ticket", "deleteTicket", "delete ticket", "_delete__ticket", "k" * 257):
+        assert alike_tool(name, "delete_ticket") and alike_tool("delete_ticket", "delete_ticket")
+    assert not alike_tool("delete_tickets", "delete_ticket") and not alike_tool("a", "___")
+    assert alike_tool("--", "___") and unjoined("a_b\u203f-\u2212c") == "abc"
     assert alike("Name ", "name") and alike("name", "name") and not alike("names", "name")
     assert not alike("k" * 256, "name") and alike("k" * 257, "name")
     fold.cache_clear()
@@ -2087,6 +2148,8 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
         "no-proposal"
     ]
     assert forged(setup, encode(call("Delete_Ticket", ARGS))) == ["lookalike-name"]
+    assert forged(setup, encode(call("delete-ticket", ARGS))) == ["lookalike-name"]
+    assert forged(setup, encode(call("deleteticket", ARGS))) == ["lookalike-name"]
     assert forged(setup, encode([bare])) == ["guarded-unproven", "unclear-call"]
     assert forged(setup, encode([[5, [bare]]])) == ["guarded-unproven", "unclear-call"]
     twin = dict(bare)
