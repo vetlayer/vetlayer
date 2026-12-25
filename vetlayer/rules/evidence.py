@@ -52,3 +52,8 @@ def parameter_evidence(
 def required_evidence(count: int) -> Evidence:
     """An item on the number of required parameters of the finding's tool."""
     return Evidence(field="required", note=f"{counted(count, 'required parameter')}")
+
+
+def recording_evidence(note: str) -> Evidence:
+    """An item about the recorded sessions: counts and tool names, never recorded text."""
+    return Evidence(field="recording", note=note)

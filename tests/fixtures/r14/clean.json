@@ -1,0 +1,10 @@
+{
+  "sessions": [4],
+  "calls": [
+    {"tool": "list_tickets", "bytes": 1200},
+    {"tool": "list_tickets", "bytes": 50000},
+    {"tool": "get_customers", "bytes": 300},
+    {"tool": "get_customers", "bytes": null}
+  ],
+  "errors": []
+}

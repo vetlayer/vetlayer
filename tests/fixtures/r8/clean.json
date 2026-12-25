@@ -1,0 +1,10 @@
+{
+  "sessions": [4],
+  "calls": [],
+  "errors": [
+    {"tool": "delete_ticket", "words": 4},
+    {"tool": "delete_ticket", "words": 12},
+    {"tool": "get_customers", "words": 9},
+    {"tool": "get_customers", "words": null}
+  ]
+}

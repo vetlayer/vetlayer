@@ -31,6 +31,8 @@ from vetlayer.summary import (
     NO_DESCRIPTION,
     R1_MATCHING,
     R1_OTHERS,
+    READ_NO_LIST,
+    RECORDINGS,
     RESULT_WORDS,
     ReportSummary,
     Row,
@@ -298,11 +300,9 @@ def _tile(tile: RuleResult, rules_url: str) -> str:
 
 def _panel(summary: ReportSummary, rules_url: str) -> str:
     numbers = summary.numbers
-    cells = [
-        ("Tools", numbers.tools),
-        ("Critical", numbers.critical),
-        ("Warnings", numbers.warnings),
-    ]
+    cells = [("Critical", numbers.critical), ("Warnings", numbers.warnings)]
+    if summary.tool_list:
+        cells.insert(0, ("Tools", numbers.tools))
     if numbers.info:
         cells.append(("Info", numbers.info))
     digest = "".join(f"<div><dt>{label}</dt><dd>{count}</dd></div>" for label, count in cells)
@@ -500,7 +500,10 @@ def _counts(section: ToolSection) -> tuple[str, str]:
 
 def _tool(section: ToolSection, tools: int, rules_url: str) -> str:
     worst, counts = _counts(section)
-    if section.tool is None:
+    if section.recordings:
+        name = f'<span class="tn">{RECORDINGS}</span>'
+        served = '<span class="served">recorded sessions</span>'
+    elif section.tool is None:
         name = '<span class="tn">The whole surface</span>'
         served = f'<span class="served">{_plural(tools, "tool")}</span>'
     else:
@@ -533,9 +536,11 @@ def _by_tool(summary: ReportSummary, rules_url: str) -> str:
     note = (
         f'<p class="note">{_esc(summary.no_findings_line)}</p>' if summary.no_findings_line else ""
     )
+    intro = "Open a tool to see its findings."
+    if summary.tool_list:
+        intro = f"In the order the server lists them, each with the description it serves. {intro}"
     return (
-        '<div class="view view-tool"><p class="sub">In the order the server lists them, each '
-        "with the description it serves. Open a tool to see its findings.</p>"
+        f'<div class="view view-tool"><p class="sub">{intro}</p>'
         f'<div class="tools">\n{tools}</div>{note}</div>'
     )
 
@@ -600,6 +605,8 @@ def report_sections(
         meta = f"{_plural(summary.numbers.tools, 'tool')} read."
         if version:
             meta += f" Server version {version}."
+        if not summary.tool_list:
+            meta = READ_NO_LIST
     parts = [
         SPRITE,
         _head(name or "server", meta, links),
@@ -607,7 +614,18 @@ def report_sections(
         _start(summary, ci_command),
         _read(summary) if summary.clean else _findings(summary, base),
     ]
+    if summary.recording_notes:
+        parts.append(_recordings(summary.recording_notes))
     return "\n".join(parts) + "\n"
+
+
+def _recordings(notes: Sequence[str]) -> str:
+    """The section with the fixed sentences of a run that read recordings."""
+    paragraphs = "".join(f'<p class="sub">{_esc(sentence)}</p>' for sentence in notes)
+    return (
+        '<section class="block"><div class="wrap"><h2 class="h2">Recordings</h2>'
+        f"{paragraphs}</div></section>"
+    )
 
 
 def to_html(report: "Report") -> str:

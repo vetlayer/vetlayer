@@ -101,6 +101,7 @@ def test_report_fields_put_capped_after_the_server_version_and_a_report_without_
         "tools",
         "findings",
         "summary",
+        "recordings",
     ]
     document = json.loads(report_json(build_report(surface(tool()), [])))
     assert document["capped"] == []
