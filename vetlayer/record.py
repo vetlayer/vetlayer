@@ -229,6 +229,13 @@ proxy gives exactly when its guard is on, and has no `guard` key otherwise. In a
 has it, a client's `tools/call` request without a `guard` field is one the guard looked at and
 let through.
 
+A `guard` event (its `kind` is `guard`) holds the names of the tools the guard holds calls to, as
+the list `tools`: the recorder is given them as `guarded_tools` and writes them right after
+`session_start`, in name order, in as many events as the line limit asks for. They are the
+user's own words, from the config, which bounds and checks them, so they have no door; a name
+there need not be one that a tool list of the session names. No names give no event, and
+neither do names without a `token_param`. Nothing else of the guard's config is written.
+
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
 Descriptions of tools are never written.
@@ -741,6 +748,20 @@ def _fit_tools(
     return candidates[-1]
 
 
+def _name_lists(names: Iterable[object]) -> list[list[str]]:
+    """The strings among `names` in name order, split into lists that each fit one line."""
+    lists: list[list[str]] = []
+    room = 0
+    for name in sorted({name for name in names if type(name) is str}):
+        size = len(json.dumps(name, ensure_ascii=True)) + 1
+        if not lists or size > room:
+            lists.append([])
+            room = MAX_LINE_BYTES - HEADER_ALLOWANCE
+        lists[-1].append(name)
+        room -= size
+    return lists
+
+
 def _ulid(milliseconds: int) -> str:
     """A ULID: 48 bits of time, 80 random bits, as 26 Crockford base32 characters."""
     value = ((milliseconds & (2**48 - 1)) << 80) | secrets.randbits(80)
@@ -1012,10 +1033,11 @@ class Recorder:
     a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
     string that is not empty. With `token_param`, the argument of that name is never written,
     nor a name or version in a token's shape (see "The token parameter" in the module
-    docstring). An unusable directory of any kind never raises; the recorder then only counts
-    dropped events. After a failed write the next line starts on a new line, so a torn line
-    stands alone (a blank line is possible). There is no parameter for headers, URLs,
-    environment variables or a command line.
+    docstring), and the names in `guarded_tools` are written as the tools the guard holds calls
+    to; without it they are not. An unusable directory of any kind never raises; the recorder
+    then only counts dropped events. After a failed write the next line starts on a new line,
+    so a torn line stands alone (a blank line is possible). There is no parameter for headers,
+    URLs, environment variables or a command line.
     """
 
     def __init__(
@@ -1029,6 +1051,7 @@ class Recorder:
         max_file_bytes: int = 64 * 1024 * 1024,
         transport: Literal["stdio", "http"] = "stdio",
         token_param: str | None = None,
+        guarded_tools: Iterable[str] = (),
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
@@ -1080,6 +1103,9 @@ class Recorder:
         if token_param is not None:
             start["guard"] = True
         self._write("session_start", start)
+        if token_param is not None:
+            for names in _name_lists(guarded_tools):
+                self._write("guard", {"tools": names})
 
     @property
     def dropped(self) -> int:
