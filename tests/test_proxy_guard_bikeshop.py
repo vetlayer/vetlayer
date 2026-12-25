@@ -16,7 +16,7 @@ from pathlib import Path
 
 import anyio
 import pytest
-from guard_proxy_support import GUARDED, HELD_FIRST_LINE, held_token
+from guard_proxy_support import GUARDED, HELD_FIRST_LINE, held_token, refusal_line
 from mcp import Client, StdioServerParameters
 from proxy_support import (
     BIKESHOP,
@@ -332,15 +332,9 @@ def test_lines_the_sdk_client_never_writes_are_refused_or_dropped_through_the_co
         before = ticket_two(proc, 2)
         for number, (cause, message) in enumerate(RAW_REFUSALS):
             answer = ask(proc, {**message, "id": 10 + number})
-            assert answer == {
-                "jsonrpc": "2.0",
-                "id": 10 + number,
-                "result": {
-                    "content": [{"type": "text", "text": REFUSALS[cause]}],
-                    "isError": True,
-                    "resultType": "complete",
-                },
-            }
+            expected = refusal_line(10 + number, cause, message["method"])
+            assert answer == json.loads(expected)
+            assert ("result" in answer) is (message["method"] == "tools/call")
         for data in RAW_DROPPED:
             proc.stdin.write(data)
         proc.stdin.flush()

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from recorded_fixtures import surface_fixtures
 
 from vetlayer import summary
 from vetlayer.render import (
@@ -1884,6 +1885,11 @@ def test_the_split_is_in_the_list_of_our_own_wording():
     assert summary.SOME_CRITICAL in ALL_WORDING
 
 
+@pytest.mark.parametrize("name", ["RESULT_WORD_LENGTH", "SENTENCE_LENGTH"])
+def test_the_length_only_wording_is_in_the_list_of_our_own_wording(name):
+    assert getattr(summary, name) in ALL_WORDING
+
+
 def test_both_formats_show_a_mixed_r9_the_same_way():
     report = r9_report("delete_ticket", "run_stock_report", "resolve_part")
     md, page = to_markdown(report), to_html(report)
@@ -1940,7 +1946,7 @@ def test_our_own_wording_says_only_what_the_tool_list_shows():
 
 def test_rule_messages_and_fixes_say_only_what_the_tool_list_shows():
     fixtures = ROOT / "tests" / "fixtures"
-    paths = [fixtures / "bikeshop.json", *sorted(fixtures.glob("*/bad.json"))]
+    paths = [fixtures / "bikeshop.json", *surface_fixtures("bad.json")]
     assert len(paths) > 5
     found = []
     for path in paths:

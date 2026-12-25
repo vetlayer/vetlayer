@@ -5,7 +5,7 @@ A `Session` runs `relay_stdio` in a thread between two pipes and the upstream of
 line and reads the client's stream a line at a time; every wait is bounded, nothing sleeps for a
 result, and the upstream is killed from its pid file whatever happens. `finish` ends the session
 as a client does, by closing its input, and checks that the relay returned, that its threads
-ended and that no child is left.
+ended, that none of its locks is held and that no child is left.
 """
 
 import json
@@ -14,10 +14,12 @@ import re
 import select
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from proxy_support import WAIT, assert_dead, kill_pid_file, read_pid, wait_until
-from test_guard import refusal
+from test_guard import error, refusal
 
 from vetlayer.guard import Guard, GuardConfig, serialise
 from vetlayer.proxy import stdio
@@ -58,9 +60,11 @@ def stub_line(request_id: object, method: str) -> bytes:
     return json.dumps(reply).encode() + b"\n"
 
 
-def refusal_line(request_id: object, cause: str) -> bytes:
-    """The exact bytes of the refusal the proxy writes for `cause`."""
-    return serialise(refusal(request_id, cause))
+def refusal_line(request_id: object, cause: str, method: str = "tools/call") -> bytes:
+    """The exact bytes of the refusal the proxy writes for `cause`: a tool result for a
+    `tools/call`, a JSON-RPC error for a request of another `method`."""
+    form = refusal if method == "tools/call" else error
+    return serialise(form(request_id, cause))
 
 
 def held_token(answer: bytes, request_id: object) -> str:
@@ -77,6 +81,34 @@ def held_token(answer: bytes, request_id: object) -> str:
     found = _TOKEN_LINE.findall(block["text"])
     assert len(found) == 1
     return found[0]
+
+
+@contextmanager
+def started_relays() -> Iterator[list[stdio._GuardedRelay]]:
+    """The guarded relays that are run inside the block, in the order they start."""
+    relays: list[stdio._GuardedRelay] = []
+    real = stdio._GuardedRelay.run
+
+    def run(relay):
+        relays.append(relay)
+        return real(relay)
+
+    stdio._GuardedRelay.run = run
+    try:
+        yield relays
+    finally:
+        stdio._GuardedRelay.run = real
+
+
+def assert_nothing_held(relay: stdio._GuardedRelay) -> None:
+    """After a session: both threads of the relay end, and each of its locks is free."""
+    wait_until(
+        lambda: not any(thread.is_alive() for thread in relay.threads),
+        what="the proxy's threads to end",
+    )
+    assert [thread.name for thread in relay.threads] == ["vetlayer-proxy-in", "vetlayer-proxy-out"]
+    held = [name for name in ("writing", "deciding", "listing") if getattr(relay, name).locked()]
+    assert not held, f"still held after the session: {held}"
 
 
 class Spy:
@@ -190,6 +222,8 @@ class Session:
             "out_r": self.out_r,
             "out_w": self.out_w,
         }
+        self._watch = started_relays()
+        self.relays = self._watch.__enter__()
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._runner = threading.Thread(target=self._run, daemon=True)
         self._reader.start()
@@ -233,7 +267,10 @@ class Session:
             if not self._finished and kind is None:
                 self.finish()
         finally:
-            self._cleanup()
+            try:
+                self._cleanup()
+            finally:
+                self._watch.__exit__(None, None, None)
 
     def _cleanup(self) -> None:
         kill_pid_file(self.pid_file)
@@ -322,7 +359,7 @@ class Session:
     def refused(self, data: bytes, request_id: object, cause: str) -> None:
         """A line the client gets the fixed refusal for."""
         self.send(data)
-        expected = refusal_line(request_id, cause)
+        expected = refusal_line(request_id, cause, json.loads(data)["method"])
         self.shown.append(expected)
         assert self.read_line() == expected
 
@@ -360,6 +397,9 @@ class Session:
         if self.has_child:
             self.pid = read_pid(self.pid_file)
             assert_dead(self.pid)
+            assert len(self.relays) == (0 if self.options["guard"] is None else 1)
+        for relay in self.relays:
+            assert_nothing_held(relay)
         assert self.outcome is not None
         assert self.outcome.code == code
         assert self.upstream == b"".join(self.forwarded)

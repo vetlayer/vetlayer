@@ -16,7 +16,9 @@ def doc_url(rule_id: str) -> str:
     return f"{DOC_BASE}#{rule_id.lower()}"
 
 
-EvidenceField = Literal["name", "description", "required", "annotations", "parameter", "surface"]
+EvidenceField = Literal[
+    "name", "description", "required", "annotations", "parameter", "surface", "recording"
+]
 
 
 class Evidence(BaseModel):
@@ -27,8 +29,10 @@ class Evidence(BaseModel):
     "parameter"; null there means the tool's parameter list as a whole. `start` and `end` are
     offsets into the field's value (for "parameter", that parameter's description), counted in
     Unicode code points, `end` exclusive; both are null when the whole field is meant. A span is
-    allowed only for "name", "description" and "parameter" with a parameter name. `note` states
-    the evidence in a few words, not the fix.
+    allowed only for "name", "description" and "parameter" with a parameter name. "surface"
+    points at the tool list as a whole and "recording" at the recorded sessions, which a rule
+    that reads them counts and never quotes. `note` states the evidence in a few words, not the
+    fix.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

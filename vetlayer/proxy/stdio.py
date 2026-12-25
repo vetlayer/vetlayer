@@ -76,8 +76,9 @@ With the guard on (`relay_stdio` given a `GuardConfig`), one `vetlayer.guard.Gua
 for the session and both directions are relayed in lines, cut on `\\n` only. A `tools/call`
 for a guarded tool reaches the child only when this session was given a proposal for that
 tool with those arguments and the call carries that proposal's token, unused and not expired;
-when the proxy cannot tell, it does not forward. Which relay runs is chosen once, when the
-session starts.
+when the proxy cannot tell, it does not forward. So a call of a tool that is not guarded can be
+refused for its name: see "Tool names" in `vetlayer.guard`. Which relay runs is chosen once,
+when the session starts.
 
 - Client to child. Nothing of a client line is written to the child before the line is
   complete and the guard has decided it: `Guard.decide_line` for the line without its
@@ -94,7 +95,9 @@ session starts.
   relayed.
 - The lines the proxy writes itself are of three kinds: to the child, a confirmed call (the
   client's call without its token); to the client, the guard's answer to a call it holds
-  (the proposal and its token) or refuses; to the client, a tool list the guard extended.
+  (the proposal and its token) or to a request it refuses (a tool result for a `tools/call`,
+  a JSON-RPC error with the code -32600 for a request of another method); to the client, a
+  tool list the guard extended.
   The first two are the bytes of `Decision.line`, which the guard made once, from the values
   it checked; the proxy writes them as they are and neither reads nor serialises the
   decision's message. The third the proxy makes itself, with `serialise`, from the message
@@ -114,12 +117,16 @@ session starts.
   each writes whole lines under it, so an answer of the proxy stands between two lines of the
   server, never inside one, and does not wait for a server that is slow inside a line. When the
   server's stream ends inside a line, the client's stream ends there too: no newline is added,
-  an answer of the proxy that has not been written by then is not written, though its call is
-  counted as held or refused, and the client is not read any more. Waiting for that lock ends
-  when the session is stopped, and so does writing under it, except a write that is blocked on
-  a blocking descriptor: it ends when the client reads or closes its end. Waiting for the lock
-  to answer also ends when nobody can read the client's output. The lock and the one that is
-  held for every call into the guard are never held together.
+  an answer of the proxy that has not been written by then is not written, though the request
+  it is for is counted as held or refused, and the client is not read any more. Once a write to
+  the client has failed, by either of the two writers, whatever the error and even if a later
+  write would succeed, neither writes anything more to the client, because the failed write can
+  have stopped inside a line. The client then counts as gone, and its lines after a request
+  whose answer was not written whole are neither decided nor forwarded. Waiting for that lock
+  ends when the session is stopped, and so does writing under it, except a write that is
+  blocked on a blocking descriptor: it ends when the client reads or closes its end. Waiting
+  for the lock to answer also ends when nobody can read the client's output. The lock and the
+  one that is held for every call into the guard are never held together.
 - A server line over `MAX_LINE` cannot be kept whole. From the byte that passes the cap, what
   was kept and what follows up to the line's newline are relayed as they arrive, unchanged,
   with the writers' lock held throughout: an answer of the proxy waits for the end of that
@@ -145,8 +152,8 @@ session starts.
   refused. A changed answer is made of the same parsed values, in dicts and a list the guard
   made, written by `serialise`; an answer in which no entry changed, one that cannot be read
   and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
-  the rule above: a call of a tool on the list is held whatever its schema says and whatever
-  the server answered.
+  the rule above: a call of a guarded tool is forwarded only when it is confirmed, whatever
+  the tool's schema says and whatever the server answered.
 - The recorder is given the client's side in lines, each with what was decided about it.
   After the guard has decided a line and before anything the decision causes is written, the
   line is queued for the worker with a word and a cause: `held` or `refused` for a line the
@@ -156,7 +163,7 @@ session starts.
   an exception included, is handed over as `refused`, cause `internal`. For an answer, the
   proxy's own line is part of the same item, and the worker hands it over right after the
   client's, as sender `proxy`. So a response is never recorded ahead of its request, and an
-  answer of the proxy never ahead of the call it answers. A confirmed call is recorded as the
+  answer of the proxy never ahead of the request it answers. A confirmed call is recorded as the
   client sent it: the rewritten line is not handed over, and the recorder, which is given the
   name of the token parameter, never writes that argument. A line over the limit is told as
   `lost`. A blank line (empty, or only JSON white space), for which the recorder writes
@@ -194,9 +201,12 @@ session starts.
 
 Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text from the client,
 the upstream, the command line or an exception. No `Exception` reaches the thread excepthook.
-A `BaseException` that is not an `Exception`, out of a clock or a guard that a caller injects,
+A `BaseException` that is not an `Exception`, out of the clock a caller gives `relay_stdio`,
 does, and it ends the thread it was raised in. When that is the thread that reads the client,
 the line it was deciding and all that follow are not forwarded, and the child's stdin is closed.
+With the guard on, the client's input then counts as at its end, and the same holds when an
+`Exception` ends that thread: a child that lingers is ended by the grace and kill ladder once
+nobody reads the proxy's stdout, and the recorder's reason is then `timeout`.
 
 The relay uses `select.poll` and process groups, so it runs on POSIX systems only; importing
 this module does not need either.
@@ -287,14 +297,17 @@ class Timings:
 class GuardCounts:
     """What the guard did in one session.
 
-    Every line of the client is forwarded as it came or is in exactly one of the first four
-    counts. `held`, `confirmed` and `refused` count calls: answered with a proposal, forwarded
-    rewritten, answered with a refusal. `dropped` counts lines that were neither forwarded nor
-    answered. `lists_extended` counts `tools/list` answers the client got extended,
-    `tools_left` the entries of guarded tools that were not extended, and `lists_as_sent` the
-    answers relayed as the server sent them because they could not be read or were over the
-    line cap. An answer that no strict reader reads, such as an object with a repeated key, has
-    no id to match a request by: it is relayed as sent and is in none of the counts.
+    Every line of the client that the guard decided is let through as it came or is in exactly
+    one of the first four counts; a line that was not decided before the session ended is in
+    none of them. `held` and `confirmed` count calls: answered with a proposal, forwarded
+    rewritten. `refused` counts requests answered with a refusal: a tool result for a
+    `tools/call`, a JSON-RPC error (-32600) for a request of another method. `dropped` counts
+    lines that were neither forwarded nor answered. `lists_extended` counts `tools/list` answers
+    the client got extended, `tools_left` the entries of guarded tools that were not extended,
+    and `lists_as_sent` the answers relayed as the server sent them because they could not be
+    read or were over the line cap. An answer that no strict reader reads, such as an object
+    with a repeated key, has no id to match a request by: it is relayed as sent and is in none
+    of the counts.
     """
 
     held: int = 0
@@ -1004,7 +1017,10 @@ class _GuardedRelay(_Relay):
         # server line over the cap. Never held together with `deciding`.
         self.writing = threading.Lock()
         self.streaming = False  # the server-side pump holds `writing` inside a line over the cap
-        self.cut = False  # the server's stream ended inside a line; `writing` is held to use it
+        # The client's stream may end inside a line, and nothing more is written to it: the
+        # server's stream ended there, or a write of either writer did not succeed. `writing` is
+        # held to use it. The pieces of a line over the cap do not set it while they succeed.
+        self.cut = False
         # The ids of the forwarded `tools/list` requests that have not been answered, oldest
         # first, each as `(id_kind(id), id)`; `listing` is held for every use of it.
         self.lists: dict[tuple[str, object], None] = {}
@@ -1077,7 +1093,6 @@ class _GuardedRelay(_Relay):
                     data = b""
                 if not data:
                     self._client_lines(sink, splitter.flush(), b"", cap)
-                    self.client_eof.set()
                     break
                 self._seen(data)
                 if not self._client_lines(sink, splitter.feed(data), b"\n", cap):
@@ -1091,6 +1106,9 @@ class _GuardedRelay(_Relay):
             if not isinstance(fault, Exception):
                 raise
         finally:
+            # Nothing reads the client from here on, whatever ended the loop, so its end of
+            # input cannot be seen: it counts as seen, and the session ends by the same rules.
+            self.client_eof.set()
             try:
                 stdin.close()
             except OSError:
@@ -1382,22 +1400,35 @@ class _GuardedRelay(_Relay):
                 return "gone"
         return "ok"
 
+    def _to_client(self, data: bytes) -> Written:
+        """Every write to the client, with `writing` held: `_write_all`, and a write that raises
+        says that the client is gone, as the callers do for one that gives "gone"."""
+        try:
+            return _write_all(self.client_out, data, self.stop_out)
+        except BaseException:
+            self.client_gone.set()
+            raise
+
     def _own_to_client(self, data: bytes) -> Written:
         """Write one line of the proxy's own to the client, between two lines of the server:
-        "stopped", with nothing written, when the server's stream ended inside a line."""
+        "stopped", with nothing written, when the client's stream is cut."""
         taken = self._take(watch_reader=True)
         if taken != "ok":
             return taken
         try:
             if self.cut:
                 return "stopped"
-            return _write_all(self.client_out, data, self.stop_out)
+            self.cut = True  # until all of `data` is written, also when the write raises
+            result = self._to_client(data)
+            self.cut = result != "ok"
+            return result
         finally:
             self.writing.release()
 
     def _whole_lines(self, lines: list[bytes]) -> Written:
         """Write whole lines of the server's stream to the client in one piece, and forget
-        them. The one line without a newline is the unfinished last line of the stream."""
+        them: "gone", with nothing written, when the client's stream is cut. The one line
+        without a newline is the unfinished last line of the server's stream."""
         if not lines:
             return "ok"
         data = b"".join(lines)
@@ -1406,8 +1437,12 @@ class _GuardedRelay(_Relay):
         if taken != "ok":
             return taken
         try:
-            self.cut = not data.endswith(b"\n")
-            return _write_all(self.client_out, data, self.stop_out)
+            if self.cut:
+                return "gone"
+            self.cut = True  # until all of `data` is written, also when the write raises
+            result = self._to_client(data)
+            self.cut = result != "ok" or not data.endswith(b"\n")
+            return result
         finally:
             self.writing.release()
 
@@ -1464,7 +1499,7 @@ class _GuardedRelay(_Relay):
             piece = data[start:stop]
             start = stop
             if self.streaming:
-                result = _write_all(self.client_out, piece, self.stop_out)
+                result = self._to_client(piece)
                 if result != "ok":
                     return result
                 if newline >= 0:
@@ -1477,10 +1512,12 @@ class _GuardedRelay(_Relay):
                 if result != "ok":
                     return result
                 self.streaming = True
+                if self.cut:
+                    return "gone"
                 with self.listing:
                     if self.lists:
                         self.lists_over_cap += 1
-                result = _write_all(self.client_out, bytes(unfinished) + piece, self.stop_out)
+                result = self._to_client(bytes(unfinished) + piece)
                 unfinished.clear()
                 if result != "ok":
                     return result

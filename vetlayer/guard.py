@@ -66,8 +66,11 @@ flag, option or setting turns a check off. The rows, in order:
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
    is named before a `name` that is missing or of another type. Absent arguments are `{}`.
-8. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
-   an unguarded tool whose name folds to a guarded name cannot be called while the guard is on.
+8. A `name` that is not exactly a guarded one is refused, cause `lookalike`, when it has a
+   character outside printable ASCII or looks like a guarded one. A tool name is compared more
+   widely than a key (see "Tool names" below). A name that is exactly a guarded one is matched
+   before anything is folded, so two guarded names that look like each other are two tools and
+   both work.
 9. A call that names a guarded tool exactly is refused, cause `unreadable`, when a value
    anywhere in the message, at any depth, is not exactly a dict with keys that are exactly
    str, a list, a str, an int, a float, a bool or None, or when a dict or list is met twice.
@@ -113,31 +116,95 @@ between the two the token confirms nothing, and a later call that presents it re
 is not forwarded, and a token that was left outstanding confirms what it always could: the
 call it was issued for, once.
 
-"Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
-punctuation other than the underscore, Unicode compatibility forms and invisible characters
-all fold away. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
-Every value read from a message is judged by its exact type, never as an instance of a
-subclass.
+Tool names. A tool whose name has a character outside printable ASCII cannot be called while the
+guard is on, unless it is guarded by exactly that name. Printable ASCII is U+0020 to U+007E, so a
+control character is outside it, U+0000 and U+007F included. The reason is that a server may drop
+or replace such a character before it matches the name, or stop reading at it, and which ones
+depends on the server: the guard would let pass another name and the server would run the guarded
+tool.
 
-A string of more than `MAX_FOLDED` (256) characters is not folded, because the fold of some
-strings costs time that grows with the square of their length. It is taken for a look-alike of
-whatever it is compared with (`_check_fold_cap`). An exact match is decided first, and the
-guard's own names and the token parameter are shorter. So a message with a top-level key or a
-`method` of more than 256 characters is refused, cause `lookalike` (in a batch: the batch is
-dropped), and so is a `tools/call` with a key of `params`, a tool name or an argument name
-that long: an unguarded tool with an argument name of more than 256 characters cannot be
-called while the guard is on. In row 4 such a key counts as a look-alike of `params`, of
-`arguments` and of the token parameter, so a token that stands under it is spent.
+A name in printable ASCII is compared more widely than a key: in row 8 the underscore folds away
+too, so names that differ only by underscores, hyphens, dashes or spaces look alike. With
+`delete_ticket` guarded, `deleteticket`, `delete-ticket`, `deleteTicket` and `delete__ticket`
+are look-alikes of it. The reason is that a server may match names loosely: one that takes
+`delete-ticket` for `delete_ticket` would run the guarded tool for a name the guard let pass.
+The cost is that an unguarded tool whose name differs from a guarded one only that way cannot be
+called while the guard is on, however exactly a client spells it. So it is with one of `c++_run`
+and `c#_run` when the other is guarded, and with `cafe_run` when `caf\u00e9_run` is. It can be
+called again only when it is on the list of guarded tools itself, where its name is matched
+exactly and its calls are held. A guarded name with no letter and no digit, such as `___`, folds
+to nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
+
+"Looks like" is `fold_shown`, the one fold of the guard, for the method, the keys, the token
+parameter and the tool names. It folds a name one character at a time: the character is taken
+apart into its letters and marks (NFKD), the marks and the characters for which
+`cannot_be_shown` is true are dropped, and what is left goes through the recorder's fold,
+`vetlayer.record.fold`, in which case, white space, symbols and punctuation other than the
+underscore fold away. The Greek iota folds away with the marks: one of them, the iota subscript, is
+an iota to a server that changes case first and nothing to one that drops marks first. Keys, the
+method and the token parameter keep the underscore.
+
+What characters outside ASCII fold to matters for the two names that may hold them: a guarded name
+and an argument name. The fold of a name is the folds of its characters, one after another, so a
+server may compose or take apart (NFC, NFD, NFKC, NFKD), change case and drop marks and characters
+nobody sees, each as often as it likes and in any order: an argument name it then reads as the
+token parameter is that name or a look-alike of it, and so is a tool name it then reads as a
+guarded one.
+
+An argument name, or a name in printable ASCII, of nothing but characters that fold away folds to
+nothing and looks like none of the names of rows 5, 6, 7 and 10. In rows 5, 7 and 10 a key that is
+not exactly a str is taken for a look-alike. Every value read from a message is judged by its exact
+type, never as an instance of a subclass.
+
+Three kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
+with, after an exact match is decided:
+
+- A tool name, a `method`, a top-level key or a key of `params` with a character outside printable
+  ASCII (`_check_plain`). MCP has no such method and no such key, and a server that reads
+  `tools/call` in a longer `method` runs the same tool as one that reads a guarded name in a longer
+  name.
+- A string of more than `MAX_FOLDED` (256) characters (`_check_fold_cap`), so that no name costs
+  more than a short one. The guard's own names and the token parameter are shorter.
+- An argument name, a property of a tool or a name of the config with a character that this
+  Python's Unicode data does not know, category `Cn` (`_check_fold_known`). In a later version of
+  Unicode it may be another form of a letter, as U+1CCD9 is of `D`, and a server with that version
+  may read it so. The noncharacters are in the same category and are treated the same. A character
+  for private use is not: no version of Unicode gives it another form, so it folds away like any
+  character nobody sees.
+
+So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a
+batch: the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or
+argument name. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
+the token parameter, so a token that stands under it is spent. The cost of the first kind is that a
+message of any method, a response included, with a top-level key outside printable ASCII is refused,
+or dropped when it has no `method` or no readable id or stands in a batch.
+
+What bounds the time of a decision is the length of the line: the work grows in proportion to
+it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
+names that run through all of Unicode, took about ten seconds of CPU. A caller that serves one
+session holds up only the client that sent the line; one that serves several sessions on one event
+loop holds up all of them for that time.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
-answer to a refusal and to a held call is a JSON-RPC response with the request's id and a tool
-result: one text block and `isError` true, because nothing was done, and because a client that
-checks a successful result against the tool's output schema skips that check for an error
-result. The result ends with `"resultType": "complete"`, because from protocol version
-2026-07-28 on MCP requires that key of every result and a client rejects a result without it,
-while a client of an earlier version ignores the key. The text of a refusal is one fixed entry
-of `REFUSALS`; it says what to do next and never repeats anything the client sent.
+answer is a JSON-RPC response with the request's id, in the form the client expects for the
+`method` it sent, whatever the cause, `internal` included.
+
+A held call, and a refused message whose `method` is exactly `tools/call`, get a tool result:
+one text block and `isError` true, because nothing was done, and because a client that checks a
+successful result against the tool's output schema skips that check for an error result. The
+result ends with `"resultType": "complete"`, because from protocol version 2026-07-28 on MCP
+requires that key of every result and a client rejects a result without it, while a client of
+an earlier version ignores the key.
+
+Any other request that is refused gets a JSON-RPC error: `{"jsonrpc": "2.0", "id": ID, "error":
+{"code": -32600, "message": SENTENCE}}`, with no `data`. -32600 is JSON-RPC's "Invalid Request".
+A tool result is not a result of another method: a client fails on it without the reason, or
+takes it for the success of a `ping`. A `method` that only looks like `tools/call` is another
+method here.
+
+The text of a refusal, in either form, is one fixed entry of `REFUSALS`; it says what to do next
+and never repeats anything the client sent.
 
 Tokens
 ======
@@ -211,9 +278,10 @@ is what the token is bound to: the tool, the arguments and whatever else the cal
 Every line of the proposal is indented, so no client text starts a line at the margin, where
 the guard's own lines are.
 
-See `proposal` for what a person is shown: client text is cut and cleaned first, an argument
-name is a JSON string wherever it stands, what is left out is stated, what the call carries
-beside its arguments is named in the order the client sent it, and no text is ever evaluated.
+A proposal shows every value its token binds or says how much it left out. What is bound is the
+tool, the arguments, and what the call carries in `params` beside them (see "The binding"). See
+`proposal` for how a person is shown it: client text is cut and cleaned first, a name is a JSON
+string wherever it stands, what is left out is counted, and no text is ever evaluated.
 
 What the guard does not do
 ==========================
@@ -222,16 +290,22 @@ What the guard does not do
   two calls, a proposal to show, and a token that ties them.
 - It guards names. A tool that is not on the list passes, whatever it does.
 - It decides only `tools/call`. Every other method is relayed.
-- It reads a line as `parse_message` does and takes a look-alike to be what `fold` says. An
+- It reads a line as `parse_message` does and takes a look-alike to be what `fold_shown` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
-  loosely than `fold`, reads lines the guard did not. The fold keeps the underscore: with
-  `delete_ticket` guarded, `deleteticket` and `delete-ticket` are names of other tools.
-- It does not bind `_meta`, the id, `jsonrpc`, or any other key of the message beside
+  loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
+  `delete_tickets` and `ticket_delete` are names of other tools.
+- It does not follow a server that decodes percent signs or paths in a name: `delete%5Fticket` and
+  `x/../delete_ticket` are names of other tools to the guard.
+- A guarded name that is itself outside printable ASCII, on a server that drops or replaces such
+  characters, can be reached by what is left of the name: `caf_run` or `caf?_run` when
+  `caf\u00e9_run` is guarded.
+- An argument name may be in any script, and one that only a server which drops letters, or a
+  person who goes by their shape, reads as the token parameter is another name to the guard. It is
+  bound and shown like any argument, and a token under it is neither a confirmation nor spent.
+- It does not bind or show `_meta`, the id, `jsonrpc`, or any other key of the message beside
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
-- It does not show the values of what a call carries beside its arguments; the proposal names
-  those keys and binds their values.
 - It does not reorder text for display. A strong right-to-left letter in a value is kept, and a
   display that orders text by direction can show the digits and punctuation beside it in
   another order than the value has.
@@ -240,6 +314,7 @@ What the guard does not do
   the guard unsound.
 """
 
+import functools
 import hashlib
 import hmac
 import json
@@ -262,7 +337,10 @@ __all__ = [
     "Decision",
     "Guard",
     "GuardConfig",
+    "cannot_be_shown",
+    "fold_shown",
     "is_template",
+    "looks_like",
     "names_token_param",
     "proposal",
     "serialise",
@@ -308,8 +386,17 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
-            "another one without being it. "
-            "Send the request again with every key and name spelled exactly."
+            "another one without being it, or cannot be compared safely. Send the request again "
+            "with every key and name spelled exactly. If they already are, this request cannot "
+            "be made here: a name in it is too close to that of a guarded tool or to a name "
+            "VetLayer uses, is longer than 256 characters, or has a character that servers do "
+            "not all read in the same way, which for any name but that of an argument is any "
+            "character outside printable ASCII. A tool with such a name can be called only when "
+            "it is on the list of guarded tools by exactly that name, and that list takes no "
+            "name of more than 200 characters, with white space at either end, or with a "
+            "control or invisible character. An argument whose name is too close to that of the "
+            "token parameter can be sent only when the guard settings give the token parameter "
+            "another name. Tell the user, and do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
@@ -320,9 +407,12 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
             "calls will run in it. Tell the user that the limit was reached."
         ),
         "token_param_taken": (
-            "Nothing was done. This tool has a parameter of its own with the name VetLayer uses "
-            "for the confirmation token, so its calls cannot be confirmed. Tell the user to "
-            "choose another name for the token parameter in the guard settings."
+            "Nothing was done. VetLayer cannot tell a parameter of this tool from the "
+            "confirmation token, so the calls of the tool cannot be confirmed. The name of the "
+            "parameter is the same or similar, is longer than 256 characters, or has a "
+            "character VetLayer does not know. Tell the user that another name for the token "
+            "parameter in the guard settings helps only when the two names are the same or "
+            "similar."
         ),
         "internal": (
             "Nothing was done. VetLayer could not check this request because of a fault of its "
@@ -338,33 +428,130 @@ MAX_SPENT = 256
 MAX_VALUE_CHARS = 200
 MAX_PROPOSAL_CHARS = 4000
 MAX_TEMPLATE_CHARS = 3000
-MAX_BESIDE_CHARS = 500
+MAX_BESIDE_CHARS = 1000
+# What a rendered template leaves free of the proposal beside the part for what a call carries
+# beside its arguments: enough for the note of its cut, the heading of the arguments it does
+# not show, the line that counts them and the note on replaced characters, which are fewer than
+# 140 characters and the digits of two numbers.
+MAX_FIXED_CHARS = 200
 MAX_FOLDED = 256
+
+
+# Characters that show as nothing or as a blank and are not of a category `C`: the combining
+# grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
+# selectors and vowel separator, the blank Braille pattern, the variation selectors, the object
+# replacement character, which stands where something else was, the two blank Egyptian
+# hieroglyphs, the Khitan filler and the null notehead of musical notation. White space is not
+# here: a space in a name is seen by what stands around it. A character that joins or stacks the
+# letters of its script is not here either: what it does there is seen.
+_UNSEEN = frozenset(
+    {
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        *range(0x180B, 0x1810),
+        0x2800,
+        0x3164,
+        *range(0xFE00, 0xFE10),
+        0xFFA0,
+        0xFFFC,
+        0x13441,
+        0x13442,
+        0x16FE4,
+        0x1D159,
+        *range(0xE0100, 0xE01F0),
+    }
+)
+
+
+def cannot_be_shown(char: str) -> bool:
+    """True when a person cannot be shown `char`, one character, safely: its Unicode category
+    starts with `C` (controls, format characters such as directional overrides and zero-width
+    characters, surrogates, private use, unassigned), it is a line or paragraph separator, or
+    it is one of `_UNSEEN`, which show as nothing or as a blank.
+
+    This is the one definition. A proposal shows such a character replaced, and `GuardConfig`
+    and the loader of the config file refuse a name that holds one: the person who reads the
+    name would read another. `fold_shown` leaves such a character out of a comparison."""
+    category = unicodedata.category(char)
+    return category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
+
+
+@functools.lru_cache(maxsize=65536)
+def _letters(char: str) -> str:
+    """What `char`, one character, folds to: the letters, digits and underscores it stands for,
+    taken apart, in the case of the fold, or nothing.
+
+    Its marks are dropped, and so is what `cannot_be_shown`, and so is the iota, which is what a
+    change of case makes of one mark, U+0345. The result is taken apart again because the
+    recorder's fold composes: a Hangul syllable and its letters are the same here."""
+    apart = unicodedata.normalize("NFKD", char)
+    kept = "".join(
+        part
+        for part in apart
+        if not (unicodedata.category(part)[0] == "M" or cannot_be_shown(part))
+    )
+    return unicodedata.normalize("NFKD", fold(kept)).replace("\u03b9", "")
+
+
+def fold_shown(text: str) -> str:
+    """The fold by which the guard compares names: what each character folds to (`_letters`),
+    one after another. Two names look alike when these folds are equal.
+
+    No character changes what another one folds to, so nothing that stands between a letter and
+    its mark keeps the two apart, and it makes no difference in which order a server drops
+    characters nobody sees, normalizes and changes case. The time grows with the length."""
+    return "".join(map(_letters, text))
 
 
 def _folds(names: Iterable[str]) -> frozenset[str]:
     """The folds of names the guard knows: its own and those of its config."""
-    return frozenset(fold(name) for name in names)
+    return frozenset(fold_shown(name) for name in names)
 
 
-def _foldable(text: str) -> bool:
-    """True when `text` is short enough to be folded: at most MAX_FOLDED characters. The fold
-    of a longer string can cost time that grows with the square of its length."""
+def _fold_name(name: str) -> str:
+    """The fold of a tool name: `fold_shown` without the underscore. What is left is letters
+    and digits, whatever connector, dash, minus sign or white space joined them."""
+    return fold_shown(name).replace("_", "")
+
+
+def _short(text: str) -> bool:
+    """`text` has at most MAX_FOLDED characters."""
     return len(text) <= MAX_FOLDED
 
 
-def _looks_like(text: str, folded: frozenset[str]) -> bool:
-    """True when `text` looks like a name whose fold is in `folded`. A text too long to fold
-    is not folded and looks like every name.
+def _plain(text: str) -> bool:
+    """Every character of `text` is printable ASCII, U+0020 to U+007E. A server may drop another
+    one or replace it before it matches a name, and which ones depends on the server."""
+    return text.isascii() and text.isprintable()
 
-    This is for the two places that have no session: a property of a tool and a name of the
-    config. What a client sends goes through `Guard._looks_like`, where the same rule is a
-    check of the guard.
+
+def _known(text: str) -> bool:
+    """This Python's Unicode data knows every character of `text`: none is of category `Cn`.
+    What another one folds to in a later version of Unicode cannot be told.
+
+    This is asked of the names that may be in any script: the argument names of a call, the
+    properties of a tool and the names of the config. A tool name of a call, its method and its
+    keys are asked for more, `_plain`."""
+    return text.isascii() or "Cn" not in map(unicodedata.category, text)
+
+
+def looks_like(text: str, name: str) -> bool:
+    """True when `text` is `name` or looks like it: their folds are equal, or `text` is one the
+    guard does not fold, because it is too long or has a character not known here.
+
+    This is for the places that have no session: a property of a tool, a name of the config and
+    an entry of the config file. What a client sends goes through `Guard._looks_like` (an argument
+    name), `Guard._looks_like_protocol` (the method or a key) or `Guard._check_lookalike_name` (a
+    tool name), where the rules are checks of the guard.
     """
-    return not _foldable(text) or fold(text) in folded
+    return not (_short(text) and _known(text)) or fold_shown(text) == fold_shown(name)
 
 
 _CALL = "tools/call"
+_INVALID_REQUEST = -32600  # JSON-RPC's "Invalid Request"
 _CALL_FOLDED = _folds((_CALL,))
 _MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
 _MESSAGE_FOLDED = _folds(_MESSAGE_KEYS)
@@ -470,9 +657,15 @@ class GuardConfig:
     whose message is fixed, what would make the guard unsound: a value of the wrong type, a
     template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
     of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
-    that is the token parameter or looks like it (one of more than 256 characters does, see
-    `MAX_FOLDED`), an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings
-    are copied and cannot be changed afterwards.
+    that looks like the token parameter (`looks_like`), a tool name or an idempotency parameter
+    with a character that `cannot_be_shown` or with white space at either end, an `expires_s`
+    outside 30..3600 and a `max_calls` below 1. The two mappings are copied and cannot be
+    changed afterwards.
+
+    A person who reads a name does not see such a character or such white space, and takes it
+    for the name without it. Under that name every call would be refused as a look-alike, so the
+    tool could not be used, and an idempotency value would go to a parameter the tool does not
+    have.
     """
 
     tools: frozenset[str]
@@ -485,6 +678,10 @@ class GuardConfig:
     def __post_init__(self) -> None:
         if type(self.tools) is not frozenset or any(type(name) is not str for name in self.tools):
             raise ValueError("guard: tools must be a frozenset of strings")
+        if any(cannot_be_shown(char) for name in self.tools for char in name):
+            raise ValueError("guard: a tool name must not hold a character that cannot be shown")
+        if any(name != name.strip() for name in self.tools):
+            raise ValueError("guard: a tool name must not start or end with white space")
         if type(self.expires_s) is not int or not MIN_EXPIRES_S <= self.expires_s <= MAX_EXPIRES_S:
             raise ValueError("guard: expires_s must be an integer from 30 to 3600")
         if self.max_calls is not None and (type(self.max_calls) is not int or self.max_calls < 1):
@@ -500,10 +697,17 @@ class GuardConfig:
             self.idempotency,
             "guard: idempotency must map tool names to parameter names, all strings",
         )
-        token_folded = _folds((self.token_param,))
-        if any(_looks_like(name, token_folded) for name in idempotency.values()):
+        if any(looks_like(name, self.token_param) for name in idempotency.values()):
             raise ValueError(
                 "guard: an idempotency parameter must not be the token parameter or look like it"
+            )
+        if any(cannot_be_shown(char) for name in idempotency.values() for char in name):
+            raise ValueError(
+                "guard: an idempotency parameter must not hold a character that cannot be shown"
+            )
+        if any(name != name.strip() for name in idempotency.values()):
+            raise ValueError(
+                "guard: an idempotency parameter must not start or end with white space"
             )
         object.__setattr__(self, "proposals", proposals)
         object.__setattr__(self, "idempotency", idempotency)
@@ -512,40 +716,16 @@ class GuardConfig:
 _BOX = "\ufffd"
 _REPLACED_NOTE = "Characters that cannot be shown were replaced with " + _BOX + "."
 _NOT_GIVEN = "[not given]"
-
-
-# Characters that show as nothing or as a blank and are not of a category `C`: the combining
-# grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
-# selectors and vowel separator, the blank Braille pattern and the variation selectors.
-_UNSEEN = frozenset(
-    {
-        0x034F,
-        0x115F,
-        0x1160,
-        0x17B4,
-        0x17B5,
-        *range(0x180B, 0x1810),
-        0x2800,
-        0x3164,
-        *range(0xFE00, 0xFE10),
-        0xFFA0,
-        *range(0xE0100, 0xE01F0),
-    }
-)
+_NOT_SHOWN_HEAD = "Arguments not shown above:"
+_ARGUMENTS_LEFT_OUT = "Arguments not shown: "
+_BESIDE_HEAD = "Beside its arguments the call carries, as part of what is confirmed:"
+_BESIDE_LEFT_OUT = "More beside its arguments, not shown: "
 
 
 def _clean(text: str, keep: str = "") -> str:
-    """`text` with every character a person cannot be shown safely replaced by U+FFFD: those
-    whose Unicode category starts with `C` (controls, format characters such as directional
-    overrides and zero-width characters, surrogates, private use, unassigned), the line and
-    paragraph separators, and the characters of `_UNSEEN`, which show as nothing or as a
-    blank. Characters in `keep` are left alone."""
-    out: list[str] = []
-    for char in text:
-        category = unicodedata.category(char)
-        unshowable = category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
-        out.append(_BOX if unshowable and char not in keep else char)
-    return "".join(out)
+    """`text` with every character that `cannot_be_shown` replaced by U+FFFD. Characters in
+    `keep` are left alone."""
+    return "".join(_BOX if char not in keep and cannot_be_shown(char) else char for char in text)
 
 
 def _cut(text: str) -> tuple[str, str]:
@@ -575,121 +755,142 @@ def _json(value: object) -> str:
 
 
 def proposal(
-    config: GuardConfig, tool: str, arguments: dict[str, Any], *, beside: Iterable[str] = ()
+    config: GuardConfig,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    beside: dict[str, Any] | None = None,
 ) -> str:
-    """What a person is shown for a held call of `tool` with `arguments`. `beside` are the
-    names of what the call carries in `params` beside its arguments.
+    """What a person is shown for a held call of `tool` with `arguments`. `beside` is what the
+    call carries in `params` beside them and a token binds: `_beside(params)`.
+
+    The rule: a proposal shows every value it is given or says how much it left out. A value
+    that is cut says how many of its characters are missing, and values that do not fit are
+    counted.
 
     Client text is shown to a person here, so it is cut and cleaned first. A value is rendered
     as compact JSON with sorted keys, cut at 200 characters with the number left out stated,
-    and cleaned: every character whose Unicode category starts with `C`, every line or
-    paragraph separator, and every filler, variation selector or blank that shows as nothing
-    becomes U+FFFD. JSON has already escaped the ASCII controls, so a newline inside a value
-    is the two characters of its escape. An argument name is rendered as a JSON string, cut
-    and cleaned the same way, so it starts with a quotation mark wherever it stands and cannot
-    read as words of the guard. The tool name, which is a configured one, is cut and cleaned
-    without the JSON.
+    and cleaned: every character that `cannot_be_shown` becomes U+FFFD. JSON has already
+    escaped the ASCII controls, so a newline inside a value is the two characters of its
+    escape. A name is rendered as a JSON string, cut and cleaned the same way, so it starts
+    with a quotation mark wherever it stands and cannot read as words of the guard. The tool
+    name, which is a configured one, is cut and cleaned without the JSON.
 
     Without a template for the tool: a first line with the tool name, then one line per
     top-level argument, `"name": value`, in the client's order, or a line that says there are
     no arguments.
 
+    With a template: the text of the template, each `{name}` replaced by the rendered value of
+    the top-level argument `name`, or by fixed words when the call has none. The template's own
+    text is cleaned too, line feeds aside. The rendering is cut at 3,000 characters, or
+    earlier, never under 2,799, when what is beside the arguments takes 800 or more. Then
+    every argument that no placeholder before the cut shows is listed under a line of the
+    guard's own, `"name": value` like those of a proposal without a template. A value whose
+    placeholder the cut goes through counts as not shown. A rendered value is never read again
+    as a template, and no text is ever given to `str.format`, to `%` or to any other
+    evaluation.
+
+    When the call carries anything beside its arguments, it is listed after them in the same
+    form, in the order of `beside`, which for a held call is the order the client sent, under
+    a line that says it is part of what is confirmed. This part is at most 1,000 characters
+    and takes its room first, so large arguments cannot push it out. The longest line there is
+    fits in it, so it always shows at least one.
+
+    The whole proposal is at most 4,000 characters. Lines are shown from the first on while
+    they fit, and a line counts the rest. A last line says that characters were replaced, when
+    one that is shown was.
+
     Letters are shown as they are. A strong right-to-left letter is kept, and a display that
     orders text by direction can then show what stands beside it (digits, punctuation) in
     another order than the one it has in the value.
-
-    With a template: the text of the template, each `{name}` replaced by the rendered value of
-    the top-level argument `name`, or by fixed words when the call has none. The template's own
-    text is cleaned too, line feeds aside, and the rendering is cut at 3,000 characters. Then
-    one line names every top-level argument that is not shown above it. A rendered value is
-    never read again as a template, and no text is ever given to `str.format`, to `%` or to
-    any other evaluation.
-
-    When the call carries anything beside its arguments, one line after the arguments (after
-    the line of arguments not shown, when there is one) names those keys, as JSON strings
-    like argument names, and says that their values are not shown and are part of what is
-    confirmed. The names stand in the order of `beside`, which for a held call is the order
-    the client sent them in. The line is at most 500 characters: names are added in that
-    order while the line fits, and the rest are counted.
-
-    The whole proposal is at most 4,000 characters. A proposal that left anything out says so:
-    a cut value or name says how many characters, the lines say how many arguments are not
-    shown or not named, and a last line says that characters were replaced.
     """
-    if type(arguments) is not dict or any(type(name) is not str for name in arguments):
-        raise TypeError("arguments are a dict with string keys")
-    names = list(beside)
-    if any(type(name) is not str for name in names):
-        raise TypeError("the names of what a call carries beside its arguments are strings")
-    carried, in_carried = _beside(names)
+    carried = {} if beside is None else beside
+    for mapping in (arguments, carried):
+        if type(mapping) is not dict or any(type(name) is not str for name in mapping):
+            raise TypeError("arguments, and what is beside them, are dicts with string keys")
+    last: list[str] = []
+    replaced = False
+    if carried:
+        room = MAX_BESIDE_CHARS - len(_BESIDE_HEAD)
+        lines, replaced = _value_lines(carried, _BESIDE_LEFT_OUT, room, 0, {})
+        last = [_BESIDE_HEAD, *lines]
+    size = sum(1 + len(line) for line in last)
+    pieces: dict[str, tuple[str, str]] = {}  # of the arguments, each rendered once
     template = config.proposals.get(tool)
     if template is None:
-        return _listed(tool, arguments, carried, in_carried)
-    return _templated(_scan(template), arguments, carried, in_carried)
-
-
-def _beside(names: list[str]) -> tuple[list[str], bool]:
-    """The line that names what a call carries beside its arguments, as a list of one line or
-    of none, and whether a character of a name was replaced. Names are added in the order
-    given while the line stays within MAX_BESIDE_CHARS; the rest are counted."""
-    if not names:
-        return [], False
-    named: list[str] = []
-    replaced = False
-    for index, name in enumerate(names):
-        piece, in_name = _piece(_json(name))
-        if len(_beside_line([*named, piece], len(names) - index - 1)) > MAX_BESIDE_CHARS:
-            break
-        named.append(piece)
-        replaced = replaced or in_name
-    return [_beside_line(named, len(names) - len(named))], replaced
-
-
-def _beside_line(named: list[str], not_named: int) -> str:
-    line = "Beside its arguments the call carries: " + ", ".join(named) + "."
-    if not_named:
-        line += " More not named: " + str(not_named) + "."
-    return line + " Their values are not shown and are part of what is confirmed."
-
-
-def _tail(not_shown: int, carried: list[str], replaced: bool) -> list[str]:
-    """The closing lines of a proposal without a template."""
-    lines = []
-    if not_shown:
-        lines.append("Arguments not shown: " + str(not_shown) + ".")
-    lines.extend(carried)
-    if replaced:
-        lines.append(_REPLACED_NOTE)
-    return lines
-
-
-def _listed(tool: str, arguments: dict[str, Any], carried: list[str], replaced: bool) -> str:
-    head, in_head = _piece(tool)
+        shown, in_head = _piece(tool)
+        head, rest = "Tool: " + shown, arguments
+        first = [head] if arguments else [head, "No arguments."]
+    else:
+        limit = min(MAX_TEMPLATE_CHARS, MAX_PROPOSAL_CHARS - MAX_FIXED_CHARS - size)
+        body, rest, in_head = _rendered(_scan(template), arguments, limit, pieces)
+        first = [body, _NOT_SHOWN_HEAD] if rest else [body]
     replaced = replaced or in_head
-    lines = ["Tool: " + head]
-    if not arguments:
-        return "\n".join([*lines, "No arguments.", *_tail(0, carried, replaced)])
-    length = len(lines[0])
-    for index, (name, value) in enumerate(arguments.items()):
+    if rest:
+        room = MAX_PROPOSAL_CHARS - len("\n".join(first)) - size
+        note = 1 + len(_REPLACED_NOTE)
+        lines, in_lines = _value_lines(
+            rest,
+            _ARGUMENTS_LEFT_OUT,
+            room - note if replaced else room,
+            0 if replaced else note,
+            pieces,
+        )
+        first.extend(lines)
+        replaced = replaced or in_lines
+    return "\n".join([*first, *last, *([_REPLACED_NOTE] if replaced else [])])
+
+
+def _shown_value(value: object) -> tuple[str, str]:
+    """A value as a proposal shows it, compact JSON, cut and then cleaned, and the same text
+    before cleaning, of equal length."""
+    head, note = _cut(_json(value))
+    return _clean(head) + note, head + note
+
+
+def _value_lines(
+    values: dict[str, Any], left_out: str, room: int, note: int, pieces: dict[str, tuple[str, str]]
+) -> tuple[list[str], bool]:
+    """One line `"name": value` for each of the first of `values`, as many as fit, and when
+    that is not all of them a line of `left_out` with the number of the others. With them,
+    whether a character in a line was replaced.
+
+    `room` is the most characters all of it may take, one line feed before each line included.
+    `note` is what a replaced character costs elsewhere in the proposal, out of the same room.
+    `pieces` holds what `_shown_value` gave for values that are rendered already.
+    The caller leaves room for the line that counts, which is always there when it is due.
+    """
+    lines: list[str] = []
+    marks: list[bool] = []
+    used = 0
+    for name, value in values.items():
         shown_name, in_name = _piece(_json(name))
-        shown_value, in_value = _piece(_json(value))
-        line = shown_name + ": " + shown_value
-        with_line = replaced or in_name or in_value
-        closing = _tail(len(arguments) - index - 1, carried, with_line)
-        if length + 1 + len(line) + sum(1 + len(item) for item in closing) > MAX_PROPOSAL_CHARS:
+        shown_value, given = pieces[name] if name in pieces else _shown_value(value)
+        lines.append(shown_name + ": " + shown_value)
+        marks.append(in_name or shown_value != given)
+        used += 1 + len(lines[-1])
+        if used > room:
             break
-        lines.append(line)
-        length += 1 + len(line)
-        replaced = with_line
-    return "\n".join([*lines, *_tail(len(arguments) - (len(lines) - 1), carried, replaced)])
+    while True:
+        others = len(values) - len(lines)
+        counted = [left_out + str(others) + "."] if others else []
+        needed = used + sum(1 + len(line) for line in counted) + (note if any(marks) else 0)
+        if needed <= room or not lines:
+            return [*lines, *counted], any(marks)
+        used -= 1 + len(lines.pop())
+        marks.pop()
 
 
-def _templated(
+def _rendered(
     parts: tuple[tuple[bool, str], ...],
     arguments: dict[str, Any],
-    carried: list[str],
-    in_carried: bool,
-) -> str:
+    limit: int,
+    pieces: dict[str, tuple[str, str]],
+) -> tuple[str, dict[str, Any], bool]:
+    """A template with its placeholders filled, cut at `limit` characters with the number left
+    out stated; the arguments it does not show; and whether a character of it was replaced.
+
+    A value is rendered once, however many placeholders name it, and kept in `pieces`."""
     # `shown` and `given` are the same text after and before cleaning, of equal length, so
     # comparing their kept parts says whether a replaced character is among what is shown.
     shown: list[str] = []
@@ -701,46 +902,23 @@ def _templated(
             shown.append(_clean(text, keep="\n"))
             given.append(text)
         elif text in arguments:
-            head, note = _cut(_json(arguments[text]))
-            shown.append(_clean(head) + note)
-            given.append(head + note)
+            if text not in pieces:
+                pieces[text] = _shown_value(arguments[text])
+            shown.append(pieces[text][0])
+            given.append(pieces[text][1])
         else:
             shown.append(_NOT_GIVEN)
             given.append(_NOT_GIVEN)
         length += len(shown[-1])
         if is_placeholder and text in arguments:
             ends.append((text, length))
-    kept = min(length, MAX_TEMPLATE_CHARS)
+    kept = min(length, limit)
     body = "".join(shown)[:kept]
-    replaced = in_carried or body != "".join(given)[:kept]
+    replaced = body != "".join(given)[:kept]
     if length > kept:
         body += _cut_note(length - kept)
     whole = {name for name, end in ends if end <= kept}
-    rest = [name for name in arguments if name not in whole]
-    if not rest:
-        return "\n".join([body, *carried, *([_REPLACED_NOTE] if replaced else [])])
-    after = sum(1 + len(item) for item in carried)
-    named: list[str] = []
-    line = ""
-    for index, name in enumerate(rest):
-        piece, in_name = _piece(_json(name))
-        candidate = _not_shown_line([*named, piece], len(rest) - index - 1)
-        note = 1 + len(_REPLACED_NOTE) if replaced or in_name else 0
-        if len(body) + 1 + len(candidate) + after + note > MAX_PROPOSAL_CHARS:
-            break
-        named.append(piece)
-        line = candidate
-        replaced = replaced or in_name
-    if len(named) < len(rest):
-        line = _not_shown_line(named, len(rest) - len(named))
-    return "\n".join([body, line, *carried, *([_REPLACED_NOTE] if replaced else [])])
-
-
-def _not_shown_line(named: list[str], not_named: int) -> str:
-    line = "Arguments not shown above: " + ", ".join(named) + "."
-    if not_named:
-        line += " More not named: " + str(not_named) + "."
-    return line
+    return body, {name: arguments[name] for name in arguments if name not in whole}, replaced
 
 
 @dataclass(frozen=True)
@@ -750,6 +928,8 @@ class Decision:
     `kind` is one of `KINDS`: `forward` (send the upstream the bytes the client sent),
     `rewrite` (send it `line` instead), `answer` (write `line`, a JSON-RPC response, to the
     client and forward nothing) or `drop` (forward nothing, answer nothing).
+
+    An `answer` is a tool result for a `tools/call` and a JSON-RPC error for any other request.
 
     `line` is the bytes to write for a `rewrite` or an `answer`, and None otherwise. It is
     `serialise(message)`, made once, by the guard, from the values it checked. The caller
@@ -796,6 +976,16 @@ def _result(request_id: object, text: str) -> dict[str, Any]:
     }
 
 
+def _error(request_id: object, text: str) -> dict[str, Any]:
+    """A JSON-RPC response that is an error with one sentence and no `data`: the answer to a
+    refused request that is not a `tools/call`."""
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": _INVALID_REQUEST, "message": text},
+    }
+
+
 def _held_text(shown: str, token: str, expires_s: int, token_param: str) -> str:
     """The text of a held answer: that nothing was done, the proposal, the token, the seconds
     it lasts and what to do next. Every line of the proposal is indented, so no client text
@@ -816,14 +1006,20 @@ def _held_text(shown: str, token: str, expires_s: int, token_param: str) -> str:
     )
 
 
+def _beside(params: dict[str, Any]) -> dict[str, Any]:
+    """What a call carries in `params` beside its name and its arguments, and what a token
+    binds with them: every key but `name`, `arguments` and `_meta`, in the client's order."""
+    return {key: value for key, value in params.items() if key not in _UNBOUND_PARAMS}
+
+
 def _digest(params: dict[str, Any], arguments: dict[str, Any], token_param: str) -> bytes:
     """SHA-256 over the canonical JSON of what a token is bound to beside the tool: the
-    arguments without the token parameter, and every key of `params` but `name`, `arguments`
-    and `_meta`. Sorted keys, no spaces, ASCII, no value JSON cannot say. `1` and `1.0` are
-    different values, and so are `true` and `1`."""
+    arguments without the token parameter, and `_beside(params)`. Sorted keys, no spaces,
+    ASCII, no value JSON cannot say. `1` and `1.0` are different values, and so are `true` and
+    `1`."""
     bound = {
         "arguments": {key: value for key, value in arguments.items() if key != token_param},
-        "params": {key: value for key, value in params.items() if key not in _UNBOUND_PARAMS},
+        "params": _beside(params),
     }
     canonical = json.dumps(
         bound, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
@@ -846,11 +1042,9 @@ def serialise(message: dict[str, Any]) -> bytes:
 
 def names_token_param(config: GuardConfig, property_name: object) -> bool:
     """True when a tool's own property is the token parameter or looks like it, so the tool
-    cannot be guarded with that parameter. A name that is not exactly a str counts as one,
-    and so does a name of more than MAX_FOLDED characters, which is not folded."""
-    if type(property_name) is not str:
-        return True
-    return _looks_like(property_name, _folds((config.token_param,)))
+    cannot be guarded with that parameter (`looks_like`). A name that is not exactly a str
+    counts as one."""
+    return type(property_name) is not str or looks_like(property_name, config.token_param)
 
 
 def is_template(text: object) -> bool:
@@ -925,7 +1119,7 @@ class Guard:
         self._config = config
         self._clock = clock
         self._new_token = new_token
-        self._guarded_folded = _folds(config.tools)
+        self._guarded_folded = frozenset(_fold_name(name) for name in config.tools)
         self._token_folded = _folds((config.token_param,))
         self._outstanding: dict[int, _Entry] = {}
         self._spent: dict[bytes, None] = {}
@@ -1158,10 +1352,13 @@ class Guard:
         dict. What the message is, and what becomes of it, plays no part.
         """
         spent: dict[str, _Entry] = {}
-        for params in self._alike(message, "params", _PARAMS_FOLD):
-            for arguments in self._alike(params, "arguments", _ARGUMENTS_FOLD):
+        protocol = self._looks_like_protocol
+        for params in self._alike(message, "params", _PARAMS_FOLD, protocol):
+            for arguments in self._alike(params, "arguments", _ARGUMENTS_FOLD, protocol):
                 token_param = self._config.token_param
-                for value in self._alike(arguments, token_param, self._token_folded):
+                for value in self._alike(
+                    arguments, token_param, self._token_folded, self._looks_like
+                ):
                     entry = self._find(value)
                     if entry is not None:
                         self._check_single_use(entry)
@@ -1169,32 +1366,52 @@ class Guard:
         return spent
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
-        """True when `text`, a string out of a message, looks like a name whose fold is in
-        `folded`. The guard folds what a client sent here and nowhere else, behind the cap of
-        the fold: a string too long to fold looks like every name."""
-        return not self._check_fold_cap(text) or fold(text) in folded
+        """True when `text`, an argument name out of a message, looks like a name whose fold is
+        in `folded`. The guard folds what a client sent here, for the method and the keys in
+        `_looks_like_protocol` and for a tool name in `_check_lookalike_name`, each behind the
+        checks of what can be folded: a string that cannot looks like every name."""
+        if not self._check_fold_cap(text) or not self._check_fold_known(text):
+            return True
+        return fold_shown(text) in folded
 
-    def _alike(self, mapping: object, name: str, folded: frozenset[str]) -> list[Any]:
-        """The values of `mapping` under `name` and under every key that looks like it, when
+    def _looks_like_protocol(self, text: str, folded: frozenset[str]) -> bool:
+        """The same for a name of the protocol: the method, a key of the message or a key of
+        `params`. MCP has none outside printable ASCII, so one that is not looks like all."""
+        if not self._check_fold_cap(text) or not self._check_plain(text):
+            return True
+        return fold_shown(text) in folded
+
+    def _alike(
+        self,
+        mapping: object,
+        name: str,
+        folded: frozenset[str],
+        looks_like: Callable[[str, frozenset[str]], bool],
+    ) -> list[Any]:
+        """The values of `mapping` under `name` and under every key that `looks_like` it, when
         `mapping` is exactly a dict; else none. `folded` holds the fold of `name`."""
         if type(mapping) is not dict:
             return []
         return [
             value
             for key, value in mapping.items()
-            if type(key) is str and (key == name or self._looks_like(key, folded))
+            if type(key) is str and (key == name or looks_like(key, folded))
         ]
 
     def _twin_key(
-        self, mapping: dict[Any, Any], names: tuple[str, ...], folded: frozenset[str]
+        self,
+        mapping: dict[Any, Any],
+        names: tuple[str, ...],
+        folded: frozenset[str],
+        looks_like: Callable[[str, frozenset[str]], bool],
     ) -> bool:
-        """True when a key of `mapping` is not one of `names` and looks like one of them.
+        """True when a key of `mapping` is not one of `names` and `looks_like` one of them.
         `folded` holds the folds of `names`. A key that is not exactly a str is taken for a
         look-alike."""
         for key in mapping:
             if type(key) is not str:
                 return True
-            if key not in names and self._looks_like(key, folded):
+            if key not in names and looks_like(key, folded):
                 return True
         return False
 
@@ -1265,8 +1482,7 @@ class Guard:
         digest = _digest(params, arguments, self._config.token_param)
         issued = self._now()
         token = self._issue()
-        beside = [key for key in params if key not in _UNBOUND_PARAMS]
-        shown = proposal(self._config, tool, arguments, beside=beside)
+        shown = proposal(self._config, tool, arguments, beside=_beside(params))
         text = _held_text(shown, token, self._config.expires_s, self._config.token_param)
         answer = _result(_member(message, "id"), text)
         line = serialise(answer)
@@ -1317,8 +1533,9 @@ class Guard:
 
     # The checks. Each returns True for what it lets pass, but for two: the first returns the
     # refusal a failure of the guard itself gets, and `_check_single_use` returns nothing,
-    # because it refuses nothing: it is the step that spends. `_check_fold_cap` is asked about
-    # one string, wherever a string out of a message is compared with a name.
+    # because it refuses nothing: it is the step that spends. `_check_fold_cap`,
+    # `_check_plain` and `_check_fold_known` are asked about one string, wherever a string out of
+    # a message is compared with a name.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
@@ -1356,10 +1573,12 @@ class Guard:
                     seen.add(id(item))
                     stack.append(item)
                 elif type(item) is dict:
-                    if self._twin_key(item, _MESSAGE_KEYS, _MESSAGE_FOLDED):
+                    if self._twin_key(
+                        item, _MESSAGE_KEYS, _MESSAGE_FOLDED, self._looks_like_protocol
+                    ):
                         return False
                     method = _member(item, "method")
-                    if type(method) is str and self._looks_like(method, _CALL_FOLDED):
+                    if type(method) is str and self._looks_like_protocol(method, _CALL_FOLDED):
                         return False
                     if method is not _ABSENT and type(method) not in _JSON_TYPES:
                         return False
@@ -1369,7 +1588,9 @@ class Guard:
 
     def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
         """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
-        return not self._twin_key(message, _MESSAGE_KEYS, _MESSAGE_FOLDED)
+        return not self._twin_key(
+            message, _MESSAGE_KEYS, _MESSAGE_FOLDED, self._looks_like_protocol
+        )
 
     def _check_lookalike_method(self, method: object) -> bool:
         """The method does not look like `tools/call` without being it. A method of a type
@@ -1377,7 +1598,7 @@ class Guard:
         if method is _ABSENT:
             return True
         if type(method) is str:
-            return method == _CALL or not self._looks_like(method, _CALL_FOLDED)
+            return method == _CALL or not self._looks_like_protocol(method, _CALL_FOLDED)
         return type(method) in _JSON_TYPES
 
     def _check_params_exact(self, params: object) -> bool:
@@ -1386,7 +1607,9 @@ class Guard:
 
     def _check_lookalike_params_key(self, params: object) -> bool:
         """No key of `params` looks like `name` or `arguments` without being it."""
-        return type(params) is not dict or not self._twin_key(params, _PARAMS_KEYS, _PARAMS_FOLDED)
+        return type(params) is not dict or not self._twin_key(
+            params, _PARAMS_KEYS, _PARAMS_FOLDED, self._looks_like_protocol
+        )
 
     def _check_name_exact(self, params: object) -> bool:
         """`params` has a `name` that is exactly a str."""
@@ -1398,19 +1621,36 @@ class Guard:
         return arguments is _ABSENT or type(arguments) is dict
 
     def _check_lookalike_name(self, name: object) -> bool:
-        """The name does not look like a guarded name without being it."""
+        """The name is a guarded one, or it is plain and does not look like one. Plain names
+        are compared by `_fold_name`, which is wider than the fold of a key."""
         if type(name) is not str or name in self._config.tools:
             return True
-        return not self._looks_like(name, self._guarded_folded)
+        if not self._check_fold_cap(name) or not self._check_plain(name):
+            return False
+        return _fold_name(name) not in self._guarded_folded
 
     def _check_fold_cap(self, text: str) -> bool:
         """The string is short enough to be folded: at most MAX_FOLDED characters.
 
         A longer one is taken for a look-alike of whatever it is compared with and is never
-        folded: the fold of a long run of combining marks costs time that grows with the
-        square of its length, and the guard is asked about every line.
+        folded, so what the guard compares stays short whatever a client sends.
         """
-        return _foldable(text)
+        return _short(text)
+
+    def _check_plain(self, text: str) -> bool:
+        """Every character of the string is printable ASCII (`_plain`).
+
+        Asked of the names of the protocol and of a tool name that is not exactly a guarded
+        one. Another string is taken for a look-alike whatever it holds: a server may read a
+        name the guard knows in it."""
+        return _plain(text)
+
+    def _check_fold_known(self, text: str) -> bool:
+        """This Python's Unicode data knows every character of the string, an argument name.
+
+        A string with another one is taken for a look-alike of whatever it is compared with: a
+        server with a later version of Unicode may read a letter there."""
+        return _known(text)
 
     def _check_cap(self) -> bool:
         """The session has forwarded fewer `tools/call` lines than its cap, or has no cap."""
@@ -1462,7 +1702,9 @@ class Guard:
     def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
         """No argument of a call, guarded or not, looks like the token parameter without being
         it."""
-        return not self._twin_key(arguments, (self._config.token_param,), self._token_folded)
+        return not self._twin_key(
+            arguments, (self._config.token_param,), self._token_folded, self._looks_like
+        )
 
     def _check_readable_id(self, message: object) -> bool:
         """A guarded call has an id that can be read, so it can be answered and paired."""
@@ -1506,9 +1748,12 @@ class Guard:
 
     def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
         """The refusal for `cause`: answered when the message has a readable id and a `method`
-        that is a str, else dropped."""
-        if _readable_id(message) and type(_member(message, "method")) is str:
-            answer = _result(_member(message, "id"), REFUSALS[cause])
+        that is a str, else dropped. The answer is a tool result when the `method` is exactly
+        `tools/call`, else a JSON-RPC error."""
+        method = _member(message, "method")
+        if _readable_id(message) and type(method) is str:
+            form = _result if method == _CALL else _error
+            answer = form(_member(message, "id"), REFUSALS[cause])
             return Decision("answer", answer, "refused", cause, tool, serialise(answer))
         return self._drop(cause, tool)
 

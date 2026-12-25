@@ -182,29 +182,29 @@ about a client's line: `Recorder.message(..., guard=, cause=)`. The event that t
 produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when
 it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes). The two fields
 stand last in the event, `guard` before `cause`, on whatever event the message produces: the
-`request` event of a call, or the `other` event of a line that is not plain. The guard decides
-a line as a whole, and a batch is one line with several events. In a batch that holds
-`tools/call` requests, the event of each of them carries the two fields and no other event of
-the batch does, so no `request` event of a call in a refused batch reads as one that was let
-through; in a batch without one (a `tools/call` without an id is a notification), the first
-event of the batch carries them and no other. A line is therefore in
-the file with the guard's word once for each call it holds, or once. Both are fixed words
-chosen by the proxy, so they carry nothing from either peer and have no door. They are written
-only for a message of the client; a word
-or a cause outside the sets, a cause beside a word that is not `refused`, and either of them on
-a message that is not the client's are not written, the event is written without them, and the
-message is counted once in `dropped`.
+`request` event of a call or of another request, or the `other` event of a line that is not
+plain. The guard decides a line as a whole, and a batch is one line with several events. In a
+batch that holds `tools/call` requests, the event of each of them carries the two fields and no
+other event of the batch does, so no `request` event of a call in a refused batch reads as one
+that was let through; in a batch without one (a `tools/call` without an id is a notification),
+the first event of the batch carries them and no other. A line is therefore in the file with the
+guard's word once for each call it holds, or once. Both are fixed words chosen by the proxy, so
+they carry nothing from either peer and have no door. They are written only for a message of the
+client; a word or a cause outside the sets, a cause beside a word that is not `refused`, and
+either of them on a message that is not the client's are not written, the event is written
+without them, and the message is counted once in `dropped`.
 
 The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
-answer to a call the guard holds or refuses. It is paired against the client's requests and
-read through the same doors as a server's response, with the same `unpaired` words, and its
-event has `from` `proxy`. Only the client's request stream decides whether it is paired; a
-gap in the server's does not. It never gives identity, never registers a tool and never
-writes a `tools` event. A message of the proxy that is not a plain response is written as an
-`other` event with `from` `proxy` and stops nobody's pairing. The text of such an answer, the
-proposal and the token in it, has no door: the event holds the types and lengths of its
-content blocks and nothing else of it, and the allowlist does not apply to it, so a value of
-its `structuredContent` or of an error object is a marker whatever the allowlist names.
+answer to a call the guard holds, or to a call or another request it refuses. It is paired
+against the client's requests and read through the same doors as a server's response, with the
+same `unpaired` words, and its event has `from` `proxy`. Only the client's request stream
+decides whether it is paired; a gap in the server's does not. It never gives identity, never
+registers a tool and never writes a `tools` event. A message of the proxy that is not a plain
+response is written as an `other` event with `from` `proxy` and stops nobody's pairing. The text
+of such an answer, the proposal and the token in it, has no door: the event holds the types and
+lengths of its content blocks and nothing else of it, and the allowlist does not apply to it, so
+a value of its `structuredContent` or of an error object is a marker whatever the allowlist
+names.
 
 The token parameter. A recorder that is given `token_param`, the name of the argument a
 confirming call carries its token in, applies one more rule to every `tools/call` of the
@@ -279,6 +279,7 @@ __all__ = [
     "SaltRefused",
     "fold",
     "id_kind",
+    "is_plain_identity",
     "load_salt",
     "lookalike",
     "parse_message",
@@ -427,6 +428,13 @@ class SaltRefused(ValueError):
 def load_salt(directory: Path) -> bytes:
     """The secret salt in `<directory>/salt`: 32 random bytes, made with mode 0600 on first use.
 
+    A salt is made only when nothing has that name, and the name is given to it only when it is
+    a finished file (`_make_salt`), so a process that is killed in between leaves no half-made
+    `salt`. When another process puts one there first, that one is read and returned, so
+    processes that start together in a new folder use the same salt. An `OSError` from making
+    it, a file system without hard links included, reaches the caller: the salt is never
+    written under its own name instead.
+
     An existing file is used only when it is a regular file (not a symlink, whatever it points
     to), owned by the user running this process, with no permission for group or others, and
     exactly `SALT_BYTES` long. It is opened without blocking and without following a symlink,
@@ -446,13 +454,60 @@ def load_salt(directory: Path) -> bytes:
     _make_private_directory(directory)
     path = directory / "salt"
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE)
-    except FileExistsError:
-        return _read_salt(path)
+        os.lstat(path)
+    except FileNotFoundError:
+        made = _make_salt(path)
+        if made is not None:
+            return made
+    return _read_salt(path)
+
+
+def _make_salt(path: Path) -> bytes | None:
+    """Put a new salt at `path` and return it, or return None when something has that name.
+
+    The bytes are written and flushed to a file of mode 0600 with a random name in the same
+    folder, `.salt-<32 hex digits>.tmp`, which is then linked to `path`: a link never replaces
+    what is there. The temporary name is removed whatever happens, and a failure to remove it
+    changes nothing else. One that a killed process left is not looked for: it is never read,
+    and it is not removed because it can belong to a process that is making its salt now. After
+    a kill between the link and the removal, or a failed removal, it is a second name of the
+    salt in use, so it is as secret as `salt` itself.
+
+    Without the flush a power loss soon after the link could leave an empty `salt`, which every
+    later start refuses. The flush runs only when a folder gets its first salt. It has no time
+    limit, and the proxy makes the salt after it starts the upstream and before it relays
+    anything, so a stalled disk holds up the start of that session. A file system that refuses
+    the flush gives an `OSError`, like any other step that fails.
+    """
     salt = secrets.token_bytes(SALT_BYTES)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(salt)
+    temporary = path.with_name(f".salt-{secrets.token_hex(16)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(temporary, flags, _PRIVATE_FILE)
+    try:
+        try:
+            _write_whole(descriptor, salt)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            return None
+    finally:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
     return salt
+
+
+def _write_whole(descriptor: int, data: bytes) -> None:
+    """Write every byte of `data`, going on after a short write; a write of nothing is an error."""
+    while data:
+        written = os.write(descriptor, data)
+        if written <= 0:
+            raise OSError("nothing was written")
+        data = data[written:]
 
 
 def _read_salt(path: Path) -> bytes:
@@ -645,12 +700,19 @@ def _keepable_string(value: str) -> bool:
     return len(value) <= MAX_KEPT_STRING and not value.startswith("<redacted") and value != UNLISTED
 
 
+def is_plain_identity(value: object) -> bool:
+    """Whether `value` is a client or server name or version the recorder writes unchanged: an
+    exact `str` of 1 to MAX_IDENTITY characters of its alphabet, starting with a letter or digit."""
+    return (
+        type(value) is str and len(value) <= MAX_IDENTITY and _IDENTITY.fullmatch(value) is not None
+    )
+
+
 def _identity(value: object, guarded: bool = False) -> object:
     """A client or server name or version: kept only when short and plain and, in a session
     with the guard on, without anything in the shape of a token."""
-    if type(value) is str and len(value) <= MAX_IDENTITY and _IDENTITY.fullmatch(value) is not None:
-        if not (guarded and TOKEN_SHAPE.search(value)):
-            return value
+    if is_plain_identity(value) and not (guarded and TOKEN_SHAPE.search(value)):
+        return value
     return _marker(value)
 
 

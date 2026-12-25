@@ -1,5 +1,6 @@
 """Command line entry point."""
 
+import json
 import math
 import os
 from collections import Counter
@@ -16,9 +17,18 @@ from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
+from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
 from vetlayer.proxy import stdio as proxy_stdio
-from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
-from vetlayer.report import ReportError, make_report, render_json, render_text
+from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
+from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
+from vetlayer.report import (
+    ReportError,
+    left_out_line,
+    make_report,
+    over_cap_line,
+    render_json,
+    render_text,
+)
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
     NOT_RUN,
@@ -26,9 +36,13 @@ from vetlayer.rules import (
     RULES,
     SEVERITY_ORDER,
     Finding,
+    NotRun,
     exit_code,
+    r12,
+    r14,
     rule_number,
     run,
+    sort_findings,
 )
 from vetlayer.scan import (
     STATUSES,
@@ -122,6 +136,80 @@ class Format(StrEnum):
     html = "html"
 
 
+RECORDINGS_NAME = "recordings"
+# What each rule not run needs. A rule of the tool list needs one; R8, R12 and R14 need a
+# recording they could read; the rest are those of `NOT_RUN`.
+NEEDS_TOOL_LIST = "a tool list"
+NEEDS_RECORDED = {
+    "R8": "an error message kept in a recording (error.message on the keep list of config.toml)",
+    "R12": "a recorded session",
+    "R14": "a recorded answer with a size",
+}
+
+
+def _positive_count(value: int | None) -> int | None:
+    """A `--max-calls` or `--max-result-bytes`: a whole number greater than zero."""
+    if value is not None and value < 1:
+        raise typer.BadParameter("must be greater than zero.")
+    return value
+
+
+def _recording_directory(
+    from_recording: list[str] | None, max_calls: int | None, max_result_bytes: int | None
+) -> Path | None:
+    """The directory of `--from-recording`, None when it is not given. Refuses the option twice
+    and a limit without it."""
+    if from_recording and len(from_recording) > 1:
+        raise typer.BadParameter(SENTENCES["twice"])
+    if not from_recording:
+        if max_calls is not None or max_result_bytes is not None:
+            raise typer.BadParameter(SENTENCES["limits_alone"])
+        return None
+    if not from_recording[0]:
+        raise typer.BadParameter(SENTENCES["empty"])
+    return Path(from_recording[0])
+
+
+def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
+    """R8, R12 and R14 over the recordings; a directory or index that cannot be used prints the
+    report's fixed sentence and exits 2."""
+    try:
+        result = run_recording_rules(directory, max_calls, max_result_bytes)
+    except ReportError as exc:
+        typer.echo(f"vetlayer: {exc}", err=True)
+        raise typer.Exit(2) from None
+    if result.files > result.files_read:
+        typer.echo(over_cap_line(result.files, result.files_read), err=True)
+    if result.skipped:
+        typer.echo(left_out_line(result.skipped), err=True)
+    return result
+
+
+def _recordings_note(
+    recorded: RecordingRun, tool_list: bool, max_calls: int, max_result_bytes: int
+) -> RecordingsNote:
+    """What the run did: the rules that ran, in rule order, and the fixed sentences."""
+    ran = set(recorded.ran) | ({rule.id for rule in RULES} if tool_list else set())
+    notes = list(recorded.notes)
+    if not tool_list:
+        notes.insert(0, SENTENCES["needs_tool_list"])
+    return RecordingsNote(
+        tool_list_read=tool_list,
+        rules_run=sorted(ran, key=rule_number),
+        max_calls=max_calls,
+        max_result_bytes=max_result_bytes,
+        notes=notes,
+    )
+
+
+def _not_run_rules(rules_run: list[str]) -> tuple[NotRun, ...]:
+    """Every rule of the fourteen that did not run, in rule order, with what it needs."""
+    known = {rule.id: NotRun(rule.id, rule.title, NEEDS_TOOL_LIST) for rule in RULES}
+    for rule in NOT_RUN:
+        known[rule.id] = NotRun(rule.id, rule.title, NEEDS_RECORDED.get(rule.id, rule.needs))
+    return tuple(known[key] for key in sorted(known, key=rule_number) if key not in rules_run)
+
+
 def _finding_line(found: Finding) -> str:
     """One indented line of a group; server-supplied text is cut to its first printable line."""
     tool = one_line(found.tool) if found.tool else ""
@@ -137,7 +225,7 @@ def _tally(findings: list[Finding]) -> str:
 
 def _group_header(rule_id: str, group: list[Finding]) -> str:
     """The rule id, its title (none for an id the registry lacks) and the counts by severity."""
-    titles = {rule.id: rule.title for rule in RULES}
+    titles = {rule.id: rule.title for rule in (*RULES, *NOT_RUN)}
     tally = _tally(group)
     return "  ".join(part for part in (rule_id, titles.get(rule_id), f"({tally})") if part)
 
@@ -150,30 +238,42 @@ EXIT_REASONS = {
 }
 
 
-def _summary_line(findings: list[Finding], fail_on: str, verbose: bool) -> str:
+def _summary_line(
+    findings: list[Finding], fail_on: str, verbose: bool, ran_count: int = len(RULES)
+) -> str:
     if findings:
         noun = "finding" if len(findings) == 1 else "findings"
         head = f"{len(findings)} {noun}: {_tally(findings)}."
     else:
         head = "No findings."
     code = exit_code(findings, fail_on)
-    ran = f"{len(RULES)} of the {RULE_TOTAL} rules ran"
+    ran = f"{ran_count} of the {RULE_TOTAL} rules ran"
     ran += "." if verbose else " (--verbose lists the rest)."
     return f"{head} {ran} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
 
 
-def _not_run_block() -> list[str]:
+def _not_run_block(
+    not_run: tuple[NotRun, ...] = NOT_RUN, said: str = "need more than a tool list"
+) -> list[str]:
     """The lines that name the rules this run does not apply, then a blank line."""
-    lines = [f"Not run: {len(NOT_RUN)} of the {RULE_TOTAL} rules need more than a tool list."]
-    lines.extend(f"  {rule.id}  {rule.title}: needs {rule.needs}" for rule in NOT_RUN)
+    lines = [f"Not run: {len(not_run)} of the {RULE_TOTAL} rules {said}."]
+    lines.extend(f"  {rule.id}  {rule.title}: needs {rule.needs}" for rule in not_run)
     return [*lines, ""]
 
 
 def text_report(
-    surface: Surface, findings: list[Finding], fail_on: str = "critical", verbose: bool = False
+    surface: Surface,
+    findings: list[Finding],
+    fail_on: str = "critical",
+    verbose: bool = False,
+    recordings: RecordingsNote | None = None,
 ) -> str:
     """The text format: the tool count, one group per rule with findings (in rule order), with
-    `verbose` the rules not run, and a closing summary line. Ends in a newline."""
+    `verbose` the rules not run, and a closing summary line. Ends in a newline.
+
+    A run that read recordings passes `recordings`: the head says when no tool list was read, its
+    fixed sentences follow the groups, and the rules it ran are counted in the summary and the
+    rules it did not run are the ones `verbose` lists."""
     count = len(surface.tools)
     noun = "tool" if count == 1 else "tools"
     name = one_line(surface.server_name or "") or "server"
@@ -181,15 +281,72 @@ def text_report(
     for found in findings:
         groups.setdefault(found.rule, []).append(found)
 
-    lines = [f"{name}: {count} {noun}", ""]
+    listed = (
+        f"{count} {noun}"
+        if recordings is None or recordings.tool_list_read
+        else SENTENCES["no_list"]
+    )
+    lines = [f"{name}: {listed}", ""]
     for rule_id in sorted(groups, key=rule_number):
         lines.append(_group_header(rule_id, groups[rule_id]))
         lines.extend(_finding_line(found) for found in groups[rule_id])
         lines.append("")
+    if recordings is not None and recordings.notes:
+        lines.extend([*recordings.notes, ""])
     if verbose:
-        lines.extend(_not_run_block())
-    lines.append(_summary_line(findings, fail_on, verbose))
+        if recordings is None:
+            lines.extend(_not_run_block())
+        else:
+            lines.extend(_not_run_block(_not_run_rules(recordings.rules_run), "did not run"))
+    ran = len(RULES) if recordings is None else len(recordings.rules_run)
+    lines.append(_summary_line(findings, fail_on, verbose, ran))
     return "\n".join(lines) + "\n"
+
+
+def _check_sources(
+    stdio: list[str] | None,
+    file: list[str] | None,
+    url: list[str] | None,
+    header: list[str] | None,
+    recorded: bool = False,
+) -> None:
+    """Refuse a tool-list source that is not exactly one of --stdio, --file and --url, and a
+    --header without --url. A run that reads recordings may give no source."""
+    for name, values in (("--stdio", stdio), ("--file", file), ("--url", url)):
+        if values and len(values) > 1:
+            raise typer.BadParameter(f"{name} was given more than once; give it once.")
+    given = sum(bool(values) for values in (stdio, file, url))
+    if given != 1 and not (recorded and given == 0):
+        raise typer.BadParameter("give exactly one of --file, --stdio and --url.")
+    if header and not url:
+        raise typer.BadParameter("--header is valid only with --url.")
+
+
+def _load_surface(
+    stdio: list[str] | None,
+    file: list[str] | None,
+    url: list[str] | None,
+    header: list[str] | None,
+    timeout: float,
+) -> tuple[Surface, list[tuple[str, str]]]:
+    """The tool list of the one source given, with the parsed headers. A server or file that
+    cannot be read prints its message (or the header notice) and exits 2."""
+    headers: list[tuple[str, str]] = []
+    try:
+        if stdio:
+            surface = load_stdio(stdio[0], timeout_s=timeout)
+        elif file:
+            surface = load_file(file[0])
+        else:
+            assert url
+            headers = [parse_header(text) for text in header or []]
+            surface = load_url(url[0], headers=headers, timeout_s=timeout)
+    except SurfaceError as exc:
+        # Only the message is printed: the chained cause may hold text it leaves out.
+        shown = ECHOED_HEADER_MESSAGE if _repeats_header(headers, str(exc)) else f"vetlayer: {exc}"
+        typer.echo(shown, err=True)
+        raise typer.Exit(2) from None
+    return surface, headers
 
 
 # Click's own messages for extra arguments and unknown options quote them, and they can be the tail
@@ -271,6 +428,15 @@ def lint(
         "--verbose",
         help="Text format only: also list the rules that were not run and what each needs.",
     ),
+    from_recording: Annotated[
+        list[str] | None, typer.Option("--from-recording", metavar="DIR", hidden=True)
+    ] = None,
+    max_calls: Annotated[
+        int | None, typer.Option("--max-calls", callback=_positive_count, hidden=True)
+    ] = None,
+    max_result_bytes: Annotated[
+        int | None, typer.Option("--max-result-bytes", callback=_positive_count, hidden=True)
+    ] = None,
 ) -> None:
     """Grade a server's tool definitions against the design rules.
 
@@ -292,34 +458,28 @@ def lint(
             "unexpected extra arguments or an unknown option; check the option names, "
             "and if a --header or --stdio value has spaces, put it in quotes."
         )
-    for name, values in (("--stdio", stdio), ("--file", file), ("--url", url)):
-        if values and len(values) > 1:
-            raise typer.BadParameter(f"{name} was given more than once; give it once.")
-    if sum(bool(values) for values in (stdio, file, url)) != 1:
-        raise typer.BadParameter("give exactly one of --file, --stdio and --url.")
-    if header and not url:
-        raise typer.BadParameter("--header is valid only with --url.")
+    recording = _recording_directory(from_recording, max_calls, max_result_bytes)
+    _check_sources(stdio, file, url, header, recorded=recording is not None)
     if as_json and output_format not in (None, Format.json):
         raise typer.BadParameter("--json means --format json; give only one of them.")
     shown_format = output_format or (Format.json if as_json else Format.text)
     if verbose and shown_format is not Format.text:
         raise typer.BadParameter("--verbose applies to the text format only.")
-    headers: list[tuple[str, str]] = []
-    try:
-        if stdio:
-            surface = load_stdio(stdio[0], timeout_s=timeout)
-        elif file:
-            surface = load_file(file[0])
-        else:
-            headers = [parse_header(text) for text in header or []]
-            surface = load_url(url[0], headers=headers, timeout_s=timeout)
-    except SurfaceError as exc:
-        # Only the message is printed: the chained cause may hold text it leaves out.
-        shown = ECHOED_HEADER_MESSAGE if _repeats_header(headers, str(exc)) else f"vetlayer: {exc}"
-        typer.echo(shown, err=True)
-        raise typer.Exit(2) from None
-    findings = run(surface)
-    report = _report(shown_format, surface, findings, fail_on.value, verbose)
+    recorded = None
+    calls_limit = r12.DEFAULT_LIMIT if max_calls is None else max_calls
+    bytes_limit = r14.DEFAULT_LIMIT if max_result_bytes is None else max_result_bytes
+    if recording is not None:
+        recorded = _read_recording(recording, calls_limit, bytes_limit)
+    if stdio or file or url:
+        surface, headers = _load_surface(stdio, file, url, header, timeout)
+        findings = run(surface)
+    else:
+        surface, headers, findings = Surface(server_name=RECORDINGS_NAME, tools=[]), [], []
+    note = None
+    if recorded is not None:
+        findings = sort_findings([*findings, *recorded.findings])
+        note = _recordings_note(recorded, bool(stdio or file or url), calls_limit, bytes_limit)
+    report = _report(shown_format, surface, findings, fail_on.value, verbose, note)
     if _repeats_header(headers, surface_json(surface), report):
         typer.echo(ECHOED_HEADER_MESSAGE, err=True)
         raise typer.Exit(2)
@@ -346,16 +506,17 @@ def _report(
     findings: list[Finding],
     fail_on: str = "critical",
     verbose: bool = False,
+    recordings: RecordingsNote | None = None,
 ) -> str:
     """The whole report in one format, ending in a newline."""
     if fmt is not Format.text:
-        report = build_report(surface, findings)
+        report = build_report(surface, findings, recordings)
         if fmt is Format.markdown:
             return to_markdown(report)
         if fmt is Format.html:
             return to_html(report)
         return report_json(report)
-    return text_report(surface, findings, fail_on, verbose)
+    return text_report(surface, findings, fail_on, verbose, recordings)
 
 
 def _result_line(result: Result) -> str:
@@ -588,6 +749,18 @@ def report(
     as_json: Annotated[
         bool, typer.Option("--json", help="Print one JSON object instead of text.")
     ] = False,
+    # Hidden, so the help does not name it: with NAME, every section counts only the sessions whose
+    # recorded client name is exactly NAME and one line counts the sessions with no recorded
+    # client. Given once; a repeat is refused below.
+    client: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--client",
+            metavar="NAME",
+            hidden=True,
+            help="Only sessions whose recorded client name is exactly NAME.",
+        ),
+    ] = None,
 ) -> None:
     """Print what the recorded sessions show, read from the index.
 
@@ -602,18 +775,211 @@ def report(
     gives both counts. Exits 0 when the report was made and 2 when the directory or the index
     cannot be used or --since is not accepted.
     """
+    if client is not None and len(client) > 1:
+        typer.echo("vetlayer: --client may be given once.", err=True)
+        raise typer.Exit(2)
     try:
-        result = make_report(directory, since, _now())
+        result = make_report(directory, since, _now(), client[0] if client else None)
     except ReportError as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
     if result.session_files > result.session_files_read:
-        counts = f"{result.session_files} in the folder, {result.session_files_read} read"
-        typer.echo(f"vetlayer: {OVER_CAP} ({counts})", err=True)
+        typer.echo(over_cap_line(result.session_files, result.session_files_read), err=True)
     left_out = result.skipped + (result.ids_left_out if as_json else 0)
     if left_out:
-        typer.echo(
-            f"vetlayer: Rows of the index left out because a value cannot be used: {left_out}.",
-            err=True,
-        )
+        typer.echo(left_out_line(left_out), err=True)
     typer.echo(render_json(result.data) if as_json else render_text(result.data), nl=False)
+
+
+playbook_app = typer.Typer(
+    help="Check a playbook file against a server's tool list and the recorded sessions.",
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+    pretty_exceptions_show_locals=False,
+)
+app.add_typer(playbook_app, name="playbook", hidden=True)
+
+
+def _playbook_summary(findings: list[Finding], fail_on: str) -> str:
+    if findings:
+        noun = "finding" if len(findings) == 1 else "findings"
+        head = f"{len(findings)} {noun}: {_tally(findings)}."
+    else:
+        head = "No findings."
+    code = exit_code(findings, fail_on)
+    return f"{head} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
+
+
+def _sessions_sentence(following: int, total: int) -> str:
+    if total == 0:
+        return "No recorded sessions were found."
+    noun = "session" if total == 1 else "sessions"
+    return (
+        f"{following} of {total} recorded {noun} called the listed tools in the listed order "
+        "(other calls may come between)."
+    )
+
+
+def _tools_noun(count: int) -> str:
+    return "tool" if count == 1 else "tools"
+
+
+def _playbook_text(
+    name: str,
+    listed: int,
+    found: int,
+    findings: list[Finding],
+    sessions: tuple[int, int] | None,
+    fail_on: str,
+) -> str:
+    lines = [f"{name}: {listed} {_tools_noun(listed)} listed, {found} found on the server", ""]
+    if findings:
+        title = next(rule.title for rule in NOT_RUN if rule.id == "R13")
+        lines.append(f"R13  {title}  ({_tally(findings)})")
+        lines.extend(_finding_line(found_one) for found_one in findings)
+        lines.append("")
+    if sessions is not None:
+        lines.extend([_sessions_sentence(*sessions), ""])
+    lines.append(_playbook_summary(findings, fail_on))
+    return "\n".join(lines) + "\n"
+
+
+def _playbook_json(
+    name: str | None,
+    listed: int,
+    found: int,
+    findings: list[Finding],
+    sessions: tuple[int, int] | None,
+) -> str:
+    data = {
+        "playbook": {"name": name, "tools_listed": listed, "tools_found": found},
+        "findings": [item.model_dump(mode="json") for item in findings],
+        "sessions": None if sessions is None else {"following": sessions[0], "total": sessions[1]},
+    }
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _parsed_headers(header: list[str] | None) -> list[tuple[str, str]]:
+    """The headers that parse; one that does not is left out, as nothing was sent with it."""
+    headers: list[tuple[str, str]] = []
+    for item in header or []:
+        try:
+            headers.append(parse_header(item))
+        except SurfaceError:
+            continue
+    return headers
+
+
+def _refuse_playbook(text: str, headers: list[tuple[str, str]]) -> typer.Exit:
+    """Print a refusal, or the header notice when the text repeats a header value, and give the
+    exit 2."""
+    typer.echo(ECHOED_HEADER_MESSAGE if _repeats_header(headers, text) else text, err=True)
+    return typer.Exit(2)
+
+
+@playbook_app.command(
+    "test", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def playbook_test(
+    ctx: typer.Context,
+    path: Annotated[str, typer.Argument(metavar="FILE", help="The playbook file.")],
+    stdio: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stdio", metavar="COMMAND", help="Command that starts the MCP server over stdio."
+        ),
+    ] = None,
+    file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--file",
+            metavar="PATH",
+            help="Saved tools/list JSON file to read instead of starting a server.",
+        ),
+    ] = None,
+    url: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--url",
+            metavar="URL",
+            help="Streamable HTTP endpoint of the MCP server (http:// or https://).",
+        ),
+    ] = None,
+    header: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--header",
+            metavar="'NAME: VALUE'",
+            help="HTTP header sent on every request to --url; repeat for more. Quote it.",
+        ),
+    ] = None,
+    timeout: float = typer.Option(
+        30.0,
+        "--timeout",
+        callback=_positive,
+        help="Seconds to wait for the server before giving up (--stdio and --url).",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print one JSON object instead of text."),
+    fail_on: Annotated[
+        FailOn,
+        typer.Option(
+            "--fail-on", case_sensitive=True, help="Lowest severity that makes the exit code 1."
+        ),
+    ] = FailOn.critical,
+    directory: Annotated[
+        Path | None,
+        typer.Option(
+            "--dir",
+            metavar="PATH",
+            readable=False,
+            help="A recording directory: count the sessions that called the listed tools in order.",
+        ),
+    ] = None,
+) -> None:
+    """Check a playbook against a server and, with --dir, against recorded sessions.
+
+    The playbook is a Markdown file with YAML front matter: name, description and tools (a list of
+    tool names). The tool list comes from --file, --stdio or --url as `lint` takes it, and no
+    tool is ever called. A tool in the list that the server lacks is critical; a server tool
+    named in a code span of the text and missing from the list is a warning. With --dir, prints
+    how many recorded sessions called the listed tools in the listed order, other calls allowed
+    between; none doing so is not a failure. Exits 1 when a finding is critical (with --fail-on
+    warning, also a warning), 2 when the file, the server or the directory cannot be used,
+    otherwise 0.
+    """
+    if ctx.args:
+        raise typer.BadParameter(
+            "unexpected extra arguments or an unknown option; check the option names, "
+            "and if a --header or --stdio value has spaces, put it in quotes."
+        )
+    _check_sources(stdio, file, url, header)
+    try:
+        book = load_playbook(path)
+    except PlaybookError as exc:
+        raise _refuse_playbook(str(exc), _parsed_headers(header)) from None
+    surface, headers = _load_surface(stdio, file, url, header, timeout)
+    findings = check(book, surface)
+    on_server = {tool.name for tool in surface.tools}
+    distinct = set(book.tools)
+    listed, found = len(distinct), len(distinct & on_server)
+    sessions: tuple[int, int] | None = None
+    if directory is not None:
+        try:
+            counted = count_followed(directory, book.tools)
+        except ReportError as exc:
+            raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
+        sessions = (counted.following, counted.total)
+        if counted.skipped:
+            typer.echo(left_out_line(counted.skipped), err=True)
+    shown_name = standing_text(book.name)
+    if as_json:
+        report = _playbook_json(shown_name, listed, found, findings, sessions)
+    else:
+        report = _playbook_text(
+            shown_name or "playbook", listed, found, findings, sessions, fail_on.value
+        )
+    if _repeats_header(headers, surface_json(surface), report):
+        typer.echo(ECHOED_HEADER_MESSAGE, err=True)
+        raise typer.Exit(2)
+    typer.echo(report, nl=False)
+    raise typer.Exit(exit_code(findings, fail_on.value))

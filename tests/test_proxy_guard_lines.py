@@ -16,8 +16,9 @@ from guard_proxy_support import (
     refusal_line,
     stub_line,
 )
-from proxy_support import wait_until
+from proxy_support import WAIT, wait_until
 from test_guard import Clock
+from test_proxy_guard_ending import answer_waits
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import Decision, Guard, serialise
@@ -361,9 +362,10 @@ def test_an_answer_of_the_proxy_does_not_wait_for_a_slow_line_and_does_not_land_
 def test_an_answer_of_the_proxy_comes_after_the_end_of_a_server_line_over_the_cap(
     tmp_path, monkeypatch
 ):
-    """A line over the cap is relayed as it arrives, so the proxy's answer waits for its end."""
+    """A line over the cap is relayed as it arrives, so the proxy's answer waits for its end.
+    The pieces that come while it waits are all written, and so is what follows the answer."""
     monkeypatch.setattr(stdio, "MAX_LINE", 256)
-    spy = Spy(monkeypatch)
+    waiting = answer_waits(monkeypatch)
     pieces = ['{"jsonrpc":"2.0","id":5,"result":{"text":"' + "a" * 300, "b" * 300, 'c"}}\n']
     long = "".join(pieces).encode()
     with Session(tmp_path, config(), answers={"5": in_pieces(tmp_path, pieces)}) as session:
@@ -375,9 +377,8 @@ def test_an_answer_of_the_proxy_comes_after_the_end_of_a_server_line_over_the_ca
         wait_until(
             lambda: session.out[before:] == pieces[0].encode(), what="the first piece to arrive"
         )
-        decided = spy.decided
         session.send(line(call("delete_ticket", ARGS, 1)))
-        wait_until(lambda: spy.has_decided(decided + 1), what="the guard to decide the call")
+        assert waiting.wait(WAIT)
         (session.gates / "go-0").touch()
         wait_until(
             lambda: session.out[before:] == (pieces[0] + pieces[1]).encode(),
