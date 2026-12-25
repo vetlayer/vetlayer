@@ -69,10 +69,12 @@ GUARD_SENTENCES = {
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to 200 "
     "characters without a control or invisible character and without white space at either end.",
     "idempotency_token_param": FILE
-    + "[guard.idempotency] has a value that is the token parameter or looks like it.",
+    + "[guard.idempotency] has a value that is the token parameter or looks like it, or that has "
+    "a character that not every server reads in the same way.",
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
-    "like it.",
+    "like it, is longer than 256 characters, or has a character that not every server reads in "
+    "the same way.",
     "line_separator": PREFIX
     + "config.toml has a line separator that TOML does not read as the end of a line "
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",

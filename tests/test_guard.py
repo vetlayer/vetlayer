@@ -278,11 +278,12 @@ def test_the_ten_refusals_are_these_sentences():
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
-            "another one without being it. "
-            "Send the request again with every key and name spelled exactly. "
-            "If they already are, this request cannot be made here, because a name in it is too "
-            "close to that of a guarded tool or to a name VetLayer uses. "
-            "Tell the user, and do not try again."
+            "another one without being it, or cannot be compared with one. Send the request "
+            "again with every key and name spelled exactly. If they already are, this request "
+            "cannot be made here: a name in it is too close to that of a guarded tool or to a "
+            "name VetLayer uses, or is longer than 256 characters, or has a character that not "
+            "every server reads in the same way, such as a very new letter. Tell the user, and "
+            "do not try again."
         ),
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
@@ -293,9 +294,12 @@ def test_the_ten_refusals_are_these_sentences():
             "calls will run in it. Tell the user that the limit was reached."
         ),
         "token_param_taken": (
-            "Nothing was done. This tool has a parameter of its own with the name VetLayer uses "
-            "for the confirmation token, so its calls cannot be confirmed. Tell the user to "
-            "choose another name for the token parameter in the guard settings."
+            "Nothing was done. VetLayer cannot tell a parameter of this tool from the "
+            "confirmation token, so the calls of the tool cannot be confirmed. The parameter "
+            "has the same name or a similar one, or its name is longer than 256 characters or "
+            "has a character that not every server reads in the same way. Tell the user that "
+            "another name for the token parameter in the guard settings helps only when the two "
+            "names are the same or similar."
         ),
         "internal": (
             "Nothing was done. VetLayer could not check this request because of a fault of its "
@@ -359,7 +363,9 @@ PROPOSALS_MESSAGE = "guard: proposals must map tool names to templates, all stri
 TEMPLATE_MESSAGE = "guard: a template may hold text and {name} placeholders and no other brace"
 IDEMPOTENCY_MESSAGE = "guard: idempotency must map tool names to parameter names, all strings"
 IDEMPOTENCY_TOKEN_MESSAGE = (
-    "guard: an idempotency parameter must not be the token parameter or look like it"
+    "guard: an idempotency parameter must not be the token parameter or a name the "
+    "guard takes for it: one that looks like it, is too long, or has a character that not every "
+    "server reads in the same way"
 )
 
 
@@ -1120,11 +1126,8 @@ def test_a_tool_the_server_lists_under_a_name_too_close_is_told_what_to_do(name)
         decision = made.decide(call(name, {"ticket_id": MARK}))
         assert_refused(decision, "lookalike")
         text = decision.message["result"]["content"][0]["text"]
-        assert text.endswith(
-            "If they already are, this request cannot be made here, because a name in it is too "
-            "close to that of a guarded tool or to a name VetLayer uses. "
-            "Tell the user, and do not try again."
-        )
+        assert "If they already are, this request cannot be made here: a name in it is" in text
+        assert text.endswith("Tell the user, and do not try again.")
         assert name not in text and "delete_ticket" not in text and MARK not in text
 
 
