@@ -224,9 +224,10 @@ is what the token is bound to: the tool, the arguments and whatever else the cal
 Every line of the proposal is indented, so no client text starts a line at the margin, where
 the guard's own lines are.
 
-See `proposal` for what a person is shown: client text is cut and cleaned first, an argument
-name is a JSON string wherever it stands, what is left out is stated, what the call carries
-beside its arguments is named in the order the client sent it, and no text is ever evaluated.
+A proposal shows every value its token binds or says how much it left out. What is bound is the
+tool, the arguments, and what the call carries in `params` beside them (see "The binding"). See
+`proposal` for how a person is shown it: client text is cut and cleaned first, a name is a JSON
+string wherever it stands, what is left out is counted, and no text is ever evaluated.
 
 What the guard does not do
 ==========================
@@ -239,12 +240,10 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
-- It does not bind `_meta`, the id, `jsonrpc`, or any other key of the message beside
+- It does not bind or show `_meta`, the id, `jsonrpc`, or any other key of the message beside
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
-- It does not show the values of what a call carries beside its arguments; the proposal names
-  those keys and binds their values.
 - It does not reorder text for display. A strong right-to-left letter in a value is kept, and a
   display that orders text by direction can show the digits and punctuation beside it in
   another order than the value has.
@@ -351,7 +350,12 @@ MAX_SPENT = 256
 MAX_VALUE_CHARS = 200
 MAX_PROPOSAL_CHARS = 4000
 MAX_TEMPLATE_CHARS = 3000
-MAX_BESIDE_CHARS = 500
+MAX_BESIDE_CHARS = 1000
+# What a rendered template leaves free of the proposal beside the part for what a call carries
+# beside its arguments: enough for the note of its cut, the heading of the arguments it does
+# not show, the line that counts them and the note on replaced characters, which are fewer than
+# 140 characters and the digits of two numbers.
+MAX_FIXED_CHARS = 200
 MAX_FOLDED = 256
 
 
@@ -533,6 +537,10 @@ class GuardConfig:
 _BOX = "\ufffd"
 _REPLACED_NOTE = "Characters that cannot be shown were replaced with " + _BOX + "."
 _NOT_GIVEN = "[not given]"
+_NOT_SHOWN_HEAD = "Arguments not shown above:"
+_ARGUMENTS_LEFT_OUT = "Arguments not shown: "
+_BESIDE_HEAD = "Beside its arguments the call carries, as part of what is confirmed:"
+_BESIDE_LEFT_OUT = "More beside its arguments, not shown: "
 
 
 # Characters that show as nothing or as a blank and are not of a category `C`: the combining
@@ -596,121 +604,126 @@ def _json(value: object) -> str:
 
 
 def proposal(
-    config: GuardConfig, tool: str, arguments: dict[str, Any], *, beside: Iterable[str] = ()
+    config: GuardConfig,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    beside: dict[str, Any] | None = None,
 ) -> str:
-    """What a person is shown for a held call of `tool` with `arguments`. `beside` are the
-    names of what the call carries in `params` beside its arguments.
+    """What a person is shown for a held call of `tool` with `arguments`. `beside` is what the
+    call carries in `params` beside them and a token binds: `_beside(params)`.
+
+    The rule: a proposal shows every value it is given or says how much it left out. A value
+    that is cut says how many of its characters are missing, and values that do not fit are
+    counted.
 
     Client text is shown to a person here, so it is cut and cleaned first. A value is rendered
     as compact JSON with sorted keys, cut at 200 characters with the number left out stated,
     and cleaned: every character whose Unicode category starts with `C`, every line or
     paragraph separator, and every filler, variation selector or blank that shows as nothing
     becomes U+FFFD. JSON has already escaped the ASCII controls, so a newline inside a value
-    is the two characters of its escape. An argument name is rendered as a JSON string, cut
-    and cleaned the same way, so it starts with a quotation mark wherever it stands and cannot
-    read as words of the guard. The tool name, which is a configured one, is cut and cleaned
-    without the JSON.
+    is the two characters of its escape. A name is rendered as a JSON string, cut and cleaned
+    the same way, so it starts with a quotation mark wherever it stands and cannot read as
+    words of the guard. The tool name, which is a configured one, is cut and cleaned without
+    the JSON.
 
     Without a template for the tool: a first line with the tool name, then one line per
     top-level argument, `"name": value`, in the client's order, or a line that says there are
     no arguments.
 
+    With a template: the text of the template, each `{name}` replaced by the rendered value of
+    the top-level argument `name`, or by fixed words when the call has none. The template's own
+    text is cleaned too, line feeds aside. The rendering is cut at 3,000 characters, or
+    earlier, never under 2,799, when what is beside the arguments takes 800 or more. Then
+    every argument that no placeholder before the cut shows is listed under a line of the
+    guard's own, `"name": value` like those of a proposal without a template. A value whose
+    placeholder the cut goes through counts as not shown. A rendered value is never read again
+    as a template, and no text is ever given to `str.format`, to `%` or to any other
+    evaluation.
+
+    When the call carries anything beside its arguments, it is listed after them in the same
+    form, in the order of `beside`, which for a held call is the order the client sent, under
+    a line that says it is part of what is confirmed. This part is at most 1,000 characters
+    and takes its room first, so large arguments cannot push it out. The longest line there is
+    fits in it, so it always shows at least one.
+
+    The whole proposal is at most 4,000 characters. Lines are shown from the first on while
+    they fit, and a line counts the rest. A last line says that characters were replaced, when
+    one that is shown was.
+
     Letters are shown as they are. A strong right-to-left letter is kept, and a display that
     orders text by direction can then show what stands beside it (digits, punctuation) in
     another order than the one it has in the value.
-
-    With a template: the text of the template, each `{name}` replaced by the rendered value of
-    the top-level argument `name`, or by fixed words when the call has none. The template's own
-    text is cleaned too, line feeds aside, and the rendering is cut at 3,000 characters. Then
-    one line names every top-level argument that is not shown above it. A rendered value is
-    never read again as a template, and no text is ever given to `str.format`, to `%` or to
-    any other evaluation.
-
-    When the call carries anything beside its arguments, one line after the arguments (after
-    the line of arguments not shown, when there is one) names those keys, as JSON strings
-    like argument names, and says that their values are not shown and are part of what is
-    confirmed. The names stand in the order of `beside`, which for a held call is the order
-    the client sent them in. The line is at most 500 characters: names are added in that
-    order while the line fits, and the rest are counted.
-
-    The whole proposal is at most 4,000 characters. A proposal that left anything out says so:
-    a cut value or name says how many characters, the lines say how many arguments are not
-    shown or not named, and a last line says that characters were replaced.
     """
-    if type(arguments) is not dict or any(type(name) is not str for name in arguments):
-        raise TypeError("arguments are a dict with string keys")
-    names = list(beside)
-    if any(type(name) is not str for name in names):
-        raise TypeError("the names of what a call carries beside its arguments are strings")
-    carried, in_carried = _beside(names)
+    carried = {} if beside is None else beside
+    for mapping in (arguments, carried):
+        if type(mapping) is not dict or any(type(name) is not str for name in mapping):
+            raise TypeError("arguments, and what is beside them, are dicts with string keys")
+    last: list[str] = []
+    replaced = False
+    if carried:
+        room = MAX_BESIDE_CHARS - len(_BESIDE_HEAD)
+        lines, replaced = _value_lines(carried, _BESIDE_LEFT_OUT, room, 0)
+        last = [_BESIDE_HEAD, *lines]
+    size = sum(1 + len(line) for line in last)
     template = config.proposals.get(tool)
     if template is None:
-        return _listed(tool, arguments, carried, in_carried)
-    return _templated(_scan(template), arguments, carried, in_carried)
-
-
-def _beside(names: list[str]) -> tuple[list[str], bool]:
-    """The line that names what a call carries beside its arguments, as a list of one line or
-    of none, and whether a character of a name was replaced. Names are added in the order
-    given while the line stays within MAX_BESIDE_CHARS; the rest are counted."""
-    if not names:
-        return [], False
-    named: list[str] = []
-    replaced = False
-    for index, name in enumerate(names):
-        piece, in_name = _piece(_json(name))
-        if len(_beside_line([*named, piece], len(names) - index - 1)) > MAX_BESIDE_CHARS:
-            break
-        named.append(piece)
-        replaced = replaced or in_name
-    return [_beside_line(named, len(names) - len(named))], replaced
-
-
-def _beside_line(named: list[str], not_named: int) -> str:
-    line = "Beside its arguments the call carries: " + ", ".join(named) + "."
-    if not_named:
-        line += " More not named: " + str(not_named) + "."
-    return line + " Their values are not shown and are part of what is confirmed."
-
-
-def _tail(not_shown: int, carried: list[str], replaced: bool) -> list[str]:
-    """The closing lines of a proposal without a template."""
-    lines = []
-    if not_shown:
-        lines.append("Arguments not shown: " + str(not_shown) + ".")
-    lines.extend(carried)
-    if replaced:
-        lines.append(_REPLACED_NOTE)
-    return lines
-
-
-def _listed(tool: str, arguments: dict[str, Any], carried: list[str], replaced: bool) -> str:
-    head, in_head = _piece(tool)
+        shown, in_head = _piece(tool)
+        head, rest = "Tool: " + shown, arguments
+        first = [head] if arguments else [head, "No arguments."]
+    else:
+        limit = min(MAX_TEMPLATE_CHARS, MAX_PROPOSAL_CHARS - MAX_FIXED_CHARS - size)
+        body, rest, in_head = _rendered(_scan(template), arguments, limit)
+        first = [body, _NOT_SHOWN_HEAD] if rest else [body]
     replaced = replaced or in_head
-    lines = ["Tool: " + head]
-    if not arguments:
-        return "\n".join([*lines, "No arguments.", *_tail(0, carried, replaced)])
-    length = len(lines[0])
-    for index, (name, value) in enumerate(arguments.items()):
+    if rest:
+        room = MAX_PROPOSAL_CHARS - len("\n".join(first)) - size
+        note = 1 + len(_REPLACED_NOTE)
+        lines, in_lines = _value_lines(
+            rest, _ARGUMENTS_LEFT_OUT, room - note if replaced else room, 0 if replaced else note
+        )
+        first.extend(lines)
+        replaced = replaced or in_lines
+    return "\n".join([*first, *last, *([_REPLACED_NOTE] if replaced else [])])
+
+
+def _value_lines(
+    values: dict[str, Any], left_out: str, room: int, note: int
+) -> tuple[list[str], bool]:
+    """One line `"name": value` for each of the first of `values`, as many as fit, and when
+    that is not all of them a line of `left_out` with the number of the others. With them,
+    whether a character in a line was replaced.
+
+    `room` is the most characters all of it may take, one line feed before each line included.
+    `note` is what a replaced character costs elsewhere in the proposal, out of the same room.
+    The caller leaves room for the line that counts, which is always there when it is due.
+    """
+    lines: list[str] = []
+    marks: list[bool] = []
+    used = 0
+    for name, value in values.items():
         shown_name, in_name = _piece(_json(name))
         shown_value, in_value = _piece(_json(value))
-        line = shown_name + ": " + shown_value
-        with_line = replaced or in_name or in_value
-        closing = _tail(len(arguments) - index - 1, carried, with_line)
-        if length + 1 + len(line) + sum(1 + len(item) for item in closing) > MAX_PROPOSAL_CHARS:
+        lines.append(shown_name + ": " + shown_value)
+        marks.append(in_name or in_value)
+        used += 1 + len(lines[-1])
+        if used > room:
             break
-        lines.append(line)
-        length += 1 + len(line)
-        replaced = with_line
-    return "\n".join([*lines, *_tail(len(arguments) - (len(lines) - 1), carried, replaced)])
+    while True:
+        others = len(values) - len(lines)
+        counted = [left_out + str(others) + "."] if others else []
+        needed = used + sum(1 + len(line) for line in counted) + (note if any(marks) else 0)
+        if needed <= room or not lines:
+            return [*lines, *counted], any(marks)
+        used -= 1 + len(lines.pop())
+        marks.pop()
 
 
-def _templated(
-    parts: tuple[tuple[bool, str], ...],
-    arguments: dict[str, Any],
-    carried: list[str],
-    in_carried: bool,
-) -> str:
+def _rendered(
+    parts: tuple[tuple[bool, str], ...], arguments: dict[str, Any], limit: int
+) -> tuple[str, dict[str, Any], bool]:
+    """A template with its placeholders filled, cut at `limit` characters with the number left
+    out stated; the arguments it does not show; and whether a character of it was replaced."""
     # `shown` and `given` are the same text after and before cleaning, of equal length, so
     # comparing their kept parts says whether a replaced character is among what is shown.
     shown: list[str] = []
@@ -731,37 +744,13 @@ def _templated(
         length += len(shown[-1])
         if is_placeholder and text in arguments:
             ends.append((text, length))
-    kept = min(length, MAX_TEMPLATE_CHARS)
+    kept = min(length, limit)
     body = "".join(shown)[:kept]
-    replaced = in_carried or body != "".join(given)[:kept]
+    replaced = body != "".join(given)[:kept]
     if length > kept:
         body += _cut_note(length - kept)
     whole = {name for name, end in ends if end <= kept}
-    rest = [name for name in arguments if name not in whole]
-    if not rest:
-        return "\n".join([body, *carried, *([_REPLACED_NOTE] if replaced else [])])
-    after = sum(1 + len(item) for item in carried)
-    named: list[str] = []
-    line = ""
-    for index, name in enumerate(rest):
-        piece, in_name = _piece(_json(name))
-        candidate = _not_shown_line([*named, piece], len(rest) - index - 1)
-        note = 1 + len(_REPLACED_NOTE) if replaced or in_name else 0
-        if len(body) + 1 + len(candidate) + after + note > MAX_PROPOSAL_CHARS:
-            break
-        named.append(piece)
-        line = candidate
-        replaced = replaced or in_name
-    if len(named) < len(rest):
-        line = _not_shown_line(named, len(rest) - len(named))
-    return "\n".join([body, line, *carried, *([_REPLACED_NOTE] if replaced else [])])
-
-
-def _not_shown_line(named: list[str], not_named: int) -> str:
-    line = "Arguments not shown above: " + ", ".join(named) + "."
-    if not_named:
-        line += " More not named: " + str(not_named) + "."
-    return line
+    return body, {name: arguments[name] for name in arguments if name not in whole}, replaced
 
 
 @dataclass(frozen=True)
@@ -837,14 +826,20 @@ def _held_text(shown: str, token: str, expires_s: int, token_param: str) -> str:
     )
 
 
+def _beside(params: dict[str, Any]) -> dict[str, Any]:
+    """What a call carries in `params` beside its name and its arguments, and what a token
+    binds with them: every key but `name`, `arguments` and `_meta`, in the client's order."""
+    return {key: value for key, value in params.items() if key not in _UNBOUND_PARAMS}
+
+
 def _digest(params: dict[str, Any], arguments: dict[str, Any], token_param: str) -> bytes:
     """SHA-256 over the canonical JSON of what a token is bound to beside the tool: the
-    arguments without the token parameter, and every key of `params` but `name`, `arguments`
-    and `_meta`. Sorted keys, no spaces, ASCII, no value JSON cannot say. `1` and `1.0` are
-    different values, and so are `true` and `1`."""
+    arguments without the token parameter, and `_beside(params)`. Sorted keys, no spaces,
+    ASCII, no value JSON cannot say. `1` and `1.0` are different values, and so are `true` and
+    `1`."""
     bound = {
         "arguments": {key: value for key, value in arguments.items() if key != token_param},
-        "params": {key: value for key, value in params.items() if key not in _UNBOUND_PARAMS},
+        "params": _beside(params),
     }
     canonical = json.dumps(
         bound, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
@@ -1138,8 +1133,7 @@ class Guard:
         digest = _digest(params, arguments, self._config.token_param)
         issued = self._now()
         token = self._issue()
-        beside = [key for key in params if key not in _UNBOUND_PARAMS]
-        shown = proposal(self._config, tool, arguments, beside=beside)
+        shown = proposal(self._config, tool, arguments, beside=_beside(params))
         text = _held_text(shown, token, self._config.expires_s, self._config.token_param)
         answer = _result(_member(message, "id"), text)
         line = serialise(answer)

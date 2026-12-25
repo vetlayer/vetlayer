@@ -1213,7 +1213,7 @@ def test_a_held_call_shows_the_template_of_its_tool():
     tokens = Tokens()
     made = make(tokens=tokens, proposals={"delete_ticket": "Delete ticket {ticket_id}\nfor good."})
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "force": True}))
-    shown = 'Delete ticket 7\nfor good.\nArguments not shown above: "force".'
+    shown = 'Delete ticket 7\nfor good.\nArguments not shown above:\n"force": true'
     assert_held(decision, "delete_ticket", 1, held_text(shown, tokens.token(0)))
     other = made.decide(call("post_tickets", {"title": "flat tyre"}))
     shown = 'Tool: post_tickets\n"title": "flat tyre"'
@@ -2400,13 +2400,14 @@ def test_a_held_call_says_what_it_carries_beside_its_arguments():
     )
     shown = (
         'Tool: delete_ticket\n"ticket_id": 7\n'
-        'Beside its arguments the call carries: "inputResponses", "task". '
-        "Their values are not shown and are part of what is confirmed."
+        "Beside its arguments the call carries, as part of what is confirmed:\n"
+        '"inputResponses": ' + json.dumps(CASCADE, sort_keys=True, separators=(",", ":")) + "\n"
+        '"task": {"ttl":60000}'
     )
     assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
     plain = made.decide(call("delete_ticket", {"ticket_id": 7}, _meta={"progressToken": "p"}))
     assert "Beside its arguments" not in plain.message["result"]["content"][0]["text"]
-    assert "delete_all_customer_tickets" not in json.dumps(made.decide(message).message)
+    assert "delete_all_customer_tickets" in json.dumps(made.decide(message).message)
 
 
 def test_a_held_call_names_what_it_carries_in_the_order_the_client_sent_it():
@@ -2422,8 +2423,10 @@ def test_a_held_call_names_what_it_carries_in_the_order_the_client_sent_it():
     )
     shown = (
         'Tool: delete_ticket\n"ticket_id": 7\n'
-        'Beside its arguments the call carries: "task", "inputResponses", "a_first". '
-        "Their values are not shown and are part of what is confirmed."
+        "Beside its arguments the call carries, as part of what is confirmed:\n"
+        '"task": {"ttl":60000}\n'
+        '"inputResponses": ' + json.dumps(CASCADE, sort_keys=True, separators=(",", ":")) + "\n"
+        '"a_first": 1'
     )
     assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
 

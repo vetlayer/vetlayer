@@ -1,13 +1,24 @@
-"""The proposal: what a person is shown for a held call, and what is done to client text first."""
+"""The proposal: what a person is shown for a held call, and what is done to client text first.
+
+A proposal shows every value its token binds or says how much it left out. The last part holds
+that over random calls, templates and keys beside the arguments. Its checker (`Reader`) shares
+no code with `proposal`: it has its own rendering of a value, its own reading of a template and
+its own list of what a token binds, and it reads the text a client is answered with.
+`VETLAYER_GUARD_SEEDS` sets the seeds of the long run, as for tests/test_guard_property.py.
+"""
 
 import json
+import random
+import re
 import unicodedata
+from dataclasses import dataclass
 
 import pytest
+from test_guard_property import seeds_from_environment
 from test_record_property import PIECES
 
 import vetlayer.guard as guard_module
-from vetlayer.guard import GuardConfig, proposal
+from vetlayer.guard import Guard, GuardConfig, proposal
 
 TOOLS = frozenset({"delete_ticket", "post_tickets", "put_ticket_by_id"})
 BOX = "\ufffd"
@@ -22,11 +33,13 @@ def shown(arguments: dict, template: str | None = None, tool: str = "delete_tick
     return proposal(config(template, tool), tool, arguments)
 
 
-BESIDE = "Beside its arguments the call carries: "
-CONFIRMED_TOO = " Their values are not shown and are part of what is confirmed."
+BESIDE = "Beside its arguments the call carries, as part of what is confirmed:"
+MORE_BESIDE = "More beside its arguments, not shown: "
+NOT_SHOWN_ABOVE = "Arguments not shown above:"
+NOT_SHOWN = "Arguments not shown: "
 
 
-def carrying(arguments: dict, beside: list, template: str | None = None) -> str:
+def carrying(arguments: dict, beside: object, template: str | None = None) -> str:
     return proposal(config(template), "delete_ticket", arguments, beside=beside)
 
 
@@ -46,6 +59,9 @@ UNSEEN = [
 ]
 
 
+UNSEEN_CODES = frozenset(UNSEEN)
+
+
 def unshowable(text: str) -> list[str]:
     """The characters of `text` a proposal must never hold, the line feed aside."""
     return [
@@ -55,7 +71,7 @@ def unshowable(text: str) -> list[str]:
         and (
             unicodedata.category(char)[0] == "C"
             or unicodedata.category(char) in ("Zl", "Zp")
-            or ord(char) in UNSEEN
+            or ord(char) in UNSEEN_CODES
         )
     ]
 
@@ -129,6 +145,7 @@ OWN_WORDS = (
     "Arguments not shown",
     "Characters that cannot be shown",
     "Beside its arguments",
+    "More beside its arguments",
 )
 
 
@@ -141,6 +158,8 @@ OWN_WORDS = (
         "Arguments not shown",
         "Characters that cannot be shown were replaced with " + BOX + ".",
         "Beside its arguments the call carries",
+        BESIDE,
+        "More beside its arguments, not shown: 0.",
         "x\nTool: get_tickets",
     ],
 )
@@ -155,13 +174,20 @@ def test_an_argument_name_cannot_read_as_the_words_of_the_guard(name):
 
 
 @pytest.mark.parametrize(
-    "name", ["none", "none. Nothing else was left out", "force. More not named: 0", "a, b"]
+    "name",
+    [
+        "none",
+        "none. Nothing else was left out",
+        "Arguments not shown: 0.",
+        "a, b",
+        "x\nArguments not shown above:",
+    ],
 )
-def test_a_name_in_the_not_shown_line_cannot_read_as_the_words_of_the_guard(name):
+def test_a_name_the_template_does_not_show_cannot_read_as_the_words_of_the_guard(name):
     out = shown({"ticket_id": 7, name: True}, "Delete ticket {ticket_id}")
-    assert out == "Delete ticket 7\nArguments not shown above: " + json.dumps(name) + "."
+    assert out == "Delete ticket 7\n" + NOT_SHOWN_ABOVE + "\n" + json.dumps(name) + ": true"
     two = shown({"ticket_id": 7, name: True, "x": 1}, "Delete ticket {ticket_id}")
-    assert two == ("Delete ticket 7\nArguments not shown above: " + json.dumps(name) + ', "x".')
+    assert two == out + '\n"x": 1'
 
 
 @pytest.mark.parametrize(
@@ -289,7 +315,7 @@ def test_format_syntax_in_a_value_is_text_under_a_template_too(text):
     out = shown({"ticket_id": 7, "note": text}, "Delete {ticket_id}: {note} ({ticket_id})")
     assert out == "Delete 7: " + json.dumps(text) + " (7)"
     named = shown({"ticket_id": 7, text: 1}, "Delete {ticket_id}")
-    assert named == "Delete 7\nArguments not shown above: " + json.dumps(text) + "."
+    assert named == "Delete 7\n" + NOT_SHOWN_ABOVE + "\n" + json.dumps(text) + ": 1"
 
 
 def test_the_renderer_does_not_use_format_or_percent_on_text():
@@ -373,19 +399,49 @@ def test_a_template_shows_the_arguments_it_names():
     assert out == 'Delete ticket 7 because "duplicate".'
 
 
-def test_a_template_is_followed_by_one_line_naming_what_it_did_not_show():
-    out = shown({"force": True, "ticket_id": 7, "note": "x"}, "Delete ticket {ticket_id}.")
-    assert out == 'Delete ticket 7.\nArguments not shown above: "force", "note".'
+def test_a_template_is_followed_by_the_arguments_it_did_not_show_with_their_values():
+    out = shown(
+        {"force": True, "ticket_id": 7, "note": {"b": 1, "a": "x"}}, "Delete ticket {ticket_id}."
+    )
+    assert out == (
+        'Delete ticket 7.\nArguments not shown above:\n"force": true\n"note": {"a":"x","b":1}'
+    )
+
+
+def test_a_value_the_template_does_not_show_is_cut_and_cleaned_like_any_other():
+    out = shown({"ticket_id": 7, "note": "a\u202eb" + "x" * 300}, "Delete {ticket_id}")
+    assert out == (
+        'Delete 7\nArguments not shown above:\n"note": "a'
+        + BOX
+        + "b"
+        + "x" * 196
+        + " [cut; characters left out: 105]\n"
+        + REPLACED
+    )
+
+
+def test_a_value_the_template_shows_cut_says_so_where_it_stands_and_is_not_listed_again():
+    out = shown({"note": "x" * 300}, "Note {note}.")
+    assert out == 'Note "' + "x" * 199 + " [cut; characters left out: 102]."
+
+
+def test_the_same_lines_stand_under_a_template_and_without_one():
+    arguments = {"a": 1, "b\u202e": ["x" * 300], "c": {"d": None}, "e" * 300: "\u200b"}
+    without = shown(arguments).split("\n")
+    under = shown(arguments, "Delete a ticket.").split("\n")
+    assert without[0] == "Tool: delete_ticket"
+    assert under[:2] == ["Delete a ticket.", NOT_SHOWN_ABOVE]
+    assert under[2:] == without[1:]
 
 
 def test_a_placeholder_without_an_argument_says_so_in_fixed_words():
     out = shown({"force": True}, "Delete ticket {ticket_id}.")
-    assert out == 'Delete ticket [not given].\nArguments not shown above: "force".'
+    assert out == 'Delete ticket [not given].\nArguments not shown above:\n"force": true'
 
 
-def test_a_template_without_placeholders_names_every_argument():
+def test_a_template_without_placeholders_is_followed_by_every_argument():
     out = shown({"ticket_id": 7}, "Delete a ticket.")
-    assert out == 'Delete a ticket.\nArguments not shown above: "ticket_id".'
+    assert out == 'Delete a ticket.\nArguments not shown above:\n"ticket_id": 7'
     assert shown({}, "Delete a ticket.") == "Delete a ticket."
 
 
@@ -429,51 +485,62 @@ def test_the_text_of_a_template_keeps_its_line_feeds_and_nothing_else_that_canno
     assert out == ("Delete\n" + BOX + "ticket" + BOX + " 7" + BOX + "\n" + BOX + "now\n" + REPLACED)
 
 
-def test_a_name_in_the_not_shown_line_is_cleaned_and_cut():
+def test_a_name_the_template_does_not_show_is_cleaned_and_cut():
     out = shown({"a\u202eb": 1, "k" * 250: 2, "ticket_id": 7}, "Delete {ticket_id}")
     assert out == (
-        'Delete 7\nArguments not shown above: "a'
+        'Delete 7\nArguments not shown above:\n"a'
         + BOX
-        + 'b", "'
+        + 'b": 1\n"'
         + "k" * 199
-        + " [cut; characters left out: 52].\n"
+        + " [cut; characters left out: 52]: 2\n"
         + REPLACED
     )
 
 
-def test_an_argument_no_placeholder_can_name_is_in_the_not_shown_line():
+def test_an_argument_no_placeholder_can_name_is_among_those_not_shown_above():
     out = shown({"ticket-id": 7, "": 1, "t\u00efcket": 2}, "Delete {ticket_id}")
-    assert out == ('Delete [not given]\nArguments not shown above: "ticket-id", "", "t\u00efcket".')
+    assert out == (
+        'Delete [not given]\nArguments not shown above:\n"ticket-id": 7\n"": 1\n"t\u00efcket": 2'
+    )
 
 
-def test_a_long_template_is_cut_and_what_fell_away_counts_as_not_shown():
+def test_a_long_template_is_cut_and_what_fell_away_is_listed_with_its_value():
     template = "Delete {first} " + "x" * 3100 + " {second}"
     out = shown({"first": 1, "second": 2}, template)
     assert len(out) <= 4000
-    body, tail = out.split("\n")
-    assert body == ("Delete 1 " + "x" * 2991 + " [cut; characters left out: 111]")
-    assert tail == 'Arguments not shown above: "second".'
+    assert out.split("\n") == [
+        "Delete 1 " + "x" * 2991 + " [cut; characters left out: 111]",
+        NOT_SHOWN_ABOVE,
+        '"second": 2',
+    ]
 
 
 def test_a_placeholder_the_cut_goes_through_counts_as_not_shown():
     template = "x" * 2990 + "{note}"
     out = shown({"note": "abcdefghijklmnop"}, template)
-    body, tail = out.split("\n")
-    assert body == "x" * 2990 + '"abcdefghi' + " [cut; characters left out: 8]"
-    assert tail == 'Arguments not shown above: "note".'
+    assert out.split("\n") == [
+        "x" * 2990 + '"abcdefghi' + " [cut; characters left out: 8]",
+        NOT_SHOWN_ABOVE,
+        '"note": "abcdefghijklmnop"',
+    ]
 
 
-def test_many_arguments_a_template_does_not_show_are_named_while_they_fit_then_counted():
+def test_a_placeholder_that_ends_where_the_cut_begins_is_shown():
+    out = shown({"note": "abcdefgh"}, "x" * 2990 + "{note}y")
+    assert out == "x" * 2990 + '"abcdefgh" [cut; characters left out: 1]'
+
+
+def test_many_arguments_a_template_does_not_show_are_listed_while_they_fit_then_counted():
     arguments = {"ticket_id": 7, **{f"extra_{index:04d}": index for index in range(2000)}}
     out = shown(arguments, "Delete {ticket_id}")
     assert len(out) <= 4000
-    body, tail = out.split("\n")
-    assert body == "Delete 7"
-    assert tail.startswith('Arguments not shown above: "extra_0000", "extra_0001", ')
-    named, _, rest = tail.rpartition(". More not named: ")
-    count = len(named.removeprefix("Arguments not shown above: ").split(", "))
-    assert rest == f"{2000 - count}."
-    assert 200 < count < 2000
+    lines = out.split("\n")
+    assert lines[:2] == ["Delete 7", NOT_SHOWN_ABOVE]
+    listed = lines[2:-1]
+    assert listed == [f'"extra_{index:04d}": {index}' for index in range(len(listed))]
+    assert lines[-1] == f"Arguments not shown: {2000 - len(listed)}."
+    assert 200 < len(listed) < 2000
+    assert len(out) + 1 + len(f'"extra_{len(listed):04d}": {len(listed)}') > 4000
 
 
 def test_a_long_template_and_many_long_names_still_fit():
@@ -481,161 +548,222 @@ def test_a_long_template_and_many_long_names_still_fit():
     out = shown(arguments, "y" * 5000)
     assert len(out) <= 4000
     assert out.split("\n")[-1] == REPLACED
-    assert ". More not named: 29" in out.split("\n")[-2]
+    assert out.split("\n")[-2].startswith("Arguments not shown: 29")
     assert unshowable(out) == []
+
+
+def test_the_last_arguments_are_shown_whole_rather_than_counted():
+    """The count of what is left out is written only when something is: a short last line that
+    takes less room than the count stands in its place."""
+    arguments = exact(4000 - len('\n"z": 1')) | {"z": 1}
+    text = shown(arguments)
+    assert len(text) == 4000
+    assert text.split("\n")[-1] == '"z": 1'
+    over = shown({**arguments, "last": arguments["last"] + "w"})
+    assert over.split("\n")[-1] == "Arguments not shown: 2."
 
 
 # What a call carries beside its arguments
 
 
 def test_a_call_that_carries_nothing_beside_its_arguments_has_no_line_for_it():
-    assert carrying({"ticket_id": 7}, []) == shown({"ticket_id": 7})
-    assert carrying({"ticket_id": 7}, [], "Delete {ticket_id}") == "Delete 7"
+    assert carrying({"ticket_id": 7}, {}) == shown({"ticket_id": 7})
+    assert carrying({"ticket_id": 7}, None) == shown({"ticket_id": 7})
+    assert carrying({"ticket_id": 7}, {}, "Delete {ticket_id}") == "Delete 7"
 
 
-def test_the_keys_a_call_carries_beside_its_arguments_are_named_after_the_arguments():
-    text = carrying({"ticket_id": 7, "force": True}, ["inputResponses", "task"])
+def test_what_a_call_carries_beside_its_arguments_is_shown_with_its_values_after_them():
+    carried = {"inputResponses": {"q1": {"action": "accept"}}, "task": {"ttl": 60000}}
+    text = carrying({"ticket_id": 7, "force": True}, carried)
     assert text == (
         'Tool: delete_ticket\n"ticket_id": 7\n"force": true\n'
-        + BESIDE
-        + '"inputResponses", "task".'
-        + CONFIRMED_TOO
+        "Beside its arguments the call carries, as part of what is confirmed:\n"
+        '"inputResponses": {"q1":{"action":"accept"}}\n"task": {"ttl":60000}'
     )
-    assert carrying({}, ["task"]) == (
-        "Tool: delete_ticket\nNo arguments.\n" + BESIDE + '"task".' + CONFIRMED_TOO
+    assert carrying({}, {"task": None}) == (
+        "Tool: delete_ticket\nNo arguments.\n" + BESIDE + '\n"task": null'
     )
 
 
-def test_under_a_template_the_line_comes_after_the_arguments_not_shown():
-    text = carrying({"ticket_id": 7, "force": True}, ["task"], "Delete ticket {ticket_id}.")
+def test_under_a_template_what_is_carried_beside_comes_after_the_arguments_not_shown():
+    text = carrying({"ticket_id": 7, "force": True}, {"task": 1}, "Delete ticket {ticket_id}.")
     assert text == (
-        'Delete ticket 7.\nArguments not shown above: "force".\n'
-        + BESIDE
-        + '"task".'
-        + CONFIRMED_TOO
+        'Delete ticket 7.\nArguments not shown above:\n"force": true\n' + BESIDE + '\n"task": 1'
     )
-    assert carrying({"ticket_id": 7}, ["task"], "Delete ticket {ticket_id}.") == (
-        "Delete ticket 7.\n" + BESIDE + '"task".' + CONFIRMED_TOO
+    assert carrying({"ticket_id": 7}, {"task": 1}, "Delete ticket {ticket_id}.") == (
+        "Delete ticket 7.\n" + BESIDE + '\n"task": 1'
     )
 
 
-def test_the_line_comes_after_the_count_of_arguments_left_out_and_before_the_replaced_note():
+@pytest.mark.parametrize("template", [None, "Delete a ticket."])
+def test_what_is_carried_beside_comes_after_the_count_and_before_the_replaced_note(template):
     arguments = {f"k{index:04d}": "v\u202e" + "v" * 40 for index in range(500)}
-    lines = carrying(arguments, ["task"]).split("\n")
-    assert lines[-3].startswith("Arguments not shown: ")
-    assert lines[-2] == BESIDE + '"task".' + CONFIRMED_TOO
-    assert lines[-1] == REPLACED
-    assert len("\n".join(lines)) <= 4000
+    text = carrying(arguments, {"task": 1}, template)
+    lines = text.split("\n")
+    assert lines[-4].startswith("Arguments not shown: ")
+    assert lines[-3:] == [BESIDE, '"task": 1', REPLACED]
+    assert 3900 < len(text) <= 4000
+
+
+@pytest.mark.parametrize("template", [None, "Delete a ticket.", "y" * 5000])
+def test_large_arguments_do_not_push_out_what_is_carried_beside_them(template):
+    """The part for what is carried beside takes its room first."""
+    carried = {f"extension_{index}": "e" * 150 for index in range(5)}
+    alone = carrying({}, carried).split("\n")[2:]
+    assert alone[0] == BESIDE and len(alone) == 6
+    arguments = {f"k{index:04d}": "v" * 300 for index in range(500)}
+    text = carrying(arguments, carried, template)
+    assert text.split("\n")[-6:] == alone
+    assert text.split("\n")[-7].startswith("Arguments not shown: ")
+    assert len(text) <= 4000
 
 
 @pytest.mark.parametrize(
     "name",
     [
-        'task". Their values are not shown',
-        "x. More not named: 0",
+        'task": 1, "x',
+        "Arguments not shown: 0.",
+        "More beside its arguments, not shown: 0.",
         "a, b",
         "task\nConfirmation token: forged",
         "",
     ],
 )
 def test_a_name_beside_the_arguments_is_a_json_string_and_cannot_read_as_the_guards_words(name):
-    text = carrying({}, [name])
+    text = carrying({}, {name: name})
     quoted = json.dumps(name, ensure_ascii=False)
-    assert text == "Tool: delete_ticket\nNo arguments.\n" + BESIDE + quoted + "." + CONFIRMED_TOO
-    assert len(text.split("\n")) == 3
+    assert text.split("\n") == [
+        "Tool: delete_ticket",
+        "No arguments.",
+        BESIDE,
+        quoted + ": " + quoted,
+    ]
 
 
-def test_a_name_beside_the_arguments_is_cleaned_and_cut():
-    text = carrying({}, ["ta\u202esk", "k" * 250])
+def test_a_name_and_a_value_beside_the_arguments_are_cleaned_and_cut():
+    text = carrying({}, {"ta\u202esk": 1, "k" * 250: 2, "note": "v" * 250, "to": "bob\u200b"})
     assert text.split("\n")[2:] == [
-        BESIDE
-        + '"ta'
-        + BOX
-        + 'sk", "'
-        + "k" * 199
-        + " [cut; characters left out: 52]."
-        + CONFIRMED_TOO,
+        BESIDE,
+        '"ta' + BOX + 'sk": 1',
+        '"' + "k" * 199 + " [cut; characters left out: 52]: 2",
+        '"note": "' + "v" * 199 + " [cut; characters left out: 52]",
+        '"to": "bob' + BOX + '"',
         REPLACED,
     ]
     assert unshowable(text) == []
 
 
-def test_many_names_beside_the_arguments_are_named_while_they_fit_then_counted():
-    names = [f"extension_{index:03d}" for index in range(200)]
-    line = carrying({}, names).split("\n")[2]
-    assert len(line) <= 500
-    assert line.startswith(BESIDE + '"extension_000", "extension_001", ')
-    assert line.endswith(CONFIRMED_TOO)
-    named, _, rest = line.removesuffix(CONFIRMED_TOO).rpartition(". More not named: ")
-    count = len(named.removeprefix(BESIDE).split(", "))
-    assert rest == f"{200 - count}."
-    assert 10 < count < 40
-    one_more = ", ".join([named, f'"extension_{count:03d}"']) + f". More not named: {199 - count}."
-    assert len(one_more + CONFIRMED_TOO) > 500
+def test_many_values_beside_the_arguments_are_shown_while_they_fit_then_counted():
+    carried = {f"extension_{index:03d}": index for index in range(200)}
+    part = carrying({}, carried).split("\n")[2:]
+    assert part[0] == BESIDE
+    listed = part[1:-1]
+    assert listed == [f'"extension_{index:03d}": {index}' for index in range(len(listed))]
+    assert part[-1] == f"More beside its arguments, not shown: {200 - len(listed)}."
+    assert 10 < len(listed) < 60
+    assert len("\n".join(part)) <= 1000
+    one_more = f'"extension_{len(listed):03d}": {len(listed)}'
+    assert len("\n".join([*part, one_more])) > 1000
 
 
-def test_the_line_of_names_is_whole_at_exactly_500_characters_and_not_at_501():
-    """Three names fill the room; a fourth of 15 letters makes the line 500 with all four,
-    and one of 16 letters would make it 501, so it is counted and the line is 500 again."""
-    fixed = len(BESIDE) + len(".") + len(CONFIRMED_TOO)
-    fourth = 15
-    room = 500 - fixed - (fourth + 2) - 3 * len(", ")
-    names = ["a" * 100, "b" * 100, "c" * (room - 2 * 102 - 2)]
-    assert sum(len(name) + 2 for name in names) == room
-
-    def quoted(given: list[str]) -> str:
-        return ", ".join(json.dumps(name) for name in given)
-
-    fits = carrying({}, [*names, "d" * 15]).split("\n")[2]
-    assert fits == BESIDE + quoted([*names, "d" * 15]) + "." + CONFIRMED_TOO
-    assert len(fits) == 500
-    one_more = [*names, "d" * 16]
-    assert len(BESIDE + quoted(one_more) + "." + CONFIRMED_TOO) == 501
-    counted = carrying({}, one_more).split("\n")[2]
-    assert counted == BESIDE + quoted(names) + ". More not named: 1." + CONFIRMED_TOO
-    assert len(counted) == 500
+def test_the_part_beside_the_arguments_is_whole_at_exactly_1000_characters_and_not_at_1001():
+    carried = {name: name * 190 for name in "abcd"}
+    room = 1000 - len(BESIDE) - 4 * len('\n"a": ""') - 4 * 190 - len('\n"z": ""')
+    assert 23 < room < 198
+    part = carrying({}, {**carried, "z": "z" * room}).split("\n")[2:]
+    assert len("\n".join(part)) == 1000
+    assert part[1:] == [
+        *(f'"{name}": "{name * 190}"' for name in "abcd"),
+        '"z": "' + "z" * room + '"',
+    ]
+    over = carrying({}, {**carried, "z": "z" * (room + 1)}).split("\n")[2:]
+    assert over == [*part[:-1], "More beside its arguments, not shown: 1."]
 
 
-def test_the_names_beside_the_arguments_are_shown_in_the_order_they_are_given():
-    """Not sorted: the order is the client's, and it decides which names are shown when not
-    all of them fit."""
-    text = carrying({}, ["task", "inputResponses", "a_first"])
-    assert text.split("\n")[2] == BESIDE + '"task", "inputResponses", "a_first".' + CONFIRMED_TOO
-    line = carrying({}, ["z" * 150, "y" * 150, "a" * 150]).split("\n")[2]
-    assert line == (
-        BESIDE + '"' + "z" * 150 + '", "' + "y" * 150 + '". More not named: 1.' + CONFIRMED_TOO
-    )
+def test_at_least_one_value_beside_the_arguments_is_always_shown():
+    """The longest line there is, a name and a value that are both cut, fits in the part."""
+    carried = {("n\u202e" * 150) + str(index): "\u200b" * 10**6 for index in range(300)}
+    part = carrying({}, carried).split("\n")[2:]
+    assert part[1].count(" [cut; characters left out: ") == 2
+    assert part[-2].startswith("More beside its arguments, not shown: 29")
+    assert len("\n".join(part[:-1])) <= 1000
 
 
-def test_under_a_template_a_replaced_character_in_a_name_beside_the_arguments_is_reported():
+def test_what_is_beside_the_arguments_is_shown_in_the_order_it_is_given():
+    """Not sorted: the order is the client's, and it decides what is shown when not all of it
+    fits."""
+    text = carrying({}, {"task": 1, "inputResponses": 2, "a_first": 3})
+    assert text.split("\n")[3:] == ['"task": 1', '"inputResponses": 2', '"a_first": 3']
+
+
+@pytest.mark.parametrize("carried", [{"ta\u202esk": 1}, {"task": "\u202e"}])
+def test_under_a_template_a_replaced_character_beside_the_arguments_is_reported(carried):
     """Also when nothing in the template's own text or values was replaced."""
-    line = BESIDE + '"ta' + BOX + 'sk".' + CONFIRMED_TOO
-    assert carrying({"ticket_id": 7}, ["ta\u202esk"], "Delete {ticket_id}") == "\n".join(
-        ["Delete 7", line, REPLACED]
+    line = carrying({}, carried).split("\n")[3]
+    assert BOX in line
+    assert carrying({"ticket_id": 7}, carried, "Delete {ticket_id}") == "\n".join(
+        ["Delete 7", BESIDE, line, REPLACED]
     )
-    assert carrying({"ticket_id": 7, "force": True}, ["ta\u202esk"], "Delete {ticket_id}") == (
-        "\n".join(["Delete 7", 'Arguments not shown above: "force".', line, REPLACED])
+    assert carrying({"ticket_id": 7, "force": True}, carried, "Delete {ticket_id}") == (
+        "\n".join(["Delete 7", NOT_SHOWN_ABOVE, '"force": true', BESIDE, line, REPLACED])
     )
-    assert REPLACED not in carrying({"ticket_id": 7}, ["task"], "Delete {ticket_id}")
+    assert REPLACED not in carrying({"ticket_id": 7}, {"task": 1}, "Delete {ticket_id}")
+
+
+def test_a_replaced_character_beside_the_arguments_that_was_left_out_is_not_reported():
+    carried = {**{f"extension_{index:03d}": index for index in range(200)}, "last": "\u202e"}
+    assert REPLACED not in carrying({}, carried)
+
+
+def test_a_template_leaves_room_for_every_line_of_the_guard():
+    """The rendering is cut earlier than at 3,000 characters when a large part beside the
+    arguments needs the room, so every count and note still fits."""
+    carried = {f"extension_{index}": "e" * 190 for index in range(300)}
+    arguments = {("a\u202e" * 150) + str(index): 1 for index in range(300)}
+    text = carrying(arguments, carried, "y" * 5000)
+    assert len(text) <= 4000
+    lines = text.split("\n")
+    beside = lines.index(BESIDE)
+    part = lines[beside:-1] if lines[-1] == REPLACED else lines[beside:]
+    size = len("\n".join(part))
+    assert 800 < size <= 1000
+    kept = 3800 - (1 + size)
+    assert lines[0] == "y" * kept + f" [cut; characters left out: {5000 - kept}]"
+    assert lines[1] == NOT_SHOWN_ABOVE
+    assert lines[beside - 1] == "Arguments not shown: 300."
+    small = carrying(arguments, {"task": 1}, "y" * 5000)
+    assert small.startswith("y" * 3000 + " [cut; characters left out: 2000]\n")
 
 
 def test_the_longest_names_arguments_and_template_still_fit_in_4000_characters():
-    names = [("n\u202e" * 150) + str(index) for index in range(300)]
+    carried = {("n\u202e" * 150) + str(index): "\u200b" * 500 for index in range(300)}
     arguments = {("a\u202e" * 150) + str(index): "\u200b" * 500 for index in range(300)}
     for template in (None, "y" * 5000, "Delete {ticket_id} " + "z" * 2990):
-        text = carrying(arguments, names, template)
+        text = carrying(arguments, carried, template)
         assert len(text) <= 4000
         lines = text.split("\n")
         assert lines[-1] == REPLACED
-        assert lines[-2].startswith(BESIDE) and lines[-2].endswith(CONFIRMED_TOO)
-        assert " More not named: 299." in lines[-2]
+        assert lines[-2].startswith("More beside its arguments, not shown: 29")
+        assert BESIDE in lines
         assert unshowable(text) == []
 
 
-@pytest.mark.parametrize("beside", [[5], [None], ["task", ("x",)], [b"task"]])
-def test_a_name_beside_the_arguments_that_is_not_a_string_is_refused(beside):
+class Mapped(dict):
+    pass
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [["task"], "task", {5: 1}, {None: 1}, {"task": 1, ("x",): 2}, {b"task": 1}, Mapped(task=1)],
+)
+def test_what_is_beside_the_arguments_must_be_exactly_a_dict_with_string_keys(beside):
     with pytest.raises(TypeError):
         carrying({}, beside)
+
+
+def test_a_value_beside_the_arguments_that_json_cannot_say_is_refused():
+    with pytest.raises(ValueError):
+        carrying({}, {"task": float("nan")})
 
 
 # Hostile text
@@ -644,6 +772,8 @@ def test_a_name_beside_the_arguments_that_is_not_a_string_is_refused(beside):
 def test_no_hostile_piece_leaves_a_character_that_cannot_be_shown():
     for piece in PIECES:
         for arguments in ({"note": piece}, {piece: 1}, {"note": {piece: [piece, {"k": piece}]}}):
+            beside = carrying({}, arguments)
+            assert unshowable(beside) == [], (piece, beside)
             plain = shown(arguments)
             assert unshowable(plain) == [], (piece, plain)
             templated = shown(arguments, "Note {note}.")
@@ -653,10 +783,13 @@ def test_no_hostile_piece_leaves_a_character_that_cannot_be_shown():
 
 def test_the_input_is_not_changed():
     arguments = {"ticket_id": 7, "note": {"b": [1, 2], "a": "x\u202e"}}
-    before = json.dumps(arguments)
+    carried = {"task": {"b": ["y\u202e"], "a": 1}, "a_first": 1}
+    before = json.dumps([arguments, carried])
     shown(arguments)
+    carrying(arguments, carried)
+    carrying(arguments, carried, "Delete {ticket_id}")
     shown(arguments, "Delete {ticket_id}")
-    assert json.dumps(arguments) == before
+    assert json.dumps([arguments, carried]) == before
     assert list(arguments) == ["ticket_id", "note"]
 
 
@@ -728,3 +861,310 @@ def test_the_question_is_public_and_agrees_with_the_config_on_every_hostile_piec
             else:
                 accepted = True
             assert guard_module.is_template(text) is accepted
+
+
+# Every bound value is shown, or how much of it is not
+
+
+def own_piece(whole: str) -> tuple[str, bool]:
+    """The reader's own rendering of a text: its first 200 characters, those that cannot be
+    shown replaced, and the number of the rest. With it, whether one was replaced."""
+    head = "".join(BOX if unshowable(char) or char == "\n" else char for char in whole[:200])
+    rest = f" [cut; characters left out: {len(whole) - 200}]" if len(whole) > 200 else ""
+    return head + rest, head != whole[:200]
+
+
+def own_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def own_line(name: str, value: object) -> tuple[str, bool]:
+    (left, in_name), (right, in_value) = own_piece(own_json(name)), own_piece(own_json(value))
+    return f"{left}: {right}", in_name or in_value
+
+
+@dataclass
+class Reader:
+    """What is wrong with a proposal, read against what its token binds."""
+
+    tool: str
+    template: str | None
+    arguments: dict
+    beside: dict
+
+    def problems(self, text: str) -> list[str]:
+        found: list[str] = []
+        if len(text) > 4000:
+            found.append("too long")
+        if unshowable(text):
+            found.append("unseen")
+        lines = text.split("\n")
+        noted = lines[-1] == REPLACED
+        if noted:
+            lines.pop()
+        replaced = False
+        if self.beside:
+            if BESIDE not in lines:
+                return [*found, "beside missing"]
+            start = len(lines) - 1 - lines[::-1].index(BESIDE)
+            part = "\n".join(lines[start:])
+            if len(part) > 1000:
+                found.append("beside too long")
+            replaced |= self.listed(
+                lines[start + 1 :], self.beside, MORE_BESIDE, 1000 - len(part), 0, "beside", found
+            )
+            lines = lines[:start]
+        elif BESIDE in lines or any(line.startswith(MORE_BESIDE) for line in lines):
+            found.append("beside unexpected")
+        spare = 4000 - len(text)
+        note = 0 if noted else 1 + len(REPLACED)
+        if self.template is None:
+            head, changed = own_piece(self.tool)
+            replaced |= changed
+            if lines[0] != "Tool: " + head:
+                found.append("tool")
+            if self.arguments:
+                replaced |= self.listed(
+                    lines[1:], self.arguments, NOT_SHOWN, spare, note, "arguments", found
+                )
+            elif lines[1:] != ["No arguments."]:
+                found.append("no arguments")
+        else:
+            under: list[str] | None = None
+            if NOT_SHOWN_ABOVE in lines:
+                start = len(lines) - 1 - lines[::-1].index(NOT_SHOWN_ABOVE)
+                lines, under = lines[:start], lines[start + 1 :]
+            whole, changed = self.rendered("\n".join(lines), found)
+            replaced |= changed
+            rest = {name: item for name, item in self.arguments.items() if name not in whole}
+            if bool(rest) != (under is not None):
+                found.append("heading")
+            if under is not None:
+                replaced |= self.listed(under, rest, NOT_SHOWN, spare, note, "arguments", found)
+        if noted != replaced:
+            found.append("replaced note")
+        return found
+
+    def listed(self, lines, items, count_words, spare, note, where, found) -> bool:
+        """Lines that show the first of `items`, in order, and count the others. True when a
+        character of one that is shown was replaced."""
+        counted = 0
+        if lines and lines[-1].startswith(count_words):
+            counted = int(lines.pop().removeprefix(count_words).removesuffix("."))
+            if counted < 1:
+                found.append(where + " counts none")
+        if len(lines) + counted != len(items):
+            found.append(where + " do not add up")
+        wanted = [own_line(name, value) for name, value in list(items.items())[: len(lines) + 1]]
+        if lines != [line for line, _ in wanted[: len(lines)]]:
+            found.append(where + " not as sent")
+        if counted and len(wanted) > len(lines):
+            following, changed = wanted[len(lines)]
+            count_line = 1 + len(count_words) + len(f"{counted}.")
+            fewer = 1 + len(count_words) + len(f"{counted - 1}.") if counted > 1 else 0
+            grows = 1 + len(following) - count_line + fewer + (note if changed else 0)
+            if grows <= spare:
+                found.append(where + " left out though it fits")
+        return any(changed for _, changed in wanted[: len(lines)])
+
+    def rendered(self, body: str, found: list[str]) -> tuple[set[str], bool]:
+        """The arguments a rendered template shows, each whole or with its own count of what
+        was cut, and whether a character of it was replaced."""
+        shown, given, ends = "", "", {}
+        for text, name in re.findall(r"([^{}]+)|\{(\w+)\}", self.template or ""):
+            if text:
+                given += text
+                shown += "\n".join(
+                    "".join(BOX if unshowable(char) else char for char in line)
+                    for line in text.split("\n")
+                )
+            elif name in self.arguments:
+                whole = own_json(self.arguments[name])
+                shown += own_piece(whole)[0]
+                given += whole[:200] + own_piece(whole)[0][200:]
+                ends.setdefault(name, len(shown))
+            else:
+                shown += "[not given]"
+                given += "[not given]"
+        kept = len(shown)
+        if body != shown:
+            cut = re.fullmatch(r"(.*) \[cut; characters left out: (\d+)\]", body, re.DOTALL)
+            kept = len(cut[1]) if cut else -1
+            if cut is None or cut[1] != shown[:kept] or int(cut[2]) != len(shown) - kept:
+                found.append("template")
+                return set(), False
+            if kept < 2799:
+                found.append("template cut early")
+        if kept > 3000:
+            found.append("template too long")
+        return {name for name, end in ends.items() if end <= kept}, shown[:kept] != given[:kept]
+
+
+class Caller:
+    """A seeded maker of a held call: its tool, its template, its arguments and what it carries
+    beside them."""
+
+    def __init__(self, seed: int) -> None:
+        self.rng = random.Random(seed)
+
+    def text(self) -> str:
+        rng = self.rng
+        roll = rng.random()
+        if roll < 0.5:
+            return rng.choice(["ticket_id", "title", "note", "force", "a", "b_2", "", "caf\u00e9"])
+        if roll < 0.8:
+            return "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 3)))
+        if roll < 0.9:
+            own = [BESIDE, NOT_SHOWN_ABOVE, REPLACED, NOT_SHOWN + "0.", MORE_BESIDE + "0."]
+            return rng.choice(["", "x\n"]) + rng.choice(own)
+        return rng.choice(["w", "\u202e", "\u00e9", '"']) * rng.randint(90, 400)
+
+    def value(self, depth: int = 0) -> object:
+        rng = self.rng
+        roll = rng.random()
+        if depth < 3 and roll < 0.15:
+            return {self.text(): self.value(depth + 1) for _ in range(rng.randint(0, 3))}
+        if depth < 3 and roll < 0.3:
+            return [self.value(depth + 1) for _ in range(rng.randint(0, 4))]
+        if roll < 0.7:
+            return self.text()
+        return rng.choice([0, 7, -3, 1.0, 1e100, True, False, None, 10**250])
+
+    def items(self) -> dict:
+        rng = self.rng
+        count = rng.choice([0, 0, 1, 2, 3, 5, 8, 20, 60, 400])
+        out: dict[str, object] = {}
+        for index in range(count):
+            key = self.text()[:250]  # a longer name is a look-alike and is never held
+            out[key if key not in out else key + str(index)] = self.value()
+        return out
+
+    def template(self, arguments: dict) -> str | None:
+        rng = self.rng
+        if rng.random() < 0.35:
+            return None
+        names = [name for name in arguments if re.fullmatch(r"[A-Za-z0-9_]{1,64}", name)]
+        parts: list[str] = []
+        for _ in range(rng.randint(0, 6)):
+            text = rng.choice(
+                [" of ", "\n", ": ", "Change ", "a\u202eb", "\t", "x" * 40, "y" * 900]
+            )
+            parts.append(text if rng.random() < 0.95 else "z" * rng.randint(2700, 3300))
+            if rng.random() < 0.7:
+                parts.append("{" + rng.choice([*names, "ticket_id", "absent"]) + "}")
+        return "".join(parts)
+
+    def call(self) -> tuple[str, str | None, dict, dict]:
+        tool = self.rng.choice(["delete_ticket", "delete_ticket", "del\u202eete", "t" * 300])
+        arguments = self.items()
+        return tool, self.template(arguments), arguments, self.items()
+
+
+PROPOSAL_SEEDS = seeds_from_environment(range(3000))
+
+
+def test_a_proposal_shows_every_value_it_binds_or_says_how_much_it_left_out():
+    failures: dict[int, list[str]] = {}
+    for seed in PROPOSAL_SEEDS:
+        tool, template, arguments, beside = Caller(seed).call()
+        made = GuardConfig(
+            tools=frozenset({tool}), proposals={} if template is None else {tool: template}
+        )
+        text = proposal(made, tool, arguments, beside=beside)
+        found = Reader(tool, template, arguments, beside).problems(text)
+        if found:
+            failures[seed] = found
+    assert not failures, (len(failures), dict(list(failures.items())[:5]))
+
+
+def answered_proposal(guard: Guard, message: dict) -> str | None:
+    """The proposal a client is answered with for a call, or None when it is not held."""
+    decision = guard.decide(message)
+    if decision.guard != "held":
+        return None
+    text = decision.message["result"]["content"][0]["text"]
+    _, _, rest = text.partition("\nProposal:\n")
+    lines = rest.split("\n\nConfirmation token: ")[0].split("\n")
+    assert all(line.startswith("  ") for line in lines)
+    return "\n".join(line[2:] for line in lines)
+
+
+def test_a_held_answer_shows_every_value_its_token_binds_or_says_how_much_it_left_out():
+    """The same through the guard: what is bound is read from the call the client sent, all of
+    `params` but the name, the arguments and `_meta`."""
+    held = 0
+    for seed in range(1500):
+        caller = Caller(seed)
+        tool, template, arguments, beside = caller.call()
+        params = [("name", tool), ("arguments", arguments), ("_meta", {"k": 1}), *beside.items()]
+        caller.rng.shuffle(params)
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": dict(params)}
+        made = GuardConfig(
+            tools=frozenset({tool}), proposals={} if template is None else {tool: template}
+        )
+        text = answered_proposal(Guard(made, lambda: 0.0), message)
+        if text is None:
+            continue
+        held += 1
+        bound = {
+            name: item
+            for name, item in message["params"].items()
+            if name not in ("name", "arguments", "_meta")
+        }
+        assert Reader(tool, template, arguments, bound).problems(text) == [], seed
+    assert held > 1400
+
+
+def test_the_random_calls_reach_every_kind_of_proposal():
+    seen: dict[str, int] = {}
+    for seed in range(1500):
+        tool, template, arguments, beside = Caller(seed).call()
+        text = proposal(config(template, tool), tool, arguments, beside=beside)
+        for kind, there in {
+            "template": template is not None,
+            "listed under a template": NOT_SHOWN_ABOVE in text.split("\n"),
+            "arguments counted": "\n" + NOT_SHOWN in text,
+            "beside": bool(beside),
+            "beside counted": "\n" + MORE_BESIDE in text,
+            "cut": " [cut; characters left out: " in text,
+            "replaced": text.endswith(REPLACED),
+            "template cut": template is not None and len(text.split(NOT_SHOWN_ABOVE)[0]) > 2790,
+            "nearly full": len(text) > 3950,
+        }.items():
+            seen[kind] = seen.get(kind, 0) + there
+    assert all(count >= 30 for count in seen.values()), seen
+
+
+def test_the_reader_reports_a_proposal_that_says_less_than_it_binds():
+    arguments = {f"k{index:03d}": "v" * 90 for index in range(100)}
+    beside = {f"b{index:03d}": index for index in range(100)}
+    for template in (None, "Delete {k000}."):
+        reader = Reader("delete_ticket", template, arguments, beside)
+        text = proposal(config(template), "delete_ticket", arguments, beside=beside)
+        assert reader.problems(text) == []
+        lines = text.split("\n")
+        count = next(line for line in lines if line.startswith(NOT_SHOWN))
+        more = next(line for line in lines if line.startswith(MORE_BESIDE))
+        for tampered, words in (
+            (text.replace(count, NOT_SHOWN + "1."), "arguments do not add up"),
+            (text.replace("\n" + count, ""), "arguments do not add up"),
+            (text.replace("\n" + lines[4], ""), "arguments do not add up"),
+            (text.replace("\n" + lines[4], "", 1).replace(count, NOT_SHOWN + "99."), "add up"),
+            (text.replace('"k002": "v', '"k002": "w'), "arguments not as sent"),
+            (text.replace(more, MORE_BESIDE + "1."), "beside do not add up"),
+            (text.replace("\n" + more, ""), "beside do not add up"),
+            (text.replace('"b002": 2', '"b002": 3'), "beside not as sent"),
+            (text.split("\n" + BESIDE)[0], "beside missing"),
+            (text + "\n" + REPLACED, "replaced note"),
+            (text.replace('"v', '"\u200b', 1), "unseen"),
+        ):
+            assert tampered != text
+            assert any(words in problem for problem in reader.problems(tampered)), words
+    one = Reader("delete_ticket", "Note {note}", {"note": "x" * 300}, {})
+    good = shown({"note": "x" * 300}, "Note {note}")
+    assert one.problems(good) == []
+    assert one.problems(good.replace("out: 102", "out: 101")) == ["template", "heading"]
+    fits = Reader("delete_ticket", None, {"a": 1, "b": 2, "c": 3}, {})
+    assert fits.problems('Tool: delete_ticket\n"a": 1\nArguments not shown: 2.') == [
+        "arguments left out though it fits"
+    ]
