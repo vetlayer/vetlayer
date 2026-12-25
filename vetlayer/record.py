@@ -58,7 +58,7 @@ The doors:
    but looks like one of them; likewise a client's `initialize` request against
    `protocolVersion`, `clientInfo` and `capabilities`, and its `clientInfo` against `name` and
    `version`. Other unknown keys are ignored, so newer protocol fields cost nothing. "Looks
-   like" has one definition, `_fold`: NFKC, then upper-casing and case folding, then removal of
+   like" has one definition, `fold`: NFKC, then upper-casing and case folding, then removal of
    every character
    that is not a letter, a digit or an underscore; two keys look alike when their folds are
    equal. A paired response whose `result` has a key that looks like one that chooses how it
@@ -211,8 +211,11 @@ __all__ = [
     "Allowlist",
     "Recorder",
     "SaltRefused",
+    "fold",
+    "id_kind",
     "is_plain_identity",
     "load_salt",
+    "lookalike",
     "parse_message",
 ]
 
@@ -775,7 +778,7 @@ def _has_lone_surrogate(value: object) -> bool:
     return False
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """The one definition of "look-alike": two keys look alike when their folds are equal.
 
     The fold is NFKC, then upper-casing and case folding (so a dotless i is an i), then removal
@@ -788,13 +791,13 @@ def _fold(text: str) -> str:
     )
 
 
-def _lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
+def lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
     """True when a key of `mapping` is not one of `names` but folds to one of them."""
-    folded = {_fold(name) for name in names}
+    folded = {fold(name) for name in names}
     for key in mapping:
         if type(key) is not str:
             return True
-        if key not in names and _fold(key) in folded:
+        if key not in names and fold(key) in folded:
             return True
     return False
 
@@ -821,11 +824,11 @@ def _request_params_plain(message: dict[Any, Any]) -> bool:
     params = message["params"]
     if type(params) is not dict:
         return False
-    if _lookalike(params, names):
+    if lookalike(params, names):
         return False
     info = params.get("clientInfo")
     return not (
-        method == "initialize" and type(info) is dict and _lookalike(info, _CLIENT_INFO_KEYS)
+        method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS)
     )
 
 
@@ -834,10 +837,10 @@ def _result_lookalike(method: str, result: dict[Any, Any]) -> bool:
     names = _RESULT_KEYS.get(method)
     if names is None:
         return False
-    if _lookalike(result, names):
+    if lookalike(result, names):
         return True
     info = result.get("serverInfo")
-    return method == "initialize" and type(info) is dict and _lookalike(info, _CLIENT_INFO_KEYS)
+    return method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS)
 
 
 CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
@@ -858,7 +861,7 @@ def _meta_identity(
     an exact `dict` or has a key that looks like `name` or `version` without being it. A
     `_meta` with none of the identity keys and no look-alike of them is not a carrier.
     """
-    if _lookalike(container, ("_meta",)):
+    if lookalike(container, ("_meta",)):
         return _AMBIGUOUS
     if "_meta" not in container:
         return None
@@ -866,12 +869,12 @@ def _meta_identity(
     if type(meta) is not dict:
         return _AMBIGUOUS
     keys = (info_key,) if protocol_key is None else (info_key, protocol_key)
-    if _lookalike(meta, keys):
+    if lookalike(meta, keys):
         return _AMBIGUOUS
     fields: dict[str, object] = {}
     if info_key in meta:
         info = meta[info_key]
-        if type(info) is not dict or _lookalike(info, _CLIENT_INFO_KEYS):
+        if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS):
             return _AMBIGUOUS
         fields[info_field] = {
             "name": _identity(info.get("name")),
@@ -889,7 +892,7 @@ _NO_VIEW = _View(frozenset(), frozenset(), frozenset())
 _CANONICAL_ID_TEXT = re.compile(r"[!-~]|[!-~][ -~]{0,126}[!-~]")
 
 
-def _id_kind(raw: object) -> str | None:
+def id_kind(raw: object) -> str | None:
     """ "int" or "str" for an id that pairing accepts, else None.
 
     A canonical id is an integer with 0 <= id < 2**31 (not a bool) or a string of 1 to 128
@@ -1236,7 +1239,7 @@ class Recorder:
                 return None, "shape"
             if "id" not in message:
                 return "notification", ""
-            kind = _id_kind(message["id"])
+            kind = id_kind(message["id"])
             if kind is None:
                 return None, "id"
             if self._id_kind.get(side) not in (None, kind):
@@ -1372,7 +1375,7 @@ class Recorder:
         """
         if side not in _SIDES or self._gap[side] is not None:
             return
-        kind = _id_kind(raw_id)
+        kind = id_kind(raw_id)
         entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
         if entry is not None:
             entry.outstanding += 1
@@ -1393,7 +1396,7 @@ class Recorder:
             return None, "unknown"
         if self._gap[requester] is not None:
             return None, "gap"
-        if _id_kind(raw_id) is None:
+        if id_kind(raw_id) is None:
             return None, "unknown"
         key = (requester, raw_id)
         entry = self._pending.get(key)  # type: ignore[arg-type]

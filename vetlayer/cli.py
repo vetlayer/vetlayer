@@ -1,5 +1,6 @@
 """Command line entry point."""
 
+import json
 import math
 import os
 from collections import Counter
@@ -16,9 +17,10 @@ from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
+from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
-from vetlayer.report import ReportError, make_report, render_json, render_text
+from vetlayer.report import ReportError, left_out_line, make_report, render_json, render_text
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
     NOT_RUN,
@@ -192,6 +194,50 @@ def text_report(
     return "\n".join(lines) + "\n"
 
 
+def _check_sources(
+    stdio: list[str] | None,
+    file: list[str] | None,
+    url: list[str] | None,
+    header: list[str] | None,
+) -> None:
+    """Refuse a tool-list source that is not exactly one of --stdio, --file and --url, and a
+    --header without --url."""
+    for name, values in (("--stdio", stdio), ("--file", file), ("--url", url)):
+        if values and len(values) > 1:
+            raise typer.BadParameter(f"{name} was given more than once; give it once.")
+    if sum(bool(values) for values in (stdio, file, url)) != 1:
+        raise typer.BadParameter("give exactly one of --file, --stdio and --url.")
+    if header and not url:
+        raise typer.BadParameter("--header is valid only with --url.")
+
+
+def _load_surface(
+    stdio: list[str] | None,
+    file: list[str] | None,
+    url: list[str] | None,
+    header: list[str] | None,
+    timeout: float,
+) -> tuple[Surface, list[tuple[str, str]]]:
+    """The tool list of the one source given, with the parsed headers. A server or file that
+    cannot be read prints its message (or the header notice) and exits 2."""
+    headers: list[tuple[str, str]] = []
+    try:
+        if stdio:
+            surface = load_stdio(stdio[0], timeout_s=timeout)
+        elif file:
+            surface = load_file(file[0])
+        else:
+            assert url
+            headers = [parse_header(text) for text in header or []]
+            surface = load_url(url[0], headers=headers, timeout_s=timeout)
+    except SurfaceError as exc:
+        # Only the message is printed: the chained cause may hold text it leaves out.
+        shown = ECHOED_HEADER_MESSAGE if _repeats_header(headers, str(exc)) else f"vetlayer: {exc}"
+        typer.echo(shown, err=True)
+        raise typer.Exit(2) from None
+    return surface, headers
+
+
 # Click's own messages for extra arguments and unknown options quote them, and they can be the tail
 # of a header or a server command the person forgot to quote. The command takes both in and
 # refuses with fixed text.
@@ -292,32 +338,13 @@ def lint(
             "unexpected extra arguments or an unknown option; check the option names, "
             "and if a --header or --stdio value has spaces, put it in quotes."
         )
-    for name, values in (("--stdio", stdio), ("--file", file), ("--url", url)):
-        if values and len(values) > 1:
-            raise typer.BadParameter(f"{name} was given more than once; give it once.")
-    if sum(bool(values) for values in (stdio, file, url)) != 1:
-        raise typer.BadParameter("give exactly one of --file, --stdio and --url.")
-    if header and not url:
-        raise typer.BadParameter("--header is valid only with --url.")
+    _check_sources(stdio, file, url, header)
     if as_json and output_format not in (None, Format.json):
         raise typer.BadParameter("--json means --format json; give only one of them.")
     shown_format = output_format or (Format.json if as_json else Format.text)
     if verbose and shown_format is not Format.text:
         raise typer.BadParameter("--verbose applies to the text format only.")
-    headers: list[tuple[str, str]] = []
-    try:
-        if stdio:
-            surface = load_stdio(stdio[0], timeout_s=timeout)
-        elif file:
-            surface = load_file(file[0])
-        else:
-            headers = [parse_header(text) for text in header or []]
-            surface = load_url(url[0], headers=headers, timeout_s=timeout)
-    except SurfaceError as exc:
-        # Only the message is printed: the chained cause may hold text it leaves out.
-        shown = ECHOED_HEADER_MESSAGE if _repeats_header(headers, str(exc)) else f"vetlayer: {exc}"
-        typer.echo(shown, err=True)
-        raise typer.Exit(2) from None
+    surface, headers = _load_surface(stdio, file, url, header, timeout)
     findings = run(surface)
     report = _report(shown_format, surface, findings, fail_on.value, verbose)
     if _repeats_header(headers, surface_json(surface), report):
@@ -619,8 +646,199 @@ def report(
         typer.echo(f"vetlayer: {OVER_CAP} ({counts})", err=True)
     left_out = result.skipped + (result.ids_left_out if as_json else 0)
     if left_out:
-        typer.echo(
-            f"vetlayer: Rows of the index left out because a value cannot be used: {left_out}.",
-            err=True,
-        )
+        typer.echo(left_out_line(left_out), err=True)
     typer.echo(render_json(result.data) if as_json else render_text(result.data), nl=False)
+
+
+playbook_app = typer.Typer(
+    help="Check a playbook file against a server's tool list and the recorded sessions.",
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+    pretty_exceptions_show_locals=False,
+)
+app.add_typer(playbook_app, name="playbook", hidden=True)
+
+
+def _playbook_summary(findings: list[Finding], fail_on: str) -> str:
+    if findings:
+        noun = "finding" if len(findings) == 1 else "findings"
+        head = f"{len(findings)} {noun}: {_tally(findings)}."
+    else:
+        head = "No findings."
+    code = exit_code(findings, fail_on)
+    return f"{head} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
+
+
+def _sessions_sentence(following: int, total: int) -> str:
+    if total == 0:
+        return "No recorded sessions were found."
+    noun = "session" if total == 1 else "sessions"
+    return (
+        f"{following} of {total} recorded {noun} called the listed tools in the listed order "
+        "(other calls may come between)."
+    )
+
+
+def _tools_noun(count: int) -> str:
+    return "tool" if count == 1 else "tools"
+
+
+def _playbook_text(
+    name: str,
+    listed: int,
+    found: int,
+    findings: list[Finding],
+    sessions: tuple[int, int] | None,
+    fail_on: str,
+) -> str:
+    lines = [f"{name}: {listed} {_tools_noun(listed)} listed, {found} found on the server", ""]
+    if findings:
+        title = next(rule.title for rule in NOT_RUN if rule.id == "R13")
+        lines.append(f"R13  {title}  ({_tally(findings)})")
+        lines.extend(_finding_line(found_one) for found_one in findings)
+        lines.append("")
+    if sessions is not None:
+        lines.extend([_sessions_sentence(*sessions), ""])
+    lines.append(_playbook_summary(findings, fail_on))
+    return "\n".join(lines) + "\n"
+
+
+def _playbook_json(
+    name: str | None,
+    listed: int,
+    found: int,
+    findings: list[Finding],
+    sessions: tuple[int, int] | None,
+) -> str:
+    data = {
+        "playbook": {"name": name, "tools_listed": listed, "tools_found": found},
+        "findings": [item.model_dump(mode="json") for item in findings],
+        "sessions": None if sessions is None else {"following": sessions[0], "total": sessions[1]},
+    }
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _parsed_headers(header: list[str] | None) -> list[tuple[str, str]]:
+    """The headers that parse; one that does not is left out, as nothing was sent with it."""
+    headers: list[tuple[str, str]] = []
+    for item in header or []:
+        try:
+            headers.append(parse_header(item))
+        except SurfaceError:
+            continue
+    return headers
+
+
+def _refuse_playbook(text: str, headers: list[tuple[str, str]]) -> typer.Exit:
+    """Print a refusal, or the header notice when the text repeats a header value, and give the
+    exit 2."""
+    typer.echo(ECHOED_HEADER_MESSAGE if _repeats_header(headers, text) else text, err=True)
+    return typer.Exit(2)
+
+
+@playbook_app.command(
+    "test", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def playbook_test(
+    ctx: typer.Context,
+    path: Annotated[str, typer.Argument(metavar="FILE", help="The playbook file.")],
+    stdio: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stdio", metavar="COMMAND", help="Command that starts the MCP server over stdio."
+        ),
+    ] = None,
+    file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--file",
+            metavar="PATH",
+            help="Saved tools/list JSON file to read instead of starting a server.",
+        ),
+    ] = None,
+    url: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--url",
+            metavar="URL",
+            help="Streamable HTTP endpoint of the MCP server (http:// or https://).",
+        ),
+    ] = None,
+    header: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--header",
+            metavar="'NAME: VALUE'",
+            help="HTTP header sent on every request to --url; repeat for more. Quote it.",
+        ),
+    ] = None,
+    timeout: float = typer.Option(
+        30.0,
+        "--timeout",
+        callback=_positive,
+        help="Seconds to wait for the server before giving up (--stdio and --url).",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print one JSON object instead of text."),
+    fail_on: Annotated[
+        FailOn,
+        typer.Option(
+            "--fail-on", case_sensitive=True, help="Lowest severity that makes the exit code 1."
+        ),
+    ] = FailOn.critical,
+    directory: Annotated[
+        Path | None,
+        typer.Option(
+            "--dir",
+            metavar="PATH",
+            readable=False,
+            help="A recording directory: count the sessions that called the listed tools in order.",
+        ),
+    ] = None,
+) -> None:
+    """Check a playbook against a server and, with --dir, against recorded sessions.
+
+    The playbook is a Markdown file with YAML front matter: name, description and tools (a list of
+    tool names). The tool list comes from --file, --stdio or --url as `lint` takes it, and no
+    tool is ever called. A tool in the list that the server lacks is critical; a server tool
+    named in a code span of the text and missing from the list is a warning. With --dir, prints
+    how many recorded sessions called the listed tools in the listed order, other calls allowed
+    between; none doing so is not a failure. Exits 1 when a finding is critical (with --fail-on
+    warning, also a warning), 2 when the file, the server or the directory cannot be used,
+    otherwise 0.
+    """
+    if ctx.args:
+        raise typer.BadParameter(
+            "unexpected extra arguments or an unknown option; check the option names, "
+            "and if a --header or --stdio value has spaces, put it in quotes."
+        )
+    _check_sources(stdio, file, url, header)
+    try:
+        book = load_playbook(path)
+    except PlaybookError as exc:
+        raise _refuse_playbook(str(exc), _parsed_headers(header)) from None
+    surface, headers = _load_surface(stdio, file, url, header, timeout)
+    findings = check(book, surface)
+    on_server = {tool.name for tool in surface.tools}
+    distinct = set(book.tools)
+    listed, found = len(distinct), len(distinct & on_server)
+    sessions: tuple[int, int] | None = None
+    if directory is not None:
+        try:
+            counted = count_followed(directory, book.tools)
+        except ReportError as exc:
+            raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
+        sessions = (counted.following, counted.total)
+        if counted.skipped:
+            typer.echo(left_out_line(counted.skipped), err=True)
+    shown_name = standing_text(book.name)
+    if as_json:
+        report = _playbook_json(shown_name, listed, found, findings, sessions)
+    else:
+        report = _playbook_text(
+            shown_name or "playbook", listed, found, findings, sessions, fail_on.value
+        )
+    if _repeats_header(headers, surface_json(surface), report):
+        typer.echo(ECHOED_HEADER_MESSAGE, err=True)
+        raise typer.Exit(2)
+    typer.echo(report, nl=False)
+    raise typer.Exit(exit_code(findings, fail_on.value))

@@ -25,6 +25,7 @@ from vetlayer.report import (
     render_text,
     repeated_calls,
     sequences,
+    session_count,
     tool_rows,
     totals,
     writes_without_read,
@@ -264,6 +265,13 @@ def test_the_filter_and_the_window_combine(tmp_path):
 
 def test_a_window_alone_still_counts_every_client(tmp_path):
     assert totals(source(tmp_path, since=day(2)))["sessions"] == 4
+
+
+def test_the_session_count_is_of_the_window_and_the_client(tmp_path):
+    assert session_count(source(tmp_path)) == 5
+    assert session_count(source(tmp_path, client="alpha")) == 2
+    assert session_count(source(tmp_path, since=day(2), client="alpha")) == 1
+    assert session_count(source(tmp_path, client="nobody")) == 0
 
 
 def test_the_totals_carry_the_count_only_with_a_client(tmp_path):
