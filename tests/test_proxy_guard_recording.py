@@ -445,6 +445,20 @@ def test_no_piece_of_a_token_is_in_a_file_whatever_the_keep_list_names(tmp_path,
     assert events[-5]["args"] == {"<redacted:key>": 1}  # the unguarded call that carried one
 
 
+def test_no_piece_of_a_token_is_in_a_file_when_the_client_says_it_is_its_name(tmp_path):
+    with Session(tmp_path, config()) as session:
+        token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
+        info = {"name": "a" + token, "version": "a" + token}  # a name starts with a letter
+        meta = {"io.modelcontextprotocol/clientInfo": info}
+        session.passes(line({**ping(2), "params": {"_meta": meta}}), stub_line(2, "ping"))
+        session.finish()
+    named = [event["client"] for event in recorded(session) if "client" in event]
+    assert named == [{"name": "<redacted:44>", "version": "<redacted:44>"}]
+    for path in session.directory.rglob("*"):
+        if path.is_file():
+            assert not any(piece in path.read_bytes() for piece in pieces(token)), path.name
+
+
 def test_the_session_file_of_a_guarded_session_starts_with_guard_true(tmp_path):
     with Session(tmp_path, config(tools=frozenset())) as session:
         session.works(100)

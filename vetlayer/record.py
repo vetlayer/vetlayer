@@ -112,8 +112,9 @@ The doors:
 6. Identity and protocol: client name, client version, server name and server version are
    written when they have at most 64 characters of `[A-Za-z0-9 ._/+()-]` starting with a
    letter or digit, else as a marker. Each can therefore carry up to 64 characters of that
-   alphabet chosen by the peer. A protocol version is written when it is `YYYY-MM-DD` or a
-   dotted number of at most three parts of at most four digits, else `"other"`. Capability
+   alphabet chosen by the peer. In a session with the guard on, one that holds something in the
+   shape of a confirmation token is a marker too (see "The token parameter"). A protocol
+   version is written when it is `YYYY-MM-DD` or a dotted number of at most three parts of at most four digits, else `"other"`. Capability
    names are written only from the SDK's fixed set.
 
    Each side's identity is written once per session, on the event of the first message that
@@ -183,8 +184,9 @@ stand last in the event, `guard` before `cause`, on whatever event the message p
 `request` event of a call, or the `other` event of a line that is not plain. The guard decides
 a line as a whole, and a batch is one line with several events. In a batch that holds
 `tools/call` requests, the event of each of them carries the two fields and no other event of
-the batch does, so no call of a refused batch reads as one that was let through; in a batch
-without one, the first event of the batch carries them and no other. A line is therefore in
+the batch does, so no `request` event of a call in a refused batch reads as one that was let
+through; in a batch without one (a `tools/call` without an id is a notification), the first
+event of the batch carries them and no other. A line is therefore in
 the file with the guard's word once for each call it holds, or once. Both are fixed words
 chosen by the proxy, so they carry nothing from either peer and have no door. They are written
 only for a message of the client; a word
@@ -210,12 +212,21 @@ looks like it (`fold`; a key of more than MAX_FOLDED characters is not folded an
 a look-alike, as the guard takes it) is never written as a key. It is counted under
 `<redacted:key>` even when the tool declared it, so its value is never looked into and nothing
 under it passes the allowlist, whatever the allowlist holds. `args_hash` is computed over the
-arguments without those keys: nothing derived from a token is in the file, and a call and the
-call that confirms it have the same hash. Without `token_param` there is no such rule.
+arguments without those keys, so it does not come from the value of the token parameter, and a
+call and the call that confirms it have the same hash.
+
+The value of the token parameter of a call is therefore never written from its arguments. A
+token that a client puts anywhere else goes through the doors as any other text: in another
+argument it is written when the allowlist has an entry for that path, and so is one that a
+server repeats in a result or an error message. For a client's and a server's name and version,
+which need no such entry, there is one more rule: with `token_param`, a value that holds 43 or
+more characters of `A-Z`, `a-z`, `0-9`, `-` and `_` in a row (`TOKEN_SHAPE`, which every token
+of the guard has) is written as a marker. Without `token_param` there are no such rules.
 
 `session_start` carries `"guard": true` when the recorder was given a `token_param`, which the
 proxy gives exactly when its guard is on, and has no `guard` key otherwise. In a session that
-has it, a call without a `guard` field is one the guard looked at and let through.
+has it, a client's `tools/call` request without a `guard` field is one the guard looked at and
+let through.
 
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
@@ -315,6 +326,8 @@ _RESULT = "result"
 _ERROR = "error"
 _PATH_ROOTS = (_ARGS, _RESULT)
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# What a confirmation token of `vetlayer.guard` looks like; a test holds the two together.
+TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
 _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
 _CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
@@ -622,11 +635,21 @@ def _keepable_string(value: str) -> bool:
     return len(value) <= MAX_KEPT_STRING and not value.startswith("<redacted") and value != UNLISTED
 
 
-def _identity(value: object) -> object:
-    """A client or server name or version: kept only when short and plain."""
+def _identity(value: object, guarded: bool = False) -> object:
+    """A client or server name or version: kept only when short and plain and, in a session
+    with the guard on, without anything in the shape of a token."""
     if type(value) is str and len(value) <= MAX_IDENTITY and _IDENTITY.fullmatch(value) is not None:
-        return value
+        if not (guarded and TOKEN_SHAPE.search(value)):
+            return value
     return _marker(value)
+
+
+def _who(info: dict[Any, Any], guarded: bool) -> dict[str, object]:
+    """The name and the version of a client or a server, through the identity door."""
+    return {
+        "name": _identity(info.get("name"), guarded),
+        "version": _identity(info.get("version"), guarded),
+    }
 
 
 def _protocol(value: object) -> str:
@@ -902,7 +925,11 @@ _AMBIGUOUS: Any = object()
 
 
 def _meta_identity(
-    container: dict[Any, Any], info_key: str, info_field: str, protocol_key: str | None
+    container: dict[Any, Any],
+    info_key: str,
+    info_field: str,
+    protocol_key: str | None,
+    guarded: bool,
 ) -> dict[str, object] | None:
     """The identity fields that `container["_meta"]` carries, through the identity and
     protocol doors; None when it is not a carrier; `_AMBIGUOUS` when nothing can be read from it.
@@ -928,10 +955,7 @@ def _meta_identity(
         info = meta[info_key]
         if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS):
             return _AMBIGUOUS
-        fields[info_field] = {
-            "name": _identity(info.get("name")),
-            "version": _identity(info.get("version")),
-        }
+        fields[info_field] = _who(info, guarded)
     if protocol_key is not None and protocol_key in meta:
         fields["protocol"] = _protocol(meta[protocol_key])
     return fields or None
@@ -985,9 +1009,9 @@ class Recorder:
 
     The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes,
     a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
-    string that is not empty. With `token_param`, the argument of that name is never written
-    (see "The token parameter" in the module docstring). An unusable directory of any kind never
-    raises; the recorder then only counts dropped events. After a failed write the next line
+    string that is not empty. With `token_param`, the argument of that name is never written,
+    nor a name or version in a token's shape (see "The token parameter" in the module
+    docstring). An unusable directory of any kind never raises; the recorder then only counts dropped events. After a failed write the next line
     starts on a new line, so a torn line stands alone (a blank line is possible). There is no
     parameter for headers, URLs, environment variables or a command line.
     """
@@ -1491,10 +1515,7 @@ class Recorder:
                 self._identified["client"] = True
                 info = params.get("clientInfo")
                 info = info if type(info) is dict else {}
-                event["client"] = {
-                    "name": _identity(info.get("name")),
-                    "version": _identity(info.get("version")),
-                }
+                event["client"] = _who(info, self._token_param is not None)
                 event["protocol"] = _protocol(params.get("protocolVersion"))
             capabilities = params.get("capabilities")
             names = list(capabilities) if type(capabilities) is dict else []
@@ -1524,7 +1545,8 @@ class Recorder:
         The first container that is a carrier, or is ambiguous, settles the side's identity for
         the session; an ambiguous one gives no fields.
         """
-        found = _meta_identity(container, info_key, info_field, protocol_key)
+        guarded = self._token_param is not None
+        found = _meta_identity(container, info_key, info_field, protocol_key, guarded)
         if found is None:
             return {}
         self._identified[side] = True
@@ -1627,10 +1649,7 @@ class Recorder:
                     self._identified["server"] = True
                     info = result.get("serverInfo")
                     info = info if type(info) is dict else {}
-                    event["server"] = {
-                        "name": _identity(info.get("name")),
-                        "version": _identity(info.get("version")),
-                    }
+                    event["server"] = _who(info, self._token_param is not None)
                     event["protocol"] = _protocol(result.get("protocolVersion"))
             elif type(result) is dict:
                 event.update(self._carried("server", result, SERVER_INFO_META, "server", None))

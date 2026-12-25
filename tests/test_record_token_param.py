@@ -158,6 +158,82 @@ def test_another_name_for_the_token_parameter_is_the_one_that_is_never_written(t
     }
 
 
+# A name or a version in the shape of a token
+
+SHAPED = "Kd4nVw_Z-x" * 5  # 50 characters of a token's alphabet
+SHAPES = {
+    "a token": SHAPED[:43],
+    "longer than a token": SHAPED,
+    "a token after a word": "shop " + SHAPED[:43],
+    "a token between words": "v1.0/" + SHAPED[:43] + " (beta)",
+}
+CARRIERS = ["initialize", "client _meta", "initialize answer", "server _meta"]
+
+
+def identify(session: Session, carrier: str, name: object, version: object) -> dict:
+    """One exchange in which the client or the server says who it is; the identity it wrote."""
+    info = {"name": name, "version": version}
+    ask: dict = {"jsonrpc": "2.0", "id": 900, "method": "ping"}
+    result: dict = {}
+    if carrier == "initialize":
+        ask |= {"method": "initialize", "params": {"clientInfo": info}}
+    elif carrier == "client _meta":
+        ask["params"] = {"_meta": {record.CLIENT_INFO_META: info}}
+    elif carrier == "initialize answer":
+        ask["method"] = "initialize"
+        result = {"serverInfo": info}
+    else:
+        result = {"_meta": {record.SERVER_INFO_META: info}}
+    session.client(ask)
+    session.server({"jsonrpc": "2.0", "id": 900, "result": result})
+    request, response = session.events()[-2:]
+    return (
+        request["client"] if "client" in carrier or carrier == "initialize" else response["server"]
+    )
+
+
+@pytest.mark.parametrize("carrier", CARRIERS)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_with_the_guard_on_a_name_or_a_version_in_a_tokens_shape_is_a_marker(
+    tmp_path, carrier, shape
+):
+    text = SHAPES[shape]
+    assert len(text) <= record.MAX_IDENTITY
+    marker = f"<redacted:{len(text)}>"
+    session = guarded(tmp_path / "a")
+    assert identify(session, carrier, text, "1.2") == {"name": marker, "version": "1.2"}
+    session.close()
+    assert not any(piece in session.raw() for piece in pieces(SHAPED[:43]))
+    session = guarded(tmp_path / "b")
+    assert identify(session, carrier, "shop", text) == {"name": "shop", "version": marker}
+
+
+@pytest.mark.parametrize("carrier", CARRIERS)
+def test_with_the_guard_on_a_shorter_run_is_kept(tmp_path, carrier):
+    text = SHAPED[:42] + "." + SHAPED[:21]
+    session = guarded(tmp_path)
+    assert identify(session, carrier, text, "bike-shop_client") == {
+        "name": text,
+        "version": "bike-shop_client",
+    }
+
+
+@pytest.mark.parametrize("carrier", CARRIERS)
+def test_without_the_guard_a_name_in_a_tokens_shape_is_kept_as_any_name(tmp_path, carrier):
+    session = unguarded(tmp_path)
+    assert identify(session, carrier, SHAPED, SHAPED[:43]) == {
+        "name": SHAPED,
+        "version": SHAPED[:43],
+    }
+
+
+def test_every_token_the_guard_makes_has_the_shape():
+    for _ in range(500):
+        token = guard._new_token()
+        assert len(token) == 43 and record.TOKEN_SHAPE.fullmatch(token)
+        assert record._identity("a " + token, True) == "<redacted:45>"
+
+
 # Without the parameter the recorder is what it is without a guard
 
 
