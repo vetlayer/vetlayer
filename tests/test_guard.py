@@ -2514,6 +2514,72 @@ def test_what_is_not_an_exception_leaves_the_guard_and_nothing_was_decided():
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
 
 
+class FailsAtTheSecondToken(Guard):
+    """A guard whose spending step fails when it comes to the second token it is to spend."""
+
+    spends = 0
+
+    def _check_single_use(self, entry: object) -> None:
+        self.spends += 1
+        if self.spends == 2:
+            raise Boom(MARK)
+        super()._check_single_use(entry)  # type: ignore[arg-type]
+
+
+def test_a_fault_in_the_spending_step_leaves_the_token_it_had_not_come_to_outstanding():
+    """A limit, stated in the specification. The message is refused and nothing is forwarded;
+    the second token it presented still confirms the call it was issued for."""
+    tokens = Tokens()
+    made = FailsAtTheSecondToken(config(), Clock(), tokens)
+    hold(made, "delete_ticket", ARGS)
+    hold(made, "post_tickets", ARGS)
+    both = {"confirm_token": tokens.token(0), "Confirm_Token": tokens.token(1)}
+    decision = made.decide(call("delete_ticket", {**ARGS, **both}))
+    assert_refused(decision, "internal")
+    assert MARK not in repr(decision) + repr(decision.message)
+    assert repr(made) == "Guard(outstanding=1, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+    later = made.decide(confirming("post_tickets", ARGS, tokens.token(1)))
+    assert later.guard == "confirmed" and later.tool == "post_tickets"
+    assert made.forwarded_calls == 1
+
+
+def test_a_fault_in_the_spending_step_of_a_batch_leaves_the_tokens_of_its_later_elements():
+    tokens = Tokens()
+    made = FailsAtTheSecondToken(config(), Clock(), tokens)
+    for _ in range(3):
+        hold(made, "delete_ticket", ARGS)
+    batch = [confirming("delete_ticket", ARGS, tokens.token(number)) for number in range(3)]
+    decision = made.decide(batch)
+    assert_dropped(decision, "internal")
+    assert repr(made) == "Guard(outstanding=2, spent=1, forwarded_calls=0, dropped=1)"
+    assert made.decide(confirming("delete_ticket", ARGS, tokens.token(2))).guard == "confirmed"
+
+
+def test_a_fault_between_the_two_steps_of_spending_leaves_a_token_that_reads_as_unknown(
+    monkeypatch,
+):
+    """A limit, stated in the specification: the proposal left the outstanding ones, and its
+    token never reached the memory of spent tokens. It confirms nothing."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+
+    class NoDigest:
+        @staticmethod
+        def sha256(data: bytes) -> object:
+            raise Boom(MARK)
+
+    monkeypatch.setattr(guard_module, "hashlib", NoDigest)
+    decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    monkeypatch.undo()
+    assert_refused(decision, "internal", 2)
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+    again = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3))
+    assert_refused(again, "unknown_token", 3)
+    assert made.forwarded_calls == 0
+
+
 def test_an_internal_refusal_names_no_tool():
     made = Guard(config(), failing, Tokens())
     decision = made.decide(call("delete_ticket", {"ticket_id": 7}))
@@ -2529,7 +2595,10 @@ def test_the_specification_states_its_limits():
         "The rewritten line can be over the cap.",
         "Not bound: `_meta`",
         "a token in a line no strict reader read (row 1)",
-        "the guard failed on before it reached row 4",
+        "a fault before row 4 leaves every token of the message outstanding",
+        "a fault in row 4 leaves those it had not come to",
+        "reads `unknown_token`, not `used`",
+        "A string of more than `MAX_FOLDED` (256) characters is not folded",
         "The fold keeps the underscore",
         "A strong right-to-left letter in a value is kept",
         "a batch inside a batch",

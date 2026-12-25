@@ -45,7 +45,8 @@ flag, option or setting turns a check off. The rows, in order:
    no parser produces (a type JSON does not have, a list met twice). Any other batch is
    forwarded. A batch is never answered and never rewritten.
 4. The spending step. A token is spent by any message that presents it, whatever the message
-   is and whatever becomes of it: accepted, refused, dropped or forwarded. A message presents
+   is and whatever becomes of it: accepted, refused, dropped or forwarded. Only a fault of the
+   guard itself, before this row or in it, can leave one unspent (see below). A message presents
    a token when it is exactly a dict and the token stands in it under `params`, then
    `arguments`, then the token parameter, each of the three spelled exactly or as a
    look-alike, the first two being exactly dicts and the token exactly a str. Every
@@ -101,8 +102,16 @@ flag, option or setting turns a check off. The rows, in order:
     A token the call presents was spent by row 4 before this row began, so every refusal
     in it, and a fault in it, costs the token.
 
-Two things are not spent, because nothing is read out of them: a token in a line no strict
-reader read (row 1), and a token in a message the guard failed on before it reached row 4.
+What is not spent. First, a token in a line no strict reader read (row 1), because nothing is
+read out of such a line. Second, a token the guard had not come to when it failed (row 0). Row
+4 reads the tokens of a message one after another, so a fault before row 4 leaves every token
+of the message outstanding, and a fault in row 4 leaves those it had not come to, in a batch
+those of the later elements too. Spending a token is two steps: its proposal leaves the
+outstanding ones, then the digest of the token joins the memory of spent tokens. After a fault
+between the two the token confirms nothing, and a later call that presents it reads
+`unknown_token`, not `used`. The message the guard failed on gets the `internal` refusal and
+is not forwarded, and a token that was left outstanding confirms what it always could: the
+call it was issued for, once.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
@@ -141,7 +150,8 @@ tokens, at most 256, oldest out; a token that left it, was pushed out while outs
 was never issued is `unknown_token`.
 
 A token works once. It is spent by the first message that presents it (row 4), not by the
-call it confirms, so there is no second presentation that could find it outstanding.
+call it confirms, so no message that the guard decided without a fault of its own leaves a
+token it presented outstanding for a second presentation.
 
 The binding
 ===========
