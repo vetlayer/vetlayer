@@ -21,7 +21,7 @@ LOOSE = (
     "CREATE TABLE tools_seen (name, first_seen, last_seen, calls, errors, listed, is_write)",
     "CREATE TABLE session_tools (session, name)",
     "CREATE TABLE guard_other (session, cause, n)",
-    "CREATE TABLE guarded_tools (session, name)",
+    "CREATE TABLE guarded_tools (session, name, listed)",
 )
 
 

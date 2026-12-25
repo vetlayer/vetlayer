@@ -400,5 +400,5 @@ def test_the_columns(tmp_path):
             "t",
         ],
         "guard_other": ["session", "cause", "n"],
-        "guarded_tools": ["session", "name"],
+        "guarded_tools": ["session", "name", "listed"],
     }

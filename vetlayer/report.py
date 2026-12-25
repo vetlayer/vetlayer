@@ -174,12 +174,12 @@ _ORPHAN_GUARD_OTHER = (
 )
 _LISTS_RECORDED = "typeof(tool_lists) = 'integer' AND tool_lists > 0"
 _GUARD_SESSIONS_WITH_LIST = f"{_GUARD_SESSIONS} AND {_LISTS_RECORDED}"
+# Leaves out the names whose `listed` is 1; a value that is neither 0 nor 1 is a row not used.
 _GUARDED_NOT_LISTED = (
-    "SELECT DISTINCT g.name, g.session FROM sessions AS s "
+    "SELECT DISTINCT g.name, g.session, g.listed FROM sessions AS s "
     "CROSS JOIN guarded_tools AS g ON g.session = s.id "
     "WHERE (? IS NULL OR s.last_event >= ?) AND typeof(s.guard) = 'integer' AND s.guard = 1 "
-    f"AND {_LISTS_RECORDED} AND NOT EXISTS "
-    "(SELECT 1 FROM session_tools AS t WHERE t.session = g.session AND t.name = g.name)"
+    f"AND {_LISTS_RECORDED} AND NOT (typeof(g.listed) = 'integer' AND g.listed = 1)"
 )
 _ORPHAN_GUARDED_TOOLS = (
     "SELECT COUNT(*) FROM guarded_tools AS g "
@@ -240,6 +240,11 @@ def _guard_other_row(row: tuple[Any, ...]) -> tuple[str, int] | None:
 
 def _name(row: tuple[Any, ...]) -> str | None:
     return row[0] if isinstance(row[0], str) else None
+
+
+def _not_listed_name(row: tuple[Any, ...]) -> str | None:
+    name, _, listed = row
+    return name if isinstance(name, str) and type(listed) is int and listed == 0 else None
 
 
 class Source:
@@ -702,7 +707,7 @@ def _guarded_not_listed(source: Source, on: int) -> dict[str, Any]:
     window = (source.since, source.since)
     (looked_at,) = source.connection.execute(_GUARD_SESSIONS_WITH_LIST, window).fetchone()
     counts: dict[str, int] = {}
-    for name in source.rows("guarded_tools", _GUARDED_NOT_LISTED, _name):
+    for name in source.rows("guarded_tools", _GUARDED_NOT_LISTED, _not_listed_name):
         counts[name] = counts.get(name, 0) + 1
     return {
         "sessions": looked_at,

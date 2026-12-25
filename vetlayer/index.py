@@ -11,11 +11,12 @@ whole and counted (so is one whose name cannot be encoded). The recorder writes 
 recorder writes after a torn write, is not counted.
 A value is stored only when it has the expected JSON type; anything else is stored as NULL. A
 string is stored only when it has at most 200 characters (the recorder's own name cap) and can
-be encoded; a tool name must also be printable, and a call without a usable tool name or `seq`
-is skipped. Nothing read from a file is ever printed.
+be encoded; a tool name must also be printable, except in `guarded_tools`, and a call without a
+usable tool name or `seq` is skipped. Nothing read from a file is ever printed.
 
 Each session is written as soon as its file has been read, so memory holds one session and
-the totals per tool, not the whole record.
+the totals per tool, not the whole record. A file is read once, or once more when it has a name
+of a guarded tool after a tool list, where the recorder writes none.
 
 The database is `<dir>/index.db`. `reindex` writes a new file beside it, in one transaction,
 and replaces the old index atomically only when the build succeeded. The files are read in
@@ -72,13 +73,18 @@ Tables (a `NULL` is an unknown):
   `tools/call` without an id (a notification), or the first event of a refused batch that
   holds no call. The cause is one of `GUARD_CAUSES`, or `other` for any other value and for
   none. An event the index skips is not counted here either.
-- `guarded_tools`: beyond the design document, one row `(session, name)` for each name in the
-  `guard` events of the session, the tools whose calls the guard of its proxy held. They are
-  the names of the user's config: a name here is in `tools_seen` or `session_tools` only when a
-  tool list or a call has it. A value that is no tool name is left out, as an entry of a tool
-  list is; a session has at most `MAX_SESSION_GUARDED` (1000, as many as the config takes)
-  distinct names, and a `guard` line that has a name past the cap is counted once as a skipped
-  line, as is one whose `tools` is not a list.
+- `guarded_tools`: beyond the design document, one row `(session, name, listed)` for each name
+  in the `guard` events of the session, the tools whose calls the guard of its proxy held. They
+  are the names of the user's config: a name here is in `tools_seen` or `session_tools` only
+  when a tool list or a call has it. Every string of 1 to 200 characters that can be encoded is
+  a name here, whatever its characters, so a reader that prints one must make it safe; any other
+  value is left out. `listed` is 1 when an entry of an accepted `tools` event of the session has
+  exactly this `name`, else 0. It is decided from the entries as they stand in the file, every
+  one of them, wherever the `guard` event stands: a name that `session_tools` leaves out, for
+  its characters or for a cap, is listed here all the same. A session has at most
+  `MAX_SESSION_GUARDED` (1000, as many as the config takes) distinct names, and a `guard` line
+  that has a name past the cap is counted once as a skipped line, as is one whose `tools` is not
+  a list.
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
@@ -91,8 +97,9 @@ Tables (a `NULL` is an unknown):
   that some `tools` event of the session listed by name (the names `tools_seen` validates; a
   `tools` event that shrank to a size marker lists none). A session lists at most
   `MAX_SESSION_TOOLS` (2000) distinct names; a `tools` line that has a name past the cap is
-  counted once as a skipped line and the name is dropped everywhere. `tools_seen.listed` is 1
-  exactly for the names that some `session_tools` row holds.
+  counted once as a skipped line and the name is dropped everywhere but in
+  `guarded_tools.listed`. `tools_seen.listed` is 1 exactly for the names that some
+  `session_tools` row holds.
 
 A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
 only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
@@ -187,13 +194,13 @@ SCHEMA = (
     "CREATE TABLE guard_other (session TEXT NOT NULL, cause TEXT NOT NULL, n INTEGER NOT NULL,"
     " PRIMARY KEY (session, cause))",
     "CREATE TABLE guarded_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
-    " PRIMARY KEY (session, name))",
+    " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
 )
 _INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
-_INSERT_GUARDED_TOOL = "INSERT INTO guarded_tools VALUES (?, ?)"
+_INSERT_GUARDED_TOOL = "INSERT INTO guarded_tools VALUES (?, ?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
@@ -375,7 +382,11 @@ class _Open:
 
 @dataclass
 class _Session:
-    """What one session file adds up to."""
+    """What one session file adds up to.
+
+    `guarded` holds each name of a guarded tool and whether a tool list read so far names it.
+    `late` is True when a name was added after a tool list, which was then not compared with it.
+    """
 
     id: str
     started: str | None = None
@@ -389,7 +400,8 @@ class _Session:
     guard: int = 0
     tool_lists: int = 0
     guard_other: dict[str, int] = field(default_factory=dict)
-    guarded: set[str] = field(default_factory=set)
+    guarded: dict[str, int] = field(default_factory=dict)
+    late: bool = False
     client: str | None = None
     client_version: str | None = None
     offered: str | None = None
@@ -559,6 +571,7 @@ class _Session:
         if not isinstance(listed, list):
             return True
         self.tool_lists += 1
+        self._mark_listed(listed)
         seq = _count(event.get("seq"), -1) or 0
         key = (moment or "", self.id, seq)
         dropped = False
@@ -580,18 +593,28 @@ class _Session:
                 found.listing, found.write = key, write
         return not dropped
 
+    def _mark_listed(self, entries: list[Any]) -> None:
+        """Mark the guarded tools that `entries` name: every entry, by its exact `name`."""
+        if not self.guarded:
+            return
+        for entry in entries:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            if isinstance(name, str) and name in self.guarded:
+                self.guarded[name] = 1
+
     def _guarded(self, names: object) -> bool:
         if not isinstance(names, list):
             return False
         dropped = False
         for value in names:
-            name = _tool_name(value)
-            if name is None or name in self.guarded:
+            name = _text(value)
+            if not name or name in self.guarded:
                 continue
             if len(self.guarded) >= MAX_SESSION_GUARDED:
                 dropped = True
             else:
-                self.guarded.add(name)
+                self.guarded[name] = 0
+                self.late = self.late or self.tool_lists > 0
         return not dropped
 
 
@@ -626,7 +649,22 @@ def _pair_id(value: object) -> tuple[object, bool] | None:
 
 
 def _read(handle: Any, name: str) -> _Session | None:
-    """The session in an open file; None when the file is not an acceptable session file."""
+    """The session in an open file; None when the file is not an acceptable session file.
+
+    A file with a name of a guarded tool after a tool list is read again with every such name
+    known from the start, so that each list is compared with all of them. It ends: a name is
+    added by each reading that asks for another, and a session has a bounded number of them.
+    """
+    session = _read_once(handle, name, ())
+    while session is not None and session.late:
+        known = tuple(session.guarded)
+        handle.seek(0)
+        session = _read_once(handle, name, known)
+    return session
+
+
+def _read_once(handle: Any, name: str, known: tuple[str, ...]) -> _Session | None:
+    """One reading of the file from where `handle` stands, with `known` names of guarded tools."""
     session: _Session | None = None
     skipped = 0
     for line in _lines(handle):
@@ -650,6 +688,7 @@ def _read(handle: Any, name: str) -> _Session | None:
             if not acceptable:
                 return None
             session = _Session(name, started=_stamp(event.get("t")))
+            session.guarded = dict.fromkeys(known, 0)
             session.guard = 1 if event.get("guard") is True else 0
             session.see(event)
             continue
@@ -769,7 +808,8 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
         _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
     )
     connection.executemany(
-        _INSERT_GUARDED_TOOL, ((session.id, name) for name in sorted(session.guarded))
+        _INSERT_GUARDED_TOOL,
+        ((session.id, name, listed) for name, listed in sorted(session.guarded.items())),
     )
     connection.executemany(
         _INSERT_CALL,
