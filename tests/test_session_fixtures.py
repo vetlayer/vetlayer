@@ -350,6 +350,23 @@ def test_nothing_of_this_machine_is_in_the_files(script, recorded):
                 assert value not in text, f"{where} {name} holds a value of this machine"
 
 
+# The repository's rule: nothing but the bike shop is ever recorded here
+
+
+def test_only_the_bike_shop_is_recorded_here(server):
+    assert {p.name for p in SESSIONS.iterdir() if p.is_dir() and p.name != "__pycache__"} == {
+        "bikeshop"
+    }
+    loose = {p.name for p in SESSIONS.iterdir() if p.is_file()}
+    assert loose == {".gitignore", "record_bikeshop.py"}
+    names = {t.name for t in anyio.run(server.mcp.list_tools)}
+    for path in committed_paths():
+        for event in read_events(path):
+            if event["kind"] == "tools":
+                assert {t["name"] for t in event["tools"]} <= names
+                assert event.get("unclean", 0) == 0
+
+
 def test_the_salt_is_not_among_the_committed_files():
     assert not list(COMMITTED.rglob("salt"))
     assert not list(SESSIONS.rglob("*.db"))
