@@ -94,7 +94,9 @@ session starts.
   relayed.
 - The lines the proxy writes itself are of three kinds: to the child, a confirmed call (the
   client's call without its token); to the client, the guard's answer to a call it holds
-  (the proposal and its token) or refuses; to the client, a tool list the guard extended.
+  (the proposal and its token) or to a request it refuses (a tool result for a `tools/call`,
+  a JSON-RPC error with the code -32600 for a request of another method); to the client, a
+  tool list the guard extended.
   The first two are the bytes of `Decision.line`, which the guard made once, from the values
   it checked; the proxy writes them as they are and neither reads nor serialises the
   decision's message. The third the proxy makes itself, with `serialise`, from the message
@@ -255,13 +257,15 @@ class GuardCounts:
 
     Every line of the client that the guard decided is let through as it came or is in exactly
     one of the first four counts; a line that was not decided before the session ended is in
-    none of them. `held`, `confirmed` and `refused` count calls: answered with a proposal,
-    forwarded rewritten, answered with a refusal. `dropped` counts lines that were neither
-    forwarded nor answered. `lists_extended` counts `tools/list` answers the client got extended,
-    `tools_left` the entries of guarded tools that were not extended, and `lists_as_sent` the
-    answers relayed as the server sent them because they could not be read or were over the
-    line cap. An answer that no strict reader reads, such as an object with a repeated key, has
-    no id to match a request by: it is relayed as sent and is in none of the counts.
+    none of them. `held` and `confirmed` count calls: answered with a proposal, forwarded
+    rewritten. `refused` counts requests answered with a refusal: a tool result for a
+    `tools/call`, a JSON-RPC error (-32600) for a request of another method. `dropped` counts
+    lines that were neither forwarded nor answered. `lists_extended` counts `tools/list` answers
+    the client got extended, `tools_left` the entries of guarded tools that were not extended,
+    and `lists_as_sent` the answers relayed as the server sent them because they could not be
+    read or were over the line cap. An answer that no strict reader reads, such as an object
+    with a repeated key, has no id to match a request by: it is relayed as sent and is in none
+    of the counts.
     """
 
     held: int = 0

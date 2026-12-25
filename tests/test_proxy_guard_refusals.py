@@ -235,6 +235,17 @@ def test_lookalike_a_call_spelled_almost_right_is_refused(shop, what):
     assert outcome.guard == GuardCounts(refused=1)
 
 
+def test_lookalike_a_ping_with_a_key_spelled_almost_right_is_one_refused_request(shop):
+    """A request that is no call is answered with a JSON-RPC error, and counted as refused."""
+    with shop.start() as session:
+        session.works(100)
+        session.refused(line({**ping(1), "Method": "x"}), 1, "lookalike")
+        assert json.loads(session.shown[-1])["error"]["code"] == -32600
+        session.works(101)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(refused=1)
+
+
 def test_used_a_token_a_refusal_spent_confirms_nothing(shop):
     with shop.start() as session:
         session.works(100)
