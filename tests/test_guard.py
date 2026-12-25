@@ -980,10 +980,11 @@ def test_an_unguarded_call_needs_no_readable_id(request_id):
     assert made.forwarded_calls == 2
 
 
-def test_the_token_parameter_means_nothing_on_an_unguarded_tool():
+def test_an_unguarded_call_with_the_exact_token_parameter_is_forwarded():
     made = make()
-    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": "x", "Confirm_Token": 1})))
-    assert made.forwarded_calls == 1
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": "x", "status": "open"})))
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": None})))
+    assert made.forwarded_calls == 2
 
 
 def test_at_the_cap_an_unguarded_call_is_refused():
@@ -1572,14 +1573,219 @@ def test_a_token_presented_beside_a_lookalike_of_its_key_is_refused_and_spent(ke
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-def test_a_token_under_a_lookalike_of_its_key_alone_is_refused_and_not_spent():
-    """The guard reads a token only under its exact key, so this call presented none."""
+@pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
+def test_a_token_under_a_lookalike_of_its_key_alone_is_refused_and_spent(key):
+    """A call presents a token under the token parameter and under every key that looks like
+    it."""
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
-    decision = made.decide(call("delete_ticket", {**ARGS, "Confirm_Token": tokens.token(0)}))
+    decision = made.decide(call("delete_ticket", {**ARGS, key: tokens.token(0)}))
     assert_refused(decision, "lookalike")
-    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+# The spending step: a token is spent by any call that presents it
+
+
+def _named(name: object):
+    def change(message: dict) -> object:
+        message["params"]["name"] = name
+        return message
+
+    return change
+
+
+def _with(key: str, value: object, inner: bool = False):
+    def change(message: dict) -> object:
+        (message["params"] if inner else message)[key] = value
+        return message
+
+    return change
+
+
+def _moved(old: str, new: str, inner: bool = False):
+    def change(message: dict) -> object:
+        target = message["params"] if inner else message
+        target[new] = target.pop(old)
+        return message
+
+    return change
+
+
+def _under(key: str):
+    def change(message: dict) -> object:
+        arguments = message["params"]["arguments"]
+        arguments[key] = arguments.pop("confirm_token")
+        return message
+
+    return change
+
+
+def _without(key: str, inner: bool = False):
+    def change(message: dict) -> object:
+        del (message["params"] if inner else message)[key]
+        return message
+
+    return change
+
+
+# What is done to a correct confirmation, and what the guard then decides: a cause for a
+# refusal that is answered, "drop:" and a cause for one that is dropped, "forward" for a
+# message that is no call, or "forward call".
+PRESENTING = {
+    "a look-alike name": (_named("Delete_Ticket"), "lookalike"),
+    "a look-alike method": (_with("method", "Tools/Call"), "lookalike"),
+    "a look-alike top-level key beside the real one": (_with("ID", 5), "lookalike"),
+    "a look-alike key in params beside the real one": (_with("Name", "x", True), "lookalike"),
+    "a call of an unguarded tool": (_named("get_tickets"), "forward call"),
+    "a batch": (lambda message: [message], "drop:unreadable"),
+    "a batch behind a ping": (
+        lambda message: [{"jsonrpc": "2.0", "id": 9, "method": "ping"}, message],
+        "drop:unreadable",
+    ),
+    "a look-alike of the token key": (_under("Confirm_Token"), "lookalike"),
+    "a look-alike of the token key on an unguarded tool": (
+        lambda message: _named("get_tickets")(_under("CONFIRM_TOKEN")(message)),
+        "lookalike",
+    ),
+    "params under a look-alike key": (_moved("params", "Params"), "lookalike"),
+    "arguments under a look-alike key": (_moved("arguments", "Arguments", True), "lookalike"),
+    "arguments under a look-alike key beside the real one": (
+        lambda message: _with("ARGUMENTS", dict(message["params"]["arguments"]), True)(message),
+        "lookalike",
+    ),
+    "another method": (_with("method", "ping"), "forward"),
+    "no method": (_without("method"), "forward"),
+    "a name in a list": (_named(["delete_ticket"]), "unreadable"),
+    "no name": (_without("name", True), "unreadable"),
+    "no readable id": (_with("id", None), "drop:unreadable"),
+    "no id on an unguarded tool": (
+        lambda message: _named("get_tickets")(_without("id")(message)),
+        "forward call",
+    ),
+}
+
+
+@pytest.mark.parametrize("how", PRESENTING)
+def test_a_token_is_spent_by_any_call_that_presents_it(how):
+    change, expected = PRESENTING[how]
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(change(confirming("delete_ticket", ARGS, tokens.token(0))))
+    if expected.startswith("forward"):
+        assert_forwarded(decision)
+    elif expected.startswith("drop:"):
+        assert_dropped(decision, expected.removeprefix("drop:"))
+    else:
+        assert_refused(decision, expected, 2)
+    assert repr(made).startswith("Guard(outstanding=0, spent=1, ")
+    # The correct confirmation comes too late, whatever became of the first line.
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3)), "used", 3)
+    assert made.forwarded_calls == (1 if expected == "forward call" else 0)
+
+
+def test_a_token_on_an_unguarded_call_is_dead_when_the_upstream_sees_it():
+    """The call is forwarded as the client sent it, token and all; the token confirms nothing
+    any more, so whoever reads it upstream holds nothing."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": tokens.token(0)})))
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=1, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+def test_every_token_a_call_presents_is_spent_and_one_presented_twice_is_spent_once():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    for _ in range(4):
+        hold(made)
+    both = {"confirm_token": tokens.token(0), "Confirm_Token": tokens.token(1)}
+    assert_refused(made.decide(call("delete_ticket", {**ARGS, **both})), "lookalike")
+    assert repr(made) == "Guard(outstanding=2, spent=2, forwarded_calls=0, dropped=0)"
+    twice = {"confirm_token": tokens.token(2), "CONFIRM_TOKEN": tokens.token(2)}
+    assert_refused(made.decide(call("delete_ticket", {**ARGS, **twice})), "lookalike")
+    assert repr(made) == "Guard(outstanding=1, spent=3, forwarded_calls=0, dropped=0)"
+    batch = [call("get_tickets", {"confirm_token": tokens.token(3)}), 5, "x"]
+    assert_dropped(made.decide(batch), "unreadable")
+    assert repr(made) == "Guard(outstanding=0, spent=4, forwarded_calls=0, dropped=1)"
+    for number in range(4):
+        again = made.decide(confirming("delete_ticket", ARGS, tokens.token(number)))
+        assert_refused(again, "used", 2)
+
+
+def test_a_batch_without_a_call_that_presents_a_token_is_forwarded_and_the_token_is_spent():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
+    carrier = {**ping, "params": {"arguments": {"confirm_token": tokens.token(0)}}}
+    assert_forwarded(made.decide([ping, carrier]))
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+NOT_PRESENTING = {
+    "the token deeper in an argument": lambda token: call(
+        "get_tickets", {"filter": {"confirm_token": token}}
+    ),
+    "the token in a list": lambda token: call("get_tickets", {"confirm_token": [token]}),
+    "the token under another name": lambda token: call("get_tickets", {"token": token}),
+    "the token as an argument name": lambda token: call("get_tickets", {token: "confirm_token"}),
+    "the token in params": lambda token: call("get_tickets", {}, confirm_token=token),
+    "the token in _meta": lambda token: call("get_tickets", {}, _meta={"confirm_token": token}),
+    "the token at the top": lambda token: {**call("get_tickets", {}), "confirm_token": token},
+    "the token in a response": lambda token: {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {"arguments": {"confirm_token": token}},
+    },
+    "a str subclass": lambda token: call("get_tickets", {"confirm_token": StrSub(token)}),
+    "arguments of a subclass": lambda token: call("get_tickets", DictSub(confirm_token=token)),
+    "a batch inside a batch": lambda token: [[5, call("list_tickets", {"confirm_token": token})]],
+}
+
+
+@pytest.mark.parametrize("how", NOT_PRESENTING)
+def test_a_token_is_presented_only_as_the_token_argument_of_a_message(how):
+    """The spending step reads `params.arguments` of a message, or of each message at the top
+    of a batch, and nothing else."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(NOT_PRESENTING[how](tokens.token(0)))
+    assert decision.guard in (None, "refused")
+    assert repr(made).startswith("Guard(outstanding=1, spent=0, ")
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 2))
+
+
+def test_a_line_no_strict_reader_read_spends_nothing():
+    """The exception to the rule: the guard reads nothing out of such a line, not even a
+    token."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    good = serialise(confirming("delete_ticket", ARGS, tokens.token(0)))[:-1]
+    assert_dropped(made.decide_line(good + b" " * 300 + b"\n", 300), "unreadable")
+    assert_dropped(made.decide_line(good[:-1] + b',"x":1,"x":2}\n', 65536), "unreadable")
+    assert_dropped(made.decide_line(good + b" trailing\n", 65536), "unreadable")
+    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=3)"
+    assert made.decide_line(good + b"\n", 65536).kind == "rewrite"
+
+
+@pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
+@pytest.mark.parametrize("name", ["get_tickets", "delete_ticket", "anything_else"])
+def test_an_argument_that_looks_like_the_token_parameter_is_refused_on_every_call(key, name):
+    made = make()
+    decision = made.decide(call(name, {"status": "open", key: MARK}))
+    assert_refused(decision, "lookalike")
+    assert decision.tool == (name if name in GUARDED else None)
+    assert MARK not in repr(decision.message)
+    assert_dropped(made.decide(call(name, {key: 1}, request_id=None)), "lookalike")
+    assert made.forwarded_calls == 0
 
 
 def test_a_token_outside_the_arguments_is_not_a_token():

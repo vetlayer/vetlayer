@@ -19,56 +19,78 @@ The decision
 
 The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
 refuses one thing and passes whatever it is not about, so no check does the work of another,
-and a call is forwarded only when every check on its way passed. No flag, option or setting
-turns a check off. The rows, in order:
+and a call is forwarded only when every check on its way passed. One of them,
+`_check_single_use`, refuses nothing itself: it is the step that spends a presented token. No
+flag, option or setting turns a check off. The rows, in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
-   have) is dropped, cause `unreadable`. No id is read out of such a line. `BLANK` is forwarded.
+   have) is dropped, cause `unreadable`. No id is read out of such a line, and no token.
+   `BLANK` is forwarded.
 2. A bare JSON scalar is forwarded.
-3. A batch (a `list`) is dropped, cause `unreadable`, when any element, at any depth of nested
-   lists, is a dict with a look-alike of a top-level key or a `method` that is or looks like
-   `tools/call`, or is a value no parser produces (a type JSON does not have, a list met
-   twice). Any other batch is forwarded. A batch is never answered and never rewritten.
-4. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
+3. A batch (a `list`): first the spending step of row 4 runs for every element at the top of
+   the batch. Then the batch is dropped, cause `unreadable`, when any element, at any depth of
+   nested lists, is a dict with a look-alike of a top-level key or a `method` that is or looks
+   like `tools/call`, or a dict whose `method` is of a type JSON does not have, or is a value
+   no parser produces (a type JSON does not have, a list met twice). Any other batch is
+   forwarded. A batch is never answered and never rewritten.
+4. The spending step. A token is spent by any message that presents it, whatever the message
+   is and whatever becomes of it: accepted, refused, dropped or forwarded. A message presents
+   a token when it is exactly a dict and the token stands in it under `params`, then
+   `arguments`, then the token parameter, each of the three spelled exactly or as a
+   look-alike, the first two being exactly dicts and the token exactly a str. Every
+   outstanding proposal whose token is presented is spent now, before anything else is
+   decided. So a token is spent by a call of a tool that is not guarded (the call is then
+   forwarded with a token that is dead), by a call with a look-alike name, method or key, by a
+   message of another method, and by a message at the top of a batch. A token anywhere else
+   in a message is not presented: deeper inside an argument, outside `arguments`, in a batch
+   inside a batch.
+5. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
    being it is refused, cause `lookalike`.
-5. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
-   message with any other `method`, or with none, is forwarded: the guard reads `tools/call`
+6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
+   message with any other `method`, or with none, is forwarded: the guard decides `tools/call`
    and nothing else, so responses, notifications and every other request pass.
-6. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
+7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
-   `params` has a key that looks like `name` or `arguments` without being it. Absent arguments
-   are `{}`.
-7. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
+   `params` has a key that looks like `name` or `arguments` without being it. The look-alike
+   is named before a `name` that is missing or of another type. Absent arguments are `{}`.
+8. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
    an unguarded tool whose name folds to a guarded name cannot be called while the guard is on.
-8. A call of a tool that is not guarded is refused, cause `cap`, when the session has forwarded
-   `max_calls` calls; otherwise it is counted and forwarded as the bytes the client sent. It
-   needs no readable id.
-9. A call that names a guarded tool exactly:
+9. A call that names a guarded tool exactly is refused, cause `unreadable`, when a value
+   anywhere in the message, at any depth, is not exactly a dict with keys that are exactly
+   str, a list, a str, an int, a float, a bool or None, or when a dict or list is met twice.
+   No parser produces either, and the guard reads a guarded call three times (to show it, to
+   bind it and to write it), so each read must give the same.
+10. A call, guarded or not, with an argument that looks like the token parameter without
+    being it is refused, cause `lookalike`. A call of a tool that is not guarded may carry the
+    token parameter itself.
+11. A call of a tool that is not guarded is refused, cause `cap`, when the session has
+    forwarded `max_calls` calls; otherwise it is counted and forwarded as the bytes the client
+    sent. It needs no readable id.
+12. A call that names a guarded tool exactly:
 
-   a. When the value of the token parameter is exactly a str and is the token of an outstanding
-      proposal, that proposal is spent now, before anything else is decided: a token is spent by
-      any call that presents it, accepted or refused. A token is read only from the token
-      parameter of `arguments`.
-   b. A value anywhere in the message, at any depth, that is not exactly a dict with keys that
-      are exactly str, a list, a str, an int, a float, a bool or None, or a dict or list that
-      is met twice: `unreadable`. No parser produces either, and the guard reads a guarded
-      call three times (to show it, to bind it and to write it), so each read must give the
-      same.
-   c. An argument that looks like the token parameter without being it: `lookalike`.
-   d. No readable id: the line is dropped, cause `unreadable`.
-   e. The cap is reached: `cap`.
-   f. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
-   g. No token parameter among the arguments: the call is held. The guard makes a token, keeps
-      it with the tool, the digest of the arguments and the time, and answers the client with
-      the proposal and the token. At most 32 proposals are outstanding; the oldest goes, and its
-      token is then unknown, not used. A held call does not count toward the cap.
-   h. The value is not the token of an outstanding proposal: `used` when it is a str whose
-      SHA-256 is in the memory of spent tokens, else `unknown_token`.
-   i. The proposal was made for another tool: `other_tool`.
-   j. The proposal was made for other arguments: `other_arguments`.
-   k. The proposal is `expires_s` old or older on the clock: `expired`.
-   l. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
+    a. No readable id: the line is dropped, cause `unreadable`.
+    b. The cap is reached: `cap`.
+    c. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
+    d. No token parameter among the arguments: the call is held. The guard makes a token,
+       keeps it with the tool, the digest of the arguments and the time, and answers the
+       client with the proposal and the token. At most 32 proposals are outstanding; the
+       oldest goes, and its token is then unknown, not used. A held call does not count
+       toward the cap. A hold that fails on the way (the clock, the token, the proposal)
+       leaves no proposal behind.
+    e. The value of the token parameter is not the token of a proposal that was outstanding
+       when the call arrived: `used` when it is a str whose SHA-256 is in the memory of spent
+       tokens, else `unknown_token`.
+    f. The proposal was made for another tool: `other_tool`.
+    g. The proposal was made for other arguments: `other_arguments`.
+    h. The proposal is `expires_s` old or older on the clock: `expired`.
+    i. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
+
+    From row e on, the proposal has already been spent by row 4, so every one of these
+    refusals, and a fault in any of them, costs the token.
+
+Two things are not spent, because nothing is read out of them: a token in a line no strict
+reader read (row 1), and a token in a message the guard failed on before it reached row 4.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
@@ -277,6 +299,15 @@ def _member(mapping: object, key: str) -> Any:
     if type(mapping) is dict and key in mapping:
         return mapping[key]
     return _ABSENT
+
+
+def _alike(mapping: object, name: str) -> list[Any]:
+    """The values of `mapping` under `name` and under every key that looks like it, when
+    `mapping` is exactly a dict; else none."""
+    if type(mapping) is not dict:
+        return []
+    folded = fold(name)
+    return [value for key, value in mapping.items() if type(key) is str and fold(key) == folded]
 
 
 def _readable_id(message: object) -> bool:
@@ -763,11 +794,14 @@ class Guard:
         if not self._check_ambiguous_line(message):
             return self._drop("unreadable")
         if type(message) is list:
+            for item in message:
+                self._spend_presented(item)
             if not self._check_batch(message):
                 return self._drop("unreadable")
             return _FORWARD
         if type(message) is not dict:
             return _FORWARD
+        presented = self._spend_presented(message)
         if not self._check_lookalike_message_key(message):
             return self._refuse("lookalike", message)
         method = _member(message, "method")
@@ -787,27 +821,51 @@ class Guard:
         name = _member(params, "name")
         if not self._check_lookalike_name(name):
             return self._refuse("lookalike", message)
-        if type(name) is str and name in self._config.tools:
-            return self._guarded(message, params, name)
+        arguments = _member(params, "arguments")
+        if type(arguments) is not dict:
+            arguments = {}
+        tool = name if type(name) is str and name in self._config.tools else None
+        if tool is not None and not self._check_values_exact(message):
+            return self._refuse("unreadable", message, tool)
+        if not self._check_lookalike_token_key(arguments):
+            return self._refuse("lookalike", message, tool)
+        if tool is not None:
+            return self._guarded(message, params, tool, arguments, presented)
         if not self._check_cap():
             return self._refuse("cap", message)
         self._forwarded_calls += 1
         return _FORWARD
 
-    def _guarded(self, message: dict[Any, Any], params: Any, tool: str) -> Decision:
-        """Row 9: a call that names a guarded tool exactly."""
-        token_param = self._config.token_param
-        arguments = _member(params, "arguments")
-        if type(arguments) is not dict:
-            arguments = {}
-        value = _member(arguments, token_param)
-        entry = self._find(value)
-        if not self._check_single_use(entry):
-            return self._refuse("used", message, tool)
-        if not self._check_values_exact(message):
-            return self._refuse("unreadable", message, tool)
-        if not self._check_lookalike_token_key(arguments):
-            return self._refuse("lookalike", message, tool)
+    def _spend_presented(self, message: object) -> dict[str, _Entry]:
+        """The spending step: every outstanding proposal whose token `message` presents is
+        spent, and returned under its token.
+
+        A message presents a token when it is exactly a dict and the token is exactly a str
+        that stands in it under `params`, then `arguments`, then the token parameter, each of
+        the three spelled exactly or as a look-alike, and each of the first two exactly a
+        dict. What the message is, and what becomes of it, plays no part.
+        """
+        spent: dict[str, _Entry] = {}
+        for params in _alike(message, "params"):
+            for arguments in _alike(params, "arguments"):
+                for value in _alike(arguments, self._config.token_param):
+                    entry = self._find(value)
+                    if entry is not None:
+                        self._check_single_use(entry)
+                        spent[value] = entry
+        return spent
+
+    def _guarded(
+        self,
+        message: dict[Any, Any],
+        params: dict[Any, Any],
+        tool: str,
+        arguments: dict[str, Any],
+        presented: dict[str, _Entry],
+    ) -> Decision:
+        """A call that names a guarded tool exactly and can be read one way only."""
+        value = _member(arguments, self._config.token_param)
+        entry = presented.get(value) if type(value) is str else None
         if not self._check_readable_id(message):
             return self._refuse("unreadable", message, tool)
         if not self._check_cap():
@@ -906,8 +964,9 @@ class Guard:
                 return "used"
         return "unknown_token"
 
-    # The checks. Each returns True for a line it lets pass, but for the first, which returns
-    # the refusal a failure of the guard itself gets.
+    # The checks. Each returns True for a line it lets pass, but for two: the first returns the
+    # refusal a failure of the guard itself gets, and `_check_single_use` returns nothing,
+    # because it refuses nothing: it is the step that spends.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
@@ -997,18 +1056,19 @@ class Guard:
         cap = self._config.max_calls
         return cap is None or self._forwarded_calls < cap
 
-    def _check_single_use(self, entry: _Entry | None) -> bool:
-        """A proposal whose token was presented is spent now, before anything else about the
-        call is decided: it leaves the outstanding ones, and the SHA-256 of its token joins
-        the memory of spent tokens (at most MAX_SPENT, oldest out). True when the proposal was
-        outstanding until now, or when no proposal was named."""
-        if entry is None:
-            return True
-        removed = self._outstanding.pop(entry.serial, None)
+    def _check_single_use(self, entry: _Entry) -> None:
+        """A token works once: the proposal whose token a message presented is spent. It
+        leaves the outstanding ones, and the SHA-256 of its token joins the memory of spent
+        tokens (at most MAX_SPENT, oldest out).
+
+        This refuses nothing itself. It runs before anything about the message is decided,
+        and it is what makes every later presentation of the token a refusal, whatever became
+        of this one.
+        """
+        del self._outstanding[entry.serial]
         self._spent[hashlib.sha256(entry.token).digest()] = None
         while len(self._spent) > MAX_SPENT:
             del self._spent[next(iter(self._spent))]
-        return removed is entry
 
     def _check_values_exact(self, message: object) -> bool:
         """Every value of the message, at any depth, is exactly a dict whose keys are exactly
@@ -1039,7 +1099,8 @@ class Guard:
         return True
 
     def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
-        """No argument of a guarded call looks like the token parameter without being it."""
+        """No argument of a call, guarded or not, looks like the token parameter without being
+        it."""
         return not lookalike(arguments, (self._config.token_param,))
 
     def _check_readable_id(self, message: object) -> bool:
@@ -1055,7 +1116,8 @@ class Guard:
         return value is not _ABSENT
 
     def _check_token_known(self, value: object, entry: _Entry | None) -> bool:
-        """A presented value is the token of a proposal that was outstanding."""
+        """A presented value is the token of a proposal that was outstanding when the call
+        arrived."""
         return value is _ABSENT or entry is not None
 
     def _check_tool_bound(self, entry: _Entry | None, tool: str) -> bool:

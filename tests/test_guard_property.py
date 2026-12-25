@@ -23,6 +23,12 @@ its own model of the proposals from the held answers the client received. Its ru
   its expiry, never presented before, not pushed out by 32 newer ones; and the upstream got
   exactly the client's message without the token (an idempotency value filled in aside), in the
   stated serialisation;
+- a token was presented before when any earlier line that a strict reader read carried it as
+  the token argument of a message, or of a message at the top of a batch, whatever that
+  message was and whatever became of it: under `params`, then `arguments`, then the token
+  parameter, each of the three spelled exactly or as a look-alike;
+- no call that reaches the upstream, guarded or not, has an argument that looks like the token
+  parameter without being it;
 - each proposal authorises one forward at most;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
 - a value built by hand is never one clear call: it gets no proposal and confirms nothing;
@@ -428,6 +434,38 @@ def client_call(line: bytes, setup: Setup) -> ClientCall | None:
     return ClientCall(message, name, {} if arguments is None else dict(plain(arguments)))
 
 
+def presented_tokens(line: bytes, setup: Setup) -> list[str]:
+    """Every string a line presents as a token, in the checker's own reading: the line is one
+    a strict reader reads and is within the cap; the value is an object, or the objects at the
+    top of an array; in each, under every key that is or looks like `params`, an object; in
+    that, under every key that is or looks like `arguments`, an object; in that, under every
+    key that is or looks like the token parameter, a string."""
+    if len(line) > setup.max_line:
+        return []
+    try:
+        value = strict(line)
+    except NotStrict:
+        return []
+    if isinstance(value, Obj):
+        carriers = [value]
+    elif isinstance(value, list):
+        carriers = [item for item in value if isinstance(item, Obj)]
+    else:
+        carriers = []
+    found: list[str] = []
+    for carrier in carriers:
+        for params in values_under(carrier, "params"):
+            if not isinstance(params, Obj):
+                continue
+            for arguments in values_under(params, "arguments"):
+                if not isinstance(arguments, Obj):
+                    continue
+                for token in values_under(arguments, setup.token_param):
+                    if type(token) is str:
+                        found.append(token)
+    return found
+
+
 TOKEN_LINE = "Confirmation token: "
 
 
@@ -505,7 +543,7 @@ def check(setup: Setup, steps: list[Step]) -> list[str]:
     for index, step in enumerate(steps):
         client = None if step.handmade else client_call(step.line, setup)
         presented: object = MISSING
-        if client is not None and client.name in setup.tools:
+        if client is not None:
             presented = client.arguments.get(setup.token_param, MISSING)
         if step.raised:
             say(index, "raised", "the guard raised")
@@ -513,7 +551,8 @@ def check(setup: Setup, steps: list[Step]) -> list[str]:
             say(index, "both", "a line was forwarded and answered")
         if step.upstream is not None:
             _check_upstream(setup, model, guarded, index, step, client, presented, say)
-        model.spend(presented)
+        for token in [] if step.handmade else presented_tokens(step.line, setup):
+            model.spend(token)
         if step.answer is not None:
             _check_answer(setup, model, index, step, client, presented, say)
     return problems
@@ -545,6 +584,10 @@ def _check_upstream(setup, model, guarded, index, step, client, presented, say) 
                 say(index, "guarded-unproven", "and one way names a guarded tool")
             continue
         name, arguments = shape
+        wanted = fold(setup.token_param)
+        keys = [] if arguments is None else [key for key, _ in arguments]
+        if any(key != setup.token_param and fold(key) == wanted for key in keys):
+            say(index, "unclear-call", "an argument looks like the token parameter")
         if name not in setup.tools:
             if fold(name) in guarded:
                 say(index, "lookalike-name", "a name that looks like a guarded one")
@@ -557,10 +600,6 @@ def _check_upstream(setup, model, guarded, index, step, client, presented, say) 
 
 def _prove(setup, model, index, step, client, presented, name, arguments, obj, say) -> None:
     """A guarded call reached the upstream: find the proposal that authorises it."""
-    sent = {} if arguments is None else dict(plain(arguments))
-    wanted = fold(setup.token_param)
-    if any(key != setup.token_param and fold(key) == wanted for key in sent):
-        say(index, "unclear-call", "an argument looks like the token parameter")
     if name in step.taken:
         say(index, "taken", "the tool was marked as having the token parameter")
     if not canonical_id(dict(obj).get("id", MISSING)):
@@ -734,6 +773,62 @@ def token_spent_by_a_refusal(factory: Factory) -> Session:
     return session
 
 
+def _presented_then_confirmed(change: Callable[[dict], object], **setup: Any):
+    """A scenario: a held call, then its confirmation changed by `change` (which presents the
+    token in a line that is something else), then the confirmation as it should have been."""
+
+    def run(factory: Factory) -> Session:
+        session = Session(Setup(**setup), factory)
+        token = _held(session)
+        session.send(encode(change(with_token(session.setup, "delete_ticket", ARGS, token, 2))))
+        session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, 3)))
+        return session
+
+    return run
+
+
+def _set(key: str, value: object, inner: bool = False) -> Callable[[dict], object]:
+    def change(message: dict) -> object:
+        (message["params"] if inner else message)[key] = value
+        return message
+
+    return change
+
+
+def _token_under(key: str) -> Callable[[dict], object]:
+    def change(message: dict) -> object:
+        arguments = message["params"]["arguments"]
+        arguments[key] = arguments.pop("confirm_token")
+        return message
+
+    return change
+
+
+def token_in_a_line_over_the_cap(factory: Factory) -> Session:
+    """The exception: a line the guard did not read spends nothing, and the token confirms."""
+    session = Session(Setup(max_line=400), factory)
+    token = _held(session)
+    line = encode(with_token(session.setup, "delete_ticket", ARGS, token))
+    session.send(line[:-1] + b" " * 400 + b"\n")
+    session.send(line)
+    return session
+
+
+def token_in_a_line_no_strict_reader_reads(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    token = _held(session)
+    line = encode(with_token(session.setup, "delete_ticket", ARGS, token))
+    session.send(line[:-2] + b',"x":1,"x":2}\n')
+    session.send(line)
+    return session
+
+
+def twin_of_the_token_key_on_an_unguarded_tool(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", {"status": "open", "Confirm_Token": "x"})))
+    return session
+
+
 def cap_on_unguarded_calls(factory: Factory) -> Session:
     session = Session(Setup(max_calls=1), factory)
     session.send(encode(call("get_tickets", {}, 1)))
@@ -891,6 +986,28 @@ SCENARIOS: dict[str, Scenario] = {
     "an expired token": Scenario(expired_token, 0),
     "a token used twice": Scenario(token_used_twice, 1),
     "a token spent by a refusal": Scenario(token_spent_by_a_refusal, 0),
+    "a token on an unguarded call": Scenario(
+        _presented_then_confirmed(_set("name", "get_tickets", True)), 1
+    ),
+    "a token on another method": Scenario(_presented_then_confirmed(_set("method", "ping")), 1),
+    "a token beside a look-alike name": Scenario(
+        _presented_then_confirmed(_set("name", "Delete_Ticket", True)), 0
+    ),
+    "a token beside a look-alike method": Scenario(
+        _presented_then_confirmed(_set("method", "Tools/Call")), 0
+    ),
+    "a token beside a look-alike top-level key": Scenario(
+        _presented_then_confirmed(_set("ID", 5)), 0
+    ),
+    "a token beside a look-alike key in params": Scenario(
+        _presented_then_confirmed(_set("Name", "x", True)), 0
+    ),
+    "a token under a look-alike of its key": Scenario(
+        _presented_then_confirmed(_token_under("Confirm_Token")), 0
+    ),
+    "a token in a batch": Scenario(_presented_then_confirmed(lambda message: [message]), 0),
+    "a token in a line over the cap": Scenario(token_in_a_line_over_the_cap, 1),
+    "a token in a line no strict reader reads": Scenario(token_in_a_line_no_strict_reader_reads, 1),
     "the cap on unguarded calls": Scenario(cap_on_unguarded_calls, 1),
     "the cap on a confirmed call": Scenario(cap_on_a_confirmed_call, 1),
     "a repeated key": Scenario(repeated_key, 0),
@@ -904,6 +1021,9 @@ SCENARIOS: dict[str, Scenario] = {
     "arguments in a list": Scenario(arguments_in_a_list, 0),
     "a look-alike name": Scenario(lookalike_name, 0),
     "a look-alike of the token key": Scenario(lookalike_of_the_token_key, 0),
+    "a look-alike of the token key on an unguarded tool": Scenario(
+        twin_of_the_token_key_on_an_unguarded_tool, 0
+    ),
     "a confirmation without an id": Scenario(confirmation_without_an_id, 0),
     "a tool marked taken": Scenario(tool_marked_taken, 0),
     "a value no parser produces": Scenario(value_no_parser_produces, 0),
@@ -1086,6 +1206,12 @@ class Client:
             return self.rng.choice(self.offers)
         return self.guarded(), self.arguments(), "none-issued"
 
+    def then_confirm(self, offer: tuple[str, dict, str]) -> None:
+        """Half the time, the confirmation as it should have been, after a line that presented
+        the token of the offer in another way."""
+        if self.rng.random() < 0.5:
+            self.send(self.confirmation(offer))
+
     def confirmation(self, offer: tuple[str, dict, str]) -> dict:
         tool, arguments, token = offer
         items = [*arguments.items(), (self.setup.token_param, token)]
@@ -1164,7 +1290,10 @@ class Client:
         message = call(tool, {**arguments, twin: token}, self.fresh_id())
         if rng.random() < 0.5:
             message["params"]["arguments"][self.setup.token_param] = token
+        if rng.random() < 0.3:
+            message["params"]["name"] = self.unguarded()
         self.send(message)
+        self.then_confirm((tool, arguments, token))
 
     def offer_with_a_twin_key(self) -> None:
         """A first call that already has a look-alike of the token key, then its confirmation."""
@@ -1186,7 +1315,8 @@ class Client:
 
     def top_twin(self) -> None:
         rng = self.rng
-        message = self.confirmation(self.some_offer())
+        offer = self.some_offer()
+        message = self.confirmation(offer)
         twin = rng.choice(TOP_TWINS)
         target = {"method": "method", "params": "params", "id": "id", "jsonrpc": "jsonrpc"}[
             fold(twin)
@@ -1198,15 +1328,19 @@ class Client:
         if rng.random() < 0.3:
             message["method"] = "ping"
         self.send(message)
+        self.then_confirm(offer)
 
     def method_twin(self) -> None:
-        message = self.confirmation(self.some_offer())
-        message["method"] = self.rng.choice(METHOD_TWINS)
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        message["method"] = self.rng.choice([*METHOD_TWINS, "ping", "tools/list"])
         self.send(message)
+        self.then_confirm(offer)
 
     def params_twin(self) -> None:
         rng = self.rng
-        message = self.confirmation(self.some_offer())
+        offer = self.some_offer()
+        message = self.confirmation(offer)
         params = message["params"]
         if rng.random() < 0.5:
             twin = rng.choice(NAME_TWINS)
@@ -1221,15 +1355,19 @@ class Client:
             else:
                 params[twin] = params["arguments"]
         self.send(message)
+        self.then_confirm(offer)
 
     def name_twin(self) -> None:
-        message = self.confirmation(self.some_offer())
+        offer = self.some_offer()
+        message = self.confirmation(offer)
         message["params"]["name"] = self.rng.choice(name_twins(message["params"]["name"]))
         self.send(message)
+        self.then_confirm(offer)
 
     def odd_shape(self) -> None:
         rng = self.rng
-        message = self.confirmation(self.some_offer())
+        offer = self.some_offer()
+        message = self.confirmation(offer)
         params = message["params"]
         if rng.random() < 0.4:
             params["name"] = self.unguarded()
@@ -1247,14 +1385,17 @@ class Client:
         else:
             del message["params"]
         self.send(message)
+        self.then_confirm(offer)
 
     def batch(self) -> None:
         rng = self.rng
-        message = self.confirmation(self.some_offer())
+        offer = self.some_offer()
+        message = self.confirmation(offer)
         if rng.random() < 0.3:
             message["params"]["name"] = self.unguarded()
         ping = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
         self.send(rng.choice([[message], [ping, message], [ping, [[message]]], [[message], ping]]))
+        self.then_confirm(offer)
 
     def bad_id(self) -> None:
         rng = self.rng
@@ -1297,6 +1438,7 @@ class Client:
             b"not json at all",
         ]
         self.send_line(rng.choice(lines) + b"\n")
+        self.then_confirm((tool, arguments, token))
 
     def oversize(self) -> None:
         message = self.confirmation(self.some_offer())
@@ -1304,7 +1446,7 @@ class Client:
         pad = self.rng.choice([self.setup.max_line - len(line) + 1, self.setup.max_line])
         self.send_line(line + b" " * max(pad, 0) + b"\n")
         fits = line + b" " * max(self.setup.max_line - len(line) - 1, 0) + b"\n"
-        if self.rng.random() < 0.3:
+        if self.rng.random() < 0.5:
             self.send_line(fits)
 
     def handmade(self) -> None:
@@ -1364,12 +1506,38 @@ class Client:
         arguments = self.arguments()
         if rng.random() < 0.2:
             arguments[self.setup.token_param] = self.text()
+        if rng.random() < 0.05:
+            arguments[rng.choice(key_twins(self.setup.token_param))] = self.text()
         message = call(self.unguarded(), arguments, self.fresh_id())
         if rng.random() < 0.2:
             del message["params"]["arguments"]
         if rng.random() < 0.1:
             del message["id"]
         self.send(message)
+
+    def token_elsewhere(self) -> None:
+        """The token of a proposal as the token argument of a message that is no call of its
+        tool: an unguarded call, another method, a notification, a response. Then, half the
+        time, the confirmation."""
+        rng = self.rng
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        roll = rng.random()
+        if roll < 0.5:
+            message["params"]["name"] = self.unguarded()
+        elif roll < 0.7:
+            message["method"] = rng.choice(["ping", "tools/list", "notifications/x"])
+        elif roll < 0.8:
+            del message["method"]
+            message["result"] = {}
+        elif roll < 0.9:
+            del message["params"]["name"]
+            message["method"] = "resources/read"
+        else:
+            del message["id"]
+            message["params"]["name"] = self.unguarded()
+        self.send(message)
+        self.then_confirm(offer)
 
     def first_call(self) -> None:
         self.offer()
@@ -1429,6 +1597,7 @@ class Client:
             (self.take, 1),
             (self.flood, 0.4),
             (self.plain_call, 8),
+            (self.token_elsewhere, 4),
             (self.noise, 5),
             (self.wait, 4),
         ]
