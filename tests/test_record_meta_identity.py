@@ -629,6 +629,7 @@ def test_nothing_else_of_meta_is_written(session):
     result_meta = {
         SERVER_INFO: {**SERVER, "title": "zqstitleqz", "description": "zqdescqz"},
         "zqsother_keyqz": "zqsvalueqz",
+        PROTOCOL: "2026-07-28",
     }
     answer(session, request_id, result_meta, supportedVersions=["zqversionqz"], ttlMs=0)
     assert b"zq" not in session.raw()
@@ -791,3 +792,30 @@ def test_the_property_test_sees_identity_it_should():
             session, _ = run(seed, Path(directory))
             total += sum("client" in e or "server" in e for e in session.events())
     assert total > 50
+
+
+class Dict(dict):
+    pass
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [Dict(carrier()), {CLIENT_INFO: Dict(CLIENT), PROTOCOL: "2026-07-28"}],
+    ids=["meta", "info"],
+)
+def test_a_dict_subclass_as_meta_or_info_is_ambiguous_and_closes_the_identity(session, meta):
+    ask(session, meta=meta)
+    ask(session, meta=carrier(OTHER_CLIENT))
+    assert all("client" not in event for event in requests(session))
+    assert b"other-client" not in session.raw()
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [Dict({SERVER_INFO: dict(SERVER)}), {SERVER_INFO: Dict(SERVER)}],
+    ids=["meta", "info"],
+)
+def test_a_dict_subclass_in_the_server_meta_is_ambiguous(session, meta):
+    answer(session, ask(session), meta, tools=[])
+    answer(session, ask(session), {SERVER_INFO: dict(OTHER_SERVER)}, tools=[])
+    assert all("server" not in event for event in responses(session))
