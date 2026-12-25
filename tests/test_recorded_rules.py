@@ -1,0 +1,161 @@
+"""R8, R12 and R14 read counts taken from recordings: fixture pairs, limits and evidence."""
+
+import pytest
+from recorded_fixtures import FIXTURES, load
+
+from vetlayer.rules import doc_url, r8, r12, r14
+from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
+
+
+def findings_of(module, rule, name, **limits):
+    if module is r8:
+        return r8.check(load(rule, name)).findings
+    return module.check(load(rule, name), **limits)
+
+
+@pytest.mark.parametrize(("module", "rule"), [(r8, "r8"), (r12, "r12"), (r14, "r14")])
+def test_each_rule_has_a_fixture_pair(module, rule):
+    for name in ("bad", "clean"):
+        assert (FIXTURES / rule / f"{name}.json").is_file()
+    assert findings_of(module, rule, "bad")
+    assert findings_of(module, rule, "clean") == []
+
+
+@pytest.mark.parametrize(("module", "rule"), [(r8, "r8"), (r12, "r12"), (r14, "r14")])
+def test_a_rule_is_silent_on_every_other_rules_clean_fixture(module, rule):
+    for other in ("r8", "r12", "r14"):
+        if module is r8:
+            assert r8.check(load(other, "clean")).findings == []
+        else:
+            assert module.check(load(other, "clean")) == []
+
+
+def test_r12_one_finding_with_the_three_numbers_and_the_limit():
+    (found,) = r12.check(load("r12", "bad"))
+    assert found.rule == "R12"
+    assert found.severity == "warning"
+    assert found.tool is None
+    assert found.doc == doc_url("R12")
+    assert "2 of 4 recorded sessions" in found.message
+    assert "more than 100 tool calls" in found.message
+    assert "most in one session: 250" in found.message
+    assert found.message.endswith(found.fix) and found.fix
+    (item,) = found.evidence
+    assert item.field == "surface"
+    assert item.note == "2 of 4 sessions; the most calls in one: 250; the limit: 100"
+
+
+@pytest.mark.parametrize(
+    ("counts", "over"), [([100], 0), ([101], 1), ([100, 100, 100], 0), ([0, 1, 101], 1)]
+)
+def test_r12_exactly_the_limit_is_clean(counts, over):
+    found = r12.check(Recorded(sessions=counts, answers=[], errors=[]))
+    assert len(found) == (1 if over else 0)
+
+
+def test_r12_takes_the_limit_as_given():
+    data = Recorded(sessions=[5, 6], answers=[], errors=[])
+    (found,) = r12.check(data, limit=5)
+    assert "1 of 2 recorded sessions" in found.message and "more than 5 tool calls" in found.message
+    assert r12.check(Recorded(sessions=[5, 6], answers=[], errors=[]), limit=6) == []
+
+
+def test_r12_a_single_session_is_worded_in_the_singular():
+    (found,) = r12.check(Recorded(sessions=[101], answers=[], errors=[]))
+    assert "1 of 1 recorded session made" in found.message
+
+
+def test_r12_no_sessions_is_clean():
+    assert r12.check(Recorded(sessions=[], answers=[], errors=[])) == []
+
+
+def test_r14_one_finding_per_tool_with_counts_and_the_largest():
+    (found,) = r14.check(load("r14", "bad"))
+    assert found.rule == "R14"
+    assert found.severity == "warning"
+    assert found.tool == "list_tickets"
+    assert found.doc == doc_url("R14")
+    assert "2 of 3 measured answers" in found.message
+    assert "larger than 50000 bytes" in found.message
+    assert "the largest is 90000 bytes" in found.message
+    assert found.message.endswith(found.fix) and found.fix
+    (item,) = found.evidence
+    assert item.field == "surface"
+    assert item.note == "2 of 3 measured answers; the largest: 90000 bytes; the limit: 50000"
+
+
+def test_r14_findings_are_in_tool_name_order():
+    answers = [Answer("b_tool", 10), Answer("a_tool", 10)]
+    found = r14.check(Recorded(sessions=[], answers=answers, errors=[]), limit=5)
+    assert [f.tool for f in found] == ["a_tool", "b_tool"]
+
+
+@pytest.mark.parametrize(("size", "flagged"), [(49_999, 0), (50_000, 0), (50_001, 1)])
+def test_r14_exactly_the_limit_is_clean(size, flagged):
+    found = r14.check(Recorded(sessions=[], answers=[Answer("t", size)], errors=[]))
+    assert len(found) == flagged
+
+
+def test_r14_an_answer_without_bytes_is_not_counted_either_way():
+    answers = [Answer("t", None), Answer("t", None), Answer("t", 60_000)]
+    (found,) = r14.check(Recorded(sessions=[], answers=answers, errors=[]))
+    assert "1 of 1 measured answer " in found.message
+
+
+def test_r14_takes_the_limit_as_given():
+    answers = [Answer("t", 10), Answer("t", 11)]
+    (found,) = r14.check(Recorded(sessions=[], answers=answers, errors=[]), limit=10)
+    assert "1 of 2 measured answers" in found.message
+
+
+def test_r8_counts_short_kept_messages_per_tool_as_info():
+    outcome = r8.check(load("r8", "bad"))
+    assert outcome.checked is True
+    assert [f.tool for f in outcome.findings] == ["delete_ticket", "get_ticket_by_id"]
+    first, second = outcome.findings
+    assert first.rule == "R8" and first.severity == "info" and first.doc == doc_url("R8")
+    assert "2 of 3 kept error messages" in first.message
+    assert "fewer than 4 words" in first.message
+    assert "1 of 1 kept error message " in second.message
+    assert first.message.endswith(first.fix) and first.fix
+    (item,) = first.evidence
+    assert item.field == "surface"
+    assert item.note == "2 of 3 kept error messages; fewer than 4 words"
+
+
+@pytest.mark.parametrize(("words", "short"), [(0, 1), (3, 1), (4, 0), (5, 0)])
+def test_r8_four_words_is_the_boundary(words, short):
+    outcome = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", words)]))
+    assert outcome.checked is True
+    assert len(outcome.findings) == short
+
+
+def test_r8_with_no_kept_message_is_not_checked_and_says_so():
+    errors = [ErrorFact("t", None), ErrorFact("u", None)]
+    outcome = r8.check(Recorded(sessions=[], answers=[], errors=errors))
+    assert outcome.checked is False
+    assert outcome.findings == []
+
+
+def test_r8_with_no_errors_at_all_is_not_checked():
+    assert r8.check(Recorded(sessions=[], answers=[], errors=[])).checked is False
+
+
+def test_r8_one_kept_message_among_markers_makes_it_checked():
+    errors = [ErrorFact("t", None), ErrorFact("t", 2)]
+    outcome = r8.check(Recorded(sessions=[], answers=[], errors=errors))
+    assert outcome.checked is True
+    assert "1 of 1 kept error message " in outcome.findings[0].message
+
+
+def test_r8_the_fixed_sentence_names_the_keep_list():
+    assert "error.message" in r8.NOT_CHECKED
+    assert "config.toml" in r8.NOT_CHECKED
+    assert r8.NOT_CHECKED.endswith(".")
+
+
+def test_the_titles_are_those_of_the_registry_of_rules_not_run():
+    from vetlayer.rules import NOT_RUN
+
+    titles = {rule.id: rule.title for rule in NOT_RUN}
+    assert {m.ID: m.TITLE for m in (r8, r12, r14)} == {k: titles[k] for k in ("R8", "R12", "R14")}

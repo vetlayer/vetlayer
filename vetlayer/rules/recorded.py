@@ -1,0 +1,45 @@
+"""What the rules that read recordings are given: counts and tool names, never recorded text.
+
+`Recorded` holds three streams, each read once by the rule that needs it: the number of tool
+calls of each session, the size of the answer to each tool call, and for each call answered with
+an error the number of words of its kept message. A tool name is one the index validated.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from vetlayer.rules.finding import Finding
+
+
+class Answer(NamedTuple):
+    """One `tools/call`: the tool, and the recorded `bytes` of its answer (None when it has no
+    paired answer or the answer has no size)."""
+
+    tool: str
+    size: int | None
+
+
+class ErrorFact(NamedTuple):
+    """One call answered with an error: the tool, and the words of the message the recorder
+    kept (None when it kept none)."""
+
+    tool: str
+    words: int | None
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """The counts the recording rules read. Each stream may be a one-shot iterator."""
+
+    sessions: Iterable[int]
+    answers: Iterable[Answer]
+    errors: Iterable[ErrorFact]
+
+
+class Checked(NamedTuple):
+    """The outcome of a rule that may be unable to decide: whether it could check anything, and
+    what it found."""
+
+    checked: bool
+    findings: list[Finding]
