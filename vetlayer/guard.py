@@ -121,15 +121,20 @@ apart into its letters and marks (NFKD), the marks and the characters for which
 `cannot_be_shown` is true are dropped, and what is left goes through the recorder's fold,
 `vetlayer.record.fold`, in which case, white space, symbols and punctuation other than the
 underscore fold away. The fold of a name is the folds of its characters, one after another. So a
-server may compose or take apart (NFC, NFD, NFKC, NFKD), change case and drop characters nobody
-sees, each as often as it likes and in any order: a name it then reads as one the guard knows is
-that name or a look-alike of it. The Greek iota folds away with the marks: one of them, the iota
-subscript, is an iota to a server that changes case first and nothing to one that drops marks
-first.
+server may compose or take apart (NFC, NFD, NFKC, NFKD), change case, drop marks and drop
+characters nobody sees or its own Unicode data does not know, each as often as it likes and in any
+order: a name it then reads as one the guard knows is that name or a look-alike of it. The tests
+show this for every character, with the Unicode data of this Python and with that of version 3.2,
+the older data Python keeps. A string with a character on which servers differ is not folded but
+taken for a look-alike, see "Four kinds of string" below. The Greek iota folds away with the
+marks: one of them, the iota subscript, is an iota to a server that changes case first and nothing
+to one that drops marks first.
 
 The cost is that names which differ only by what folds away look alike: `caf\u00e9_run` and
 `cafe_run`, `c++_run` and `c#_run`, two names in Thai or an Indic script that differ only in a
-vowel sign or a tone mark, two Greek names that differ only in an iota. An unguarded tool whose
+vowel sign or a tone mark, two in Japanese that differ only in a voicing mark (card and guard in
+katakana), two in Cyrillic that differ only in a breve, two in Arabic that differ only in a hamza,
+two Greek names that differ only in an iota. An unguarded tool whose
 name differs from a guarded one only that way cannot be called while the guard is on; it can be
 guarded too, and is then matched exactly.
 
@@ -148,9 +153,12 @@ be called while the guard is on, however exactly a client spells it. It can be c
 when it is on the list of guarded tools itself, where its name is matched exactly and its calls
 are held. Keys, the method and the token parameter keep the
 underscore of the fold. A guarded name with no letter and no digit, such as `___`, folds to
-nothing: its look-alikes are the names that fold to nothing as well, and no other name is one.
+nothing: its look-alikes are the names that fold to nothing as well, and no other name is one. A
+guarded name may hold a letter that not every server knows; it is matched exactly and its calls
+are held. A server that drops such a letter drops it from the names of its own tools as well, so
+the name without it is one more look-alike.
 
-Two kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
+Four kinds of string are not folded. Each is taken for a look-alike of whatever it is compared
 with, after an exact match is decided:
 
 - A string of more than `MAX_FOLDED` (256) characters (`_check_fold_cap`), so that no name costs
@@ -160,17 +168,26 @@ with, after an exact match is decided:
   U+1CCD9 is of `D`, and a server with that version may read it so. The noncharacters are in the
   same category and are treated the same. A character for private use is not: no version of
   Unicode gives it another form, so it folds away like any character nobody sees.
+- A string with a character that folds to something here and that Unicode 3.2 does not know
+  (`_check_fold_known`). A server with older data than this Python's may drop it: with
+  `delete_ticket` guarded, one that has Unicode 13 and keeps only characters it can print reads
+  that name in `delete_ticket` with U+1DF25, a letter of Unicode 15, behind it. The few characters
+  that version 3.2 has as no letter or digit, or takes apart into others, are treated the same. A
+  newer character that folds to nothing, such as an emoji, is not: the name is compared without it.
+- A string with U+0000 (`_check_fold_known`), where a server written in C stops reading.
 
 So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a
 batch: the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or
-argument name. The cost: an unguarded tool with a name or an argument name of more than 256
-characters, or with a character newer than the Python that runs the guard cannot be called while
-the guard is on. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
-the token parameter, so a token that stands under it is spent.
+argument name. The cost: a tool whose name has more than 256 characters, a letter added to Unicode
+after version 3.2 or a character newer than the Python that runs the guard cannot be called while
+the guard is on, unless it is exactly a guarded name, and no tool can be called with an argument
+that has such a name. In row 4 such a key counts as a look-alike of `params`, of `arguments` and
+of the token parameter, so a token that stands under it is spent.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
-it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured took about
-five seconds of CPU, and it holds up only the client that sent it, in its own session.
+it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured took about four
+seconds of CPU. A caller that serves one session holds up only the client that sent the line; one
+that serves several sessions on one event loop holds up all of them for that time.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
@@ -281,10 +298,13 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
-- It does not follow a server that throws characters away before it reads what they stand for. The
-  trademark sign stands for the letters `tm`: with `delete_ticket` guarded, `delete_ticket` with
-  that sign behind it is another name to the guard, and so is one with a letter of another
-  alphabet that a server drops.
+- It does not follow a server that throws letters away. One that keeps only ASCII letters, digits
+  and underscores reads `delete_ticket` where any letter outside ASCII stands behind that name, and
+  to the guard this is another name. So is `delete_ticket` with the trademark sign behind it, which
+  stands for the letters `tm`, to a server that drops the sign before it reads what it stands for.
+- It does not follow a server that compares names without regard to strokes or by transliteration
+  (`\u0111` for `d`), or that decodes percent signs or paths in a name: such a server reads names
+  the guard did not.
 - It does not compare letters by their shape: a name written with look-alike letters of another
   alphabet, such as a Cyrillic letter in `delete_ticket`, is a different name to the guard.
 - It does not bind or show `_meta`, the id, `jsonrpc`, or any other key of the message beside

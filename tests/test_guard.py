@@ -1156,6 +1156,30 @@ def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
     assert made.forwarded_calls == 2
 
 
+@pytest.mark.parametrize(
+    ("guarded", "other"),
+    [
+        ("\u30ab\u30fc\u30c9_x", "\u30ac\u30fc\u30c9_x"),  # card and guard in katakana
+        ("\u043c\u043e\u0438_x", "\u043c\u043e\u0439_x"),  # a Cyrillic i with and without its breve
+        ("\u0627\u0645\u0631", "\u0623\u0645\u0631"),  # an Arabic alef with and without its hamza
+    ],
+)
+def test_two_names_that_differ_only_in_a_mark_of_their_script_look_alike(guarded, other):
+    """A cost the module states, and the way out of it: guard both."""
+    assert_refused(make(tools=frozenset({guarded})).decide(call(other, ARGS)), "lookalike")
+    both = make(tools=frozenset({guarded, other}))
+    for name in (guarded, other):
+        hold(both, name)
+
+
+def test_the_limits_the_module_states_for_a_server_that_throws_letters_away_are_so():
+    for name in (
+        *("delete_ticket\u0436", "\u5220delete_ticket", "delete_ticket\u2122"),
+        *("\u0111elete_ticket", "delete%5Fticket", "x/../delete_ticket"),
+    ):
+        assert_forwarded(make().decide(call(name, ARGS)))
+
+
 def test_only_a_tool_name_is_compared_without_its_underscores():
     """Keys, the method and the token parameter are compared with their underscores, as the
     recorder's fold keeps them."""
@@ -3342,14 +3366,22 @@ def test_the_specification_states_its_limits():
         "a fault before row 4 leaves every token of the message outstanding",
         "a fault in row 4 leaves those it had not come to",
         "reads `unknown_token`, not `used`",
-        "Two kinds of string are not folded",
+        "Four kinds of string are not folded",
+        "A string with U+0000",
+        "Unicode 3.2 does not know",
+        "drops it from the names of its own tools as well",
+        "cannot be called while the guard is on, unless it is exactly a guarded name",
+        "keeps only ASCII letters, digits and underscores",
+        "without regard to strokes",
+        "decodes percent signs or paths",
+        "on one event loop holds up all of them",
+        "a hamza",
         "A tool name is compared more widely than a key",
         "a server may match names loosely",
         "a name written with look-alike letters of another alphabet",
         "`c++_run` and `c#_run`",
         "It can be called again only when it is on the list of guarded tools itself",
         "differ only in a vowel sign",
-        "newer than the Python that runs the guard cannot be called",
         "What bounds the time of a decision is the length of the line",
         "each as often as it likes and in any order",
         "is a different name to the guard",
