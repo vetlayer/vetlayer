@@ -288,7 +288,9 @@ def _scan(template: str) -> tuple[tuple[bool, str], ...]:
     """The parts of a template, in order: `(False, text)` and `(True, placeholder name)`.
 
     A placeholder is `{`, 1 to 64 of `[A-Za-z0-9_]`, `}`. Nothing else is syntax. A `{` that
-    does not start a placeholder, or a `}` that does not end one, raises `ValueError`.
+    does not start a placeholder, or a `}` that does not end one, raises `ValueError`, and so
+    does a placeholder that follows another with no text between them: `{a}{b}` would show 1
+    and 23 as it shows 12 and 3.
     """
     parts: list[tuple[bool, str]] = []
     text: list[str] = []
@@ -303,6 +305,8 @@ def _scan(template: str) -> tuple[tuple[bool, str], ...]:
             if text:
                 parts.append((False, "".join(text)))
                 text = []
+            elif parts:
+                raise ValueError(_BAD_TEMPLATE)
             parts.append((True, name))
             index = end + 1
         elif char == "}":
@@ -342,7 +346,8 @@ class GuardConfig:
     The constructor checks nothing a file would need checked; it refuses, with a `ValueError`
     whose message is fixed, what would make the guard unsound: a value of the wrong type, a
     template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
-    of `[A-Za-z0-9_]`, an idempotency parameter that is the token parameter or looks like it,
+    of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
+    that is the token parameter or looks like it,
     an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings are copied and
     cannot be changed afterwards.
     """
@@ -386,15 +391,36 @@ _REPLACED_NOTE = "Characters that cannot be shown were replaced with " + _BOX + 
 _NOT_GIVEN = "[not given]"
 
 
+# Characters that show as nothing or as a blank and are not of a category `C`: the combining
+# grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
+# selectors and vowel separator, the blank Braille pattern and the variation selectors.
+_UNSEEN = frozenset(
+    {
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        *range(0x180B, 0x1810),
+        0x2800,
+        0x3164,
+        *range(0xFE00, 0xFE10),
+        0xFFA0,
+        *range(0xE0100, 0xE01F0),
+    }
+)
+
+
 def _clean(text: str, keep: str = "") -> str:
     """`text` with every character a person cannot be shown safely replaced by U+FFFD: those
     whose Unicode category starts with `C` (controls, format characters such as directional
-    overrides and zero-width characters, surrogates, private use, unassigned) and the line and
-    paragraph separators. Characters in `keep` are left alone."""
+    overrides and zero-width characters, surrogates, private use, unassigned), the line and
+    paragraph separators, and the characters of `_UNSEEN`, which show as nothing or as a
+    blank. Characters in `keep` are left alone."""
     out: list[str] = []
     for char in text:
         category = unicodedata.category(char)
-        unshowable = category[0] == "C" or category in ("Zl", "Zp")
+        unshowable = category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
         out.append(_BOX if unshowable and char not in keep else char)
     return "".join(out)
 
@@ -430,14 +456,21 @@ def proposal(config: GuardConfig, tool: str, arguments: dict[str, Any]) -> str:
 
     Client text is shown to a person here, so it is cut and cleaned first. A value is rendered
     as compact JSON with sorted keys, cut at 200 characters with the number left out stated,
-    and cleaned: every character whose Unicode category starts with `C`, and every line or
-    paragraph separator, becomes U+FFFD. JSON has already escaped the ASCII controls, so a
-    newline inside a value is the two characters of its escape. An argument name and the tool
-    name are cut and cleaned the same way, without the JSON.
+    and cleaned: every character whose Unicode category starts with `C`, every line or
+    paragraph separator, and every filler, variation selector or blank that shows as nothing
+    becomes U+FFFD. JSON has already escaped the ASCII controls, so a newline inside a value
+    is the two characters of its escape. An argument name is rendered as a JSON string, cut
+    and cleaned the same way, so it starts with a quotation mark wherever it stands and cannot
+    read as words of the guard. The tool name, which is a configured one, is cut and cleaned
+    without the JSON.
 
     Without a template for the tool: a first line with the tool name, then one line per
-    top-level argument, `name: value`, in the client's order, or a line that says there are no
-    arguments.
+    top-level argument, `"name": value`, in the client's order, or a line that says there are
+    no arguments.
+
+    Letters are shown as they are. A strong right-to-left letter is kept, and a display that
+    orders text by direction can then show what stands beside it (digits, punctuation) in
+    another order than the one it has in the value.
 
     With a template: the text of the template, each `{name}` replaced by the rendered value of
     the top-level argument `name`, or by fixed words when the call has none. The template's own
@@ -475,7 +508,7 @@ def _listed(tool: str, arguments: dict[str, Any]) -> str:
         return "\n".join([*lines, "No arguments.", *_tail(0, replaced)])
     length = len(lines[0])
     for index, (name, value) in enumerate(arguments.items()):
-        shown_name, in_name = _piece(name)
+        shown_name, in_name = _piece(_json(name))
         shown_value, in_value = _piece(_json(value))
         line = shown_name + ": " + shown_value
         with_line = replaced or in_name or in_value
@@ -521,7 +554,7 @@ def _templated(parts: tuple[tuple[bool, str], ...], arguments: dict[str, Any]) -
     named: list[str] = []
     line = ""
     for index, name in enumerate(rest):
-        piece, in_name = _piece(name)
+        piece, in_name = _piece(_json(name))
         candidate = _not_shown_line([*named, piece], len(rest) - index - 1)
         note = 1 + len(_REPLACED_NOTE) if replaced or in_name else 0
         if len(body) + 1 + len(candidate) + note > MAX_PROPOSAL_CHARS:

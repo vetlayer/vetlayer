@@ -359,6 +359,8 @@ IDEMPOTENCY_TOKEN_MESSAGE = (
         ({"proposals": {"delete_ticket": "Delete {" + "a" * 65 + "}"}}, TEMPLATE_MESSAGE),
         ({"proposals": {"delete_ticket": "Delete {a{b}}"}}, TEMPLATE_MESSAGE),
         ({"proposals": {"delete_ticket": "Delete {ticket_id}}"}}, TEMPLATE_MESSAGE),
+        ({"proposals": {"delete_ticket": "Delete {ticket_id}{title}"}}, TEMPLATE_MESSAGE),
+        ({"proposals": {"delete_ticket": "{ticket_id}{ticket_id}"}}, TEMPLATE_MESSAGE),
         ({"idempotency": ["post_tickets"]}, IDEMPOTENCY_MESSAGE),
         ({"idempotency": {"post_tickets": 5}}, IDEMPOTENCY_MESSAGE),
         ({"idempotency": {5: "idempotency_key"}}, IDEMPOTENCY_MESSAGE),
@@ -392,7 +394,7 @@ def test_the_limits_of_the_config_are_accepted():
     assert config(token_param="a").token_param == "a"
     assert config(token_param="A1_" * 21 + "b").token_param == "A1_" * 21 + "b"
     assert config(tools=frozenset()).tools == frozenset()
-    made = config(proposals={"delete_ticket": "{a}{b_2} and {" + "c" * 64 + "}\nplain"})
+    made = config(proposals={"delete_ticket": "{a} {b_2} and {" + "c" * 64 + "}\nplain"})
     assert made.proposals["delete_ticket"].endswith("plain")
 
 
@@ -1063,7 +1065,8 @@ def test_the_first_call_of_a_guarded_tool_is_held_and_answered_with_the_proposal
     tokens = Tokens()
     made = make(tokens=tokens)
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "reason": "duplicate"}, "r-9"))
-    text = held_text('Tool: delete_ticket\nticket_id: 7\nreason: "duplicate"', tokens.token(0))
+    shown = 'Tool: delete_ticket\n"ticket_id": 7\n"reason": "duplicate"'
+    text = held_text(shown, tokens.token(0))
     assert_held(decision, "delete_ticket", "r-9", text)
     assert made.forwarded_calls == 0
     assert made.dropped == 0
@@ -1083,10 +1086,10 @@ def test_a_held_call_shows_the_template_of_its_tool():
     tokens = Tokens()
     made = make(tokens=tokens, proposals={"delete_ticket": "Delete ticket {ticket_id}\nfor good."})
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "force": True}))
-    shown = "Delete ticket 7\nfor good.\nArguments not shown above: force."
+    shown = 'Delete ticket 7\nfor good.\nArguments not shown above: "force".'
     assert_held(decision, "delete_ticket", 1, held_text(shown, tokens.token(0)))
     other = made.decide(call("post_tickets", {"title": "flat tyre"}))
-    shown = 'Tool: post_tickets\ntitle: "flat tyre"'
+    shown = 'Tool: post_tickets\n"title": "flat tyre"'
     assert_held(other, "post_tickets", 1, held_text(shown, tokens.token(1)))
 
 
@@ -2110,7 +2113,7 @@ def test_an_idempotency_value_the_client_sent_is_left_alone_and_is_part_of_what_
     arguments = {"idempotency_key": sent, "title": "flat tyre"}
     held_decision = hold(made, "post_tickets", arguments)
     assert (
-        "idempotency_key: " + json.dumps(sent, separators=(",", ":"))
+        '"idempotency_key": ' + json.dumps(sent, separators=(",", ":"))
         in (held_decision.message["result"]["content"][0]["text"])
     )
     decision = made.decide(confirming("post_tickets", arguments, tokens.token(0)))
