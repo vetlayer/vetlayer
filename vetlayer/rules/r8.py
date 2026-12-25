@@ -12,11 +12,11 @@ reported as not checked, with `NO_ERRORS` when no recorded tool call returned an
 `NOT_KEPT` when some did and none had a message kept. When the index counts more calls that
 returned an error than the session files that could be read hold, the rule says so: `NOT_READ`
 in place of the other two when no kept message was read (the rule is not checked), `DID_NOT_SEE`
-beside its findings when some were (the rule ran on part of the errors). With some, it makes the smallest check
-the kept text allows: per tool, how many kept messages have fewer than `MIN_WORDS` words. Words are
-counted by white space, so a message in a language written without spaces between words counts as
-short. A finding is info, its evidence is counts and the tool name, and no character of a message
-leaves the counting.
+beside its findings when some were (the rule ran on part of the errors). With some, it makes
+the smallest check the kept text allows: per tool, how many kept messages have fewer than
+`MIN_WORDS` words. Words are counted by white space, so a message in a language written without
+spaces between words counts as short. A finding is info, its evidence is counts and the tool
+name, and no character of a message leaves the counting.
 """
 
 from vetlayer.rules.evidence import counted, recording_evidence
