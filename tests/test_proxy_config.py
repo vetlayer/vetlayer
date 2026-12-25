@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -228,13 +229,76 @@ def test_the_stdio_command_is_split_without_a_shell(tmp_path):
     assert not marker.exists()
 
 
+# The default folder, ./.vetlayer, is read when --dir is absent
+
+
+def run_here(tmp_path: Path, *args: str, data: bytes = b"", shell: str = ""):
+    """Run `vetlayer proxy ARGS` without `--dir` in the working directory (an empty tmp_path)."""
+    pid = tmp_path / "upstream.pid"
+    try:
+        done = subprocess.run(
+            f"'{sys.executable}' -m vetlayer proxy {' '.join(map(shlex.quote, args))} {shell}",
+            shell=True,
+            input=data if not shell else None,
+            capture_output=True,
+            env={**os.environ, "PROXY_PID_FILE": str(pid)},
+            timeout=WAIT,
+        )
+    finally:
+        kill_pid_file(pid)
+    return done, pid.exists()
+
+
+@pytest.mark.parametrize("with_stdio", [True, False])
+def test_an_upstream_in_the_default_folder_is_refused_and_never_run(tmp_path, with_stdio):
+    folder = tmp_path / ".vetlayer"
+    folder.mkdir()
+    (folder / "config.toml").write_text(
+        f"[upstream]\ncommand = {json.dumps(command_for('echo'))}\n"
+    )
+    args = ["--stdio", command_for("silent")] if with_stdio else []
+    done, started = run_here(tmp_path, *args, data=LINE)
+    assert done.returncode == 2
+    assert done.stderr.decode() == SENTENCES["upstream_table"] + "\n"
+    assert done.stdout == b""
+    assert not started
+    assert not (folder / "sessions").exists()
+    assert not (folder / "salt").exists()
+
+
+def test_the_keep_list_of_the_default_folder_is_applied(tmp_path):
+    folder = tmp_path / ".vetlayer"
+    folder.mkdir()
+    (folder / "config.toml").write_text('[record]\nkeep = ["list_products:result.name"]\n')
+    _, raw = canned_session(
+        tmp_path,
+        None,
+        [TOOLS_RESULT, answer(2)],
+        [call("list_products", 2)],
+        default_folder=True,
+    )
+    assert raw.count(PLANTED.encode()) == 1
+
+
+def test_the_missing_stdio_refusal_comes_before_the_streams_check(tmp_path):
+    done, _ = run_here(tmp_path, "--dir", str(tmp_path / "d"), shell="<&-")
+    assert done.returncode == 2
+    assert done.stderr.decode() == USAGE
+
+
 # Through the real recorder
 
 
-def canned_session(tmp_path: Path, config: str | None, answers: list[str], calls: list[bytes]):
+def canned_session(
+    tmp_path: Path,
+    config: str | None,
+    answers: list[str],
+    calls: list[bytes],
+    default_folder: bool = False,
+):
     """Drive a canned upstream one answer at a time; returns the session file's events."""
-    directory = tmp_path / "rec"
-    directory.mkdir()
+    directory = tmp_path / ".vetlayer" if default_folder else tmp_path / "rec"
+    directory.mkdir(exist_ok=default_folder)
     canned = tmp_path / "canned.json"
     canned.write_text(json.dumps(answers))
     if config is not None:
@@ -246,8 +310,7 @@ def canned_session(tmp_path: Path, config: str | None, answers: list[str], calls
             "-m",
             "vetlayer",
             "proxy",
-            "--dir",
-            str(directory),
+            *([] if default_folder else ["--dir", str(directory)]),
             "--stdio",
             command_for("canned"),
         ],

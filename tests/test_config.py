@@ -24,7 +24,7 @@ SENTENCES = {
     "not_utf8": PREFIX + "config.toml is not valid UTF-8.",
     "bad_toml": PREFIX + "config.toml is not valid TOML.",
     "unknown_table": PREFIX
-    + "config.toml has a table that is not known; the only table is [record].",
+    + "config.toml has a table or key that is not known; the only table is [record].",
     "upstream_table": PREFIX
     + "config.toml: the upstream command is given with --stdio; [upstream] is not a table of "
     "this file.",
@@ -304,6 +304,21 @@ def test_the_config_is_frozen_and_has_no_switch_for_redaction():
     with pytest.raises(AttributeError):
         DEFAULTS.max_file_bytes = 1  # type: ignore[misc]
     assert set(Config.__dataclass_fields__) == {"allowlist", "max_file_bytes"}
+
+
+def test_the_word_upstream_in_a_comment_or_a_keep_entry_is_not_an_upstream_table(tmp_path):
+    directory = put(
+        tmp_path,
+        "# the upstream comes from --stdio\n"
+        '[record]\nkeep = ["get_upstream:args.status"]  # upstream\n',
+    )
+    assert load_config(directory).allowlist == Allowlist.parse(["get_upstream:args.status"])
+
+
+def test_a_key_outside_any_table_is_refused_with_the_unknown_sentence(tmp_path):
+    error = refusal(put(tmp_path, f'command = "{SECRET}"\n'))
+    assert error.key == "unknown_table"
+    assert "or key" in str(error)
 
 
 def test_the_config_has_no_upstream():

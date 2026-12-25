@@ -21,8 +21,9 @@ Strictness. The file is refused, and the proxy stops with exit code 2 before it 
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
 unknown table or key, a table that is not a table, a value of the wrong type or outside its
 range, a `keep` entry that `Allowlist.parse` refuses, invalid TOML, bytes that are not UTF-8,
-a file over 64 KiB, a path that is not a regular file (a FIFO is refused without being opened
-for reading), and a file that cannot be read. A `keep` entry with white space at either end or
+a file over 64 KiB, a path that is not a regular file (it is opened without blocking, so a
+FIFO is opened and refused from `fstat` without a byte being read), and a file that cannot be
+read. A `keep` entry with white space at either end or
 a control character is refused too, since it could never match. A symlink to a regular file is
 read. A missing file is not an error. The proxy never writes the file and never changes its
 mode.
@@ -80,7 +81,7 @@ CONFIG_ERRORS: Final = {
     "not_utf8": _PREFIX + "config.toml is not valid UTF-8.",
     "bad_toml": _PREFIX + "config.toml is not valid TOML.",
     "unknown_table": _PREFIX
-    + "config.toml has a table that is not known; the only table is [record].",
+    + "config.toml has a table or key that is not known; the only table is [record].",
     "upstream_table": _PREFIX
     + "config.toml: the upstream command is given with --stdio; [upstream] is not a table of "
     "this file.",
