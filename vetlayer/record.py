@@ -112,10 +112,48 @@ The doors:
 6. Identity and protocol: client name, client version, server name and server version are
    written when they have at most 64 characters of `[A-Za-z0-9 ._/+()-]` starting with a
    letter or digit, else as a marker. Each can therefore carry up to 64 characters of that
-   alphabet chosen by the peer. They are written only from the client's `initialize` request
-   and the server's answer to it. A protocol version is written when it is `YYYY-MM-DD` or a
+   alphabet chosen by the peer. A protocol version is written when it is `YYYY-MM-DD` or a
    dotted number of at most three parts of at most four digits, else `"other"`. Capability
    names are written only from the SDK's fixed set.
+
+   Each side's identity is written once per session, on the event of the first message that
+   carries it, in the fields `client` and `protocol` of a request event and `server` of a
+   response event (`protocol` there only with an `initialize` answer). A message carries it
+   in one of two places.
+
+   `initialize`. The client's `initialize` request carries it in `params.clientInfo` and
+   `params.protocolVersion`. When the request is plain and the client's identity is still
+   open, its event writes `client` and `protocol`, with markers for what is missing (a
+   `clientInfo` that is not an exact `dict` writes two `<redacted:null>` markers), and the
+   client's identity is then written; otherwise the event writes neither. A key of `params`
+   or of `clientInfo` that looks like one the recorder reads without being it makes the
+   request not plain: the line is written as an event of kind `other` that carries no
+   identity, it stops the client's pairing (cause `lookalike`), and it leaves the client's
+   identity open. The server's answer to it
+   carries the identity in `result.serverInfo` and `result.protocolVersion`, but only when
+   `result` is an exact `dict`: an answer that is an error, or whose `result` is anything
+   else, writes no `server` and no `protocol` and leaves the server's identity open.
+
+   `_meta`. Any other plain request of the client carries it in `params._meta`, under
+   `io.modelcontextprotocol/clientInfo` and `io.modelcontextprotocol/protocolVersion`, and any
+   other paired, plain response of the server in `result._meta`, under
+   `io.modelcontextprotocol/serverInfo`; a client that opens with `server/discover` and a
+   server that answers it say who they are this way, on every message. Nothing else of
+   `_meta` is read or counted: not the capabilities, not any other key. The `_meta` of an
+   `initialize` message is not read. An unpaired response never gives identity and does not
+   close it.
+
+   Once a side's identity is written, no later message changes or repeats it. A `_meta`
+   carrier is ambiguous, and nothing is read from it, when `params` (or `result`) has a key
+   that is not `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta`
+   has a key that is not exactly an identity key but looks like one; or when the info under it
+   is not an exact `dict` or has a key that looks like `name` or `version` without being it.
+   Ambiguity closes that side's identity for the session, so it is recorded as absent and a
+   later message cannot supply a different one. It does not stop pairing: identity is not used
+   to pair a response or to read a tool call. A `_meta` with none of the identity keys and no
+   look-alike of one is not a carrier, and a later message can be. A message that is not
+   plain, a notification and a request of the server are never carriers.
+
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
@@ -746,6 +784,48 @@ def _result_lookalike(method: str, result: dict[Any, Any]) -> bool:
     return method == "initialize" and type(info) is dict and _lookalike(info, _CLIENT_INFO_KEYS)
 
 
+CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
+PROTOCOL_META = "io.modelcontextprotocol/protocolVersion"
+SERVER_INFO_META = "io.modelcontextprotocol/serverInfo"
+_AMBIGUOUS: Any = object()
+
+
+def _meta_identity(
+    container: dict[Any, Any], info_key: str, info_field: str, protocol_key: str | None
+) -> dict[str, object] | None:
+    """The identity fields that `container["_meta"]` carries, through the identity and
+    protocol doors; None when it is not a carrier; `_AMBIGUOUS` when nothing can be read from it.
+
+    `container` is a request's `params` or a response's `result`. It is ambiguous when it has
+    a key that looks like `_meta` without being it, when `_meta` is not an exact `dict`, when
+    `_meta` has a key that looks like an identity key without being it, or when the info is not
+    an exact `dict` or has a key that looks like `name` or `version` without being it. A
+    `_meta` with none of the identity keys and no look-alike of them is not a carrier.
+    """
+    if _lookalike(container, ("_meta",)):
+        return _AMBIGUOUS
+    if "_meta" not in container:
+        return None
+    meta = container["_meta"]
+    if type(meta) is not dict:
+        return _AMBIGUOUS
+    keys = (info_key,) if protocol_key is None else (info_key, protocol_key)
+    if _lookalike(meta, keys):
+        return _AMBIGUOUS
+    fields: dict[str, object] = {}
+    if info_key in meta:
+        info = meta[info_key]
+        if type(info) is not dict or _lookalike(info, _CLIENT_INFO_KEYS):
+            return _AMBIGUOUS
+        fields[info_field] = {
+            "name": _identity(info.get("name")),
+            "version": _identity(info.get("version")),
+        }
+    if protocol_key is not None and protocol_key in meta:
+        fields["protocol"] = _protocol(meta[protocol_key])
+    return fields or None
+
+
 _NO_ALLOWLIST = Allowlist.empty()
 _NO_VIEW = _View(frozenset(), frozenset(), frozenset())
 
@@ -821,6 +901,7 @@ class Recorder:
         self._gap: dict[str, dict[str, object] | None] = {side: None for side in _SIDES}
         self._id_kind: dict[str, str | None] = {side: None for side in _SIDES}
         self._lost: dict[str, int] = {side: 0 for side in _SIDES}
+        self._identified: dict[str, bool] = {side: False for side in _SIDES}
         self._id_numbers: dict[bytes, int] = {}
         self._seq = 0
         self._written = 0
@@ -1184,21 +1265,48 @@ class Recorder:
             pending.call = True
             pending.tool = tool
         elif side == "client" and method == "initialize":
-            info = params.get("clientInfo")
-            info = info if type(info) is dict else {}
-            event["client"] = {
-                "name": _identity(info.get("name")),
-                "version": _identity(info.get("version")),
-            }
-            event["protocol"] = _protocol(params.get("protocolVersion"))
+            if not self._identified["client"]:
+                self._identified["client"] = True
+                info = params.get("clientInfo")
+                info = info if type(info) is dict else {}
+                event["client"] = {
+                    "name": _identity(info.get("name")),
+                    "version": _identity(info.get("version")),
+                }
+                event["protocol"] = _protocol(params.get("protocolVersion"))
             capabilities = params.get("capabilities")
             names = list(capabilities) if type(capabilities) is dict else []
             known = sorted(n for n in names if type(n) is str and n in KNOWN_CAPABILITIES)
             event["capabilities"] = known
             if len(names) > len(known):
                 event["capabilities_other"] = len(names) - len(known)
+        if side == "client" and method != "initialize" and not self._identified["client"]:
+            raw = message.get("params")
+            if type(raw) is dict:
+                event.update(
+                    self._carried("client", raw, CLIENT_INFO_META, "client", PROTOCOL_META)
+                )
         self._track(side, message["id"], pending)
         self._write("request", event)
+
+    def _carried(
+        self,
+        side: str,
+        container: dict[Any, Any],
+        info_key: str,
+        info_field: str,
+        protocol_key: str | None,
+    ) -> dict[str, object]:
+        """The identity fields of `side` that `container` carries in its `_meta`, if any.
+
+        The first container that is a carrier, or is ambiguous, settles the side's identity for
+        the session; an ambiguous one gives no fields.
+        """
+        found = _meta_identity(container, info_key, info_field, protocol_key)
+        if found is None:
+            return {}
+        self._identified[side] = True
+        return {} if found is _AMBIGUOUS else found
 
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
         """Remember an outstanding request so its response can be paired.
@@ -1281,16 +1389,19 @@ class Recorder:
             structured = result.get("structuredContent")
             if type(structured) is dict:
                 event["result"] = walk.value(structured, (_RESULT,), 0)
-        if pending is not None and pending.method == "initialize" and side == "server":
-            info = result.get("serverInfo") if type(result) is dict else None
-            info = info if type(info) is dict else {}
-            event["server"] = {
-                "name": _identity(info.get("name")),
-                "version": _identity(info.get("version")),
-            }
-            event["protocol"] = _protocol(
-                result.get("protocolVersion") if type(result) is dict else None
-            )
+        if pending is not None and side == "server" and not self._identified["server"]:
+            if pending.method == "initialize":
+                if type(result) is dict:
+                    self._identified["server"] = True
+                    info = result.get("serverInfo")
+                    info = info if type(info) is dict else {}
+                    event["server"] = {
+                        "name": _identity(info.get("name")),
+                        "version": _identity(info.get("version")),
+                    }
+                    event["protocol"] = _protocol(result.get("protocolVersion"))
+            elif type(result) is dict:
+                event.update(self._carried("server", result, SERVER_INFO_META, "server", None))
         self._write("response", event)
         if pending is not None and pending.method == "tools/list" and side == "server" and ok:
             self._tools_event(result)

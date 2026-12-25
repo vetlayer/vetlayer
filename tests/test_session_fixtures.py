@@ -124,9 +124,9 @@ def normalised(events: list[dict]) -> list[dict]:
 # What each recording script is for
 
 
-def test_the_script_records_config_salt_and_three_sessions(recorded, script):
+def test_the_script_records_config_salt_and_four_sessions(recorded, script):
     out, files = recorded
-    assert sorted(files) == ["blind_write", "retry", "triage"]
+    assert sorted(files) == ["blind_write", "discover", "retry", "triage"]
     assert sorted(p.name for p in out.iterdir()) == ["config.toml", "salt", "sessions"]
     assert out.joinpath("salt").read_bytes() == script.FIXTURE_SALT
     assert len(script.FIXTURE_SALT) == 32
@@ -168,7 +168,7 @@ def test_the_committed_folder_holds_what_a_recording_directory_holds_and_a_readm
         "expected_index.json",
         "sessions",
     ]
-    assert len(committed_paths()) == 3
+    assert len(committed_paths()) == 4
 
 
 def test_the_keep_list_names_only_enum_like_arguments(script):
@@ -242,7 +242,8 @@ def test_each_file_is_one_whole_paired_clean_session(path, server):
 
 def test_the_client_identity_is_the_scripts(script):
     for path in committed_paths():
-        start = next(e for e in read_events(path) if e.get("method") == "initialize")
+        start = next(e for e in read_events(path) if "client" in e)
+        assert start["method"] in ("initialize", "server/discover")
         assert start["client"] == {"name": "bikeshop-script", "version": script.CLIENT_VERSION}
 
 
@@ -620,7 +621,7 @@ def write_expected_index(script, server) -> None:
 def test_reindex_of_the_committed_sessions_gives_the_expected_tables(script, server, tmp_path):
     directory = recording_directory(tmp_path)
     result = reindex(directory)
-    assert (result.sessions, result.files_skipped, result.lines_skipped) == (3, 0, 0)
+    assert (result.sessions, result.files_skipped, result.lines_skipped) == (4, 0, 0)
     expected = json.loads(EXPECTED_INDEX.read_text())
     assert index_snapshot(directory, script, server) == expected
 
@@ -630,7 +631,7 @@ def test_the_reindex_command_gives_the_same_tables(script, server, tmp_path):
     result = invoke("reindex", "--dir", str(directory))
     assert result.exit_code == 0
     assert result.stdout == (
-        "sessions indexed: 3\nfiles skipped: 0\nlines skipped: 0\ncalls: 13\ndistinct tools: 10\n"
+        "sessions indexed: 4\nfiles skipped: 0\nlines skipped: 0\ncalls: 16\ndistinct tools: 10\n"
     )
     assert index_snapshot(directory, script, server) == json.loads(EXPECTED_INDEX.read_text())
 
@@ -649,6 +650,7 @@ def test_the_pairing_columns_match_the_session_files(script, server):
         "triage": 7,
         "retry": 7,
         "blind_write": 6,
+        "discover": 5,
     }
 
 
@@ -668,10 +670,10 @@ def test_the_expected_index_shows_what_each_report_section_counts(script):
     assert {t: (v["calls"], v["errors"]) for t, v in expected["tools_seen"].items()} == {
         "<unlisted>": (1, 1),
         "delete_ticket": (1, 0),
-        "get_customer_by_id": (1, 0),
+        "get_customer_by_id": (2, 0),
         "get_customers": (0, 0),
-        "get_ticket_by_id": (6, 1),
-        "get_tickets": (1, 0),
+        "get_ticket_by_id": (7, 1),
+        "get_tickets": (2, 0),
         "list_tickets": (0, 0),
         "post_ticket_comments": (1, 0),
         "post_tickets": (1, 0),
@@ -688,7 +690,12 @@ def test_the_expected_index_shows_what_each_report_section_counts(script):
         ]
         for n, rows in calls.items()
     }
-    assert blind == {"blind_write": ["post_tickets", "delete_ticket"], "retry": [], "triage": []}
+    assert blind == {
+        "blind_write": ["post_tickets", "delete_ticket"],
+        "discover": [],
+        "retry": [],
+        "triage": [],
+    }
     # tools listed and never called
     never = sorted(n for n, t in expected["tools_seen"].items() if t["listed"] and not t["calls"])
     assert never == ["get_customers", "list_tickets"]
@@ -696,6 +703,49 @@ def test_the_expected_index_shows_what_each_report_section_counts(script):
     repeats = {n: [r["args_hash_repeats"] for r in rows] for n, rows in calls.items()}
     assert repeats["retry"] == [True, True, True, False, False]
     assert not any(repeats["triage"]) and not any(repeats["blind_write"])
+    assert not any(repeats["discover"])
+
+
+# The mode each session was recorded in
+
+
+def test_the_default_mode_session_opens_with_discover_and_the_others_with_initialize(
+    script, server
+):
+    by_name = by_script(committed_paths(), script, server)
+    assert script.DEFAULT_MODE == {"discover"}
+    for name, events in by_name.items():
+        first = next(e for e in events if e["kind"] == "request")
+        assert first["method"] == (
+            "server/discover" if name in script.DEFAULT_MODE else "initialize"
+        )
+        assert not any(
+            e["kind"] == "request" and e["method"] == "initialize"
+            for e in events
+            if name in script.DEFAULT_MODE
+        )
+
+
+def test_the_default_mode_session_has_both_identities_once_and_the_protocol(script, server):
+    events = by_script(committed_paths(), script, server)["discover"]
+    carrying = [e for e in events if "client" in e or "server" in e or "protocol" in e]
+    assert [(e["kind"], e["method"]) for e in carrying] == [
+        ("request", "server/discover"),
+        ("response", "server/discover"),
+    ]
+    request, response = carrying
+    assert request["client"] == {"name": script.CLIENT_NAME, "version": script.CLIENT_VERSION}
+    assert request["protocol"] == "2026-07-28"
+    assert response["server"]["name"] == "bikeshop"
+    assert "protocol" not in response
+
+
+def test_the_expected_index_fills_the_client_and_protocol_of_every_session(script):
+    sessions = json.loads(EXPECTED_INDEX.read_text())["sessions"]
+    for name, row in sessions.items():
+        assert row["client"] == script.CLIENT_NAME, name
+        assert row["client_version"] == script.CLIENT_VERSION, name
+    assert sessions["discover"]["protocol"] == "2026-07-28"
 
 
 if __name__ == "__main__":
