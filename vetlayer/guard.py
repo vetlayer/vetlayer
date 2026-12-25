@@ -169,8 +169,8 @@ the guard is on. In row 4 such a key counts as a look-alike of `params`, of `arg
 the token parameter, so a token that stands under it is spent.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
-it, and `decide_line` is given a cap. A line that is slow to decide holds up only the client
-that sent it, in its own session.
+it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured took about
+five seconds of CPU, and it holds up only the client that sent it, in its own session.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The

@@ -50,11 +50,10 @@ and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 char
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
 `{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
 a name of 1 to 200 characters without a control or invisible character and without white space
-at either end, and is neither the
-token parameter nor a look-alike of it (`vetlayer.guard.looks_like` says what looks alike). With a
-`[guard]` table, a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is
-refused when `<key>` is the token parameter or a look-alike of it; without the table `keep` is
-read as above.
+at either end, and is neither the token parameter nor a look-alike of it
+(`vetlayer.guard.looks_like` says what looks alike). With a `[guard]` table, a `keep` entry whose
+path starts at `args.<key>`, for any tool or `*`, is refused when `<key>` is the token parameter
+or a look-alike of it; without the table `keep` is read as above.
 
 `vetlayer proxy` does not enforce the guard. Given a file with a `[guard]` table it refuses to
 start, with exit code 2 and before it starts the upstream or records anything, so a file that

@@ -553,7 +553,7 @@ PLACES_IN_A_NAME = ["{0}" + SECRET, SECRET[:6] + "{0}" + SECRET[6:], SECRET + "{
 @pytest.mark.parametrize("place", PLACES_IN_A_NAME, ids=["start", "middle", "end"])
 def test_a_filler_a_selector_or_a_blank_anywhere_in_a_name_is_refused(tmp_path, place):
     """Every character that shows as nothing or as a blank without being of a category `C`: a
-    person reads `delete_ticket`, and a call of `delete_ticket` is a call of another tool."""
+    person reads `delete_ticket`, and calls of `delete_ticket` would be refused, never held."""
     assert len(UNSEEN) > 260 and {0x3164, 0xFE0F, 0x2800, 0x115F, 0xE0100} <= set(UNSEEN)
     for code in UNSEEN:
         name = place.replace("{0}", chr(code))

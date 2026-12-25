@@ -438,7 +438,7 @@ NOT_SHOWN = ["\u3164", "\uffa0", "\u115f", "\u1160", "\ufe0f", "\U000e0100", "\u
 @pytest.mark.parametrize("char", [*NOT_SHOWN, "\u202e", "\x00", "\u2028", "\ue000", "\ud800"])
 @pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}_ticket", "delete_ticket{0}"])
 def test_the_config_refuses_a_name_that_reads_as_another_one(char, place):
-    """A person reads `delete_ticket` and calls of `delete_ticket` would not be held."""
+    """A person reads `delete_ticket`, and its calls would be refused and never held."""
     name = place.replace("{0}", char)
     with pytest.raises(ValueError) as caught:
         config(tools=frozenset({"post_tickets", name}))
