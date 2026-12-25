@@ -15,7 +15,7 @@ from test_cli import invoke
 from vetlayer.record import Allowlist
 from vetlayer.recorded import SENTENCES
 from vetlayer.report import left_out_line, over_cap_line
-from vetlayer.rules import r8
+from vetlayer.rules import r8, r14
 from vetlayer.rules.recorded import ErrorFact, Recorded
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -237,6 +237,23 @@ def test_past_the_cap_the_report_says_it_too_in_every_format(tmp_path, monkeypat
     )
     for fmt in ("text", "json", "markdown", "html"):
         assert sentence in lint(tmp_path, "--format", fmt).stdout
+
+
+def test_the_notes_come_in_rule_order_and_then_the_sentence_about_the_cap(tmp_path, monkeypatch):
+    for _ in range(3):
+        made = Session(tmp_path)
+        initialize(made)
+        made.list_tools([tool("get_ticket_by_id", ["ticket_id"])])
+        made.call("get_ticket_by_id", {"ticket_id": "t1"})
+        made.close()
+    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
+        monkeypatch.setattr(f"{module}.MAX_FILES", 2)
+    data = json.loads(lint(tmp_path, "--file", str(CLEAN), "--json").stdout)
+    assert data["recordings"]["notes"] == [
+        r8.NO_ERRORS,
+        r14.NO_ANSWERS,
+        SENTENCES["over_cap"].format(files=3, read=2),
+    ]
 
 
 def test_with_no_session_usable_the_rows_and_the_files_are_still_counted(tmp_path, monkeypatch):
