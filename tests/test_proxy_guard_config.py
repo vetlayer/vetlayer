@@ -1,0 +1,202 @@
+"""The `proxy` command and a config file with a `[guard]` table: it never starts the upstream."""
+
+import subprocess
+import sys
+
+import pytest
+from proxy_support import WAIT
+from test_config import SECRET
+from test_config_guard import (
+    GUARD_REFUSED,
+    GUARD_SENTENCES,
+    MARK,
+    MARKED_REFUSED,
+    SHORT,
+    guard,
+    marked,
+    sentence,
+)
+from test_proxy_config import LINE, USAGE, Ran, assert_refused, command_for, run, run_here
+
+NOT_ENFORCED = GUARD_SENTENCES["guard_not_enforced"]
+
+BIKE_SHOP = """\
+[record]
+keep = ["list_tickets:args.status"]
+
+[guard]
+tools = ["delete_ticket", "post_tickets"]
+expires_s = 300
+max_calls = 200
+token_param = "confirm_token"
+
+[guard.proposal]
+delete_ticket = "Delete ticket {ticket_id}"
+
+[guard.idempotency]
+post_tickets = "idempotency_key"
+"""
+
+IN_THE_FORMAT = [
+    "[guard]\n",
+    "guard = {}\n",
+    guard("tools = []"),
+    guard('tools = ["delete_ticket"]'),
+    guard("expires_s = 30"),
+    guard("max_calls = 1"),
+    guard(f'token_param = "{MARK}"'),
+    "[guard.proposal]\n",
+    "[guard.idempotency]\n",
+    marked(),
+    BIKE_SHOP,
+]
+
+
+def assert_no_mark(ran: Ran) -> None:
+    for mark in (SECRET, MARK, MARK.upper()):
+        assert mark.encode() not in ran.err + ran.out
+
+
+Row = tuple[str, str, int | None]
+
+
+def some_for_each_key(rows: list[Row], count: int) -> list[Row]:
+    """The first `count` rows of each key, the rows that hold a marked value first."""
+    chosen: dict[str, list[Row]] = {}
+    for row in sorted(rows, key=lambda row: SECRET not in row[0]):
+        chosen.setdefault(row[1], []).append(row)
+    return [row for found in chosen.values() for row in found[:count]]
+
+
+# Every refused file goes through `load_config` in test_config_guard.py; the command, which
+# takes a second for each, is given these.
+THROUGH_THE_COMMAND = some_for_each_key(GUARD_REFUSED, 2)
+WITHOUT_STDIO = some_for_each_key(GUARD_REFUSED, 1)[::4]
+
+
+# Refusals first
+
+
+def test_every_guard_sentence_goes_through_the_command():
+    assert {key for _, key, _ in THROUGH_THE_COMMAND} | {"tools_many", "guard_not_enforced"} == set(
+        GUARD_SENTENCES
+    )
+
+
+@pytest.mark.parametrize(("text", "key", "position"), THROUGH_THE_COMMAND)
+def test_a_guard_table_that_refuses_stops_the_proxy_before_anything_starts(
+    tmp_path, text, key, position
+):
+    ran = run(tmp_path, text, "--stdio", command_for("echo", SECRET), data=LINE)
+    assert_refused(ran, sentence(key, position))
+    assert_no_mark(ran)
+
+
+@pytest.mark.parametrize(("text", "key", "position"), WITHOUT_STDIO)
+def test_a_guard_table_that_refuses_stops_the_proxy_without_stdio_too(
+    tmp_path, text, key, position
+):
+    ran = run(tmp_path, text)
+    assert_refused(ran, sentence(key, position))
+    assert_no_mark(ran)
+
+
+def test_too_many_tools_stop_the_proxy(tmp_path):
+    names = ", ".join(f'"{SECRET}-{n}"' for n in range(1001))
+    ran = run(tmp_path, guard(f"tools = [{names}]"), "--stdio", command_for("echo"), data=LINE)
+    assert_refused(ran, GUARD_SENTENCES["tools_many"])
+
+
+@pytest.mark.parametrize(("changes", "key", "position"), MARKED_REFUSED)
+def test_no_refusal_of_the_command_repeats_a_value_whatever_position_it_stands_in(
+    tmp_path, changes, key, position
+):
+    ran = run(tmp_path, marked(**changes), "--stdio", command_for("echo", MARK), data=LINE)
+    assert_refused(ran, sentence(SHORT.get(key, key), position))
+    assert_no_mark(ran)
+
+
+@pytest.mark.parametrize("text", IN_THE_FORMAT)
+@pytest.mark.parametrize("with_stdio", [True, False])
+def test_a_file_with_a_guard_table_never_starts_the_proxy(tmp_path, text, with_stdio):
+    args = ["--stdio", command_for("echo", MARK)] if with_stdio else []
+    ran = run(tmp_path, text, *args, data=LINE)
+    assert_refused(ran, NOT_ENFORCED)
+    assert_no_mark(ran)
+    assert sorted(path.name for path in ran.directory.iterdir()) == ["config.toml"]
+
+
+def test_the_usage_refusal_comes_before_the_guard_table_is_read(tmp_path):
+    ran = run(tmp_path, "[guard]\n", "--stdio", "a", "--stdio", "b")
+    assert ran.code == 2 and ran.err.decode() == USAGE
+    assert not ran.started
+
+
+def test_the_guard_refusal_comes_before_the_stdio_command_is_parsed(tmp_path):
+    ran = run(tmp_path, marked(), "--stdio", f"TOKEN={SECRET} python")
+    assert_refused(ran, NOT_ENFORCED)
+    ran = run(tmp_path, marked(), "--stdio", "")
+    assert_refused(ran, NOT_ENFORCED)
+
+
+def test_the_guard_refusal_comes_before_the_streams_are_checked(tmp_path):
+    directory = tmp_path / f"dir-{SECRET}"
+    directory.mkdir()
+    (directory / "config.toml").write_text(marked())
+    done = subprocess.run(
+        f"'{sys.executable}' -m vetlayer proxy --dir '{directory}' --stdio x <&-",
+        shell=True,
+        capture_output=True,
+        timeout=WAIT,
+    )
+    assert done.returncode == 2
+    assert done.stderr.decode() == NOT_ENFORCED + "\n"
+    assert done.stdout == b""
+
+
+@pytest.mark.parametrize("with_stdio", [True, False])
+def test_a_guard_table_in_the_default_folder_is_refused_and_nothing_is_run(tmp_path, with_stdio):
+    folder = tmp_path / ".vetlayer"
+    folder.mkdir()
+    (folder / "config.toml").write_text(BIKE_SHOP)
+    args = ["--stdio", command_for("echo")] if with_stdio else []
+    done, started = run_here(tmp_path, *args, data=LINE)
+    assert done.returncode == 2
+    assert done.stderr.decode() == NOT_ENFORCED + "\n"
+    assert done.stdout == b""
+    assert not started
+    assert sorted(path.name for path in folder.iterdir()) == ["config.toml"]
+
+
+def test_the_refusal_leaves_the_config_file_as_it_was(tmp_path):
+    directory = tmp_path / f"dir-{SECRET}"
+    directory.mkdir()
+    path = directory / "config.toml"
+    path.write_text(BIKE_SHOP)
+    path.chmod(0o640)
+    before = path.stat()
+    ran = run(tmp_path, None, "--stdio", command_for("echo"), data=LINE)
+    assert_refused(ran, NOT_ENFORCED)
+    after = path.stat()
+    assert path.read_text() == BIKE_SHOP
+    assert (after.st_mode, after.st_mtime_ns, after.st_size) == (
+        before.st_mode,
+        before.st_mtime_ns,
+        before.st_size,
+    )
+
+
+# Without the table the proxy relays as it did
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[record]\nkeep = ["*:args.confirm_token", "guard:args.guard"]\n',
+        "# [guard]\n[record]\nmax_file_mb = 8\n",
+    ],
+)
+def test_a_file_without_a_guard_table_relays(tmp_path, text):
+    ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
+    assert ran.code == 0 and ran.out == LINE and ran.err == b""
+    assert ran.started

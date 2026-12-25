@@ -24,7 +24,7 @@ SENTENCES = {
     "not_utf8": PREFIX + "config.toml is not valid UTF-8.",
     "bad_toml": PREFIX + "config.toml is not valid TOML.",
     "unknown_table": PREFIX
-    + "config.toml has a table or key that is not known; the only table is [record].",
+    + "config.toml has a table or key that is not known; the tables are [record] and [guard].",
     "upstream_table": PREFIX
     + "config.toml: the upstream command is given with --stdio; [upstream] is not a table of "
     "this file.",

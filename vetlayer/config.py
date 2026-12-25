@@ -1,48 +1,86 @@
 """The proxy's config file, `<dir>/config.toml`, where `<dir>` is the proxy's `--dir`.
 
-The format has one table and two keys, and nothing else is accepted:
+The format has two tables, and nothing else is accepted:
 
     [record]
     keep = ["list_products:args.status", "*:args.limit"]   # allowlist entries, see below
     max_file_mb = 64                                       # the size cap of one session file
 
-The file decides only what is kept in the recording and the size cap. It does not name the
-upstream: the upstream command comes from `--stdio` alone, and a file with an `[upstream]`
-table, whatever it holds, is refused.
+    [guard]
+    tools = ["delete_ticket", "post_tickets"]       # the guarded tools, by their exact names
+    expires_s = 300                                 # how long a confirmation token lasts
+    max_calls = 200                                 # the most tool calls one session forwards
+    token_param = "confirm_token"                   # the argument a token is carried in
+
+    [guard.proposal]
+    delete_ticket = "Delete ticket {ticket_id}"     # tool = the template of its proposal
+
+    [guard.idempotency]
+    post_tickets = "idempotency_key"                # tool = a parameter a confirmed call gets
+
+The file decides what is kept in the recording, the size cap, and what is guarded. It does not
+name the upstream: the upstream command comes from `--stdio` alone, and a file with an
+`[upstream]` table, whatever it holds, is refused.
 
 Defaults. Without the file, or for a table or key the file leaves out: an empty allowlist
-(every value is redacted), and a cap of 64 MiB per session file.
+(every value is redacted), a cap of 64 MiB per session file, and no guard. A `[guard]` table
+that leaves a key out has no guarded tools, tokens that last 300 seconds, no cap on calls, the
+token parameter `confirm_token`, no templates and no idempotency parameters.
 
 `keep` holds at most 1,000 entries of the form `<tool>:<path>`, the form `Allowlist.parse`
 reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key>...` or
 `error.message`. `max_file_mb` is an integer from 1 to 1024 (a boolean or a float is refused).
 
+The guard. The guard is on when the file has a `[guard]` table, also when `tools` is empty or
+left out; it is off without the table, and nothing but the table turns it on. What the
+settings mean is in `vetlayer.guard`. `tools` holds at most 1,000 names, each 1 to 200
+characters, none twice; a name is compared exactly, so one with white space at either end or
+with a control character could never match and is refused. `expires_s` is an integer from 30
+to 3600 and `max_calls` an integer from 1 (a boolean or a float is refused for both).
+`token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of
+`[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
+`{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
+`{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
+a name of 1 to 200 characters without a control character, and is neither the token parameter
+nor a look-alike of it (`vetlayer.record.fold` says what looks alike). With a `[guard]` table,
+a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is refused when `<key>`
+is the token parameter or a look-alike of it; without the table `keep` is read as above.
+
+`vetlayer proxy` does not enforce the guard. Given a file with a `[guard]` table it refuses to
+start, with exit code 2 and before it starts the upstream or records anything, so a file that
+asks for a guard never gets a relay without one. `load_config` refuses such a file with that
+sentence once the table itself is in the format.
+
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
 unknown table or key, a table that is not a table, a value of the wrong type or outside its
-range, a `keep` entry that `Allowlist.parse` refuses, invalid TOML, bytes that are not UTF-8,
-a file over 64 KiB, a path that is not a regular file (it is opened without blocking, so a
-FIFO is opened and refused from `fstat` without a byte being read), and a file that cannot be
-read. A `keep` entry with white space at either end or
-a control character is refused too, since it could never match. A symlink to a regular file is
-read. A missing file is not an error. The proxy never writes the file and never changes its
-mode.
+range, a `keep` entry that `Allowlist.parse` refuses, a `[guard]` table that is not as
+described above, invalid TOML, bytes that are not UTF-8, a file over 64 KiB, a path that is
+not a regular file (it is opened without blocking, so a FIFO is opened and refused from
+`fstat` without a byte being read), and a file that cannot be read. A `keep` entry with white
+space at either end or a control character is refused too, since it could never match. A
+symlink to a regular file is read. A missing file is not an error. The proxy never writes the
+file and never changes its mode.
 
 Whoever can write `<dir>/config.toml` chooses the keep list, which decides which values are
-kept in the local recording, and the size cap. `<dir>` defaults to `.vetlayer` in the working
-directory, so a proxy started in a folder someone else prepared reads their file; it never
-runs a command from it.
+kept in the local recording, the size cap, and what is guarded: removing the `[guard]` table,
+or the file, turns the guard off. `<dir>` defaults to `.vetlayer` in the working directory, so
+a proxy started in another folder reads another file, and one started in a folder someone else
+prepared reads their file; it never runs a command from it.
 
 There is no key that turns redaction off: what is not in `keep` is never written.
 
-Refusals are the fixed sentences of `CONFIG_ERRORS`. They may name the tables and keys of
-this format, the `[upstream]` table and `--stdio`, the words `config.toml`, and the position of
-a `keep` entry counted from 0. They never repeat a value from the file, the file's path, a word
-of the command line, or the text of an exception, because a TOML error quotes the file.
+Refusals are the fixed sentences of `CONFIG_ERRORS` and, for the `[guard]` table, of
+`GUARD_CONFIG_ERRORS`. They may name the tables and keys of this format, the `[upstream]` table
+and `--stdio`, the words `config.toml`, and the position, counted from 0, of a `keep` entry or
+of a `tools` entry. They never repeat a value from the file (a tool name, a template and a
+parameter name are values, also where they are keys of a table), the file's path, a word of
+the command line, or the text of an exception, because a TOML error quotes the file.
 """
 
 import errno
 import os
+import re
 import stat
 import tomllib
 import unicodedata
@@ -50,11 +88,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from vetlayer.record import Allowlist
+from vetlayer.guard import MAX_EXPIRES_S, MIN_EXPIRES_S, is_template
+from vetlayer.record import Allowlist, fold
 
 __all__ = [
     "CONFIG_ERRORS",
     "DEFAULT_MAX_FILE_BYTES",
+    "GUARD_CONFIG_ERRORS",
     "MAX_CONFIG_BYTES",
     "MAX_KEEP",
     "Config",
@@ -68,6 +108,17 @@ _SPECIAL_FILE = {errno.ENXIO, errno.ENODEV, errno.EOPNOTSUPP, getattr(errno, "EN
 FILE_NAME = "config.toml"
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_KEEP = 1000
+MAX_GUARD_TOOLS = 1000
+MAX_TOOL_NAME = 200
+MAX_TEMPLATE = 2000
+MAX_PARAMETER_NAME = 200
+DEFAULT_EXPIRES_S = 300
+DEFAULT_TOKEN_PARAM = "confirm_token"
+
+_GUARD_KEYS = frozenset(
+    {"tools", "expires_s", "max_calls", "token_param", "proposal", "idempotency"}
+)
+_TOKEN_PARAM = re.compile(r"[A-Za-z0-9_]{1,64}")
 MIB = 1024 * 1024
 DEFAULT_MAX_FILE_BYTES = 64 * MIB
 
@@ -81,7 +132,7 @@ CONFIG_ERRORS: Final = {
     "not_utf8": _PREFIX + "config.toml is not valid UTF-8.",
     "bad_toml": _PREFIX + "config.toml is not valid TOML.",
     "unknown_table": _PREFIX
-    + "config.toml has a table or key that is not known; the only table is [record].",
+    + "config.toml has a table or key that is not known; the tables are [record] and [guard].",
     "upstream_table": _PREFIX
     + "config.toml: the upstream command is given with --stdio; [upstream] is not a table of "
     "this file.",
@@ -95,13 +146,54 @@ CONFIG_ERRORS: Final = {
     + "config.toml: [record] max_file_mb must be a whole number from 1 to 1024.",
 }
 
+_FILE = _PREFIX + "config.toml: "
+
+GUARD_CONFIG_ERRORS: Final = {
+    "guard_not_table": _FILE + "guard must be a table.",
+    "unknown_guard_key": _FILE
+    + "[guard] has a key that is not known; the keys are tools, expires_s, max_calls, "
+    "token_param, proposal and idempotency.",
+    "tools_type": _FILE + "[guard] tools must be an array of strings.",
+    "tools_many": _FILE + f"[guard] tools holds more than {MAX_GUARD_TOOLS} entries.",
+    "tools_entry": _FILE
+    + f"[guard] tools entry {{0}} is not a tool name of 1 to {MAX_TOOL_NAME} characters "
+    "without a control character and without white space at either end.",
+    "tools_repeat": _FILE + "[guard] tools entry {0} repeats an earlier entry.",
+    "expires_s": _FILE
+    + f"[guard] expires_s must be a whole number from {MIN_EXPIRES_S} to {MAX_EXPIRES_S}.",
+    "max_calls": _FILE + "[guard] max_calls must be a whole number from 1.",
+    "token_param": _FILE
+    + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
+    "proposal_not_table": _FILE + "[guard] proposal must be a table.",
+    "proposal_tool": _FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
+    "proposal_template": _FILE
+    + f"[guard.proposal] has a value that is not a template: a string of at most {MAX_TEMPLATE} "
+    "characters whose only braces are {name} placeholders.",
+    "idempotency_not_table": _FILE + "[guard] idempotency must be a table.",
+    "idempotency_tool": _FILE
+    + "[guard.idempotency] has a key that is not an entry of [guard] tools.",
+    "idempotency_name": _FILE
+    + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to "
+    f"{MAX_PARAMETER_NAME} characters without a control character.",
+    "idempotency_token_param": _FILE
+    + "[guard.idempotency] has a value that is the token parameter or looks like it.",
+    "keep_token_param": _FILE
+    + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
+    "like it.",
+    "guard_not_enforced": _PREFIX
+    + "config.toml has a [guard] table and this command does not enforce the guard, so it did "
+    "not start; remove the table to relay without a guard.",
+}
+
 
 class ConfigError(Exception):
     """The config file is refused. The message is a fixed sentence picked by `key`."""
 
     def __init__(self, key: str, position: int | None = None) -> None:
-        sentence = CONFIG_ERRORS[key]
-        super().__init__(sentence.format(position) if position is not None else sentence)
+        sentence = CONFIG_ERRORS[key] if key in CONFIG_ERRORS else GUARD_CONFIG_ERRORS[key]
+        if position is not None:
+            sentence = sentence.replace("{0}", str(position))
+        super().__init__(sentence)
         self.key = key
 
 
@@ -168,13 +260,17 @@ def _build(text: str) -> Config:
         raise ConfigError("bad_toml") from None
     if "upstream" in document:
         raise ConfigError("upstream_table")
-    if not set(document) <= {"record"}:
+    if not set(document) <= {"record", "guard"}:
         raise ConfigError("unknown_table")
     record = _record(document)
-    return Config(
+    config = Config(
         allowlist=_keep(record),
         max_file_bytes=_max_file_bytes(record),
     )
+    if "guard" in document:
+        _guard(document["guard"], record)
+        raise ConfigError("guard_not_enforced")
+    return config
 
 
 def _record(document: dict) -> dict:
@@ -213,3 +309,106 @@ def _max_file_bytes(record: dict) -> int:
     if type(megabytes) is not int or not 1 <= megabytes <= 1024:
         raise ConfigError("max_file_mb")
     return megabytes * MIB
+
+
+def _guard(table: object, record: dict) -> None:
+    """Refuse a `[guard]` table that is not in the format, and a `keep` entry it rules out."""
+    if type(table) is not dict:
+        raise ConfigError("guard_not_table")
+    if not set(table) <= _GUARD_KEYS:
+        raise ConfigError("unknown_guard_key")
+    tools = _guard_tools(table)
+    _expires_s(table)
+    _max_calls(table)
+    token_param = _token_param(table)
+    _proposals(table, tools)
+    _idempotency(table, tools, token_param)
+    _keep_token_param(record, token_param)
+
+
+def _has_control(text: str) -> bool:
+    return any(unicodedata.category(char) == "Cc" for char in text)
+
+
+def _guard_tools(table: dict) -> frozenset[str]:
+    if "tools" not in table:
+        return frozenset()
+    tools = table["tools"]
+    if type(tools) is not list:
+        raise ConfigError("tools_type")
+    if len(tools) > MAX_GUARD_TOOLS:
+        raise ConfigError("tools_many")
+    if any(type(name) is not str for name in tools):
+        raise ConfigError("tools_type")
+    seen: set[str] = set()
+    for position, name in enumerate(tools):
+        if not 1 <= len(name) <= MAX_TOOL_NAME or name != name.strip() or _has_control(name):
+            raise ConfigError("tools_entry", position)
+        if name in seen:
+            raise ConfigError("tools_repeat", position)
+        seen.add(name)
+    return frozenset(seen)
+
+
+def _expires_s(table: dict) -> int:
+    if "expires_s" not in table:
+        return DEFAULT_EXPIRES_S
+    seconds = table["expires_s"]
+    if type(seconds) is not int or not MIN_EXPIRES_S <= seconds <= MAX_EXPIRES_S:
+        raise ConfigError("expires_s")
+    return seconds
+
+
+def _max_calls(table: dict) -> int | None:
+    if "max_calls" not in table:
+        return None
+    calls = table["max_calls"]
+    if type(calls) is not int or calls < 1:
+        raise ConfigError("max_calls")
+    return calls
+
+
+def _token_param(table: dict) -> str:
+    if "token_param" not in table:
+        return DEFAULT_TOKEN_PARAM
+    name = table["token_param"]
+    if type(name) is not str or _TOKEN_PARAM.fullmatch(name) is None:
+        raise ConfigError("token_param")
+    return name
+
+
+def _proposals(table: dict, tools: frozenset[str]) -> dict[str, str]:
+    templates = table.get("proposal", {})
+    if type(templates) is not dict:
+        raise ConfigError("proposal_not_table")
+    for tool, template in templates.items():
+        if tool not in tools:
+            raise ConfigError("proposal_tool")
+        if type(template) is not str or len(template) > MAX_TEMPLATE or not is_template(template):
+            raise ConfigError("proposal_template")
+    return dict(templates)
+
+
+def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[str, str]:
+    names = table.get("idempotency", {})
+    if type(names) is not dict:
+        raise ConfigError("idempotency_not_table")
+    token = fold(token_param)
+    for tool, name in names.items():
+        if tool not in tools:
+            raise ConfigError("idempotency_tool")
+        if type(name) is not str or not 1 <= len(name) <= MAX_PARAMETER_NAME or _has_control(name):
+            raise ConfigError("idempotency_name")
+        if fold(name) == token:
+            raise ConfigError("idempotency_token_param")
+    return dict(names)
+
+
+def _keep_token_param(record: dict, token_param: str) -> None:
+    """Refuse a `keep` entry whose path starts at the argument that carries the token, or at
+    an argument whose name looks like it. Every entry has been read by `_keep` before."""
+    token = fold(token_param)
+    for position, entry in enumerate(record.get("keep", [])):
+        for _, path in Allowlist.parse([entry]).entries:
+            if path[0] == "args" and fold(path[1]) == token:
+                raise ConfigError("keep_token_param", position)
