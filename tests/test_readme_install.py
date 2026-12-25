@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 PIP_LINE = "pip install vetlayer"
 UVX_LINE = "uvx vetlayer --version"
+REPOSITORY = "https://github.com/vetlayer/vetlayer"
 RELEASE_HEADING = f"What {__version__} has"
 NOT_RELEASED = "Not released yet:"
 POST_LINK = "https://vetlayer.dev/posts/design-rules"
@@ -215,3 +216,73 @@ def test_the_unreleased_command_check_finds_a_name_in_every_form(added):
     text = "`vetlayer lint` writes a report.\n\n"
     assert unreleased_commands_named(text, UNRELEASED_COMMANDS) == []
     assert unreleased_commands_named(text + added + "\n", UNRELEASED_COMMANDS) == ["report"]
+
+
+# --- links: PyPI shows this file, and a relative link leads nowhere there -------------------------
+
+
+def link_targets(text: str) -> list[str]:
+    """Every link and image target: Markdown inline and reference forms, and HTML attributes."""
+    inline = re.findall(r"\]\(\s*<?([^)\s>]*)", text)
+    reference = re.findall(r"^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)", text, re.M)
+    html = re.findall(r"""\b(?:href|src|srcset)\s*=\s*["']?([^"'\s>]*)""", text, re.I)
+    return inline + reference + html
+
+
+def relative_links(text: str) -> list[str]:
+    return [target for target in link_targets(text) if not target.startswith("https://")]
+
+
+def missing_from_the_tree(text: str) -> list[str]:
+    """The files and folders that `text` names on the main branch and the tree does not hold."""
+    named = re.findall(rf"{re.escape(REPOSITORY)}/(blob|tree)/main/([^\s)#>\"'`]+)", text)
+    held = {"blob": Path.is_file, "tree": Path.is_dir}
+    return [path for kind, path in named if not held[kind](ROOT / path)]
+
+
+def test_every_link_in_the_readme_is_absolute():
+    assert link_targets(README)
+    assert relative_links(README) == []
+
+
+def test_every_repository_file_the_readme_links_to_is_in_the_tree():
+    assert f"{REPOSITORY}/blob/main/" in README
+    assert missing_from_the_tree(README) == []
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[a](docs/examples/README.md)",
+        "[a](#install)",
+        "[a](/docs/x.md)",
+        "[a](<docs/x.md>)",
+        "![a](docs/x.png)",
+        "[a]: docs/x.md",
+        '<a href="docs/x.md">a</a>',
+        "<img src='docs/x.png'>",
+        "[a](http://example.com)",
+    ],
+)
+def test_the_link_check_finds_a_link_that_is_not_absolute(link):
+    good = "[a](https://example.com) <a href='https://example.com'>a</a>\n"
+    assert relative_links(good) == []
+    assert len(relative_links(f"{good}{link}\n")) == 1
+
+
+def test_the_tree_check_finds_a_missing_file_and_a_folder_linked_as_a_file():
+    good = f"[a]({REPOSITORY}/blob/main/README.md#install) [b]({REPOSITORY}/tree/main/docs)"
+    assert missing_from_the_tree(good) == []
+    bad = f"[a]({REPOSITORY}/blob/main/no-such.md#x) [b]({REPOSITORY}/blob/main/docs)"
+    assert missing_from_the_tree(bad) == ["no-such.md", "docs"]
+
+
+def test_a_file_the_package_does_not_hold_is_linked_to_the_repository():
+    """A reader who installed the package has no clone."""
+    flat = " ".join(README.split())
+    assert "in this repository" not in flat
+    assert f"[`examples/bikeshop/`]({REPOSITORY}/tree/main/examples/bikeshop)" in flat
+    assert f"[`servers.yaml`]({REPOSITORY}/blob/main/servers.yaml) in the repository" in flat
+    clone_line = 'vetlayer lint --stdio "python examples/bikeshop/server.py"'
+    assert README.count(clone_line) == 1
+    assert f"`{clone_line}` from a clone" in flat

@@ -51,7 +51,7 @@ vetlayer lint --file tools-list.json
 
 The exit code is 1 when a finding is critical and otherwise 0; `--fail-on warning` makes a warning count too. The exit code is 2 when the server or file cannot be read, when the command line is wrong (an unknown option, two sources, or `--verbose` with another format), when the `--output` file cannot be written, and when a `--url` server's reply repeats a `--header` value (nothing is printed or written then). The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
 
-The text output has one group per rule that found something, in rule order, and a closing line with the totals and the exit code. This is a shortened sample from the bike shop in `examples/bikeshop/` (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
+The text output has one group per rule that found something, in rule order, and a closing line with the totals and the exit code. This is a shortened sample from the invented bike shop in the repository's [`examples/bikeshop/`](https://github.com/vetlayer/vetlayer/tree/main/examples/bikeshop) (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
 
 ```
 bikeshop: 9 tools
@@ -66,13 +66,13 @@ The fourteen rules are explained in the post at https://vetlayer.dev/posts/desig
 
 ## Three real reports
 
-`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys). These are the reports as the tool printed them, with two changes made afterwards: the wording of some findings was changed in the saved files, and Linear's report was recomputed from its saved tool list under newer rules, which took out three R11 warnings (see [docs/examples/README.md](docs/examples/README.md#how-they-were-made)). The servers were not contacted again.
+`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#the-keys). These are the reports as the tool printed them, with two changes made afterwards: the wording of some findings was changed in the saved files, and Linear's report was recomputed from its saved tool list under newer rules, which took out three R11 warnings (see [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#how-they-were-made)). The servers were not contacted again.
 
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |
-| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 18 | 47 | [Markdown](docs/examples/api.githubcopilot.com/report.md), [JSON](docs/examples/api.githubcopilot.com/report.json) |
-| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 172 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
-| Stripe, `https://mcp.stripe.com` | 11 | 1 | 8 | [Markdown](docs/examples/mcp.stripe.com/report.md), [JSON](docs/examples/mcp.stripe.com/report.json) |
+| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 18 | 47 | [Markdown](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/api.githubcopilot.com/report.md), [JSON](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/api.githubcopilot.com/report.json) |
+| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 172 | [Markdown](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.linear.app/report.md), [JSON](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.linear.app/report.json) |
+| Stripe, `https://mcp.stripe.com` | 11 | 1 | 8 | [Markdown](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.stripe.com/report.md), [JSON](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.stripe.com/report.json) |
 
 Every finding below is about the tool definitions a server lists (names, descriptions, parameters), not about what happens when a tool is called.
 
@@ -82,7 +82,7 @@ Every finding below is about the tool definitions a server lists (names, descrip
 
 **Stripe.** The server lists 11 tools, inside the budget of 25, and this is the shortest report of the three. `stripe_api_write` has a confirmation parameter, so the single critical finding is `send_stripe_feedback`, whose definition has none and no propose/confirm tool. The 8 warnings include 2 tools that take a free-form `parameters` object, `stripe_api_read` and `stripe_api_write`, and 2 descriptions under 20 words.
 
-How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](docs/examples/README.md).
+How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md).
 
 ## Scanning many servers
 
@@ -139,6 +139,6 @@ If 20 results in a row never reached their server (`unreachable`, whether no con
 
 Every 500 results of a run, and once more at the end, one line goes to stderr, for example `500 of 53444 done in this run: 280 ok, 170 auth_required, 30 unreachable, 1 compressed, 19 error; 0:02:15 elapsed`. The last line on stdout counts every row of `summary.csv`, earlier runs included, and says how many this run added: `3000 servers: 1694 ok, 998 auth_required, 91 unreachable, 2 compressed, 215 error (1200 in this run)`.
 
-`servers.yaml` in this repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry.
+[`servers.yaml`](https://github.com/vetlayer/vetlayer/blob/main/servers.yaml) in the repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry, which needs a clone.
 
 License: Apache 2.0.
