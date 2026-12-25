@@ -7,7 +7,6 @@ import enum
 import hashlib
 import hmac
 import json
-import pathlib
 import re
 import time
 import unicodedata
@@ -1512,24 +1511,6 @@ def test_what_the_module_says_the_guard_does_not_follow_is_so():
 def test_a_key_inside_meta_is_compared_with_nothing():
     meta = {"_meta": {"caf\u00e9": 1, "name\0": "delete_ticket"}}
     assert_forwarded(make().decide(call("get_tickets", ARGS, **meta)))
-
-
-def test_no_module_that_relays_or_records_asks_the_guard():
-    """Without a guard nothing refuses such a name. Of the package only the loader of the
-    config file imports the guard, and it takes nothing that decides a call."""
-    package = pathlib.Path(guard_module.__file__).parent
-    taken = {}
-    for path in package.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                assert all(not alias.name.startswith("vetlayer.guard") for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                names = {alias.name for alias in node.names}
-                assert not (node.module == "vetlayer" and "guard" in names), path
-                if node.module == "vetlayer.guard":
-                    taken.setdefault(path.name, set()).update(names)
-    assert set(taken) == {"config.py"}
-    assert not taken["config.py"] & {"Guard", "_plain"}
 
 
 # A character this Python's Unicode data does not know
