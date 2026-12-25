@@ -1,0 +1,1036 @@
+"""What the recorded sessions show, read from the SQLite index.
+
+Every sentence the report prints says only what the recordings contain: counts of calls,
+errors and responses, the order of calls in a session, and the class the tool list gave a
+tool. It states nothing about why a session went as it did.
+
+The index is a cache on disk and is untrusted: a row whose values have the wrong type, a NULL
+where a value is needed, or a negative count is skipped and counted, and the count is
+reported to the caller. No content of the database is ever raised as an error.
+
+Each section is a function over a `Source` (a connection and an optional window) that returns
+plain data. The window selects whole sessions with `sessions.last_event >= since`, so a
+session kept open for days is in a window its last event falls in, with every call it made.
+Timestamps compare as text in the recorder's format. A session whose `last_event` is NULL is
+outside every window and inside the report without one. Section 6 goes by sessions too: a tool
+is listed when a session in scope has a `session_tools` row for it, and is never called when no
+call in scope names it.
+"""
+
+import heapq
+import json
+import os
+import re
+import sqlite3
+import textwrap
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from vetlayer.index import (
+    CANNOT_READ,
+    CAUSES,
+    LOCKED,
+    MAX_COUNT,
+    MAX_FILES,
+    OTHER,
+    UNUSABLE,
+    IndexLocked,
+    IndexUnavailable,
+    ReindexError,
+    open_index,
+    reindex,
+)
+
+__all__ = [
+    "LOCKED",
+    "Report",
+    "ReportError",
+    "SinceError",
+    "Source",
+    "build_data",
+    "empty_data",
+    "last_call_errors",
+    "make_report",
+    "never_called",
+    "pairing",
+    "parse_since",
+    "render_json",
+    "render_text",
+    "repeated_calls",
+    "sequences",
+    "tool_rows",
+    "totals",
+    "writes_without_read",
+]
+
+TOP = 10
+SINCE_USAGE = (
+    "--since must be a date (YYYY-MM-DD), a UTC moment (YYYY-MM-DDTHH:MM:SSZ), "
+    "or a count of days or hours before now (Nd or Nh, N from 1 to 99999)."
+)
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_MOMENT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_SPAN = re.compile(r"([0-9]{1,5})([dh])")
+
+
+class ReportError(Exception):
+    """The report cannot be made; the message is a fixed sentence."""
+
+
+class SinceError(ReportError):
+    """`--since` is not in an accepted form; the message is a fixed sentence."""
+
+
+def _stamp(moment: datetime) -> str:
+    """A moment in the recorder's timestamp format, to the millisecond."""
+    moment = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return (
+        f"{moment.year:04d}-{moment.month:02d}-{moment.day:02d}"
+        f"T{moment.hour:02d}:{moment.minute:02d}:{moment.second:02d}"
+        f".{moment.microsecond // 1000:03d}Z"
+    )
+
+
+def parse_since(value: str, now: datetime) -> str:
+    """The window start as a timestamp in the recorder's format.
+
+    `value` is `YYYY-MM-DD` (that day, 00:00 UTC), `YYYY-MM-DDTHH:MM:SSZ`, or `Nd` / `Nh`
+    (N from 1 to 99999) before `now`. Anything else raises `SinceError` without repeating it.
+    """
+    try:
+        if _DAY.fullmatch(value):
+            return _stamp(datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=UTC))
+        if _MOMENT.fullmatch(value):
+            return _stamp(datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC))
+        span = _SPAN.fullmatch(value)
+        if span and int(span[1]) > 0:
+            unit = "days" if span[2] == "d" else "hours"
+            return _stamp(now - timedelta(**{unit: int(span[1])}))
+    except (ValueError, OverflowError):
+        pass
+    raise SinceError(SINCE_USAGE)
+
+
+# Reading the index
+
+_IN_WINDOW = "(?1 IS NULL OR last_event >= ?1)"
+_SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
+_SESSION_SPAN = (
+    "SELECT MIN(started), MAX(started) FROM sessions "
+    f"WHERE {_IN_WINDOW} AND typeof(started) = 'text'"
+)
+# `calls` is the outer loop so that its primary key (session, seq) gives the order without a sort.
+_CALLS = (
+    "SELECT c.session, c.seq, c.tool, c.ok, c.is_write, c.args_hash FROM calls AS c "
+    "CROSS JOIN sessions AS s ON s.id = c.session "
+    "WHERE (?1 IS NULL OR s.last_event >= ?1) ORDER BY c.session, c.seq"
+)
+_PAIRING = (
+    "SELECT id, pairing_stopped_client, pairing_stopped_server, responses, unpaired FROM sessions "
+    f"WHERE {_IN_WINDOW}"
+)
+_ORPHANS = (
+    "SELECT COUNT(*) FROM calls AS c "
+    "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = c.session)"
+)
+_LISTED = (
+    "SELECT DISTINCT t.name FROM session_tools AS t CROSS JOIN sessions AS s ON s.id = t.session "
+    "WHERE (?1 IS NULL OR s.last_event >= ?1)"
+)
+_ORPHAN_LISTINGS = (
+    "SELECT COUNT(*) FROM session_tools AS t "
+    "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = t.session)"
+)
+
+MAX_SEQUENCES = 1_000_000
+_SHIFT = 32
+
+
+class Call(NamedTuple):
+    session: str
+    seq: int
+    tool: str
+    ok: int | None
+    is_write: int | None
+    args_hash: str | None
+
+
+def _flag(value: object) -> bool:
+    return value is None or (type(value) is int and value in (0, 1))
+
+
+def _call(row: tuple[Any, ...]) -> Call | None:
+    session, seq, tool, ok, is_write, args_hash = row
+    if (
+        isinstance(session, str)
+        and type(seq) is int
+        and seq >= 0
+        and isinstance(tool, str)
+        and _flag(ok)
+        and _flag(is_write)
+        and (args_hash is None or isinstance(args_hash, str))
+    ):
+        return Call(session, seq, tool, ok, is_write, args_hash)
+    return None
+
+
+def _name(row: tuple[Any, ...]) -> str | None:
+    return row[0] if isinstance(row[0], str) else None
+
+
+class Source:
+    """An open index and the window start (a timestamp, or None for every session).
+
+    `skipped` is the number of rows the report could not use: rows with a value of the wrong
+    type, and calls whose session has no row in `sessions`. Each is counted once however many
+    sections read it. `ids_left_out` counts stopped sessions whose id is not in the recorder's
+    format: only the `--json` list leaves them out, so it is not part of `skipped`.
+    """
+
+    def __init__(self, connection: sqlite3.Connection, since: str | None = None) -> None:
+        connection.text_factory = lambda raw: raw.decode("utf-8", "replace")
+        self.connection = connection
+        self.since = since
+        self._bad: dict[str, int] = {}
+        self.ids_left_out = 0
+        self._scan: Scan | None = None
+        self._pairing: dict[str, Any] | None = None
+
+    @property
+    def skipped(self) -> int:
+        return sum(self._bad.values())
+
+    def rows(self, key: str, sql: str, check: Callable[[tuple[Any, ...]], Any]) -> Iterator[Any]:
+        bad = 0
+        for row in self.connection.execute(sql, (self.since,)):
+            checked = check(row)
+            if checked is None:
+                bad += 1
+            else:
+                yield checked
+        self._bad[key] = bad
+
+    def calls(self) -> Iterator[Call]:
+        """Every usable call of the window, ordered by session and `seq`."""
+        return self.rows("calls", _CALLS, _call)
+
+    def result(self) -> "Scan":
+        """What one pass over the calls adds up to (made once)."""
+        if self._scan is None:
+            self._scan = _scan(self)
+        return self._scan
+
+
+def _pairing_row(row: tuple[Any, ...]) -> tuple[Any, str | None, str | None, int, int] | None:
+    session, client, server, responses, unpaired = row
+    if (
+        (client is None or isinstance(client, str))
+        and (server is None or isinstance(server, str))
+        and type(responses) is int
+        and type(unpaired) is int
+        and 0 <= unpaired <= responses <= MAX_COUNT
+    ):
+        return session, client, server, responses, unpaired
+    return None
+
+
+# The recorder's own form of a session id: "s_" and 26 characters of its Crockford alphabet.
+_SESSION_ID = re.compile(r"s_[0-9A-HJKMNP-TV-Z]{26}")
+
+
+def _session_id(value: object) -> str | None:
+    """The id when it is in the recorder's format, else None."""
+    if isinstance(value, str) and len(value) == 28 and _SESSION_ID.fullmatch(value):
+        return value
+    return None
+
+
+def _cause(word: str) -> str:
+    """The cause as printed: one of the index's fixed words, else `other`."""
+    return word if word in CAUSES else OTHER
+
+
+# One pass over the calls
+
+
+@dataclass
+class Scan:
+    """The counts of every call-based section."""
+
+    calls: int = 0
+    errors: int = 0
+    no_response: int = 0
+    names: list[str] = field(default_factory=list)
+    stats: list[list[int]] = field(default_factory=list)  # per name: calls, errors, no response
+    pairs: dict[int, int] = field(default_factory=dict)
+    triples: dict[int, int] = field(default_factory=dict)
+    limit_reached: bool = False
+    sessions_with_calls: int = 0
+    ending: dict[int, int] = field(default_factory=dict)
+    write_calls: dict[int, int] = field(default_factory=dict)
+    write_sessions: dict[int, int] = field(default_factory=dict)
+    repeat_calls: dict[int, int] = field(default_factory=dict)
+    repeat_sessions: dict[int, int] = field(default_factory=dict)
+    longest_run: dict[int, int] = field(default_factory=dict)
+
+
+def _bump(counts: dict[int, int], key: int) -> None:
+    counts[key] = counts.get(key, 0) + 1
+
+
+def _count_sequence(counts: dict[int, int], key: int, scan: Scan) -> None:
+    if key in counts:
+        counts[key] += 1
+    elif len(counts) < MAX_SEQUENCES:
+        counts[key] = 1
+    else:
+        scan.limit_reached = True
+
+
+def _scan(source: Source) -> Scan:
+    scan = Scan()
+    ids: dict[str, int] = {}
+    session: str | None = None
+    one = two = -1  # the tool ids of the previous call and the one before it
+    last_ok: int | None = None
+    read = False
+    seen: dict[tuple[int, str], int] = {}
+    wrote: set[int] = set()
+    repeated: set[int] = set()
+    previous: tuple[int, str] | None = None
+    run = 0
+
+    def end_session() -> None:
+        scan.sessions_with_calls += 1
+        if last_ok == 0:
+            _bump(scan.ending, one)
+        for tool in wrote:
+            _bump(scan.write_sessions, tool)
+        for tool in repeated:
+            _bump(scan.repeat_sessions, tool)
+
+    for call in source.calls():
+        if call.session != session:
+            if session is not None:
+                end_session()
+            session, one, two, read, previous, run = call.session, -1, -1, False, None, 0
+            seen.clear()
+            wrote.clear()
+            repeated.clear()
+        tool = ids.get(call.tool)
+        if tool is None:
+            tool = ids[call.tool] = len(scan.names)
+            scan.names.append(call.tool)
+            scan.stats.append([0, 0, 0])
+        stat = scan.stats[tool]
+        stat[0] += 1
+        scan.calls += 1
+        if call.ok == 0:
+            stat[1] += 1
+            scan.errors += 1
+        elif call.ok is None:
+            stat[2] += 1
+            scan.no_response += 1
+        if one >= 0:
+            _count_sequence(scan.pairs, one << _SHIFT | tool, scan)
+            if two >= 0:
+                _count_sequence(scan.triples, (two << _SHIFT | one) << _SHIFT | tool, scan)
+        if call.is_write == 1 and not read:
+            _bump(scan.write_calls, tool)
+            wrote.add(tool)
+        read = read or call.is_write == 0
+        if call.args_hash is None:
+            previous, run = None, 0
+        else:
+            key = (tool, call.args_hash)
+            run = run + 1 if key == previous else 1
+            previous = key
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] >= 2:
+                _bump(scan.repeat_calls, tool)
+                repeated.add(tool)
+                scan.longest_run[tool] = max(scan.longest_run.get(tool, 1), run)
+        two, one, last_ok = one, tool, call.ok
+    if session is not None:
+        end_session()
+    return scan
+
+
+# Sections
+
+
+def totals(source: Source) -> dict[str, Any]:
+    """Section 1: sessions, calls, calls that returned an error, calls with no response."""
+    (count,) = source.connection.execute(_SESSION_COUNT, (source.since,)).fetchone()
+    first, last = source.connection.execute(_SESSION_SPAN, (source.since,)).fetchone()
+    scan = source.result()
+    return {
+        "sessions": count,
+        "tool_calls": scan.calls,
+        "errors": scan.errors,
+        "no_response": scan.no_response,
+        "pairing_stopped": pairing(source)["sessions_stopped"],
+        "unpaired": pairing(source)["unpaired"],
+        "first_session_start": first if isinstance(first, str) else None,
+        "last_session_start": last if isinstance(last, str) else None,
+    }
+
+
+def pairing(source: Source) -> dict[str, Any]:
+    """Section 8: of the sessions in scope, how many had pairing stopped for a side, the
+    responses recorded and how many of them are unpaired, per side and cause the sessions that
+    stopped, and (`stopped`, in id order) each session that stopped with its causes and counts.
+    A cause outside the index's fixed set is `other`. A stopped session whose id is not in the
+    recorder's format is left out of `stopped` and counted as a left-out row; the list holds at
+    most one entry per session row, which the index itself bounds."""
+    if source._pairing is None:
+        stopped = 0
+        responses = unpaired = sessions = bad_ids = 0
+        causes: dict[tuple[str, str], int] = {}
+        listed: list[dict[str, Any]] = []
+        for session, client, server, n, lone in source.rows("pairing", _PAIRING, _pairing_row):
+            sessions += 1
+            responses += n
+            unpaired += lone
+            sides = (("client", client), ("server", server))
+            if not any(word is not None for _, word in sides):
+                continue
+            stopped += 1
+            for side, word in sides:
+                if word is not None:
+                    key = (side, _cause(word))
+                    causes[key] = causes.get(key, 0) + 1
+            name = _session_id(session)
+            if name is None:
+                bad_ids += 1
+                continue
+            listed.append(
+                {
+                    "session": name,
+                    "client": None if client is None else _cause(client),
+                    "server": None if server is None else _cause(server),
+                    "responses": n,
+                    "unpaired": lone,
+                }
+            )
+        source.ids_left_out = bad_ids
+        ordered = sorted(causes.items(), key=lambda item: (-item[1], item[0]))
+        source._pairing = {
+            "sessions": sessions,
+            "sessions_stopped": stopped,
+            "responses": responses,
+            "unpaired": unpaired,
+            "causes": [{"side": s, "cause": c, "sessions": n} for (s, c), n in ordered],
+            "stopped": sorted(listed, key=lambda row: row["session"]),
+        }
+    return source._pairing
+
+
+def _tenths(errors: int, answered: int) -> float | None:
+    """The error rate as a percentage rounded half up to one decimal; None without answers."""
+    if answered == 0:
+        return None
+    return ((errors * 2000 + answered) // (2 * answered)) / 10
+
+
+def tool_rows(source: Source) -> list[dict[str, Any]]:
+    """Section 2: per tool, calls, errors, calls with no response and the error rate (errors
+    over the calls that have a response). Most calls first, then by name."""
+    scan = source.result()
+    rows = [
+        {
+            "tool": name,
+            "calls": n,
+            "errors": errors,
+            "no_response": silent,
+            "error_rate_percent": _tenths(errors, n - silent),
+        }
+        for name, (n, errors, silent) in zip(scan.names, scan.stats, strict=True)
+    ]
+    return sorted(rows, key=lambda row: (-row["calls"], row["tool"]))
+
+
+def _names_of(scan: Scan, key: int, length: int) -> tuple[str, ...]:
+    mask = (1 << _SHIFT) - 1
+    return tuple(scan.names[(key >> (_SHIFT * place)) & mask] for place in reversed(range(length)))
+
+
+def sequences(source: Source, length: int) -> list[dict[str, Any]]:
+    """Section 3: the ten most frequent runs of `length` calls that follow one another in a
+    session, counted over all sessions; ties by name. At most MAX_SEQUENCES distinct runs are
+    counted; later new ones are left out (`Scan.limit_reached`)."""
+    scan = source.result()
+    counts = scan.pairs if length == 2 else scan.triples
+    if not counts:
+        return []
+    cut = heapq.nlargest(TOP, counts.values())[-1]
+    best = heapq.nsmallest(
+        TOP,
+        ((_names_of(scan, key, length), n) for key, n in counts.items() if n >= cut),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return [{"tools": list(names), "count": n} for names, n in best]
+
+
+def last_call_errors(source: Source) -> dict[str, Any]:
+    """Section 4: sessions whose last recorded tool call returned an error, of the sessions
+    with a recorded call, and how often each tool was that last call."""
+    scan = source.result()
+    ordered = sorted(
+        ((scan.names[tool], n) for tool, n in scan.ending.items()),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return {
+        "sessions_with_calls": scan.sessions_with_calls,
+        "ending_in_error": sum(scan.ending.values()),
+        "tools": [{"tool": name, "count": n} for name, n in ordered],
+    }
+
+
+def writes_without_read(source: Source) -> list[dict[str, Any]]:
+    """Section 5: per tool, calls to a tool the index classes as a write that have no earlier
+    call in the session to a tool it classes as a read, and the sessions they fall in. A call
+    whose class is unknown is neither."""
+    scan = source.result()
+    rows = [
+        {"tool": scan.names[tool], "calls": n, "sessions": scan.write_sessions[tool]}
+        for tool, n in scan.write_calls.items()
+    ]
+    return sorted(rows, key=lambda row: (-row["calls"], row["tool"]))
+
+
+def never_called(source: Source) -> dict[str, Any]:
+    """Section 6: the number of tools listed in the window and the names, in name order, of
+    those with no call in it."""
+    listed = set(source.rows("listed", _LISTED, _name))
+    return {"listed": len(listed), "tools": sorted(listed - set(source.result().names))}
+
+
+def repeated_calls(source: Source) -> list[dict[str, Any]]:
+    """Section 7: per tool, the repeated calls (every call after the first of a group of calls
+    to the same tool with the same `args_hash` in one session), the sessions it happened in and
+    the longest run of directly consecutive identical calls. A NULL hash never matches."""
+    scan = source.result()
+    rows = [
+        {
+            "tool": scan.names[tool],
+            "repeated_calls": n,
+            "sessions": scan.repeat_sessions[tool],
+            "longest_run": scan.longest_run[tool],
+        }
+        for tool, n in scan.repeat_calls.items()
+    ]
+    return sorted(rows, key=lambda row: (-row["repeated_calls"], row["tool"]))
+
+
+# The whole report
+
+BUSY_WAIT_SECONDS = 1.0
+SCHEMA_NUMBER = 1
+
+
+@dataclass
+class Report:
+    """The report as plain data (`data`), how many index rows could not be used, and how many
+    stopped sessions the `--json` list leaves out for an id that is not in the recorder's
+    format."""
+
+    data: dict[str, Any]
+    skipped: int = 0
+    ids_left_out: int = 0
+
+
+def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
+    """The report of no sessions: zeros and empty lists."""
+    return {
+        "schema": SCHEMA_NUMBER,
+        "since": since,
+        "directory": str(folder),
+        "totals": {
+            "sessions": 0,
+            "tool_calls": 0,
+            "errors": 0,
+            "no_response": 0,
+            "pairing_stopped": 0,
+            "unpaired": 0,
+            "first_session_start": None,
+            "last_session_start": None,
+        },
+        "tools": [],
+        "pairs": [],
+        "triples": [],
+        "sequence_limit_reached": False,
+        "sessions_ending_in_error": {"sessions_with_calls": 0, "ending_in_error": 0, "tools": []},
+        "writes_without_prior_read": [],
+        "never_called": {"listed": 0, "tools": []},
+        "repeated_calls": [],
+        "pairing": {
+            "sessions": 0,
+            "sessions_stopped": 0,
+            "responses": 0,
+            "unpaired": 0,
+            "causes": [],
+            "stopped": [],
+        },
+    }
+
+
+def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
+    """Every section, in the order the report prints them, under the keys of the JSON output.
+
+    `folder` is the sessions folder the report was made for. With no session in the window the
+    report holds zeros and empty lists.
+    """
+    head = totals(source)
+    if head["sessions"] == 0:
+        return empty_data(source.since, Path(folder))
+    scan = source.result()
+    (orphans,) = source.connection.execute(_ORPHANS).fetchone()
+    (orphan_listings,) = source.connection.execute(_ORPHAN_LISTINGS).fetchone()
+    source._bad["orphans"] = orphans + orphan_listings
+    return {
+        "schema": SCHEMA_NUMBER,
+        "since": source.since,
+        "directory": str(folder),
+        "totals": head,
+        "tools": tool_rows(source),
+        "pairs": sequences(source, 2),
+        "triples": sequences(source, 3),
+        "sequence_limit_reached": scan.limit_reached,
+        "sessions_ending_in_error": last_call_errors(source),
+        "writes_without_prior_read": writes_without_read(source),
+        "never_called": never_called(source),
+        "repeated_calls": repeated_calls(source),
+        "pairing": pairing(source),
+    }
+
+
+# Opening the index
+
+
+def _session_files_newest(directory: Path) -> tuple[int, int]:
+    """The newest `st_mtime_ns` among the sessions directory and its first MAX_FILES session
+    files (0 when there is none), and how many session files were seen."""
+    sessions = directory / "sessions"
+    try:
+        newest = os.stat(sessions).st_mtime_ns
+    except OSError:
+        return 0, 0
+    seen = 0
+    try:
+        with os.scandir(sessions) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".jsonl") or len(entry.name) <= len(".jsonl"):
+                    continue
+                seen += 1
+                try:
+                    newest = max(newest, entry.stat(follow_symlinks=False).st_mtime_ns)
+                except OSError:
+                    continue
+                if seen >= MAX_FILES:
+                    break
+    except OSError:
+        pass
+    return newest, seen
+
+
+def _rebuild(directory: Path) -> None:
+    try:
+        reindex(directory)
+    except ReindexError as exc:
+        raise ReportError(str(exc)) from None
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    """The index opened read-only by `open_index`; `ReportError` with its sentence otherwise."""
+    try:
+        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS)
+    except IndexUnavailable as exc:
+        raise ReportError(str(exc)) from None
+
+
+def _open(directory: Path) -> sqlite3.Connection | None:
+    """The index of `directory`, rebuilt first when it is missing, older than the sessions
+    directory or any session file (an equal time counts as older; the index carries the file
+    system's time at which its build began), or not usable while session files exist. None
+    when there is no index and no sessions directory: nothing is built then."""
+    path = directory / "index.db"
+    try:
+        if not directory.is_dir():
+            raise ReportError(CANNOT_READ)
+        try:
+            built: int | None = os.stat(path).st_mtime_ns
+        except (FileNotFoundError, NotADirectoryError):
+            built = None
+        no_sessions = built is None and not (directory / "sessions").is_dir()
+    except OSError:
+        raise ReportError(CANNOT_READ) from None
+    if no_sessions:
+        return None
+    newest, files = _session_files_newest(directory)
+    if built is None or built <= newest:
+        _rebuild(directory)
+    try:
+        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS)
+    except IndexLocked as exc:
+        raise ReportError(str(exc)) from None
+    except IndexUnavailable as exc:
+        if files == 0:
+            raise ReportError(str(exc)) from None
+    _rebuild(directory)
+    return _connect(path)
+
+
+def make_report(directory: Path, since: str | None = None, now: datetime | None = None) -> Report:
+    """The report of the recordings in `directory`, for the sessions whose last event is at or
+    after `since` (see `parse_since`; `now` is the clock it counts back from).
+
+    Raises `ReportError` with a fixed sentence when `since` is not accepted, the directory
+    cannot be read, the index cannot be rebuilt or used, or the index is locked. A directory
+    with no `sessions` folder and no index gives the empty report and writes nothing.
+    """
+    start = None if since is None else parse_since(since, now or datetime.now(UTC))
+    directory = Path(directory)
+    try:
+        folder = directory.resolve() / "sessions"
+    except (OSError, RuntimeError):
+        raise ReportError(CANNOT_READ) from None
+    connection = _open(directory)
+    if connection is None:
+        return Report(empty_data(start, folder))
+    try:
+        source = Source(connection, start)
+        data = build_data(source, folder)
+        return Report(data, source.skipped, source.ids_left_out)
+    except sqlite3.Error:
+        raise ReportError(UNUSABLE) from None
+    finally:
+        connection.close()
+
+
+# Rendering
+
+NAME_LIMIT = 60
+WIDTH = 100
+TITLE = "Vetlayer report"
+SENTENCES = {
+    "tools": (
+        "Calls per tool. Err rate is the errors over the calls that have a recorded response; "
+        "No resp is the calls with no recorded response."
+    ),
+    "tools_empty": "No tool calls are recorded.",
+    "pairs": (
+        "Two tool calls that follow one another in a session: most frequent first, at most ten; "
+        "equal counts in name order."
+    ),
+    "pairs_empty": "No session has two tool calls.",
+    "triples": (
+        "Three tool calls that follow one another in a session: most frequent first, at most "
+        "ten; equal counts in name order."
+    ),
+    "triples_empty": "No session has three tool calls.",
+    "limit": "The counts of pairs and triples cover only the first million distinct sequences.",
+    "ending": "How often each tool was the last recorded tool call of such a session.",
+    "ending_empty": "No session has a last recorded tool call that returned an error.",
+    "writes": (
+        "Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a "
+        "tool it classes as a read earlier in the same session."
+    ),
+    "writes_empty": (
+        "No call to a tool vetlayer classes as a write came without an earlier call to a tool "
+        "it classes as a read."
+    ),
+    "never": "Tools a tool list named that no recorded call used.",
+    "never_window": (
+        "Tools named in a tool list of a session in the window that no call in the window used."
+    ),
+    "never_empty": "No tool was listed and never called.",
+    "repeats": (
+        "Identical means the same tool and the same arguments. Repeated is every call after "
+        "the first of its group in a session; Longest run is the most identical calls directly "
+        "one after another."
+    ),
+    "pairing": (
+        "The recorder pairs a response with its request until, on the requesting side, a line is "
+        "not plain, a line is reported lost, or more requests are outstanding than it tracks. A "
+        "response it did not pair is recorded as unpaired. While pairing runs, a single response "
+        "is unpaired too when it matches no single outstanding request, or when its result has a "
+        "key that looks like one the recorder reads. A tool call whose response was not paired "
+        "is counted above as a call with no recorded response: whether it returned an error is "
+        "not known."
+    ),
+    "pairing_none": "No session records a stop of pairing.",
+    "side": (
+        "Side is the side whose requests are no longer paired. From the line that stopped it, no "
+        "response to that side's requests is paired, including responses to its earlier "
+        "requests."
+    ),
+    "causes": "Meaning of the causes shown:",
+    "repeats_empty": "No call was repeated with the same tool and the same arguments in a session.",
+}
+HEADINGS = (
+    "Totals",
+    "Tools",
+    "Pairs and triples of calls",
+    "Sessions whose last recorded tool call returned an error",
+    "Calls to write tools with no earlier read call",
+    "Tools listed and never called",
+    "Repeated identical calls",
+    "Pairing of responses with requests",
+)
+CAUSE_MEANINGS = {
+    "parse": "a line was not one unambiguous JSON value",
+    "keys": "a message had a top-level key outside jsonrpc, id, method, params, result, error",
+    "shape": "a message did not have the shape of a request, a notification or a response",
+    "id": (
+        "a request had an id that is not an integer from 0 to 2147483647 or a string of 1 to "
+        "128 printable ASCII characters with no space at either end"
+    ),
+    "kind": "a request id was of the other kind (integer or string) than the side's first",
+    "limit": "more requests were outstanding than the recorder tracks",
+    "batch": "a batch had an item that is not an object, or items past the batch limit",
+    "lookalike": (
+        "a client tools/call or initialize request had a key in params or clientInfo that looks "
+        "like one the recorder reads, without being exactly it"
+    ),
+    "lost": "a line was reported as lost before it could be recorded",
+    OTHER: (
+        "a cause this version does not know, or a record of pairing in the session end that "
+        "could not be read"
+    ),
+}
+
+
+def _ascii(value: object) -> str:
+    """Text for printing: only U+0020..U+007E, anything else becomes `?`."""
+    return "".join(ch if " " <= ch <= "~" else "?" for ch in str(value))
+
+
+def _show(value: object) -> str:
+    """A name for printing: printable ASCII only, cut to 60 characters."""
+    text = _ascii(value)
+    return text if len(text) <= NAME_LIMIT else text[: NAME_LIMIT - 3] + "..."
+
+
+def _namer(names: list[str]) -> Callable[[str], str]:
+    """How to print the names of one table: cut to 60 characters, except names that the cut
+    would make equal to another name of the table, which print in full."""
+    sources: dict[str, set[str]] = {}
+    for name in names:
+        sources.setdefault(_show(name), set()).add(name)
+    clashing = {name for group in sources.values() if len(group) > 1 for name in group}
+    return lambda name: _ascii(name) if name in clashing else _show(name)
+
+
+def _table(headers: list[str], rows: list[list[str]], text: int = 1) -> list[str]:
+    """Indented lines padded to the longest value: the first `text` columns left-aligned, the
+    others right-aligned."""
+    cells = [headers, *rows]
+    widths = [max(len(cell[i]) for cell in cells) for i in range(len(headers))]
+    lines = []
+    for cell in cells:
+        parts = [
+            value.ljust(width) if place < text else value.rjust(width)
+            for place, (value, width) in enumerate(zip(cell, widths, strict=True))
+        ]
+        lines.append(("  " + "  ".join(parts)).rstrip())
+    return lines
+
+
+def _percent(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f}%"
+
+
+def _sequence_lines(items: list[dict[str, Any]], show: Callable[[str], str]) -> list[str]:
+    """One line per sequence when it fits in the width; else the names one under another."""
+    width = max(len(str(item["count"])) for item in items)
+    lines = []
+    for item in items:
+        names = [show(name) for name in item["tools"]]
+        count = str(item["count"]).rjust(width)
+        one = f"  {count}  " + " > ".join(names)
+        if len(one) <= WIDTH:
+            lines.append(one)
+            continue
+        pad = " " * (width + 4)
+        lines.append(f"  {count}  {names[0]}")
+        lines.extend(f"{pad}> {name}" for name in names[1:])
+    return lines
+
+
+def _paragraph(text: str) -> list[str]:
+    return textwrap.wrap(text, WIDTH - 2, initial_indent="  ", subsequent_indent="  ")
+
+
+def _section(number: int, body: list[str]) -> list[str]:
+    return [f"{number}. {HEADINGS[number - 1]}", *body, ""]
+
+
+def _empty_sentence(data: dict[str, Any]) -> str:
+    folder = _ascii(data["directory"])
+    if data["since"] is None:
+        return f"No recorded sessions in {folder}.\n"
+    return (
+        f"No recorded session in {folder} has a last recorded event at or after "
+        f"{_show(data['since'])}.\n"
+    )
+
+
+def _pairing_body(found: dict[str, Any]) -> list[str]:
+    body = [
+        *_paragraph(SENTENCES["pairing"]),
+        "",
+        f"  Sessions in which pairing stopped: {found['sessions_stopped']} of {found['sessions']}",
+        f"  Responses recorded: {found['responses']}",
+        f"  Responses recorded as unpaired: {found['unpaired']}",
+        "",
+    ]
+    if not found["causes"]:
+        return [*body, *_paragraph(SENTENCES["pairing_none"])]
+    rows = [[row["side"], row["cause"], str(row["sessions"])] for row in found["causes"]]
+    body += [
+        *_paragraph(SENTENCES["side"]),
+        "",
+        *_table(["Side", "Cause", "Sessions"], rows, 2),
+        "",
+        f"  {SENTENCES['causes']}",
+    ]
+    shown = {row["cause"] for row in found["causes"]}
+    for cause, meaning in CAUSE_MEANINGS.items():
+        if cause in shown:
+            body += textwrap.wrap(
+                f"{cause}: {meaning}", WIDTH - 4, initial_indent="    ", subsequent_indent="      "
+            )
+    return body
+
+
+def render_text(data: dict[str, Any]) -> str:
+    """The report as plain ASCII text ending in a newline."""
+    head = data["totals"]
+    if head["sessions"] == 0:
+        return _empty_sentence(data)
+    lines = [TITLE]
+    if data["since"] is not None:
+        lines.append(
+            "Window: sessions whose last recorded event is at or after "
+            f"{_show(data['since'])}; each is counted whole."
+        )
+    lines.append("")
+    lines += _section(
+        1,
+        [
+            f"  Sessions: {head['sessions']}",
+            f"  Tool calls: {head['tool_calls']}",
+            f"  Calls that returned an error: {head['errors']}",
+            f"  Calls with no recorded response: {head['no_response']}",
+            f"  Sessions in which pairing stopped: {head['pairing_stopped']}",
+            f"  Responses recorded as unpaired: {head['unpaired']}",
+            f"  First session start: {_show(head['first_session_start'] or 'none')}",
+            f"  Last session start: {_show(head['last_session_start'] or 'none')}",
+        ],
+    )
+    if data["tools"]:
+        show = _namer([row["tool"] for row in data["tools"]])
+        rows = [
+            [
+                show(row["tool"]),
+                str(row["calls"]),
+                str(row["errors"]),
+                str(row["no_response"]),
+                _percent(row["error_rate_percent"]),
+            ]
+            for row in data["tools"]
+        ]
+        body = [
+            *_paragraph(SENTENCES["tools"]),
+            "",
+            *_table(["Tool", "Calls", "Errors", "No resp", "Err rate"], rows),
+        ]
+    else:
+        body = _paragraph(SENTENCES["tools_empty"])
+    lines += _section(2, body)
+    body = []
+    for key in ("pairs", "triples"):
+        items = data[key]
+        if body:
+            body.append("")
+        body += _paragraph(SENTENCES[key] if items else SENTENCES[key + "_empty"])
+        if items:
+            show = _namer([name for item in items for name in item["tools"]])
+            body += ["", *_sequence_lines(items, show)]
+    if data["sequence_limit_reached"]:
+        body += ["", *_paragraph(SENTENCES["limit"])]
+    lines += _section(3, body)
+    ending = data["sessions_ending_in_error"]
+    figure = (
+        f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
+        "with a recorded tool call."
+    )
+    if ending["ending_in_error"]:
+        show = _namer([row["tool"] for row in ending["tools"]])
+        rows = [[show(row["tool"]), str(row["count"])] for row in ending["tools"]]
+        body = [
+            figure,
+            "",
+            *_paragraph(SENTENCES["ending"]),
+            "",
+            *_table(["Tool", "Times last"], rows),
+        ]
+    else:
+        body = [figure, "", *_paragraph(SENTENCES["ending_empty"])]
+    lines += _section(4, body)
+    if data["writes_without_prior_read"]:
+        show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
+        rows = [
+            [show(row["tool"]), str(row["calls"]), str(row["sessions"])]
+            for row in data["writes_without_prior_read"]
+        ]
+        body = [*_paragraph(SENTENCES["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
+    else:
+        body = _paragraph(SENTENCES["writes_empty"])
+    lines += _section(5, body)
+    never = data["never_called"]
+    listed = f"  Tools listed: {never['listed']}"
+    if never["tools"]:
+        show = _namer(never["tools"])
+        sentence = SENTENCES["never" if data["since"] is None else "never_window"]
+        body = [
+            *_paragraph(sentence),
+            "",
+            listed,
+            f"  Listed and never called: {len(never['tools'])}",
+            "",
+            *(f"  {show(name)}" for name in never["tools"]),
+        ]
+    else:
+        body = [listed, "", *_paragraph(SENTENCES["never_empty"])]
+    lines += _section(6, body)
+    if data["repeated_calls"]:
+        show = _namer([row["tool"] for row in data["repeated_calls"]])
+        rows = [
+            [
+                show(row["tool"]),
+                str(row["repeated_calls"]),
+                str(row["sessions"]),
+                str(row["longest_run"]),
+            ]
+            for row in data["repeated_calls"]
+        ]
+        body = [
+            *_paragraph(SENTENCES["repeats"]),
+            "",
+            *_table(["Tool", "Repeated", "Sessions", "Longest run"], rows),
+        ]
+    else:
+        body = _paragraph(SENTENCES["repeats_empty"])
+    lines += _section(7, body)
+    lines += _section(8, _pairing_body(data["pairing"]))
+    return "\n".join(lines[:-1]) + "\n"
+
+
+def render_json(data: dict[str, Any]) -> str:
+    """The report as one JSON object, indented by two spaces, ASCII only, ending in a newline."""
+    return json.dumps(data, indent=2, ensure_ascii=True) + "\n"

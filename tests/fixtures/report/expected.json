@@ -1,0 +1,338 @@
+{
+  "schema": 1,
+  "since": null,
+  "directory": "<directory>",
+  "totals": {
+    "sessions": 10,
+    "tool_calls": 32,
+    "errors": 2,
+    "no_response": 4,
+    "pairing_stopped": 3,
+    "unpaired": 4,
+    "first_session_start": "2026-03-01T09:30:00.001Z",
+    "last_session_start": "2026-03-10T09:30:00.001Z"
+  },
+  "tools": [
+    {
+      "tool": "get_ticket_by_id",
+      "calls": 8,
+      "errors": 1,
+      "no_response": 2,
+      "error_rate_percent": 16.7
+    },
+    {
+      "tool": "list_tickets",
+      "calls": 8,
+      "errors": 0,
+      "no_response": 1,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "delete_ticket",
+      "calls": 4,
+      "errors": 1,
+      "no_response": 0,
+      "error_rate_percent": 25.0
+    },
+    {
+      "tool": "get_customer_by_id",
+      "calls": 3,
+      "errors": 0,
+      "no_response": 1,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "get_customers",
+      "calls": 3,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "post_tickets",
+      "calls": 2,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "put_ticket_by_id",
+      "calls": 2,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "<unlisted>",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "post_ticket_comments",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    }
+  ],
+  "pairs": [
+    {
+      "tools": [
+        "list_tickets",
+        "get_ticket_by_id"
+      ],
+      "count": 5
+    },
+    {
+      "tools": [
+        "get_customers",
+        "list_tickets"
+      ],
+      "count": 2
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_ticket_by_id"
+      ],
+      "count": 2
+    },
+    {
+      "tools": [
+        "<unlisted>",
+        "list_tickets"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "delete_ticket",
+        "delete_ticket"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "delete_ticket",
+        "list_tickets"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customer_by_id",
+        "get_customer_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customer_by_id",
+        "post_tickets"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customers",
+        "get_customer_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "list_tickets"
+      ],
+      "count": 1
+    }
+  ],
+  "triples": [
+    {
+      "tools": [
+        "<unlisted>",
+        "list_tickets",
+        "get_ticket_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "delete_ticket",
+        "list_tickets",
+        "post_tickets"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customer_by_id",
+        "get_customer_by_id",
+        "post_tickets"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customer_by_id",
+        "post_tickets",
+        "delete_ticket"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customers",
+        "list_tickets",
+        "get_ticket_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_ticket_by_id",
+        "get_ticket_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_ticket_by_id",
+        "put_ticket_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "list_tickets",
+        "post_ticket_comments"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "put_ticket_by_id",
+        "delete_ticket"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "list_tickets",
+        "get_ticket_by_id",
+        "get_ticket_by_id"
+      ],
+      "count": 1
+    }
+  ],
+  "sequence_limit_reached": false,
+  "sessions_ending_in_error": {
+    "sessions_with_calls": 10,
+    "ending_in_error": 2,
+    "tools": [
+      {
+        "tool": "delete_ticket",
+        "count": 1
+      },
+      {
+        "tool": "get_ticket_by_id",
+        "count": 1
+      }
+    ]
+  },
+  "writes_without_prior_read": [
+    {
+      "tool": "delete_ticket",
+      "calls": 1,
+      "sessions": 1
+    },
+    {
+      "tool": "put_ticket_by_id",
+      "calls": 1,
+      "sessions": 1
+    }
+  ],
+  "never_called": {
+    "listed": 9,
+    "tools": [
+      "get_tickets"
+    ]
+  },
+  "repeated_calls": [
+    {
+      "tool": "get_ticket_by_id",
+      "repeated_calls": 2,
+      "sessions": 1,
+      "longest_run": 3
+    },
+    {
+      "tool": "delete_ticket",
+      "repeated_calls": 1,
+      "sessions": 1,
+      "longest_run": 2
+    },
+    {
+      "tool": "list_tickets",
+      "repeated_calls": 1,
+      "sessions": 1,
+      "longest_run": 1
+    }
+  ],
+  "pairing": {
+    "sessions": 10,
+    "sessions_stopped": 3,
+    "responses": 52,
+    "unpaired": 4,
+    "causes": [
+      {
+        "side": "client",
+        "cause": "keys",
+        "sessions": 1
+      },
+      {
+        "side": "client",
+        "cause": "lost",
+        "sessions": 1
+      },
+      {
+        "side": "server",
+        "cause": "batch",
+        "sessions": 1
+      },
+      {
+        "side": "server",
+        "cause": "lost",
+        "sessions": 1
+      }
+    ],
+    "stopped": [
+      {
+        "session": "<session 1>",
+        "client": "keys",
+        "server": null,
+        "responses": 5,
+        "unpaired": 2
+      },
+      {
+        "session": "<session 2>",
+        "client": null,
+        "server": "batch",
+        "responses": 4,
+        "unpaired": 0
+      },
+      {
+        "session": "<session 3>",
+        "client": "lost",
+        "server": "lost",
+        "responses": 4,
+        "unpaired": 1
+      }
+    ]
+  }
+}

@@ -2,6 +2,7 @@
 
 import os
 from collections import Counter
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -16,6 +17,7 @@ from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.render import MESSAGE_LIMIT, build_report, to_html, to_markdown
+from vetlayer.report import ReportError, make_report, render_json, render_text
 from vetlayer.report_json import report_json
 from vetlayer.rules import (
     NOT_RUN,
@@ -539,3 +541,51 @@ def reindex(
     typer.echo(f"distinct tools: {result.tools}")
     if result.over_cap:
         typer.echo(f"vetlayer: {OVER_CAP}", err=True)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@app.command(hidden=True)
+def report(
+    directory: Annotated[
+        Path,
+        typer.Option("--dir", metavar="PATH", readable=False, help="The recording directory."),
+    ] = Path(".vetlayer"),
+    since: Annotated[
+        str | None,
+        typer.Option(
+            "--since",
+            metavar="WHEN",
+            help="Only sessions whose last event is at or after this: YYYY-MM-DD, "
+            "YYYY-MM-DDTHH:MM:SSZ, or Nd / Nh before now.",
+        ),
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print one JSON object instead of text.")
+    ] = False,
+) -> None:
+    """Print what the recorded sessions show, read from the index.
+
+    Rebuilds <PATH>/index.db first when it is missing or older than the session files. Prints
+    totals, calls per tool, the most frequent pairs and triples of calls, sessions whose last
+    recorded tool call returned an error, calls to write tools with no earlier read, tools
+    listed and never called, repeated identical calls, and the pairing of responses with
+    requests (the sessions in which it stopped and the responses recorded as unpaired). A
+    session is in the window when its last recorded event is at or after --since, and is then
+    counted whole. Exits 0 when the report was made and 2 when the directory or the index cannot
+    be used or --since is not accepted.
+    """
+    try:
+        result = make_report(directory, since, _now())
+    except ReportError as exc:
+        typer.echo(f"vetlayer: {exc}", err=True)
+        raise typer.Exit(2) from None
+    left_out = result.skipped + (result.ids_left_out if as_json else 0)
+    if left_out:
+        typer.echo(
+            f"vetlayer: Rows of the index left out because a value cannot be used: {left_out}.",
+            err=True,
+        )
+    typer.echo(render_json(result.data) if as_json else render_text(result.data), nl=False)
