@@ -6,15 +6,17 @@ import errno
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 import test_proxy_ending as endings
-from guard_proxy_support import SHOP_UPSTREAM, Session, call, config, line, ping
+from guard_proxy_support import SHOP_UPSTREAM, Session, call, config, held_token, line, ping
 from proxy_support import (
     WAIT,
     Driven,
@@ -22,7 +24,9 @@ from proxy_support import (
     assert_dead,
     drive_full,
     kill_pid_file,
+    read_line,
     read_pid,
+    running_proxy,
     wait_until,
 )
 from test_guard import Clock
@@ -390,17 +394,51 @@ def test_descriptors_above_1024_are_relayed_with_the_guard_on(tmp_path):
     assert driven.outcome.guard == GuardCounts()
 
 
-def test_through_the_command_a_wrapped_server_is_gone_when_the_proxy_is_signaled(tmp_path):
-    guard_the_command(tmp_path)
+def test_through_the_command_a_wrapped_server_is_gone_when_the_proxy_is_signaled(
+    tmp_path, monkeypatch
+):
+    held = guard_the_command(tmp_path, monkeypatch)
     endings.test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signalled(False, tmp_path)
+    assert held == [1]
 
 
-def test_through_the_command_a_wrapped_server_is_gone_when_the_client_stops_reading(tmp_path):
-    guard_the_command(tmp_path)
+def test_through_the_command_a_wrapped_server_is_gone_when_the_client_stops_reading(
+    tmp_path, monkeypatch
+):
+    held = guard_the_command(tmp_path, monkeypatch)
     endings.test_a_server_started_by_a_wrapper_is_gone_when_the_client_stops_reading(tmp_path)
+    assert held == [1]
 
 
-def guard_the_command(tmp_path: Path) -> None:
-    """Put a config file with a `[guard]` table where `running_proxy` is given its `--dir`."""
+def guard_the_command(tmp_path: Path, monkeypatch) -> list[int]:
+    """Put a config file with a `[guard]` table where `running_proxy` is given its `--dir`, and
+    make a guarded call once the test has read the server's first line. The list that is
+    returned gets the id of the call when it is held, which shows that the guard is on."""
     (tmp_path / "d").mkdir()
     (tmp_path / "d" / "config.toml").write_text(GUARD_TABLE)
+    started: list[subprocess.Popen[bytes]] = []
+    held: list[int] = []
+
+    @contextlib.contextmanager
+    def running(*args, **options) -> Iterator[subprocess.Popen[bytes]]:
+        with running_proxy(*args, **options) as proc:
+            started.append(proc)
+            yield proc
+
+    def read_first_line(stream) -> bytes:
+        first = read_line(stream)
+        (proc,) = started
+        assert stream is proc.stdout
+        os.write(proc.stdin.fileno(), line(call("delete_ticket", ARGS, 1)))
+        deadline = time.monotonic() + WAIT
+        answer = read_line(stream)
+        while b'"jsonrpc"' not in answer:  # a line of the server, which writes on
+            assert time.monotonic() < deadline, "timed out waiting for the held answer"
+            answer = read_line(stream)
+        held_token(answer, 1)
+        held.append(1)
+        return first
+
+    monkeypatch.setattr(endings, "running_proxy", running)
+    monkeypatch.setattr(endings, "read_line", read_first_line)
+    return held
