@@ -14,7 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 
 import pytest
-from test_guard_property import UNSEEN, UNSEEN_CODES, seeds_from_environment
+from test_guard_property import UNSEEN, UNSEEN_CODES, printable, seeds_from_environment
 from test_record_property import PIECES
 
 import vetlayer.guard as guard_module
@@ -1170,6 +1170,8 @@ def test_a_held_answer_shows_every_value_its_token_binds_or_says_how_much_it_lef
         tool, template, arguments, beside = caller.call()
         if unshowable(tool):  # no such tool can be guarded
             tool = "delete_ticket"
+        # No call is held with a key beside the arguments that is no printable ASCII.
+        beside = {name: item for name, item in beside.items() if printable(name)}
         params = [("name", tool), ("arguments", arguments), ("_meta", {"k": 1}), *beside.items()]
         caller.rng.shuffle(params)
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": dict(params)}

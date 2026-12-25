@@ -498,9 +498,19 @@ def _short(text: str) -> bool:
     return len(text) <= MAX_FOLDED
 
 
+def _plain(text: str) -> bool:
+    """Every character of `text` is printable ASCII, U+0020 to U+007E. A server may drop another
+    one or replace it before it matches a name, and which ones depends on the server."""
+    return text.isascii() and text.isprintable()
+
+
 def _known(text: str) -> bool:
     """This Python's Unicode data knows every character of `text`: none is of category `Cn`.
-    What another one folds to in a later version of Unicode cannot be told."""
+    What another one folds to in a later version of Unicode cannot be told.
+
+    This is asked of the names that may be in any script: the argument names of a call, the
+    properties of a tool and the names of the config. A tool name of a call, its method and its
+    keys are asked for more, `_plain`."""
     return text.isascii() or "Cn" not in map(unicodedata.category, text)
 
 
@@ -1168,10 +1178,13 @@ class Guard:
         dict. What the message is, and what becomes of it, plays no part.
         """
         spent: dict[str, _Entry] = {}
-        for params in self._alike(message, "params", _PARAMS_FOLD):
-            for arguments in self._alike(params, "arguments", _ARGUMENTS_FOLD):
+        protocol = self._looks_like_protocol
+        for params in self._alike(message, "params", _PARAMS_FOLD, protocol):
+            for arguments in self._alike(params, "arguments", _ARGUMENTS_FOLD, protocol):
                 token_param = self._config.token_param
-                for value in self._alike(arguments, token_param, self._token_folded):
+                for value in self._alike(
+                    arguments, token_param, self._token_folded, self._looks_like
+                ):
                     entry = self._find(value)
                     if entry is not None:
                         self._check_single_use(entry)
@@ -1181,33 +1194,50 @@ class Guard:
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, a string out of a message, looks like a name whose fold is in
         `folded`. The guard folds what a client sent here and, for a tool name, in
-        `_check_lookalike_name`, each behind the two checks of what can be folded: a string
+        `_check_lookalike_name`, each behind the checks of what can be folded: a string
         that cannot looks like every name."""
         if not self._check_fold_cap(text) or not self._check_fold_known(text):
             return True
         return fold_shown(text) in folded
 
-    def _alike(self, mapping: object, name: str, folded: frozenset[str]) -> list[Any]:
-        """The values of `mapping` under `name` and under every key that looks like it, when
+    def _looks_like_protocol(self, text: str, folded: frozenset[str]) -> bool:
+        """The same for a name of the protocol: the method, a key of the message or a key of
+        `params`. MCP has none outside printable ASCII, so one that is not looks like all."""
+        if not self._check_fold_cap(text) or not self._check_plain(text):
+            return True
+        return fold_shown(text) in folded
+
+    def _alike(
+        self,
+        mapping: object,
+        name: str,
+        folded: frozenset[str],
+        looks_like: Callable[[str, frozenset[str]], bool],
+    ) -> list[Any]:
+        """The values of `mapping` under `name` and under every key that `looks_like` it, when
         `mapping` is exactly a dict; else none. `folded` holds the fold of `name`."""
         if type(mapping) is not dict:
             return []
         return [
             value
             for key, value in mapping.items()
-            if type(key) is str and (key == name or self._looks_like(key, folded))
+            if type(key) is str and (key == name or looks_like(key, folded))
         ]
 
     def _twin_key(
-        self, mapping: dict[Any, Any], names: tuple[str, ...], folded: frozenset[str]
+        self,
+        mapping: dict[Any, Any],
+        names: tuple[str, ...],
+        folded: frozenset[str],
+        looks_like: Callable[[str, frozenset[str]], bool],
     ) -> bool:
-        """True when a key of `mapping` is not one of `names` and looks like one of them.
+        """True when a key of `mapping` is not one of `names` and `looks_like` one of them.
         `folded` holds the folds of `names`. A key that is not exactly a str is taken for a
         look-alike."""
         for key in mapping:
             if type(key) is not str:
                 return True
-            if key not in names and self._looks_like(key, folded):
+            if key not in names and looks_like(key, folded):
                 return True
         return False
 
@@ -1329,8 +1359,9 @@ class Guard:
 
     # The checks. Each returns True for what it lets pass, but for two: the first returns the
     # refusal a failure of the guard itself gets, and `_check_single_use` returns nothing,
-    # because it refuses nothing: it is the step that spends. `_check_fold_cap` is asked about
-    # one string, wherever a string out of a message is compared with a name.
+    # because it refuses nothing: it is the step that spends. `_check_fold_cap`,
+    # `_check_plain` and `_check_fold_known` are asked about one string, wherever a string out of
+    # a message is compared with a name.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
@@ -1368,10 +1399,12 @@ class Guard:
                     seen.add(id(item))
                     stack.append(item)
                 elif type(item) is dict:
-                    if self._twin_key(item, _MESSAGE_KEYS, _MESSAGE_FOLDED):
+                    if self._twin_key(
+                        item, _MESSAGE_KEYS, _MESSAGE_FOLDED, self._looks_like_protocol
+                    ):
                         return False
                     method = _member(item, "method")
-                    if type(method) is str and self._looks_like(method, _CALL_FOLDED):
+                    if type(method) is str and self._looks_like_protocol(method, _CALL_FOLDED):
                         return False
                     if method is not _ABSENT and type(method) not in _JSON_TYPES:
                         return False
@@ -1381,7 +1414,9 @@ class Guard:
 
     def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
         """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
-        return not self._twin_key(message, _MESSAGE_KEYS, _MESSAGE_FOLDED)
+        return not self._twin_key(
+            message, _MESSAGE_KEYS, _MESSAGE_FOLDED, self._looks_like_protocol
+        )
 
     def _check_lookalike_method(self, method: object) -> bool:
         """The method does not look like `tools/call` without being it. A method of a type
@@ -1389,7 +1424,7 @@ class Guard:
         if method is _ABSENT:
             return True
         if type(method) is str:
-            return method == _CALL or not self._looks_like(method, _CALL_FOLDED)
+            return method == _CALL or not self._looks_like_protocol(method, _CALL_FOLDED)
         return type(method) in _JSON_TYPES
 
     def _check_params_exact(self, params: object) -> bool:
@@ -1398,7 +1433,9 @@ class Guard:
 
     def _check_lookalike_params_key(self, params: object) -> bool:
         """No key of `params` looks like `name` or `arguments` without being it."""
-        return type(params) is not dict or not self._twin_key(params, _PARAMS_KEYS, _PARAMS_FOLDED)
+        return type(params) is not dict or not self._twin_key(
+            params, _PARAMS_KEYS, _PARAMS_FOLDED, self._looks_like_protocol
+        )
 
     def _check_name_exact(self, params: object) -> bool:
         """`params` has a `name` that is exactly a str."""
@@ -1410,11 +1447,11 @@ class Guard:
         return arguments is _ABSENT or type(arguments) is dict
 
     def _check_lookalike_name(self, name: object) -> bool:
-        """The name does not look like a guarded name without being it. Tool names are
-        compared by `_fold_name`, which is wider than the fold of a key."""
+        """The name is a guarded one, or it is plain and does not look like one. Plain names
+        are compared by `_fold_name`, which is wider than the fold of a key."""
         if type(name) is not str or name in self._config.tools:
             return True
-        if not self._check_fold_cap(name) or not self._check_fold_known(name):
+        if not self._check_fold_cap(name) or not self._check_plain(name):
             return False
         return _fold_name(name) not in self._guarded_folded
 
@@ -1426,8 +1463,16 @@ class Guard:
         """
         return _short(text)
 
+    def _check_plain(self, text: str) -> bool:
+        """Every character of the string is printable ASCII (`_plain`).
+
+        Asked of the names of the protocol and of a tool name that is not exactly a guarded
+        one. Another string is taken for a look-alike whatever it holds: a server may read a
+        name the guard knows in it."""
+        return _plain(text)
+
     def _check_fold_known(self, text: str) -> bool:
-        """This Python's Unicode data knows every character of the string.
+        """This Python's Unicode data knows every character of the string, an argument name.
 
         A string with another one is taken for a look-alike of whatever it is compared with: a
         server with a later version of Unicode may read a letter there."""
@@ -1483,7 +1528,9 @@ class Guard:
     def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
         """No argument of a call, guarded or not, looks like the token parameter without being
         it."""
-        return not self._twin_key(arguments, (self._config.token_param,), self._token_folded)
+        return not self._twin_key(
+            arguments, (self._config.token_param,), self._token_folded, self._looks_like
+        )
 
     def _check_readable_id(self, message: object) -> bool:
         """A guarded call has an id that can be read, so it can be answered and paired."""

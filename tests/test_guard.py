@@ -7,6 +7,7 @@ import enum
 import hashlib
 import hmac
 import json
+import pathlib
 import re
 import time
 import unicodedata
@@ -1367,6 +1368,142 @@ def test_the_fold_of_a_text_is_the_folds_of_its_characters_one_after_another():
                 assert fold_shown(case(unicodedata.normalize(form, name))) == folded, ascii(name)
 
 
+# A name with a character outside printable ASCII
+
+CONTROLS = ["\0", "\x1f", "\x7f", "\x85", "\n", "\t"]
+OUTSIDE = [
+    *("\U0001df25", "\u0870", "\u0436", "\u5220", "\u00e9", "\U0001f6b2", "\u200b", "\u2122"),
+    *CONTROLS,
+]
+PROTOCOL_PLACES = [
+    place for place in COMPARED_PLACES if place not in ("tool", "argument confirm_token")
+]
+
+
+@pytest.mark.parametrize("spot", SPOTS)
+@pytest.mark.parametrize("char", OUTSIDE, ids=ascii)
+def test_a_guarded_name_with_a_character_outside_printable_ascii_is_refused(char, spot):
+    """A server may drop the character or replace it before it matches the name."""
+    for more in (char, char + "x", char * 2):
+        made = make()
+        name = SPOTS[spot]("delete_ticket", more)
+        line = serialise(call(name, ARGS))
+        assert_refused(made.decide_line(line, 65536), "lookalike")
+        batch = made.decide_line(serialise([call(name, ARGS)]), 65536)
+        assert (batch.kind, batch.cause) == ("drop", "unreadable")
+        assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("char", OUTSIDE, ids=ascii)
+def test_any_other_name_with_such_a_character_is_refused_too(char):
+    """The rule does not ask what the name is like, nor which tools are guarded."""
+    for name in (char, "get_tickets" + char, char * 3 + "x", "k" * 255 + char, char + "k" * 255):
+        for tools in (GUARDED, frozenset()):
+            made = make(tools=tools)
+            line = json.dumps(call(name, ARGS), ensure_ascii=False).encode() + b"\n"
+            assert_refused(made.decide_line(line, 65536), "lookalike")
+            assert made.forwarded_calls == 0
+    whole = "\u0443\u0434\u0430\u043b\u0438\u0442\u044c"
+    assert_refused(make().decide(call(whole, ARGS)), "lookalike")
+
+
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("caf\u00e9_run", "cafe\u0301_run"),
+        ("cafe\u0301_run", "caf\u00e9_run"),
+        ("\uac00\uc785", "\u1100\u1161\u110b\u1175\u11b8"),
+        ("\u5220\u9664", "\u5220\u9664\u200b"),
+        ("delete_ticket\U0001df25", "Delete_ticket\U0001df25"),
+        ("caf\u00e9_run", "cafe_run"),
+    ],
+)
+def test_a_name_guarded_exactly_as_it_is_spelled_is_held_and_confirmed(name, other):
+    tokens = Tokens()
+    made = make(tools=frozenset({name}), tokens=tokens)
+    hold(made, name)
+    confirmed = made.decide(confirming(name, ARGS, tokens.token(0)))
+    assert_confirmed(confirmed, name, call(name, ARGS, 2))
+    assert_refused(made.decide(call(other, ARGS)), "lookalike")
+    assert made.forwarded_calls == 1
+
+
+def test_a_plain_name_like_no_guarded_one_is_forwarded_as_the_client_sent_it():
+    """Every character of printable ASCII, and no other of the first 256, in a tool name."""
+    names = ["get_tickets", "a", "", " ", "~", "x/../y", "tickets.list", "get tickets (all)"]
+    for name in names:
+        made = make()
+        line = json.dumps(call(name, {"note": "\u524a\u9664"}), ensure_ascii=False).encode()
+        assert_forwarded(made.decide_line(line + b"\n", 65536))
+        assert made.forwarded_calls == 1
+    passes = {code for code in range(256) if make().decide(call("x" + chr(code))).kind == "forward"}
+    assert passes == set(range(0x20, 0x7F))
+
+
+@pytest.mark.parametrize("place", PROTOCOL_PLACES)
+@pytest.mark.parametrize("char", OUTSIDE, ids=ascii)
+def test_a_name_of_the_protocol_with_such_a_character_is_a_lookalike(char, place):
+    """The method, a key of the message and a key of `params`: MCP has none outside ASCII, and
+    a server that drops the character runs the same tool."""
+    dresses = [*(dressing(spot, char) for spot in SPOTS), lambda name: name + char + "x"]
+    for dress in (*dresses, lambda _: char, lambda _: "k" * 255 + char):
+        made = make()
+        decision = made.decide_line(serialise(dressed(place, "delete_ticket", dress)), 65536)
+        assert decision.kind in ("answer", "drop"), place
+        assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
+        assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("place", ["top params", "params arguments"])
+@pytest.mark.parametrize("char", OUTSIDE, ids=ascii)
+def test_a_token_under_a_key_of_the_protocol_with_such_a_character_is_spent(char, place):
+    for dress in (lambda name: name + char, lambda name: name + char + "x", lambda _: char):
+        tokens = Tokens()
+        made = make(tokens=tokens)
+        hold(made, arguments={"ticket_id": 7})
+        message = dressed(place, "delete_ticket", dress)
+        line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+        assert_refused(made.decide_line(line, 65536), "lookalike")
+        again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
+        assert_refused(again, "used", 2)
+
+
+@pytest.mark.parametrize(
+    "name", ["\u30c1\u30b1\u30c3\u30c8\u756a\u53f7", "caf\u00e9", "\u0870", "x\0"]
+)
+def test_an_argument_name_outside_ascii_is_an_argument_like_any_other(name):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    line = json.dumps(call("get_tickets", {name: 7}), ensure_ascii=False).encode() + b"\n"
+    assert_forwarded(made.decide_line(line, 65536))
+    hold(made, arguments={name: 7})
+    confirmed = made.decide(confirming("delete_ticket", {name: 7}, tokens.token(0)))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", {name: 7}, 2))
+
+
+def test_a_key_inside_meta_is_compared_with_nothing():
+    meta = {"_meta": {"caf\u00e9": 1, "name\0": "delete_ticket"}}
+    assert_forwarded(make().decide(call("get_tickets", ARGS, **meta)))
+
+
+def test_no_module_that_relays_or_records_asks_the_guard():
+    """Without a guard nothing refuses such a name. Of the package only the loader of the
+    config file imports the guard, and it takes nothing that decides a call."""
+    package = pathlib.Path(guard_module.__file__).parent
+    taken = {}
+    for path in package.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                assert all(not alias.name.startswith("vetlayer.guard") for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                names = {alias.name for alias in node.names}
+                assert not (node.module == "vetlayer" and "guard" in names), path
+                if node.module == "vetlayer.guard":
+                    taken.setdefault(path.name, set()).update(names)
+    assert set(taken) == {"config.py"}
+    assert not taken["config.py"] & {"Guard", "_plain"}
+
+
 # A character this Python's Unicode data does not know
 
 
@@ -1406,11 +1543,12 @@ def test_a_capital_letter_of_unicode_16_does_not_pass_for_no_letter():
     assert_refused(decision, "lookalike")
 
 
-def test_a_name_with_a_character_for_private_use_is_compared_without_it():
+def test_an_argument_name_with_a_character_for_private_use_is_compared_without_it():
     """No version of Unicode gives such a character another form, so it folds away."""
     for char in ("\ue000", "\U000f0000", "\U0010fffd"):
-        assert_refused(make().decide(call("delete" + char + "_ticket", ARGS)), "lookalike")
-        assert_forwarded(make().decide(call("get" + char + "_tickets", {char: 1})))
+        twin = {"confirm" + char + "_token": "x"}
+        assert_refused(make().decide(call("get_tickets", twin)), "lookalike")
+        assert_forwarded(make().decide(call("get_tickets", {char: 1, "note" + char: 2})))
 
 
 def test_a_character_not_known_here_in_a_value_is_no_name():
@@ -1432,8 +1570,8 @@ def test_a_name_the_guard_cannot_fold_looks_like_every_name():
 
 
 def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
-    """It is no look-alike of a key, of the method, of the token parameter or of a guarded
-    tool, and it makes nothing else one."""
+    """As an argument name it is no look-alike of the token parameter, and it makes nothing
+    else one. As a tool name, as the method or as a key it is refused for not being ASCII."""
     for code in UNSEEN:
         for name in (chr(code), chr(code) * 3):
             tokens = Tokens()
@@ -1443,11 +1581,13 @@ def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
                 {"jsonrpc": "2.0", "id": 1, "method": name},
                 {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
                 [{"jsonrpc": "2.0", "id": 1, "method": name, name: 1}],
-                {**call(name, arguments, **{name: 1}), name: 1},
-                {**call("get_tickets", arguments, **{name: 1}), name: 1},
+                call(name, arguments),
+                call("get_tickets", arguments, **{name: 1}),
             ):
-                assert_forwarded(made.decide_line(serialise(message), 65536))
-            assert made.forwarded_calls == 2
+                refused = made.decide_line(serialise(message), 65536)
+                assert refused.kind in ("answer", "drop") and refused.guard == "refused"
+            assert_forwarded(made.decide_line(serialise(call("get_tickets", arguments)), 65536))
+            assert made.forwarded_calls == 1
             made.decide_line(serialise(call("delete_ticket", arguments)), 65536)
             confirmed = made.decide(confirming("delete_ticket", arguments, tokens.token(0)))
             assert confirmed.kind == "rewrite"
@@ -1458,16 +1598,19 @@ def test_a_long_name_of_nothing_but_such_characters_is_not_folded():
     """The cap of 256 characters is asked first, for these characters as for any other."""
     for char in ("\u3164", "\u200b"):
         for name, passes in ((char * 256, True), (char * 257, False)):
-            for message in (
-                {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
-                {"jsonrpc": "2.0", "id": 1, "method": name},
-                call("get_tickets", {name: 1}),
-                call("get_tickets", ARGS, **{name: 1}),
-                call(name, ARGS),
-            ):
-                decision = make().decide(message)
-                assert decision.cause == (None if passes else "lookalike")
-                assert (decision.kind == "forward") is passes
+            decision = make().decide(call("get_tickets", {name: 1}))
+            assert decision.cause == (None if passes else "lookalike")
+            assert (decision.kind == "forward") is passes
+    for name, passes in (("k" * 256, True), ("k" * 257, False), (" " * 257, False)):
+        for message in (
+            {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
+            {"jsonrpc": "2.0", "id": 1, "method": name},
+            call("get_tickets", ARGS, **{name: 1}),
+            call(name, ARGS),
+        ):
+            decision = make().decide(message)
+            assert decision.cause == (None if passes else "lookalike")
+            assert (decision.kind == "forward") is passes
     padded = make().decide(call("get_tickets", {"confirm_token" + "\u3164" * 243: 1}))
     assert_refused(padded, "lookalike")
 
@@ -1496,21 +1639,25 @@ ORDINARY_KEYS = [
 
 @pytest.mark.parametrize("key", ORDINARY_KEYS)
 def test_a_request_with_an_ordinary_unknown_key_is_forwarded_as_the_client_sent_it(key):
-    """`Decision("forward")` has no line of its own: the caller relays the client's bytes."""
-    message = {**call("get_tickets", {key: 1, "ticket_id": 7}, **{key: 2}), key: 3}
+    """`Decision("forward")` has no line of its own: the caller relays the client's bytes. An
+    argument name may be in any script, a key of the message or of `params` may not."""
+    more = {key: 2} if key.isascii() else {}
+    message = {**call("get_tickets", {key: 1, "ticket_id": 7}, **more), **more}
     line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
     made = make()
     assert_forwarded(made.decide_line(line, 65536))
     assert made.forwarded_calls == 1
 
 
-def test_a_name_in_the_letters_of_another_alphabet_is_a_different_name():
+def test_an_argument_name_in_the_letters_of_another_alphabet_is_a_different_name():
     """A limit the module names: Cyrillic letters that look like Latin ones do not fold to
-    them."""
+    them. A tool name or a key with one is refused for it."""
     made = make()
-    assert_forwarded(made.decide(call("d\u0435lete_ticket", ARGS)))
-    assert_forwarded(made.decide(call("get_tickets", ARGS, **{"n\u0430me": "delete_ticket"})))
-    assert made.forwarded_calls == 2
+    assert_forwarded(made.decide(call("get_tickets", {"c\u043enfirm_token": "x"})))
+    assert_refused(made.decide(call("d\u0435lete_ticket", ARGS)), "lookalike")
+    beside = call("get_tickets", ARGS, **{"n\u0430me": "delete_ticket"})
+    assert_refused(made.decide(beside), "lookalike")
+    assert made.forwarded_calls == 1
 
 
 @pytest.mark.parametrize(
@@ -4108,8 +4255,9 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
 
 
 def test_the_guard_folds_in_these_helpers_and_nowhere_else():
-    """A string out of a message is folded by `Guard._looks_like` alone, and a tool name by
-    `_fold_name`, each behind the cap; `looks_like` compares where there is no session, behind
+    """A string out of a message is folded by `Guard._looks_like` (an argument name), by
+    `Guard._looks_like_protocol` (the method or a key) or, a tool name, by `_fold_name`, each
+    behind the cap; `looks_like` compares where there is no session, behind
     the same cap, and `_folds` folds the names the guard knows. All of them go through
     `fold_shown`, which folds one character at a time. `record.lookalike` folds without a cap
     and is not used."""
@@ -4134,6 +4282,7 @@ def test_the_guard_folds_in_these_helpers_and_nowhere_else():
         "_fold_name:fold_shown": 1,
         "looks_like:fold_shown": 2,
         "Guard._looks_like:fold_shown": 1,
+        "Guard._looks_like_protocol:fold_shown": 1,
         "Guard.__init__:_fold_name": 1,
         "Guard._check_lookalike_name:_fold_name": 1,
     }
