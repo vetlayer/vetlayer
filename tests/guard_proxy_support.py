@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 
 from proxy_support import WAIT, assert_dead, kill_pid_file, read_pid, wait_until
-from test_guard import refusal
+from test_guard import error, refusal
 
 from vetlayer.guard import Guard, GuardConfig, serialise
 from vetlayer.proxy import stdio
@@ -58,9 +58,11 @@ def stub_line(request_id: object, method: str) -> bytes:
     return json.dumps(reply).encode() + b"\n"
 
 
-def refusal_line(request_id: object, cause: str) -> bytes:
-    """The exact bytes of the refusal the proxy writes for `cause`."""
-    return serialise(refusal(request_id, cause))
+def refusal_line(request_id: object, cause: str, method: str = "tools/call") -> bytes:
+    """The exact bytes of the refusal the proxy writes for `cause`: a tool result for a
+    `tools/call`, a JSON-RPC error for a request of another `method`."""
+    form = refusal if method == "tools/call" else error
+    return serialise(form(request_id, cause))
 
 
 def held_token(answer: bytes, request_id: object) -> str:
@@ -318,7 +320,7 @@ class Session:
     def refused(self, data: bytes, request_id: object, cause: str) -> None:
         """A line the client gets the fixed refusal for."""
         self.send(data)
-        expected = refusal_line(request_id, cause)
+        expected = refusal_line(request_id, cause, json.loads(data)["method"])
         self.shown.append(expected)
         assert self.read_line() == expected
 

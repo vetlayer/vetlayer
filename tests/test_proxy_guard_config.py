@@ -16,10 +16,13 @@ from test_config_guard import (
     LINE_SEPARATORS,
     MARK,
     MARKED_REFUSED,
+    PLACES_IN_A_NAME,
     SHORT,
     guard,
     marked,
+    q,
     sentence,
+    under,
 )
 from test_proxy_config import CLOSED, LINE, USAGE, Ran, assert_refused, command_for, run, run_here
 
@@ -111,6 +114,19 @@ def test_a_line_separator_stops_the_proxy_without_a_guard_table_too(tmp_path, se
     text = f"[record]\nmax_file_mb = 8  # the cap{separator}\n"
     ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
     assert_refused(ran, GUARD_SENTENCES["line_separator"])
+
+
+@pytest.mark.parametrize("place", PLACES_IN_A_NAME, ids=["start", "middle", "end"])
+@pytest.mark.parametrize("code", [0x3164, 0xFE0F, 0x2800, 0x115F, 0x13441, 0xE0100], ids=hex)
+def test_a_name_with_a_filler_a_selector_or_a_blank_stops_the_proxy(tmp_path, code, place):
+    name = q(place.replace("{0}", chr(code)))
+    for text, expected in (
+        (guard(f"tools = [{name}]"), sentence("tools_entry", 0)),
+        (under("idempotency", f"delete_ticket = {name}"), sentence("idempotency_name")),
+    ):
+        ran = run(tmp_path, text, "--stdio", command_for("echo", MARK), data=LINE)
+        assert_refused(ran, expected)
+        assert_no_mark(ran)
 
 
 def test_too_many_tools_stop_the_proxy(tmp_path):

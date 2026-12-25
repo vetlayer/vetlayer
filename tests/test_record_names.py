@@ -268,3 +268,36 @@ def test_the_second_step_drops_the_property_lists(session_):
     session_.list_tools(tools)
     event = session_.of_kind("tools")[0]
     assert len(event["tools"]) == 600 and event["params"] == "<redacted:too-large>"
+
+
+@pytest.mark.parametrize(
+    ("value", "plain"),
+    [
+        ("", False),
+        ("a", True),
+        ("a" * 64, True),
+        ("a" * 65, False),
+        ("a\n", False),
+        ("\na", False),
+        (" a", False),
+        ("a b.c_d/e+f(g)-h", True),
+        ("caf\u00e9", False),
+        (None, False),
+        (5, False),
+        (b"abc", False),
+    ],
+)
+def test_is_plain_identity_says_whether_the_recorder_writes_a_name_unchanged(value, plain):
+    from vetlayer.record import _identity, is_plain_identity
+
+    assert is_plain_identity(value) is plain
+    assert (_identity(value) == value) is plain
+
+
+def test_is_plain_identity_refuses_a_str_subclass():
+    from vetlayer.record import is_plain_identity
+
+    class Name(str):
+        pass
+
+    assert is_plain_identity(Name("abc")) is False

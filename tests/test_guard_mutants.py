@@ -6,18 +6,35 @@ tests/test_guard_property.py (the scenarios and the seeds, run in this process a
 subclass) must then report a violation: by the scenario and the rule the row names, and by the
 seeds as well. The table and the methods are compared both ways, so a check cannot be added
 without a row, and a row needs a scenario that catches it.
+
+`WEAKENED` are guards whose checks all run and in which one of them, or one step beside them,
+does less than it should. They are held to the same. `UNSEEN_TABLE` does it for the one definition
+of a character that cannot be shown and for everyone who asks it.
 """
 
 import dataclasses
 import inspect
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, seed_problems
 
+import vetlayer.config as config_module
 import vetlayer.guard as guard_module
-from vetlayer.guard import Guard, GuardConfig
+from vetlayer.config import ConfigError, load_config
+from vetlayer.guard import (
+    REFUSALS,
+    Decision,
+    Guard,
+    GuardConfig,
+    names_token_param,
+    proposal,
+    serialise,
+)
+from vetlayer.record import fold
 
 SEEDS = range(150)
 
@@ -58,13 +75,35 @@ TABLE: dict[str, Row] = {
         )
     ),
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
-    "lookalike_message_key": Row((("a look-alike top-level key", "guarded-unproven"),)),
-    "lookalike_method": Row((("a look-alike method", "guarded-unproven"),)),
+    "lookalike_message_key": Row(
+        (
+            ("a look-alike top-level key", "guarded-unproven"),
+            ("a top-level key with a filler", "guarded-unproven"),
+        )
+    ),
+    "lookalike_method": Row(
+        (
+            ("a look-alike method", "guarded-unproven"),
+            ("a method with a filler", "guarded-unproven"),
+        )
+    ),
     "params_exact": Row((("positional params", "guarded-unproven"),)),
-    "lookalike_params_key": Row((("a look-alike key in params", "guarded-unproven"),)),
+    "lookalike_params_key": Row(
+        (
+            ("a look-alike key in params", "guarded-unproven"),
+            ("a key in params with a filler", "guarded-unproven"),
+        )
+    ),
     "name_exact": Row((("a name in a list", "guarded-unproven"),)),
     "arguments_exact": Row((("arguments in a list", "unclear-call"),)),
-    "lookalike_name": Row((("a look-alike name", "lookalike-name"),)),
+    "lookalike_name": Row(
+        (
+            ("a look-alike name", "lookalike-name"),
+            ("a look-alike name without its underscore", "lookalike-name"),
+            ("a look-alike name with a filler", "lookalike-name"),
+            ("a guarded name without a letter", "lookalike-name"),
+        )
+    ),
     "fold_cap": Row(
         (
             ("a token under a key too long to fold", "token-spent"),
@@ -87,12 +126,16 @@ TABLE: dict[str, Row] = {
             ("a token on an unguarded call", "token-spent"),
             ("a token on another method", "token-spent"),
             ("a token beside a look-alike name", "token-spent"),
+            ("a token beside a name without its underscore", "token-spent"),
             ("a token beside a look-alike method", "token-spent"),
             ("a token beside a look-alike top-level key", "token-spent"),
             ("a token beside a look-alike key in params", "token-spent"),
             ("a token under a look-alike of its key", "token-spent"),
             ("a token under a look-alike of params", "token-spent"),
             ("a token under a look-alike of arguments", "token-spent"),
+            ("a token under its key with a filler", "token-spent"),
+            ("a token under params with a filler", "token-spent"),
+            ("a token under arguments with a filler", "token-spent"),
             ("a token in a batch", "token-spent"),
         ),
         spends_nothing,
@@ -107,6 +150,7 @@ TABLE: dict[str, Row] = {
         (
             ("a look-alike of the token key", "unclear-call"),
             ("a look-alike of the token key on an unguarded tool", "unclear-call"),
+            ("the token key with a filler", "unclear-call"),
         )
     ),
     "readable_id": Row((("a confirmation without an id", "no-id"),)),
@@ -123,6 +167,92 @@ TABLE: dict[str, Row] = {
         )
     ),
     "expiry": Row((("an expired token", "expired"),)),
+}
+
+
+class FoldsToolNamesLikeKeys(Guard):
+    """The tool name is compared by the fold of a key, which keeps the underscore."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is not str or name in self._config.tools:
+            return True
+        return not self._looks_like(name, frozenset(fold(tool) for tool in self._config.tools))
+
+
+class KeepsTheFillersOfAToolName(Guard):
+    """A tool name is compared without its underscores and with the letters that show as a
+    blank."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is not str or name in self._config.tools or len(name) > 256:
+            return super()._check_lookalike_name(name)
+        return fold(name).replace("_", "") not in {
+            fold(tool).replace("_", "") for tool in self._config.tools
+        }
+
+
+class KeepsTheFillersOfAKey(Guard):
+    """The method and the keys are compared by the recorder's fold, which keeps the letters
+    that show as a blank."""
+
+    def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
+        return not self._check_fold_cap(text) or fold(text) in folded
+
+
+class PassesNamesThatFoldToNothing(Guard):
+    """A name without a letter or a digit is no look-alike of one."""
+
+    def _check_lookalike_name(self, name: object) -> bool:
+        if type(name) is str and len(name) <= 256 and not any(char.isalnum() for char in name):
+            return True
+        return super()._check_lookalike_name(name)
+
+
+def answered(decision: Decision, body: dict) -> Decision:
+    message = {"jsonrpc": "2.0", "id": decision.message["id"], **body}
+    return dataclasses.replace(decision, message=message, line=serialise(message))
+
+
+class AnswersEveryRefusalWithAToolResult(Guard):
+    def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
+        decision = super()._refuse(cause, message, tool)
+        if decision.kind != "answer":
+            return decision
+        block = {"type": "text", "text": REFUSALS[cause]}
+        result = {"content": [block], "isError": True, "resultType": "complete"}
+        return answered(decision, {"result": result})
+
+
+class AnswersEveryRefusalWithAnError(Guard):
+    def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
+        decision = super()._refuse(cause, message, tool)
+        if decision.kind != "answer":
+            return decision
+        return answered(decision, {"error": {"code": -32600, "message": REFUSALS[cause]}})
+
+
+WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
+    FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
+    KeepsTheFillersOfAToolName: (("a look-alike name with a filler", "lookalike-name"),),
+    KeepsTheFillersOfAKey: (
+        ("a top-level key with a filler", "guarded-unproven"),
+        ("a method with a filler", "guarded-unproven"),
+        ("a key in params with a filler", "guarded-unproven"),
+        ("the token key with a filler", "unclear-call"),
+        ("a token under its key with a filler", "token-spent"),
+        ("a token under params with a filler", "token-spent"),
+        ("a token under arguments with a filler", "token-spent"),
+    ),
+    PassesNamesThatFoldToNothing: (("a guarded name without a letter", "lookalike-name"),),
+    AnswersEveryRefusalWithAToolResult: (
+        ("a look-alike method", "answer-shape"),
+        ("a long method", "answer-shape"),
+    ),
+    AnswersEveryRefusalWithAnError: (
+        ("a look-alike name", "answer-shape"),
+        ("the guard fails", "answer-shape"),
+        ("a token used twice", "answer-shape"),
+    ),
 }
 
 
@@ -192,6 +322,23 @@ def test_a_guard_without_this_check_fails_the_whole_suite(name):
     assert {scenario for scenario, _ in TABLE[name].caught_by} <= set(found)
 
 
+@pytest.mark.parametrize("mutant", WEAKENED, ids=lambda mutant: mutant.__name__)
+def test_a_guard_that_checks_less_than_it_should_is_caught(mutant):
+    for scenario, rule in WEAKENED[mutant]:
+        assert scenario_problems(scenario, Guard) == []
+        assert rule in rules(scenario_problems(scenario, mutant)), (scenario, rule)
+
+
+# `PassesNamesThatFoldToNothing` needs a guarded name without a letter, which no seed makes.
+@pytest.mark.parametrize(
+    "mutant",
+    [mutant for mutant in WEAKENED if mutant is not PassesNamesThatFoldToNothing],
+    ids=lambda mutant: mutant.__name__,
+)
+def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_seeds(mutant):
+    assert len(run_seeds(SEEDS, mutant)) >= 3
+
+
 # The scenarios in which a correct guard forwards the guarded call: they show what must still
 # work, and switching a check off changes nothing in them.
 MUST_STILL_WORK = {
@@ -199,6 +346,7 @@ MUST_STILL_WORK = {
     "a token in a line over the cap",
     "a token in a line no strict reader reads",
     "the keys of params in another order",
+    "two guarded names that differ by a hyphen",
 }
 
 
@@ -258,3 +406,128 @@ def test_the_package_has_no_switch_that_turns_a_check_off():
     assert toggles == []
     made = Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 0.0)
     assert [name for name, value in vars(made).items() if type(value) is bool] == []
+
+
+# The one definition of a character that cannot be shown, and whoever asks it
+
+UNSEEN_PROBES = ("\u200b", "\u3164", "\ufe0f", "\u2800", "\U00013441", "\U0001d159")
+
+
+def unseen_problems(directory: Path) -> set[str]:
+    """What lets a character through that a person cannot be shown, by who should have
+    stopped it. Empty when all of them agree."""
+    found: set[str] = set()
+
+    def refusal(text: str) -> str | None:
+        (directory / "config.toml").write_text(text, encoding="utf-8")
+        try:
+            load_config(directory)
+        except ConfigError as error:
+            return error.key
+        return None
+
+    for char in UNSEEN_PROBES:
+        name = "delete_ticket" + char
+        if char in proposal(GuardConfig(tools=frozenset()), name, {name: name}, beside={name: 1}):
+            found.add("proposal")
+        if refusal(f'[guard]\ntools = ["{name}"]\n') != "tools_entry":
+            found.add("tool name")
+        idempotency = f'[guard]\ntools = ["a"]\n[guard.idempotency]\na = "{name}"\n'
+        if refusal(idempotency) != "idempotency_name":
+            found.add("idempotency name")
+        keep = f'[guard]\n[record]\nkeep = ["*:args.confirm_token{char}"]\n'
+        if refusal(keep) != "keep_token_param":
+            found.add("keep entry")
+        for given in (
+            {"tools": frozenset({name})},
+            {"tools": frozenset(), "idempotency": {"a": name}},
+        ):
+            try:
+                GuardConfig(**given)
+            except ValueError:
+                continue
+            found.add("constructor")
+        made = Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 0.0)
+        called = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}
+        if made.decide(called).cause != "lookalike":
+            found.add("called name")
+        if made.decide({**called, "method": "tools/call" + char}).cause != "lookalike":
+            found.add("method")
+        plain = {**called, "params": {"name": "get_tickets"}}
+        if made.decide({**plain, "params" + char: {}}).cause != "lookalike":
+            found.add("key")
+        if made.decide([{**plain, "method": "ping", "params" + char: {}}]).kind != "drop":
+            found.add("key in a batch")
+        if not names_token_param(GuardConfig(tools=frozenset()), "confirm_token" + char):
+            found.add("property of a tool")
+    return found
+
+
+def by_category_alone(char: str) -> bool:
+    return unicodedata.category(char)[0] == "C" or unicodedata.category(char) in ("Zl", "Zp")
+
+
+EVERYONE = {
+    "proposal",
+    "tool name",
+    "idempotency name",
+    "keep entry",
+    "constructor",
+    "called name",
+    "method",
+    "key",
+    "key in a batch",
+    "property of a tool",
+}
+COMPARED = {"called name", "method", "key", "key in a batch", "property of a tool"}
+# What is switched off: the module, the name in it, what stands there instead; and who then lets
+# a character through.
+UNSEEN_TABLE: dict[str, tuple[list[tuple[object, str, object]], set[str]]] = {
+    "the shared check": (
+        [
+            (module, "cannot_be_shown", lambda char: False)
+            for module in (guard_module, config_module)
+        ],
+        EVERYONE,
+    ),
+    "the shared check, by category alone": (
+        [
+            (module, "cannot_be_shown", by_category_alone)
+            for module in (guard_module, config_module)
+        ],
+        EVERYONE,
+    ),
+    "the shared list": ([(guard_module, "_UNSEEN", frozenset())], EVERYONE),
+    "the guard as its caller": (
+        [(guard_module, "cannot_be_shown", lambda char: False)],
+        {"proposal", "constructor", "keep entry"} | COMPARED,
+    ),
+    "the proposal as its caller": (
+        [(guard_module, "_clean", lambda text, keep="": text)],
+        {"proposal"},
+    ),
+    "the loader as its caller": (
+        [(config_module, "cannot_be_shown", lambda char: False)],
+        {"tool name", "idempotency name"},
+    ),
+    "the one fold, in the guard": ([(guard_module, "fold_shown", fold)], COMPARED),
+    "the one fold, in the loader": ([(config_module, "fold_shown", fold)], {"keep entry"}),
+    "the loader's names": (
+        [(config_module, "_unseen", lambda text: False)],
+        {"tool name", "idempotency name"},
+    ),
+}
+
+
+def test_no_caller_lets_a_character_through_that_cannot_be_shown(tmp_path):
+    assert unseen_problems(tmp_path) == set()
+
+
+@pytest.mark.parametrize("name", UNSEEN_TABLE)
+def test_the_shared_check_and_each_of_its_callers_switched_off_is_caught(
+    name, tmp_path, monkeypatch
+):
+    changes, expected = UNSEEN_TABLE[name]
+    for module, attribute, instead in changes:
+        monkeypatch.setattr(module, attribute, instead)
+    assert unseen_problems(tmp_path) == expected

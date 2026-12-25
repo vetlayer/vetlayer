@@ -8,17 +8,21 @@ import hashlib
 import hmac
 import json
 import time
+import unicodedata
 
 import anyio
 import pytest
 from mcp import types as sdk
 from mcp.client.session import ClientSession
+from mcp.shared.exceptions import MCPError
+from mcp.shared.message import SessionMessage
 from mcp.types.methods import SERVER_RESULTS, parse_server_result
 from mcp.types.version import (
     HANDSHAKE_PROTOCOL_VERSIONS,
     KNOWN_PROTOCOL_VERSIONS,
     MODERN_PROTOCOL_VERSIONS,
 )
+from test_guard_proposal import UNSEEN
 
 import vetlayer.guard as guard_module
 import vetlayer.record as record
@@ -30,6 +34,8 @@ from vetlayer.guard import (
     Decision,
     Guard,
     GuardConfig,
+    cannot_be_shown,
+    fold_shown,
     names_token_param,
     serialise,
 )
@@ -82,7 +88,7 @@ def call(name: object, arguments: object = None, request_id: object = 1, **param
 
 
 def refusal(request_id: object, cause: str) -> dict:
-    """The exact answer a refused request with a readable id gets."""
+    """The exact answer a refused `tools/call` with a readable id gets."""
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -99,6 +105,24 @@ def assert_refused(decision: Decision, cause: str, request_id: object = 1) -> No
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message == refusal(request_id, cause)
+    assert decision.line == serialise(decision.message)
+
+
+def error(request_id: object, cause: str) -> dict:
+    """The exact answer a refused request of any other method gets."""
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": -32600, "message": REFUSALS[cause]},
+    }
+
+
+def assert_refused_with_an_error(decision: Decision, cause: str, request_id: object = 1) -> None:
+    assert decision.kind == "answer"
+    assert decision.guard == "refused"
+    assert decision.cause == cause
+    assert decision.message == error(request_id, cause)
+    assert list(decision.message) == ["jsonrpc", "id", "error"]
     assert decision.line == serialise(decision.message)
 
 
@@ -319,6 +343,10 @@ TOOLS_MESSAGE = "guard: tools must be a frozenset of strings"
 EXPIRES_MESSAGE = "guard: expires_s must be an integer from 30 to 3600"
 MAX_CALLS_MESSAGE = "guard: max_calls must be None or an integer from 1"
 TOKEN_PARAM_MESSAGE = "guard: token_param must be 1 to 64 letters, digits or underscores"
+UNSEEN_TOOL_MESSAGE = "guard: a tool name must not hold a character that cannot be shown"
+UNSEEN_PARAMETER_MESSAGE = (
+    "guard: an idempotency parameter must not hold a character that cannot be shown"
+)
 PROPOSALS_MESSAGE = "guard: proposals must map tool names to templates, all strings"
 TEMPLATE_MESSAGE = "guard: a template may hold text and {name} placeholders and no other brace"
 IDEMPOTENCY_MESSAGE = "guard: idempotency must map tool names to parameter names, all strings"
@@ -396,6 +424,22 @@ def test_the_config_refuses_what_would_make_the_guard_unsound(changes, message):
     assert str(caught.value) == message
 
 
+NOT_SHOWN = ["\u3164", "\uffa0", "\u115f", "\u1160", "\ufe0f", "\U000e0100", "\u2800", "\u200b"]
+
+
+@pytest.mark.parametrize("char", [*NOT_SHOWN, "\u202e", "\x00", "\u2028", "\ue000", "\ud800"])
+@pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}_ticket", "delete_ticket{0}"])
+def test_the_config_refuses_a_name_that_reads_as_another_one(char, place):
+    """A person reads `delete_ticket` and calls of `delete_ticket` would not be held."""
+    name = place.replace("{0}", char)
+    with pytest.raises(ValueError) as caught:
+        config(tools=frozenset({"post_tickets", name}))
+    assert str(caught.value) == UNSEEN_TOOL_MESSAGE
+    with pytest.raises(ValueError) as caught:
+        config(idempotency={"post_tickets": name})
+    assert str(caught.value) == UNSEEN_PARAMETER_MESSAGE
+
+
 def test_an_idempotency_parameter_that_folds_to_another_name_is_accepted():
     """A hyphen folds away and an underscore does not, so `VL-TOKEN` is not `vl_token`."""
     made = config(token_param="vl_token", idempotency={"post_tickets": "VL-TOKEN"})
@@ -469,7 +513,12 @@ class BrokenEverywhere(Guard):
 
 def test_an_exception_in_the_guard_is_the_internal_refusal():
     made = BrokenAtTheMethod(config(), Clock())
-    decision = made.decide({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+    for method in ("ping", "initialize", "Tools/Call", "tools/call\n", ""):
+        decision = made.decide({"jsonrpc": "2.0", "id": 4, "method": method})
+        assert_refused_with_an_error(decision, "internal", 4)
+        assert decision.tool is None
+        assert MARK not in repr(decision) + repr(decision.message)
+    decision = made.decide(call("get_tickets", request_id=4))
     assert_refused(decision, "internal", 4)
     assert decision.tool is None
     assert MARK not in repr(decision) + repr(decision.message)
@@ -684,7 +733,7 @@ def test_a_top_level_lookalike_key_is_refused(key):
     made = make()
     message = {"jsonrpc": "2.0", "id": 9, "method": "ping", key: MARK}
     decision = made.decide(message)
-    assert_refused(decision, "lookalike", 9)
+    assert_refused_with_an_error(decision, "lookalike", 9)
     assert decision.tool is None
     assert MARK not in repr(decision.message)
 
@@ -705,7 +754,9 @@ def test_a_top_level_lookalike_key_without_a_readable_id_or_a_method_is_dropped(
 
 
 def test_a_key_that_is_not_a_string_is_a_lookalike():
-    assert_refused(make().decide({"jsonrpc": "2.0", "id": 1, "method": "ping", 5: 1}), "lookalike")
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping", 5: 1}
+    assert_refused_with_an_error(make().decide(ping), "lookalike")
+    assert_refused(make().decide({**call("get_tickets"), 5: 1}), "lookalike")
 
 
 @pytest.mark.parametrize("key", ["extra", "result", "error", "Result", "_meta", "name", "ids"])
@@ -741,7 +792,7 @@ def test_a_method_that_looks_like_tools_call_is_refused(method):
         "params": {"name": "get_tickets", "arguments": {}},
     }
     decision = make().decide(message)
-    assert_refused(decision, "lookalike", "r-1")
+    assert_refused_with_an_error(decision, "lookalike", "r-1")
     assert decision.tool is None
 
 
@@ -931,16 +982,324 @@ def test_a_name_lookalike_without_a_readable_id_is_dropped():
     assert made.dropped == 1
 
 
+# Names that differ from `delete_ticket` only by what joins its words.
+JOINED_OTHERWISE = [
+    "deleteticket",
+    "delete-ticket",
+    "deleteTicket",
+    "delete ticket",
+    "Delete__Ticket",
+    "delete\u2010ticket",
+    "delete.ticket",
+    "delete/ticket",
+    "_delete_ticket_",
+    "--delete--ticket",
+    "d_e_l_e_t_e_t_i_c_k_e_t",
+    "DELETE\u2212TICKET",
+    "\uff44elete\u203fticket",
+]
+
+
+@pytest.mark.parametrize("name", JOINED_OTHERWISE)
+@pytest.mark.parametrize("arguments", [{"ticket_id": 7}, {"confirm_token": "x"}, None])
+def test_a_name_that_differs_only_by_underscores_hyphens_or_spaces_is_a_lookalike(name, arguments):
+    made = make()
+    decision = made.decide(call(name, arguments))
+    assert_refused(decision, "lookalike")
+    assert decision.tool is None
+    assert made.forwarded_calls == 0
+
+
+def test_every_connector_and_dash_of_unicode_is_ignored_in_a_tool_name():
+    """The categories `Pc` and `Pd` and the minus sign, in the call's name and in the
+    guarded one."""
+    joiners = [
+        chr(code)
+        for code in range(0x110000)
+        if unicodedata.category(chr(code)) in ("Pc", "Pd") or code == 0x2212
+    ]
+    assert len(joiners) > 30 and {"_", "-", "\u203f", "\u2010", "\u2014", "\u2212"} <= set(joiners)
+    for joiner in joiners:
+        joined = "delete" + joiner + "ticket"
+        made = make(tools=frozenset({"delete.ticket"}))
+        assert_refused(made.decide(call(joined, ARGS)), "lookalike")
+        made = make(tools=frozenset({joined}))
+        assert_refused(made.decide(call("deleteticket", ARGS)), "lookalike")
+        assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("char", NOT_SHOWN)
+@pytest.mark.parametrize("place", ["{0}delete_ticket", "delete{0}_ticket", "delete_ticket{0}"])
+def test_a_name_that_differs_only_by_a_character_that_cannot_be_shown_is_a_lookalike(char, place):
+    """The Hangul fillers are letters to Unicode, and the recorder's fold keeps them."""
+    made = make()
+    assert_refused(made.decide(call(place.replace("{0}", char), ARGS)), "lookalike")
+    assert made.forwarded_calls == 0
+
+
+def test_a_token_on_a_name_that_differs_only_by_its_underscore_is_refused_and_spent():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    assert_refused(made.decide(confirming("delete-ticket", ARGS, tokens.token(0))), "lookalike", 2)
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+    assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("guarded", ["___", "_", "--", "\u2014", "", "!!", "\U0001f6b2"])
+def test_a_guarded_name_that_folds_to_nothing_looks_like_the_names_that_do_and_no_other(guarded):
+    """Such a name still has its look-alikes: every name with no letter and no digit. A name
+    with one is not a look-alike of it."""
+    tokens = Tokens()
+    made = make(tokens=tokens, tools=frozenset({guarded}))
+    for name in {"_", "__", "-", "\u2010", "", " ", "\u3164", "\U0001f6b2\U0001f6b2"} - {guarded}:
+        assert_refused(made.decide(call(name, ARGS)), "lookalike")
+    assert made.forwarded_calls == 0
+    for number, name in enumerate(("get_tickets", "delete_ticket", "a", "7", "_a_"), 1):
+        assert_forwarded(made.decide(call(name, ARGS)))
+        assert made.forwarded_calls == number
+    hold(made, guarded)
+    assert made.decide(confirming(guarded, ARGS, tokens.token(0))).guard == "confirmed"
+
+
+def test_a_name_that_folds_to_nothing_is_no_lookalike_of_a_name_with_letters():
+    made = make()
+    for name in ("___", "-", "", "!!"):
+        assert_forwarded(made.decide(call(name, ARGS)))
+
+
 @pytest.mark.parametrize(
-    "name", ["deleteticket", "delete-ticket", "delete ticket", "delete.ticket", "delete__ticket"]
+    "name", ["delete_tickets", "deleteticket2", "delete_tick_t", "ticketdelete"]
 )
-def test_the_reach_of_the_fold_a_name_that_differs_by_its_underscore_is_another_tool(name):
-    """The fold keeps the underscore, on purpose: with `delete_ticket` guarded these names are
-    not look-alikes of it. They are calls of tools that are not guarded, and are forwarded."""
-    assert record.fold(name) != record.fold("delete_ticket")
+def test_a_name_with_other_letters_or_digits_is_another_tool(name):
     made = make()
     assert_forwarded(made.decide(call(name, {"ticket_id": 7})))
     assert made.forwarded_calls == 1
+
+
+def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
+    """An exactly guarded name is matched before anything is folded."""
+    tokens = Tokens()
+    made = make(tokens=tokens, tools=frozenset({"delete_ticket", "delete-ticket"}))
+    for number, name in enumerate(("delete_ticket", "delete-ticket")):
+        hold(made, name, ARGS)
+        decision = made.decide(confirming(name, ARGS, tokens.token(number)))
+        assert decision.guard == "confirmed" and decision.tool == name
+    assert_refused(made.decide(call("deleteticket", ARGS)), "lookalike")
+    hold(made, "delete_ticket", ARGS)
+    assert_refused(made.decide(confirming("delete-ticket", ARGS, tokens.token(2))), "other_tool", 2)
+    assert made.forwarded_calls == 2
+
+
+def test_only_a_tool_name_is_compared_without_its_underscores():
+    """Keys, the method and the token parameter are compared with their underscores, as the
+    recorder's fold keeps them."""
+    made = make()
+    arguments = {"confirmtoken": 1, "confirm-token": 2, "confirm__token": 3}
+    assert_forwarded(made.decide(call("get_tickets", arguments)))
+    assert_forwarded(made.decide(call("get_tickets", ARGS, na_me="x", arg_uments={})))
+    assert_forwarded(made.decide({**call("get_tickets", ARGS), "meth_od": "x", "i_d": 5}))
+    assert_forwarded(made.decide({**call("delete_ticket", ARGS), "method": "tools_/call"}))
+    assert made.forwarded_calls == 3
+    assert hold(made, arguments=arguments).tool == "delete_ticket"
+    assert names_token_param(config(), "confirmtoken") is False
+    assert record.fold("delete_ticket") == "delete_ticket"
+
+
+# A character that cannot be shown, in each name the guard compares
+
+SPOTS = {
+    "start": lambda name, char: char + name,
+    "middle": lambda name, char: name[:2] + char + name[2:],
+    "end": lambda name, char: name + char,
+}
+
+
+def dressing(spot: str, char: str):
+    return lambda name: SPOTS[spot](name, char)
+
+
+def renamed(mapping: dict, key: str, other: str) -> dict:
+    return {(other if name == key else name): value for name, value in mapping.items()}
+
+
+def dressed(place: str, tool: str, dress) -> dict | list:
+    """A call of `tool` in which the one name at `place` is dressed."""
+    message = call(tool, {"ticket_id": 7, "confirm_token": MARK})
+    params = message["params"]
+    kind, _, name = place.partition(" ")
+    if kind == "top":
+        return renamed(message, name, dress(name))
+    if kind == "beside":
+        return {**message, dress(name): message[name]}
+    if kind == "ping":
+        return {"jsonrpc": "2.0", "id": 1, "method": "ping", dress(name): MARK}
+    if kind == "batch":
+        return [[renamed({**message, "method": "ping"}, name, dress(name))]]
+    if kind == "params":
+        return {**message, "params": renamed(params, name, dress(name))}
+    if kind == "params-beside":
+        return {**message, "params": {**params, dress(name): params[name]}}
+    if kind == "argument":
+        arguments = renamed(params["arguments"], name, dress(name))
+        return {**message, "params": {**params, "arguments": arguments}}
+    if kind == "method":
+        return {**message, "method": dress("tools/call")}
+    if kind == "batch-method":
+        return [{**message, "method": dress("tools/call")}]
+    assert kind == "tool"
+    return {**message, "params": {**params, "name": dress("delete_ticket")}}
+
+
+KEYS_OF_A_MESSAGE = ("jsonrpc", "id", "method", "params")
+COMPARED_PLACES = [
+    *(f"{kind} {key}" for kind in ("top", "beside", "ping", "batch") for key in KEYS_OF_A_MESSAGE),
+    *(f"{kind} {key}" for kind in ("params", "params-beside") for key in ("name", "arguments")),
+    "argument confirm_token",
+    "method",
+    "batch-method",
+    "tool",
+]
+
+
+@pytest.mark.parametrize("tool", ["delete_ticket", "get_tickets"])
+@pytest.mark.parametrize("spot", SPOTS)
+@pytest.mark.parametrize("place", COMPARED_PLACES)
+def test_no_character_that_cannot_be_shown_makes_a_name_another_one(place, spot, tool):
+    """In every name the guard compares, and as a zero-width space does: the same refusal or
+    the same drop."""
+
+    def decided(char: str) -> tuple[Decision, Guard]:
+        made = make()
+        message = dressed(place, tool, dressing(spot, char))
+        return made.decide_line(serialise(message), 65536), made
+
+    expected, _ = decided("\u200b")
+    for code in UNSEEN:
+        decision, made = decided(chr(code))
+        assert decision.kind in ("answer", "drop"), hex(code)
+        assert decision.cause == ("unreadable" if "batch" in place else "lookalike"), hex(code)
+        assert decision == expected, hex(code)
+        assert made.forwarded_calls == 0
+
+
+@pytest.mark.parametrize("place", ["top params", "params arguments", "argument confirm_token"])
+def test_a_token_under_a_key_with_a_character_that_cannot_be_shown_is_spent(place):
+    for code in UNSEEN:
+        tokens = Tokens()
+        made = make(tokens=tokens)
+        hold(made, arguments={"ticket_id": 7})
+        message = dressed(place, "delete_ticket", dressing("end", chr(code)))
+        line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+        assert_refused(made.decide_line(line, 65536), "lookalike")
+        again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
+        assert_refused(again, "used", 2)
+
+
+def test_a_name_is_folded_before_the_characters_that_cannot_be_shown_are_dropped():
+    """A filler between a letter and its accent keeps the two apart, so the accent folds away
+    as it does alone; without the filler they are one letter."""
+    for char in ("\u3164", "\U00013441"):
+        assert_refused(
+            make().decide(call("get_tickets", ARGS, **{f"name{char}\u0301": 1})), "lookalike"
+        )
+    assert_forwarded(make().decide(call("get_tickets", ARGS, **{"name\u0301": 1})))
+
+
+def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
+    """It is no look-alike of a key, of the method, of the token parameter or of a guarded
+    tool, and it makes nothing else one."""
+    for code in UNSEEN:
+        for name in (chr(code), chr(code) * 3):
+            tokens = Tokens()
+            made = make(tokens=tokens)
+            arguments = {"ticket_id": 7, name: 1}
+            for message in (
+                {"jsonrpc": "2.0", "id": 1, "method": name},
+                {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
+                [{"jsonrpc": "2.0", "id": 1, "method": name, name: 1}],
+                {**call(name, arguments, **{name: 1}), name: 1},
+                {**call("get_tickets", arguments, **{name: 1}), name: 1},
+            ):
+                assert_forwarded(made.decide_line(serialise(message), 65536))
+            assert made.forwarded_calls == 2
+            made.decide_line(serialise(call("delete_ticket", arguments)), 65536)
+            confirmed = made.decide(confirming("delete_ticket", arguments, tokens.token(0)))
+            assert confirmed.kind == "rewrite"
+            assert confirmed.message["params"]["arguments"] == arguments
+
+
+def test_the_fold_of_the_guard_is_the_recorders_without_what_cannot_be_shown():
+    """For every character of Unicode, alone among ASCII and beside another letter. What
+    differs from the recorder's fold is a letter or a digit that shows as a blank."""
+    differs = set()
+    for code in range(0x110000):
+        for text in (f"a{chr(code)}_{chr(code)}b", f"\u00e9{chr(code)}"):
+            theirs = record.fold(text)
+            ours = fold_shown(text)
+            assert ours == "".join(char for char in theirs if not cannot_be_shown(char)), hex(code)
+            if ours != theirs:
+                differs.add(code)
+    assert differs == {0x115F, 0x1160, 0x3164, 0xFFA0, 0x13441, 0x13442}
+
+
+def test_a_long_name_of_nothing_but_such_characters_is_not_folded():
+    """The cap of 256 characters is asked first, for these characters as for any other."""
+    for char in ("\u3164", "\u200b"):
+        for name, passes in ((char * 256, True), (char * 257, False)):
+            for message in (
+                {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
+                {"jsonrpc": "2.0", "id": 1, "method": name},
+                call("get_tickets", {name: 1}),
+                call("get_tickets", ARGS, **{name: 1}),
+                call(name, ARGS),
+            ):
+                decision = make().decide(message)
+                assert decision.cause == (None if passes else "lookalike")
+                assert (decision.kind == "forward") is passes
+    padded = make().decide(call("get_tickets", {"confirm_token" + "\u3164" * 243: 1}))
+    assert_refused(padded, "lookalike")
+
+
+def test_a_token_parameter_of_underscores_is_not_what_shows_as_nothing():
+    made = make(token_param="_")
+    assert_forwarded(made.decide(call("get_tickets", {"\u3164": 1, "__": 2, "": 3})))
+    assert_refused(made.decide(call("get_tickets", {"_\u3164": 1})), "lookalike")
+
+
+ORDINARY_KEYS = [
+    "extra",
+    "ticket_ref",
+    "names",
+    "caf\u00e9",
+    "\ud55c\uae00",  # Hangul syllables
+    "\u1112\u1161\u11ab",  # the letters of one, apart
+    "\u3131",
+    "\u1797\u17b6\u179f\u17b6",  # Khmer
+    "\u0627\u0633\u0645",  # Arabic
+    "\U00013000",  # a hieroglyph that shows
+    "\u2764\ufe0f",
+    "\U0001d15e",  # a note that shows
+]
+
+
+@pytest.mark.parametrize("key", ORDINARY_KEYS)
+def test_a_request_with_an_ordinary_unknown_key_is_forwarded_as_the_client_sent_it(key):
+    """`Decision("forward")` has no line of its own: the caller relays the client's bytes."""
+    message = {**call("get_tickets", {key: 1, "ticket_id": 7}, **{key: 2}), key: 3}
+    line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
+    made = make()
+    assert_forwarded(made.decide_line(line, 65536))
+    assert made.forwarded_calls == 1
+
+
+def test_a_name_in_the_letters_of_another_alphabet_is_a_different_name():
+    """A limit the module names: Cyrillic letters that look like Latin ones do not fold to
+    them."""
+    made = make()
+    assert_forwarded(made.decide(call("d\u0435lete_ticket", ARGS)))
+    assert_forwarded(made.decide(call("get_tickets", ARGS, **{"n\u0430me": "delete_ticket"})))
+    assert made.forwarded_calls == 2
 
 
 @pytest.mark.parametrize(
@@ -1109,7 +1468,7 @@ def test_a_held_call_shows_the_template_of_its_tool():
     tokens = Tokens()
     made = make(tokens=tokens, proposals={"delete_ticket": "Delete ticket {ticket_id}\nfor good."})
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "force": True}))
-    shown = 'Delete ticket 7\nfor good.\nArguments not shown above: "force".'
+    shown = 'Delete ticket 7\nfor good.\nArguments not shown above:\n"force": true'
     assert_held(decision, "delete_ticket", 1, held_text(shown, tokens.token(0)))
     other = made.decide(call("post_tickets", {"title": "flat tyre"}))
     shown = 'Tool: post_tickets\n"title": "flat tyre"'
@@ -1216,9 +1575,19 @@ def test_names_token_param_is_the_parameter_or_a_lookalike_of_it():
         "CONFIRM_TOKEN",
         " confirm_token",
         "confirm_token\u200b",
+        "confirm_token\u3164",
+        "\U00013441confirm_token",
     ):
         assert names_token_param(made, name) is True
-    for name in ("confirm", "token", "confirmtoken", "confirm-token", "confirm__token", ""):
+    for name in (
+        "\u3164",
+        "confirm",
+        "token",
+        "confirmtoken",
+        "confirm-token",
+        "confirm__token",
+        "",
+    ):
         assert names_token_param(made, name) is False
     for name in (5, None, StrSub("other")):
         assert names_token_param(made, name) is True
@@ -1654,11 +2023,16 @@ def _without(key: str, inner: bool = False):
 
 
 # What is done to a correct confirmation, and what the guard then decides: a cause for a
-# refusal that is answered, "drop:" and a cause for one that is dropped, "forward" for a
-# message that is no call, or "forward call".
+# refusal that is answered with a tool result, "error:" and a cause for one that is answered
+# with a JSON-RPC error, "drop:" and a cause for one that is dropped, "forward" for a message
+# that is no call, or "forward call".
 PRESENTING = {
     "a look-alike name": (_named("Delete_Ticket"), "lookalike"),
-    "a look-alike method": (_with("method", "Tools/Call"), "lookalike"),
+    "a look-alike method": (_with("method", "Tools/Call"), "error:lookalike"),
+    "a look-alike top-level key on another method": (
+        lambda message: _with("method", "ping")(_with("ID", 5)(message)),
+        "error:lookalike",
+    ),
     "a look-alike top-level key beside the real one": (_with("ID", 5), "lookalike"),
     "a look-alike key in params beside the real one": (_with("Name", "x", True), "lookalike"),
     "a call of an unguarded tool": (_named("get_tickets"), "forward call"),
@@ -1701,6 +2075,8 @@ def test_a_token_is_spent_by_any_call_that_presents_it(how):
         assert_forwarded(decision)
     elif expected.startswith("drop:"):
         assert_dropped(decision, expected.removeprefix("drop:"))
+    elif expected.startswith("error:"):
+        assert_refused_with_an_error(decision, expected.removeprefix("error:"), 2)
     else:
         assert_refused(decision, expected, 2)
     assert repr(made).startswith("Guard(outstanding=0, spent=1, ")
@@ -1912,8 +2288,8 @@ def marked(name: str, token: object, arguments: dict | None = None) -> dict:
     return message
 
 
-def assert_nothing_repeated(decision: Decision, cause: str) -> None:
-    assert_refused(decision, cause, 5)
+def assert_nothing_repeated(decision: Decision, cause: str, answered=assert_refused) -> None:
+    answered(decision, cause, 5)
     written = json.dumps(decision.message) + repr(decision)
     for mark in MARKS.values():
         assert mark not in written and mark.upper() not in written.upper()
@@ -1942,6 +2318,8 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     check(marked("delete_ticket", tokens.token(2)), "expired")
     check(marked("DELETE_TICKET\u200b", tokens.token(2)), "lookalike")
     check({**marked("delete_ticket", MARKS["token"]), "Method": MARKS["top"]}, "lookalike")
+    other = {**marked("delete_ticket", MARKS["token"]), "method": "ping", "Method": MARKS["top"]}
+    assert_nothing_repeated(made.decide(other), "lookalike", assert_refused_with_an_error)
     unreadable = marked("delete_ticket", MARKS["token"])
     unreadable["params"]["name"] = [MARKS["name"]]
     check(unreadable, "unreadable")
@@ -2296,13 +2674,14 @@ def test_a_held_call_says_what_it_carries_beside_its_arguments():
     )
     shown = (
         'Tool: delete_ticket\n"ticket_id": 7\n'
-        'Beside its arguments the call carries: "inputResponses", "task". '
-        "Their values are not shown and are part of what is confirmed."
+        "Beside its arguments the call carries, as part of what is confirmed:\n"
+        '"inputResponses": ' + json.dumps(CASCADE, sort_keys=True, separators=(",", ":")) + "\n"
+        '"task": {"ttl":60000}'
     )
     assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
     plain = made.decide(call("delete_ticket", {"ticket_id": 7}, _meta={"progressToken": "p"}))
     assert "Beside its arguments" not in plain.message["result"]["content"][0]["text"]
-    assert "delete_all_customer_tickets" not in json.dumps(made.decide(message).message)
+    assert "delete_all_customer_tickets" in json.dumps(made.decide(message).message)
 
 
 def test_a_held_call_names_what_it_carries_in_the_order_the_client_sent_it():
@@ -2318,8 +2697,10 @@ def test_a_held_call_names_what_it_carries_in_the_order_the_client_sent_it():
     )
     shown = (
         'Tool: delete_ticket\n"ticket_id": 7\n'
-        'Beside its arguments the call carries: "task", "inputResponses", "a_first". '
-        "Their values are not shown and are part of what is confirmed."
+        "Beside its arguments the call carries, as part of what is confirmed:\n"
+        '"task": {"ttl":60000}\n'
+        '"inputResponses": ' + json.dumps(CASCADE, sort_keys=True, separators=(",", ":")) + "\n"
+        '"a_first": 1'
     )
     assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
 
@@ -2632,13 +3013,19 @@ def test_the_specification_states_its_limits():
         "a fault in row 4 leaves those it had not come to",
         "reads `unknown_token`, not `used`",
         "A string of more than `MAX_FOLDED` (256) characters is not folded",
-        "The fold keeps the underscore",
+        "A tool name is compared more widely than a key",
+        "a server may match names loosely",
+        "a name written with look-alike letters of another alphabet",
+        "is a different name to the guard",
+        "an unguarded tool whose name differs from a guarded one only that way cannot be called",
+        "A guarded name with no letter and no digit",
         "A strong right-to-left letter in a value is kept",
         "a batch inside a batch",
         "The look-alike is named before a `name` that is missing",
         "a dict whose `method` is of a type JSON does not have",
         "A line that is not exactly `bytes`",
         "A clock that does not return a finite int or float",
+        "Any other request that is refused gets a JSON-RPC error",
     ):
         assert words in text, words
     assert "It is None on an `internal` refusal." in " ".join(Decision.__doc__.split())
@@ -3045,6 +3432,12 @@ def client_at(version: str, result: dict) -> tuple[ClientSession, Answering]:
     """The SDK's client as it is once `version` was negotiated, with no server behind it."""
     answering = Answering(result)
     session = ClientSession(dispatcher=answering)  # type: ignore[arg-type]
+    adopt(session, version)
+    return session, answering
+
+
+def adopt(session: ClientSession, version: str) -> None:
+    """Bring the client to where it is once `version` was negotiated."""
     capabilities = sdk.ServerCapabilities()
     if version in MODERN_PROTOCOL_VERSIONS:
         session.adopt(sdk.DiscoverResult(supported_versions=[version], capabilities=capabilities))
@@ -3057,7 +3450,6 @@ def client_at(version: str, result: dict) -> tuple[ClientSession, Answering]:
             )
         )
     assert session.protocol_version == version
-    return session, answering
 
 
 @pytest.mark.parametrize("name", ANSWERS)
@@ -3070,6 +3462,141 @@ def test_the_call_tool_of_the_sdk_client_returns_an_answer_at_every_protocol_ver
     parsed = anyio.run(session.call_tool, "delete_ticket", dict(ARGS))
     assert answering.methods == ["tools/call"]
     assert_the_tool_result_of(decision, parsed)
+
+
+# The answer to a refused request that is not a `tools/call`
+
+METHODS = ("initialize", "tools/list", "resources/read", "ping")
+
+
+@pytest.mark.parametrize("method", [*METHODS, "Tools/Call", "tools/call ", "", "x" * 300])
+def test_a_refused_request_that_is_not_a_tools_call_is_answered_with_an_error(method):
+    made = make()
+    decision = made.decide({"jsonrpc": "2.0", "id": "r-1", "method": method, "Params": {}})
+    assert_refused_with_an_error(decision, "lookalike", "r-1")
+    assert decision.tool is None
+    assert decision.line == (
+        b'{"jsonrpc":"2.0","id":"r-1","error":{"code":-32600,"message":"'
+        + REFUSALS["lookalike"].encode()
+        + b'"}}\n'
+    )
+    assert set(decision.message["error"]) == {"code", "message"}
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+def test_the_form_of_a_refusal_goes_by_the_method_alone():
+    """Not by what else looks like a call: the name, the arguments or a second method key."""
+    made = make()
+    message = {**call("delete_ticket", ARGS), "Method": "ping"}
+    assert_refused(made.decide(message), "lookalike")
+    message = {**call("delete_ticket", ARGS), "method": "ping", "Method": "tools/call"}
+    assert_refused_with_an_error(made.decide(message), "lookalike")
+
+
+def test_a_message_that_is_dropped_gets_no_error_either():
+    made = make()
+    for message in (
+        {"jsonrpc": "2.0", "method": "ping", "Params": {}},
+        {"jsonrpc": "2.0", "id": None, "method": "ping", "Params": {}},
+        {"jsonrpc": "2.0", "id": 1, "Method": "ping"},
+        {"jsonrpc": "2.0", "id": 1, "method": 5, "Params": {}},
+        {"jsonrpc": "2.0", "id": 1, "method": StrSub("tools/call")},
+        {"jsonrpc": "2.0", "id": 1, "result": {}, "ID": 2},
+        {"jsonrpc": "2.0", "id": 1, "error": {"code": 1, "message": "no"}, "ID": 2},
+    ):
+        assert_dropped(made.decide(message), "lookalike")
+    assert made.dropped == 7
+    broken = BrokenAtTheMethod(config(), Clock())
+    assert_dropped(broken.decide({"jsonrpc": "2.0", "id": 1, "result": {}}), "internal")
+    assert_dropped(broken.decide({"jsonrpc": "2.0", "id": 1, "method": ["ping"]}), "internal")
+    assert_dropped(broken.decide({"jsonrpc": "2.0", "method": "ping"}), "internal")
+
+
+def client_request(method: str) -> tuple[sdk.Request, type]:
+    """The SDK's own request of a method, and the type of its result."""
+    return {
+        "initialize": (
+            sdk.InitializeRequest(
+                params=sdk.InitializeRequestParams(
+                    protocol_version=HANDSHAKE_PROTOCOL_VERSIONS[-1],
+                    capabilities=sdk.ClientCapabilities(),
+                    client_info=sdk.Implementation(name="bikeshop-agent", version="1"),
+                )
+            ),
+            sdk.InitializeResult,
+        ),
+        "tools/list": (sdk.ListToolsRequest(), sdk.ListToolsResult),
+        "resources/read": (
+            sdk.ReadResourceRequest(
+                params=sdk.ReadResourceRequestParams(uri="bikeshop://tickets/7")
+            ),
+            sdk.ReadResourceResult,
+        ),
+        "ping": (sdk.PingRequest(), sdk.EmptyResult),
+        "tools/call": (
+            sdk.CallToolRequest(
+                params=sdk.CallToolRequestParams(name="delete_ticket", arguments=dict(ARGS))
+            ),
+            sdk.CallToolResult,
+        ),
+    }[method]
+
+
+async def through_the_guard(version: str, method: str, guard: Guard) -> tuple[object, Decision]:
+    """Send one request with the SDK's client, at a protocol version, over the lines of a stdio
+    transport: every line the client writes goes to the guard, with a look-alike key added on
+    the way, and the client reads the line the guard answers with. Returns what the client
+    returned or raised, and the decision."""
+    decisions: list[Decision] = []
+    to_client, client_reads = anyio.create_memory_object_stream[SessionMessage | Exception](8)
+    client_writes, from_client = anyio.create_memory_object_stream[SessionMessage](8)
+
+    async def relay() -> None:
+        async for sent in from_client:
+            written = json.loads(sent.message.model_dump_json(by_alias=True, exclude_unset=True))
+            assert written["method"] == method
+            decision = guard.decide_line(serialise({**written, "Params": {}}), 1 << 20)
+            decisions.append(decision)
+            read = sdk.jsonrpc_message_adapter.validate_json(decision.line, by_name=False)
+            await to_client.send(SessionMessage(read))
+
+    session = ClientSession(client_reads, client_writes)
+    adopt(session, version)
+    request, result_type = client_request(method)
+    outcome: object
+    with anyio.fail_after(10):
+        async with to_client, from_client, anyio.create_task_group() as tasks, session:
+            tasks.start_soon(relay)
+            try:
+                outcome = await session.send_request(request, result_type)
+            except MCPError as raised:
+                outcome = raised
+            tasks.cancel_scope.cancel()
+    (decision,) = decisions
+    return outcome, decision
+
+
+@pytest.mark.parametrize("cause", ["lookalike", "internal"])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_sdk_client_reads_a_refusal_of_another_request_as_an_error(version, method, cause):
+    guard = make() if cause == "lookalike" else BrokenEverywhere(config(), Clock())
+    outcome, decision = anyio.run(through_the_guard, version, method, guard)
+    assert (decision.kind, decision.guard, decision.cause) == ("answer", "refused", cause)
+    assert type(outcome) is MCPError, outcome
+    assert outcome.code == sdk.INVALID_REQUEST == -32600
+    assert outcome.message == REFUSALS[cause]
+    assert outcome.data is None
+
+
+@pytest.mark.parametrize("cause", ["lookalike", "internal"])
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_sdk_client_reads_a_refusal_of_a_tools_call_as_a_tool_result(version, cause):
+    guard = make() if cause == "lookalike" else BrokenEverywhere(config(), Clock())
+    outcome, decision = anyio.run(through_the_guard, version, "tools/call", guard)
+    assert decision.cause == cause
+    assert_the_tool_result_of(decision, outcome)
 
 
 # A string too long to fold
@@ -3101,12 +3628,12 @@ LONG_PLACES = {
     ),
     "a top-level key of another request": (
         lambda long: {"jsonrpc": "2.0", "id": 1, "method": "ping", long: 1},
-        "lookalike",
+        "error:lookalike",
         "forward",
     ),
     "the method": (
         lambda long: {**call("get_tickets", ARGS), "method": long},
-        "lookalike",
+        "error:lookalike",
         "forward",
     ),
     "a key of params of a call": (
@@ -3165,6 +3692,8 @@ def assert_decided(decision: Decision, expected: str) -> None:
         assert decision.kind == "answer" and decision.guard == "held"
     elif expected.startswith("drop:"):
         assert_dropped(decision, expected.removeprefix("drop:"))
+    elif expected.startswith("error:"):
+        assert_refused_with_an_error(decision, expected.removeprefix("error:"))
     else:
         assert_refused(decision, expected)
 
@@ -3263,11 +3792,11 @@ LONG_CARRIERS = {
     ),
     "in place of params": (
         lambda long, token: {long: {"arguments": {"confirm_token": token}}},
-        "lookalike",
+        "error:lookalike",
     ),
     "in all three places": (
         lambda long, token: {long: {long + "a": {long + "b": token}}},
-        "lookalike",
+        "error:lookalike",
     ),
 }
 
@@ -3358,10 +3887,11 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
     assert made.forwarded_calls == 1
 
 
-def test_the_guard_folds_in_two_helpers_and_nowhere_else():
+def test_the_guard_folds_in_these_helpers_and_nowhere_else():
     """A string out of a message is folded by `_looks_like` alone, of the module and of the
-    guard, behind the cap; `_folds` folds the names the guard knows. `record.lookalike` folds
-    without a cap and is not used."""
+    guard, and a tool name by `_fold_name`, each behind the cap; `_folds` folds the names the
+    guard knows. All of them go through `fold_shown`. `record.lookalike` folds without a cap
+    and is not used."""
     tree = ast.parse(open(guard_module.__file__, encoding="utf-8").read())
     callers: dict[str, int] = {}
 
@@ -3371,11 +3901,20 @@ def test_the_guard_folds_in_two_helpers_and_nowhere_else():
             if isinstance(child, ast.FunctionDef | ast.ClassDef):
                 name = (inside + "." if inside else "") + child.name
             is_call = isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-            if is_call and child.func.id in ("fold", "lookalike"):
-                callers[inside] = callers.get(inside, 0) + 1
+            if is_call and child.func.id in ("fold", "fold_shown", "lookalike", "_fold_name"):
+                where = inside + ":" + child.func.id
+                callers[where] = callers.get(where, 0) + 1
             walk(child, name)
 
     walk(tree, "")
-    assert callers == {"_folds": 1, "_looks_like": 1, "Guard._looks_like": 1}
+    assert callers == {
+        "fold_shown:fold": 1,
+        "_folds:fold_shown": 1,
+        "_fold_name:fold_shown": 1,
+        "_looks_like:fold_shown": 1,
+        "Guard._looks_like:fold_shown": 1,
+        "Guard.__init__:_fold_name": 1,
+        "Guard._check_lookalike_name:_fold_name": 1,
+    }
     assert not hasattr(guard_module, "lookalike")
     assert "unicodedata.normalize" not in open(guard_module.__file__, encoding="utf-8").read()
