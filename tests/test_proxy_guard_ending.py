@@ -17,7 +17,17 @@ from typing import NamedTuple
 
 import pytest
 import test_proxy_ending as endings
-from guard_proxy_support import SHOP_UPSTREAM, Session, call, config, held_token, line, ping
+from guard_proxy_support import (
+    SHOP_UPSTREAM,
+    Session,
+    assert_nothing_held,
+    call,
+    config,
+    held_token,
+    line,
+    ping,
+    started_relays,
+)
 from proxy_support import (
     WAIT,
     Driven,
@@ -236,15 +246,20 @@ def test_no_server_line_is_written_behind_an_answer_whose_write_raised(tmp_path,
         assert os.read(client_out, 100) == b"an answ"
 
 
+REST = {"under the cap": "the server\n", "over the cap": "u" * 2 * CAP + "\n"}
+
+
+@pytest.mark.parametrize("size", REST)
 @pytest.mark.parametrize("why", ["nobody reads", "an error that passes"])
 def test_a_session_ends_the_same_whether_an_answer_could_not_be_written_for_long_or_once(
-    tmp_path, monkeypatch, why
+    tmp_path, monkeypatch, why, size
 ):
     """The server ends its line only after the write of the answer has failed. Nothing more is
-    written to the client or decided, and nothing is a failure."""
+    written to the client or decided, no lock stays held, and nothing is a failure."""
+    monkeypatch.setattr(stdio, "MAX_LINE", CAP)
     release, decided = decisions_wait(monkeypatch)
     release.set()
-    pieces = {"pieces": ["a line of ", "the server\n"], "gates": str(tmp_path / "gates")}
+    pieces = {"pieces": ["a line of ", REST[size]], "gates": str(tmp_path / "gates")}
     with Session(tmp_path, config(), answers={"5": pieces}) as session:
         session.works(100)
         if why == "nobody reads":
@@ -262,7 +277,8 @@ def test_a_session_ends_the_same_whether_an_answer_could_not_be_written_for_long
         (session.gates / "go-0").touch()
         outcome = session.finish()
     assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
-    assert outcome == Outcome(0, guard=GuardCounts(held=1))
+    not_recorded = 1 if size == "over the cap" else 0
+    assert outcome == Outcome(0, dropped=not_recorded, guard=GuardCounts(held=1))
     assert events(session.directory)[-1]["reason"] == "close"
 
 
@@ -318,12 +334,17 @@ def test_a_write_to_the_client_that_raises_says_that_the_client_is_gone(
 @pytest.mark.parametrize(
     "error", [OSError(errno.ENOSPC, "no space"), RuntimeError("not one")], ids=["OSError", "other"]
 )
-@pytest.mark.parametrize("writer", ["in", "out"])
+@pytest.mark.parametrize(
+    ("writer", "cap"),
+    [("in", CAP), ("out", CAP), ("out", 3)],
+    ids=["an answer", "a server line", "a server line over the cap"],
+)
 def test_a_failed_write_to_the_client_ends_the_session_by_the_grace_step_whatever_the_error(
-    tmp_path, monkeypatch, writer, error
+    tmp_path, monkeypatch, writer, cap, error
 ):
     """The server writes one line, ignores the end of its input and is silent. The client stays
     connected at both ends, so nothing but the failed write can end the session."""
+    monkeypatch.setattr(stdio, "MAX_LINE", cap)
     real = os.write
     pid_file = tmp_path / "pid"
     monkeypatch.setenv("PROXY_PID_FILE", str(pid_file))
@@ -354,10 +375,12 @@ def test_a_failed_write_to_the_client_ends_the_session_by_the_grace_step_whateve
         assert relay.client_gone.is_set()
         assert not relay.client_eof.is_set()
         assert not select.select([client_out], [], [], 0)[0]
+        assert_nothing_held(relay)
     assert_dead(read_pid(pid_file))
     assert outcomes == [
         Outcome(
             128 + signal.SIGTERM,
+            dropped=1 if cap == 3 else 0,  # a line over the cap is not recorded
             failures=0 if isinstance(error, OSError) else 1,
             guard=GuardCounts(held=1 if writer == "in" else 0),
         )
@@ -415,13 +438,19 @@ def test_an_answer_that_waits_behind_a_blocked_write_gives_up_when_the_session_i
             kill_pid_file(pid_file)
             os.close(client_out)
             wait_until(lambda: not pump_alive("out"), what="the blocked write to end")
+        assert_nothing_held(relay)
     assert_dead(read_pid(pid_file))
     assert outcomes[0].code == 128 + signal.SIGTERM
     assert outcomes[0].guard == GuardCounts(held=1)
 
 
 def guarded_stdio(*args, **options) -> Outcome:
-    return relay_stdio(*args, guard=config(), **options)
+    """`relay_stdio` with the guard on, and a check of what the session left."""
+    with started_relays() as relays:
+        outcome = relay_stdio(*args, guard=config(), **options)
+    (relay,) = relays
+    assert_nothing_held(relay)
+    return outcome
 
 
 def drive_guarded(mode: str, data: object, directory: Path, **options) -> Driven:

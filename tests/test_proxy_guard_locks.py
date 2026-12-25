@@ -59,6 +59,9 @@ class Door:
     def release(self) -> None:
         self.lock.release()
 
+    def locked(self) -> bool:
+        return self.lock.locked()
+
     def __enter__(self) -> None:
         self.acquire()
 
