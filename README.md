@@ -4,11 +4,11 @@ The vetting layer for MCP servers.
 
 VetLayer reads the list of tools an MCP server offers (names, descriptions, parameters), checks it against a published set of design rules, and says what to change. It checks one server or a whole list of them, and it never calls a tool.
 
-Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, VetLayer configures none, and nothing is sent.
+Everything runs on your machine. VetLayer sends no telemetry. It connects only to the servers you name, with one exception: a scan in which 20 servers in a row cannot be reached may also connect to two public hosts, to check this machine's own connection (see [Scanning many servers](https://github.com/vetlayer/vetlayer/blob/main/README.md#scanning-many-servers)). The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, and VetLayer configures none.
 
 ## What 0.1.0 has
 
-- `vetlayer lint` grades one server's tool definitions against the design rules.
+- `vetlayer lint` grades one server's tool definitions against the design rules. It runs nine of the fourteen rules, the ones that need only a tool list.
 - `vetlayer scan` lints every server in a file and keeps a summary of the results.
 
 Not released yet:
@@ -33,6 +33,8 @@ The second runs it with uv, without installing it:
 uvx vetlayer --version
 ```
 
+With uv, put `uvx` in front of each command below.
+
 ## Lint a server
 
 Give `vetlayer lint` one source: a server it starts over stdio, a server at a streamable HTTP address, or a saved tool list.
@@ -49,7 +51,7 @@ vetlayer lint --url https://your-server.example/mcp --header "Authorization: Bea
 vetlayer lint --file tools-list.json
 ```
 
-The exit code is 1 when a finding is critical and otherwise 0; `--fail-on warning` makes a warning count too. The exit code is 2 when the server or file cannot be read, when the command line is wrong (an unknown option, two sources, or `--verbose` with another format), when the `--output` file cannot be written, and when a `--url` server's reply repeats a `--header` value (nothing is printed or written then). The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
+The exit code is 1 when a finding is critical and otherwise 0; `--fail-on warning` makes a warning count too. The exit code is 2 when the server or file cannot be read, when the command line is wrong (an unknown option, two sources, or `--verbose` with another format), when the `--output` file cannot be written, and when a `--url` server's reply repeats a checked `--header` value (one under a name such as `Authorization`, or one of 12 characters or more); nothing is printed or written in that last case. The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
 
 The text output has one group per rule that found something, in rule order, and a closing line with the totals and the exit code. This is a shortened sample from the invented bike shop in the repository's [`examples/bikeshop/`](https://github.com/vetlayer/vetlayer/tree/main/examples/bikeshop) (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
 
@@ -139,6 +141,6 @@ If 20 results in a row never reached their server (`unreachable`, whether no con
 
 Every 500 results of a run, and once more at the end, one line goes to stderr, for example `500 of 53444 done in this run: 280 ok, 170 auth_required, 30 unreachable, 1 compressed, 19 error; 0:02:15 elapsed`. The last line on stdout counts every row of `summary.csv`, earlier runs included, and says how many this run added: `3000 servers: 1694 ok, 998 auth_required, 91 unreachable, 2 compressed, 215 error (1200 in this run)`.
 
-[`servers.yaml`](https://github.com/vetlayer/vetlayer/blob/main/servers.yaml) in the repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry, which needs a clone.
+[`servers.yaml`](https://github.com/vetlayer/vetlayer/blob/main/servers.yaml) in the repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry; that uses a script from the repository, so it needs a clone.
 
 License: Apache 2.0.

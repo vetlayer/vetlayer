@@ -69,6 +69,10 @@ def test_it_gives_the_command_and_points_to_the_starting_list():
     text = section()
     assert "vetlayer scan --servers servers.yaml --out scan-out" in text
     assert "`servers.yaml`" in text
+    assert (
+        "Its comments also explain how to scan the servers in the public MCP registry; that uses "
+        "a script from the repository, so it needs a clone."
+    ) in text
     assert "vetlayer scan --servers servers.yaml --out scan-out --save-tool-lists" in text
     for name in ("report.json", "tools-list.json", "summary.csv"):
         assert re.search(rf"`[^`]*{re.escape(name)}`", text), name

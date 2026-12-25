@@ -8,8 +8,9 @@ from test_lint_echo import VALUE, lint_url, serving
 from test_text_output import BIKESHOP, invoke
 from typer.main import get_command
 
-from vetlayer import __version__
+from vetlayer import __version__, scan
 from vetlayer.cli import app
+from vetlayer.rules import RULE_TOTAL, RULES
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -20,6 +21,7 @@ RELEASE_HEADING = f"What {__version__} has"
 NOT_RELEASED = "Not released yet:"
 POST_LINK = "https://vetlayer.dev/posts/design-rules"
 RULES_LINK = "https://vetlayer.dev/rules"
+NUMBER_WORDS = {2: "two", 9: "nine", 14: "fourteen"}
 
 
 def section(heading: str) -> str:
@@ -46,6 +48,21 @@ def test_the_sections_sit_between_the_opening_and_the_reports():
     assert order == sorted(order)
 
 
+def test_the_opening_says_what_is_sent_and_where_it_connects():
+    opening = " ".join(README.split("\n## ", 1)[0].split())
+    assert "VetLayer sends no telemetry." in opening
+    assert (
+        "It connects only to the servers you name, with one exception: a scan in which "
+        f"{scan.OUTAGE_STREAK} servers in a row cannot be reached may also connect to "
+        f"{NUMBER_WORDS[len(scan.CHECK_HOSTS)]} public hosts, to check this machine's own "
+        "connection (see [Scanning many servers]"
+        f"({REPOSITORY}/blob/main/README.md#scanning-many-servers))."
+    ) in opening
+    assert opening.endswith("no SDK or exporter is installed, and VetLayer configures none.")
+    for claim in ("nothing leaves", "nothing is sent"):
+        assert claim not in README.lower(), claim
+
+
 def test_install_gives_pip_then_uvx_each_in_its_own_code_block():
     blocks = [block.strip() for block in code_blocks(section("Install"))]
     assert blocks == [PIP_LINE, UVX_LINE]
@@ -57,14 +74,41 @@ def test_install_says_what_each_line_does_and_which_python():
     assert "Python 3.12 or later" in text
     assert "installs the `vetlayer` command into the current environment" in text
     assert "runs it with uv, without installing it" in text
+    after_uvx = section("Install").split(f"{UVX_LINE}\n```\n", 1)[1]
+    assert after_uvx.strip() == "With uv, put `uvx` in front of each command below."
 
 
-STALE = ["2027", "not on pypi", "git+https", "pre-release", "not built yet", "check back"]
+STALE = [
+    "2027",
+    "not on pypi",
+    "git+https",
+    "pre-release",
+    "not built yet",
+    "check back",
+    "coming soon",
+    "next month",
+]
 
 
 @pytest.mark.parametrize("phrase", STALE)
 def test_the_readme_holds_nothing_that_stops_being_true_on_release_day(phrase):
     assert phrase not in " ".join(README.split()).lower()
+
+
+def years(text: str) -> list[str]:
+    """Every `20` and two digits that stand alone, except a count of tools."""
+    return re.findall(r"(?<!\d)20\d\d(?!\d| tools)", text)
+
+
+def test_a_year_stands_only_with_the_reports_of_past_runs():
+    reports = section("Three real reports")
+    assert years(reports)
+    assert years(README.replace(reports, "")) == []
+
+
+def test_the_year_check_finds_a_year_and_not_another_number():
+    assert years("In early 2031, by 2031-03-01, or Q1/2031.") == ["2031"] * 3
+    assert years("2000 tools, 53444 entries, 120001 rows") == []
 
 
 def test_lint_a_server_shows_the_three_sources():
@@ -127,6 +171,15 @@ def test_the_released_list_is_the_visible_commands_one_bullet_each():
     assert sorted(start.group(1) for start in starts) == sorted(visible)
 
 
+def test_the_lint_bullet_says_how_many_rules_run():
+    released, _ = released_and_not()
+    [bullet] = [line for line in bullets(released) if line.startswith("- `vetlayer lint`")]
+    assert bullet.endswith(
+        f" It runs {NUMBER_WORDS[len(RULES)]} of the {NUMBER_WORDS[RULE_TOTAL]} rules, "
+        "the ones that need only a tool list."
+    )
+
+
 NOT_RELEASED_PARTS = [
     "recording an agent's sessions through a proxy",
     "a report over the recordings",
@@ -156,7 +209,10 @@ EXIT_2_PHRASES = {
     "unreadable": "the server or file cannot be read",
     "command line": "the command line is wrong",
     "output": "the `--output` file cannot be written",
-    "echo": "reply repeats a `--header` value",
+    "echo": (
+        "reply repeats a checked `--header` value (one under a name such as `Authorization`, "
+        "or one of 12 characters or more)"
+    ),
 }
 
 
@@ -185,20 +241,69 @@ def test_every_case_that_exits_2_is_named_in_the_readme(tmp_path):
         assert phrase in text, case
 
 
-# `guard` is not a command; the others are hidden ones.
-UNRELEASED_COMMANDS = {"proxy", "report", "guard", "playbook", "reindex"}
+@pytest.mark.parametrize(
+    ("header", "code"),
+    [
+        (f"Authorization: {VALUE[:5]}", 2),
+        (f"X-Shop: {VALUE[:12]}", 2),
+        (f"X-Shop: {VALUE[:11]}", 0),
+    ],
+    ids=["short-credential", "plain-12", "plain-11"],
+)
+def test_a_repeated_header_value_exits_2_as_the_readme_says(header, code):
+    tools, name = serving("tool-name", VALUE)
+    assert lint_url(tools, name, [header]).exit_code == code
 
 
-def unreleased_commands_named(text: str, names: set[str]) -> list[str]:
-    """The names that `text` puts after `vetlayer`, in prose, a code span, a block or a link."""
+def hidden_names() -> tuple[set[str], set[str]]:
+    """The hidden commands of the app, and the hidden options of its visible commands."""
+    commands, options = set(), set()
+
+    def visit(group) -> None:
+        for name, command in group.commands.items():
+            if command.hidden:
+                commands.add(name)
+                continue
+            for parameter in command.params:
+                if getattr(parameter, "hidden", False):
+                    options.update([*parameter.opts, *parameter.secondary_opts])
+            if hasattr(command, "commands"):
+                visit(command)
+
+    visit(get_command(app))
+    return commands, options
+
+
+def commands_named(text: str, names: set[str]) -> list[str]:
+    """The names that `text` presents as a command: after `vetlayer`, or opening a code span."""
     flat = " ".join(text.split())
-    return [name for name in sorted(names) if re.search(rf"\bvetlayer {name}\b", flat, re.I)]
+    return [
+        name
+        for name in sorted(names)
+        if re.search(rf"\bvetlayer {re.escape(name)}\b", flat, re.I)
+        or re.search(rf"`{re.escape(name)}(?=[ `])", flat)
+    ]
 
 
-def test_no_unreleased_command_is_named_anywhere():
-    _, hidden = command_names()
-    assert hidden <= UNRELEASED_COMMANDS
-    assert unreleased_commands_named(README, UNRELEASED_COMMANDS) == []
+def options_named(text: str, options: set[str]) -> list[str]:
+    return [o for o in sorted(options) if re.search(rf"(?<![\w-]){re.escape(o)}(?![\w-])", text)]
+
+
+def test_no_hidden_command_and_no_guard_command_is_named_anywhere():
+    commands, _ = hidden_names()
+    assert commands
+    assert commands_named(README, commands | {"guard"}) == []
+
+
+def test_no_hidden_option_of_a_visible_command_is_named_anywhere():
+    _, options = hidden_names()
+    assert options and all(option.startswith("-") for option in options)
+    assert options_named(README, options) == []
+
+
+def test_the_option_check_finds_an_option_and_not_a_longer_one():
+    assert options_named("`--max-calls 3` and --max-callsign", {"--max-calls"}) == ["--max-calls"]
+    assert options_named("`--max-callsign` or `x--max-calls`", {"--max-calls"}) == []
 
 
 @pytest.mark.parametrize(
@@ -209,13 +314,15 @@ def test_no_unreleased_command_is_named_anywhere():
         "Try `vetlayer report` first.",
         "Try [vetlayer report](https://vetlayer.dev).",
         "VetLayer\nreport is the command.",
+        "Then run `report --dir x`.",
+        "Then run `report`.",
     ],
-    ids=["block", "indented", "span", "link", "wrapped"],
+    ids=["block", "indented", "span", "link", "wrapped", "bare-span", "bare-name"],
 )
-def test_the_unreleased_command_check_finds_a_name_in_every_form(added):
-    text = "`vetlayer lint` writes a report.\n\n"
-    assert unreleased_commands_named(text, UNRELEASED_COMMANDS) == []
-    assert unreleased_commands_named(text + added + "\n", UNRELEASED_COMMANDS) == ["report"]
+def test_the_command_check_finds_a_name_in_every_form(added):
+    text = "`vetlayer lint` writes a report, `report.json`.\n\n"
+    assert commands_named(text, {"report", "guard"}) == []
+    assert commands_named(text + added + "\n", {"report", "guard"}) == ["report"]
 
 
 # --- links: PyPI shows this file, and a relative link leads nowhere there -------------------------
@@ -286,3 +393,37 @@ def test_a_file_the_package_does_not_hold_is_linked_to_the_repository():
     clone_line = 'vetlayer lint --stdio "python examples/bikeshop/server.py"'
     assert README.count(clone_line) == 1
     assert f"`{clone_line}` from a clone" in flat
+
+
+def heading_anchors(markdown: str) -> set[str]:
+    """The anchors GitHub gives the headings outside fenced code (a repeated heading gets one)."""
+    text = re.sub(r"^```.*?^```", "", markdown, flags=re.M | re.S)
+    headings = re.findall(r"^#{1,6} +(.+?) *$", text, re.M)
+    return {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+
+def dead_anchors(text: str) -> list[str]:
+    """The links with an anchor that is not a heading of a Markdown file in this repository."""
+    dead = []
+    for target in link_targets(text):
+        page, mark, anchor = target.partition("#")
+        if not mark:
+            continue
+        path = ROOT / page.removeprefix(f"{REPOSITORY}/blob/main/")
+        in_the_tree = page.startswith(f"{REPOSITORY}/blob/main/") and path.is_file()
+        if not in_the_tree or anchor not in heading_anchors(path.read_text(encoding="utf-8")):
+            dead.append(target)
+    return dead
+
+
+def test_every_link_with_an_anchor_names_a_heading_of_that_file():
+    assert any("#" in target for target in link_targets(README))
+    assert dead_anchors(README) == []
+
+
+def test_the_anchor_check_finds_a_missing_heading_and_reads_no_code_block():
+    page = f"{REPOSITORY}/blob/main/README.md"
+    assert dead_anchors(f"[a]({page}#lint-a-server) [b]({page})") == []
+    assert dead_anchors(f"[a]({page}#no-such-heading)") == [f"{page}#no-such-heading"]
+    assert dead_anchors("[a](https://example.com/x.md#lint-a-server)") != []
+    assert heading_anchors("## What 0.1.0 has\n```\n# comment\n```\n") == {"what-010-has"}
