@@ -470,6 +470,10 @@ def index_snapshot(directory: Path, script, server) -> dict[str, Any]:
                     "tool_calls",
                     "errors",
                     "end_reason",
+                    "pairing_stopped_client",
+                    "pairing_stopped_server",
+                    "responses",
+                    "unpaired",
                 )
             }
         for name in sorted(sessions):
@@ -537,6 +541,23 @@ def test_the_reindex_command_gives_the_same_tables(script, server, tmp_path):
         "sessions indexed: 3\nfiles skipped: 0\nlines skipped: 0\ncalls: 13\ndistinct tools: 10\n"
     )
     assert index_snapshot(directory, script, server) == json.loads(EXPECTED_INDEX.read_text())
+
+
+def test_the_pairing_columns_match_the_session_files(script, server):
+    expected = json.loads(EXPECTED_INDEX.read_text())
+    for path in committed_paths():
+        events = read_events(path)
+        row = expected["sessions"][script_of(events, script, server)]
+        end = events[-1]
+        assert end["pairing_stopped"] == {"client": None, "server": None}
+        assert (row["pairing_stopped_client"], row["pairing_stopped_server"]) == (None, None)
+        assert row["responses"] == end["responses"]
+        assert row["unpaired"] == sum("unpaired" in e for e in events) == 0
+    assert {n: v["responses"] for n, v in expected["sessions"].items()} == {
+        "triage": 7,
+        "retry": 7,
+        "blind_write": 6,
+    }
 
 
 def test_the_expected_index_shows_what_each_report_section_counts(script):

@@ -6,7 +6,11 @@
       "protocol": "2025-11-25",
       "tool_calls": 3,
       "errors": 1,
-      "end_reason": "close"
+      "end_reason": "close",
+      "pairing_stopped_client": null,
+      "pairing_stopped_server": null,
+      "responses": 6,
+      "unpaired": 0
     },
     "retry": {
       "client": "bikeshop-script",
@@ -14,7 +18,11 @@
       "protocol": "2025-11-25",
       "tool_calls": 5,
       "errors": 1,
-      "end_reason": "close"
+      "end_reason": "close",
+      "pairing_stopped_client": null,
+      "pairing_stopped_server": null,
+      "responses": 7,
+      "unpaired": 0
     },
     "triage": {
       "client": "bikeshop-script",
@@ -22,7 +30,11 @@
       "protocol": "2025-11-25",
       "tool_calls": 5,
       "errors": 0,
-      "end_reason": "close"
+      "end_reason": "close",
+      "pairing_stopped_client": null,
+      "pairing_stopped_server": null,
+      "responses": 7,
+      "unpaired": 0
     }
   },
   "calls": {
