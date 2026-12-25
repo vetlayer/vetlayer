@@ -2,26 +2,35 @@
 
 The vetting layer for MCP servers.
 
-- `vetlayer lint` grades your server's tool definitions against a published set of design rules.
-- `vetlayer proxy` records every agent session as a replayable trajectory; `vetlayer report` shows per-tool usage, error rates and outcomes.
-- `vetlayer guard` holds write operations until a person confirms them.
+VetLayer reads the list of tools an MCP server offers (names, descriptions, parameters), checks it against a published set of design rules, and says what to change. It checks one server or a whole list of them, and it never calls a tool.
 
 Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, VetLayer configures none, and nothing is sent.
 
+## What 0.1.0 has
+
+- `vetlayer lint` grades one server's tool definitions against the design rules.
+- `vetlayer scan` lints every server in a file and keeps a summary of the results.
+
+Not released yet:
+
+- recording an agent's sessions through a proxy
+- a report over the recordings
+- holding writes until a person confirms them
+
 ## Install
 
-VetLayer is not on PyPI yet. It needs Python 3.12 or later. There are two ways to get it from the public repository.
+VetLayer needs Python 3.12 or later. There are two ways to get it.
 
-The first runs it with uv, without installing it:
-
-```
-uvx --from git+https://github.com/vetlayer/vetlayer vetlayer --version
-```
-
-The second installs the `vetlayer` command into the current environment:
+The first installs the `vetlayer` command into the current environment:
 
 ```
-pip install git+https://github.com/vetlayer/vetlayer
+pip install vetlayer
+```
+
+The second runs it with uv, without installing it:
+
+```
+uvx vetlayer --version
 ```
 
 ## Lint a server
@@ -131,7 +140,5 @@ If 20 results in a row never reached their server (`unreachable`, whether no con
 Every 500 results of a run, and once more at the end, one line goes to stderr, for example `500 of 53444 done in this run: 280 ok, 170 auth_required, 30 unreachable, 1 compressed, 19 error; 0:02:15 elapsed`. The last line on stdout counts every row of `summary.csv`, earlier runs included, and says how many this run added: `3000 servers: 1694 ok, 998 auth_required, 91 unreachable, 2 compressed, 215 error (1200 in this run)`.
 
 `servers.yaml` in this repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry.
-
-Status: pre-release. The design rules are published first; the tools follow. Watch this repository or check back in early 2027. `vetlayer lint` and `vetlayer scan` work today; `vetlayer proxy`, `vetlayer report` and `vetlayer guard` are not built yet.
 
 License: Apache 2.0.

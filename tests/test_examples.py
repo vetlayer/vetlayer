@@ -109,7 +109,7 @@ def test_no_token_shaped_text_in_reports(path):
 
 
 def _section(readme: str) -> str:
-    m = re.search(r"^## Three real reports\n(.*?)(?=^## |^Status:|\Z)", readme, re.M | re.S)
+    m = re.search(r"^## Three real reports\n(.*?)(?=^## |^License:|\Z)", readme, re.M | re.S)
     assert m, "README.md has no '## Three real reports' section"
     return m.group(1)
 

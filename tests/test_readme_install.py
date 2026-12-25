@@ -1,23 +1,28 @@
-"""The README says how to install and run VetLayer today, and what exists."""
+"""The README, also the PyPI page, says how to install VetLayer and what the release has."""
 
 import re
 from pathlib import Path
 
+import pytest
 from test_lint_echo import VALUE, lint_url, serving
 from test_text_output import BIKESHOP, invoke
+from typer.main import get_command
 
+from vetlayer import __version__
 from vetlayer.cli import app
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
-UVX_LINE = "uvx --from git+https://github.com/vetlayer/vetlayer vetlayer --version"
-PIP_LINE = "pip install git+https://github.com/vetlayer/vetlayer"
+PIP_LINE = "pip install vetlayer"
+UVX_LINE = "uvx vetlayer --version"
+RELEASE_HEADING = f"What {__version__} has"
+NOT_RELEASED = "Not released yet:"
 POST_LINK = "https://vetlayer.dev/posts/design-rules"
 RULES_LINK = "https://vetlayer.dev/rules"
 
 
 def section(heading: str) -> str:
-    match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |^Status:|\Z)", README, re.M | re.S)
+    match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |^License:|\Z)", README, re.M | re.S)
     assert match, f"README.md has no '## {heading}' section"
     return match.group(1)
 
@@ -31,6 +36,7 @@ def test_the_sections_sit_between_the_opening_and_the_reports():
         README.index(m)
         for m in (
             "Everything runs on your machine.",
+            f"## {RELEASE_HEADING}",
             "## Install",
             "## Lint a server",
             "## Three real reports",
@@ -39,18 +45,25 @@ def test_the_sections_sit_between_the_opening_and_the_reports():
     assert order == sorted(order)
 
 
-def test_install_gives_the_two_lines_each_in_its_own_code_block():
+def test_install_gives_pip_then_uvx_each_in_its_own_code_block():
     blocks = [block.strip() for block in code_blocks(section("Install"))]
-    assert blocks == [UVX_LINE, PIP_LINE]
-    assert README.count(UVX_LINE) == 1 and README.count(PIP_LINE) == 1
+    assert blocks == [PIP_LINE, UVX_LINE]
+    assert README.count(PIP_LINE) == 1 and README.count(UVX_LINE) == 1
 
 
-def test_install_says_what_is_true_today():
+def test_install_says_what_each_line_does_and_which_python():
     text = " ".join(section("Install").split())
-    assert "not on PyPI yet" in text
     assert "Python 3.12 or later" in text
-    assert "runs it with uv, without installing it" in text
     assert "installs the `vetlayer` command into the current environment" in text
+    assert "runs it with uv, without installing it" in text
+
+
+STALE = ["2027", "not on pypi", "git+https", "pre-release", "not built yet", "check back"]
+
+
+@pytest.mark.parametrize("phrase", STALE)
+def test_the_readme_holds_nothing_that_stops_being_true_on_release_day(phrase):
+    assert phrase not in " ".join(README.split()).lower()
 
 
 def test_lint_a_server_shows_the_three_sources():
@@ -85,31 +98,56 @@ def test_the_post_is_linked_once_and_the_rules_page_is_named():
     assert "The fourteen rules are explained in the post" in " ".join(README.split())
 
 
-def status_commands(text: str) -> tuple[set[str], set[str]]:
-    """The command names of the status sentence: those that work today, those not built yet."""
-    status = " ".join(text[text.index("Status:") :].split())
-    works = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) work today", status)
-    waits = re.search(r"((?:`vetlayer \w+`(?:, | and )?)+) are not built yet", status)
-    assert works and waits
+def command_names() -> tuple[set[str], set[str]]:
+    """The app's commands and command groups: the visible names, then the hidden ones."""
+    commands = get_command(app).commands.items()
     return (
-        set(re.findall(r"`vetlayer (\w+)`", works.group(1))),
-        set(re.findall(r"`vetlayer (\w+)`", waits.group(1))),
+        {name for name, command in commands if not command.hidden},
+        {name for name, command in commands if command.hidden},
     )
 
 
-def test_the_status_sentence_names_exactly_the_commands_that_exist():
-    built = {
-        command.name or command.callback.__name__
-        for command in app.registered_commands
-        if not command.hidden
-    }
-    promised = set(re.findall(r"`vetlayer (\w+)`", README.split("\n## ", 1)[0]))
-    works, waits = status_commands(README)
-    status = " ".join(README[README.index("Status:") :].split())
-    assert works == built
-    assert waits == promised - built
-    assert "Status: pre-release. The design rules are published first; the tools follow." in status
-    assert "Watch this repository or check back in early 2027." in status
+def released_and_not() -> tuple[str, str]:
+    """The release section, split at the line that opens the list of what is not released."""
+    released, mark, waiting = section(RELEASE_HEADING).partition(f"\n{NOT_RELEASED}\n")
+    assert mark, f"the section has no line {NOT_RELEASED!r}"
+    return released, waiting
+
+
+def bullets(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("- ")]
+
+
+def test_the_released_list_is_the_visible_commands_one_bullet_each():
+    visible, _ = command_names()
+    released, _ = released_and_not()
+    starts = [re.match(r"- `vetlayer (\w+)` ", line) for line in bullets(released)]
+    assert all(starts)
+    assert sorted(start.group(1) for start in starts) == sorted(visible)
+
+
+NOT_RELEASED_PARTS = [
+    "recording an agent's sessions through a proxy",
+    "a report over the recordings",
+    "holding writes until a person confirms them",
+]
+
+
+def test_the_parts_that_are_not_released_are_named_in_that_section_only():
+    _, waiting = released_and_not()
+    lines = [line.removeprefix("- ").rstrip(".") for line in bullets(waiting)]
+    assert lines == NOT_RELEASED_PARTS
+    assert "`" not in waiting
+    assert README.lower().count("released yet") == 1
+    for part in NOT_RELEASED_PARTS:
+        assert README.count(part) == 1, part
+
+
+def test_the_opening_says_what_the_release_does_and_nothing_else():
+    opening = " ".join(README.split("\n## ", 1)[0].split())
+    assert "tools" in opening and "design rules" in opening
+    for word in ("proxy", "record", "session", "guard", "confirm", "report"):
+        assert word not in opening.lower(), word
 
 
 # Each case that exits 2, with the phrase the README uses for it.
@@ -146,53 +184,34 @@ def test_every_case_that_exits_2_is_named_in_the_readme(tmp_path):
         assert phrase in text, case
 
 
-def hidden_command_problems(text: str, hidden: list[str]) -> list[str]:
-    """Where `text` presents a hidden command as usable.
-
-    The rule: a hidden command is not in the part of the status sentence before "work today",
-    not in a fenced code block or an indented command line, and, if the README names it at
-    all, it is named in the "not built yet" part.
-    """
-    works, waits = status_commands(text)
-    blocks = "\n".join(code_blocks(text))
-    indented = "\n".join(line for line in text.splitlines() if re.match(r"(?: {4}|\t)\S", line))
-    problems = []
-    for name in hidden:
-        usage = f"vetlayer {name}"
-        if name in works:
-            problems.append(f"{name}: listed as working today")
-        if usage in blocks or usage in indented:
-            problems.append(f"{name}: shown in a code block or an indented line")
-        if f"`{usage}`" in text and name not in waits:
-            problems.append(f"{name}: named but not in the 'not built yet' part")
-    return problems
+# `guard` is not a command; the others are hidden ones.
+UNRELEASED_COMMANDS = {"proxy", "report", "guard", "playbook", "reindex"}
 
 
-def test_a_hidden_command_is_not_presented_as_usable():
-    hidden = [
-        command.name or command.callback.__name__
-        for command in app.registered_commands
-        if command.hidden
-    ]
-    assert hidden_command_problems(README, hidden) == []
+def unreleased_commands_named(text: str, names: set[str]) -> list[str]:
+    """The names that `text` puts after `vetlayer`, in prose, a code span, a block or a link."""
+    flat = " ".join(text.split())
+    return [name for name in sorted(names) if re.search(rf"\bvetlayer {name}\b", flat, re.I)]
 
 
-def test_the_hidden_command_rule_passes_for_commands_the_readme_only_promises():
-    assert hidden_command_problems(README, ["report", "proxy", "guard", "reindex"]) == []
+def test_no_unreleased_command_is_named_anywhere():
+    _, hidden = command_names()
+    assert hidden <= UNRELEASED_COMMANDS
+    assert unreleased_commands_named(README, UNRELEASED_COMMANDS) == []
 
 
-def test_the_hidden_command_rule_fails_on_a_code_block_a_moved_name_and_a_silent_name():
-    in_block = README.replace("```\n", "```\nvetlayer report --dir x\n", 1)
-    assert hidden_command_problems(in_block, ["report"]) == [
-        "report: shown in a code block or an indented line"
-    ]
-    indented = README.replace("Status:", "    vetlayer proxy --stdio x\n\nStatus:", 1)
-    assert hidden_command_problems(indented, ["proxy"]) == [
-        "proxy: shown in a code block or an indented line"
-    ]
-    moved = README.replace("`vetlayer lint` and", "`vetlayer report`, `vetlayer lint` and", 1)
-    assert "report: listed as working today" in hidden_command_problems(moved, ["report"])
-    mentioned = README.replace("License:", "Try `vetlayer reindex` first.\n\nLicense:", 1)
-    assert hidden_command_problems(mentioned, ["reindex"]) == [
-        "reindex: named but not in the 'not built yet' part"
-    ]
+@pytest.mark.parametrize(
+    "added",
+    [
+        "```\nvetlayer report --dir x\n```",
+        "    vetlayer report --dir x",
+        "Try `vetlayer report` first.",
+        "Try [vetlayer report](https://vetlayer.dev).",
+        "VetLayer\nreport is the command.",
+    ],
+    ids=["block", "indented", "span", "link", "wrapped"],
+)
+def test_the_unreleased_command_check_finds_a_name_in_every_form(added):
+    text = "`vetlayer lint` writes a report.\n\n"
+    assert unreleased_commands_named(text, UNRELEASED_COMMANDS) == []
+    assert unreleased_commands_named(text + added + "\n", UNRELEASED_COMMANDS) == ["report"]

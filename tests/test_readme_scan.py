@@ -18,15 +18,15 @@ pytestmark = pytest.mark.usefixtures("no_outside_lookup")
 
 def section() -> str:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    match = re.search(r"^## Scanning many servers\n(.*?)(?=^## |^Status:|\Z)", text, re.M | re.S)
+    match = re.search(r"^## Scanning many servers\n(.*?)(?=^## |^License:|\Z)", text, re.M | re.S)
     assert match, "README.md has no '## Scanning many servers' section"
     return match.group(1)
 
 
-def test_the_section_sits_between_the_reports_and_the_status_line():
+def test_the_section_sits_between_the_reports_and_the_license_line():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     order = [
-        text.index(m) for m in ("## Three real reports", "## Scanning many servers", "Status:")
+        text.index(m) for m in ("## Three real reports", "## Scanning many servers", "License:")
     ]
     assert order == sorted(order)
 
