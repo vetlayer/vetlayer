@@ -174,6 +174,18 @@ A `note` event (`Recorder.note`) is written by the proxy for something it did it
 `what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
 no door.
 
+The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
+about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message
+produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when
+it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes). The two fields
+stand last in the event, `guard` before `cause`, on whatever event the message produces: the
+`request` event of a call, or the `other` event of a line that is not plain. A batch carries
+them on its first event only. Both are fixed words chosen by the proxy, so they carry nothing
+from either peer and have no door. They are written only for a message of the client; a word
+or a cause outside the sets, a cause beside a word that is not `refused`, and either of them on
+a message that is not the client's are not written, the event is written without them, and the
+message is counted once in `dropped`.
+
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
 Descriptions of tools are never written.
@@ -205,6 +217,8 @@ from vetlayer.surface import Tool, one_line
 __all__ = [
     "AMBIGUOUS",
     "BLANK",
+    "GUARD_CAUSES",
+    "GUARD_WORDS",
     "NOTES",
     "KNOWN_CAPABILITIES",
     "KNOWN_METHODS",
@@ -228,6 +242,20 @@ MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
 NOTES = frozenset({"upstream_stdin_closed"})
+GUARD_WORDS = ("held", "confirmed", "refused")
+# The causes of `vetlayer.guard.CAUSES`, which imports this module; a test holds the two equal.
+GUARD_CAUSES = (
+    "expired",
+    "used",
+    "unknown_token",
+    "other_tool",
+    "other_arguments",
+    "lookalike",
+    "unreadable",
+    "cap",
+    "token_param_taken",
+    "internal",
+)
 MAX_ID_TEXT = 128
 _MESSAGE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
 MAX_ID_NUMBERS = 100_000
@@ -964,6 +992,7 @@ class Recorder:
         self._failed = False
         self._truncated = False
         self._torn = False
+        self._guard_fields: dict[str, object] = {}
         self._file: Any = None
         directory = Path(directory)
         self.session_id = "s_" + _ulid(self._milliseconds())
@@ -1060,6 +1089,8 @@ class Recorder:
         After the first failed write, or once the file is full, events are only counted. The
         closing event (`final`) is always tried once.
         """
+        if self._guard_fields:
+            fields, self._guard_fields = {**fields, **self._guard_fields}, {}
         if not final and (self._failed or self._truncated):
             self._dropped += 1
             return
@@ -1081,10 +1112,19 @@ class Recorder:
 
     # Entry points
 
-    def message(self, sender: Literal["client", "server"], message: object) -> None:
+    def message(
+        self,
+        sender: Literal["client", "server"],
+        message: object,
+        *,
+        guard: str | None = None,
+        cause: str | None = None,
+    ) -> None:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
 
-        `message` may be `AMBIGUOUS` (see `parse_message`).
+        `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
+        proxy's guard decided about a client's line; see "The guard" in the module docstring
+        for what is written of them.
         """
         try:
             if self._closed:
@@ -1096,6 +1136,7 @@ class Recorder:
             side = sender if sender in _SIDES else "other"
             if message is BLANK:
                 return
+            self._guard_fields = self._guard_door(sender, guard, cause)
             if message is AMBIGUOUS:
                 self._stop_pairing(side, "parse")
                 self._write("other", {"from": side})
@@ -1113,6 +1154,28 @@ class Recorder:
                 self._dropped += len(items) - MAX_BATCH
         except Exception:
             self._dropped += 1
+        finally:
+            self._guard_fields = {}
+
+    def _guard_door(self, sender: str, guard: object, cause: object) -> dict[str, object]:
+        """The `guard` and `cause` fields for the first event of a message: a word of
+        `GUARD_WORDS` on a client's message and, beside `refused`, a cause of `GUARD_CAUSES`.
+        Anything else that was given is left out, and the message is counted once in
+        `dropped`."""
+        fields: dict[str, object] = {}
+        left_out = False
+        if sender == "client" and type(guard) is str and guard in GUARD_WORDS:
+            fields["guard"] = guard
+        elif guard is not None:
+            left_out = True
+        if cause is not None:
+            if fields.get("guard") == "refused" and type(cause) is str and cause in GUARD_CAUSES:
+                fields["cause"] = cause
+            else:
+                left_out = True
+        if left_out:
+            self._dropped += 1
+        return fields
 
     def lost(self, side: str) -> None:
         """Say that something `side` sent could not be handed over whole. Never raises.
