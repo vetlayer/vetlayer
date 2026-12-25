@@ -21,6 +21,7 @@ from vetlayer.render import (
     ToolReport,
     build_report,
 )
+from vetlayer.report_json import report_json
 from vetlayer.rules import RULES, SEVERITY_ORDER, Evidence, Finding, doc_url, run
 from vetlayer.surface import Surface, Tool, load_file, one_line
 
@@ -87,7 +88,7 @@ def to_html(surf: Surface, findings) -> str:
 
 def dump(report: Report) -> str:
     """The JSON the CLI prints."""
-    return json.dumps(report.model_dump(), indent=2, ensure_ascii=True) + "\n"
+    return report_json(report)
 
 
 def markdown_golden_text(path: Path) -> str:
@@ -317,7 +318,7 @@ def test_model_field_order_is_the_json_order():
     ]
     assert list(Summary.model_fields) == ["tools", "findings", "critical", "warning", "info"]
     assert list(Report.model_fields) == [
-        "server", "server_version", "capped", "tools", "findings", "summary",
+        "server", "server_version", "capped", "tools", "findings", "summary", "recordings",
     ]  # fmt: skip
 
 

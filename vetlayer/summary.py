@@ -65,7 +65,8 @@ class Wording:
 
     Fields: `heading` and `sentence` of a step, `section` the sentence inside the rule's own
     part of the report, and the three leads (`lead`, `lead_one` when one tool is meant,
-    `lead_only` when the server has one tool). The `_one` forms are the singular ones.
+    `lead_only` when the server has one tool; R8, R12 and R14 count sessions or recorded tools,
+    not the server's tools, and have no `lead_only`). The `_one` forms are the singular ones.
     """
 
     heading: str
@@ -76,7 +77,7 @@ class Wording:
     section_one: str
     lead: str
     lead_one: str
-    lead_only: str
+    lead_only: str = ""  # a rule whose count is not of tools leaves it empty and never uses it
 
 
 R5_NONE_SAYS_WHEN = "None of them says when to reach for the tool."
@@ -94,6 +95,18 @@ R6_HEADING_REQUIRED = "Cut the required parameters"
 R6_HEADING_OBJECTS = "Give object parameters a shape"
 R6_HEADING_BOTH = "Cut the required parameters and give objects a shape"
 _R4_STEP = "{k} tools look like the same action as another tool."
+_R8_STEP = "{k} tools have kept error messages of fewer than {limit} words."
+_R8_STEP_ONE = "1 tool has kept error messages of fewer than {limit} words."
+_R12_STEP = (
+    "{k} recorded sessions made more than {limit} {calls}, of the {n} read. "
+    "The most in one session is {r}."
+)
+_R12_STEP_ONE = (
+    "{k} recorded session made more than {limit} {calls}, of the {n} read. "
+    "The most in one session is {r}."
+)
+_R14_STEP = "{k} tools return answers larger than {limit} {bytes}."
+_R14_STEP_ONE = "{k} tool returns answers larger than {limit} {bytes}."
 
 WORDING: dict[str, Wording] = {
     "R1": Wording(
@@ -207,6 +220,16 @@ WORDING: dict[str, Wording] = {
         lead_one="{K} of {s}’s {N} tools looks like a write with no confirmation step.",
         lead_only="{S}’s only tool looks like a write with no confirmation step.",
     ),
+    "R8": Wording(
+        heading="Make the error messages say what to do next",
+        heading_one="Make the error messages say what to do next",
+        sentence=_R8_STEP,
+        sentence_one=_R8_STEP_ONE,
+        section=_R8_STEP,
+        section_one=_R8_STEP_ONE,
+        lead=_R8_STEP,
+        lead_one=_R8_STEP_ONE,
+    ),
     "R11": Wording(
         heading="Make {k} tools that look like writes safe to retry",
         heading_one="Make one tool that looks like a write safe to retry",
@@ -223,6 +246,26 @@ WORDING: dict[str, Wording] = {
         lead="{K} of {s}’s {N} tools may repeat a write when a call is retried.",
         lead_one="{K} of {s}’s {N} tools may repeat a write when a call is retried.",
         lead_only="{S}’s only tool may repeat a write when a call is retried.",
+    ),
+    "R12": Wording(
+        heading="Cap the tool calls a session may make",
+        heading_one="Cap the tool calls a session may make",
+        sentence=_R12_STEP,
+        sentence_one=_R12_STEP_ONE,
+        section=_R12_STEP,
+        section_one=_R12_STEP_ONE,
+        lead="{k} recorded sessions made more than {limit} {calls}.",
+        lead_one="{k} recorded session made more than {limit} {calls}.",
+    ),
+    "R14": Wording(
+        heading="Bound what the tools return",
+        heading_one="Bound what a tool returns",
+        sentence=_R14_STEP,
+        sentence_one=_R14_STEP_ONE,
+        section=_R14_STEP,
+        section_one=_R14_STEP_ONE,
+        lead=_R14_STEP,
+        lead_one=_R14_STEP_ONE,
     ),
 }
 
@@ -245,6 +288,8 @@ R1_MATCHING = "Named like an endpoint"
 R1_OTHERS = "Not named like an endpoint"
 WHOLE_SURFACE = "The whole surface"
 WHOLE_SURFACE_CHIP = "whole surface"
+RECORDINGS = "The recordings"
+RECORDINGS_CHIP = "recordings"
 ONE_PAIR = "1 pair"
 SOME_CRITICAL = ", {c} of them critical"
 FALLBACK_LEAD = "Start with {id}: {title}."
@@ -252,14 +297,31 @@ UNKNOWN_LEAD = "Start with {id}."
 NOTHING_TO_FIX = "Nothing to fix. Every rule that reads a tool list came back clean."
 NOTHING_FIRST = "Nothing to fix first. What was found is for information only."
 NO_TOOLS = "The server listed no tools, so there was nothing to check."
+NO_TOOLS_RECORDED = (
+    "The server listed no tools, so the rules that read a tool list had nothing to check."
+)
+NO_TOOL_LIST = "No tool list was read, so the rules that need one did not run."
+READ_NO_LIST = "No tool list was read."
+RESULT_WORD_TOOL_LIST = "Needs a tool list"
+RESULT_WORD_NOT_CHECKED = "Not checked"
 CI_SENTENCE = "Run the same check in CI so it stays that way."
 CI_COMMAND = "vetlayer lint --url https://mcp.example.com/mcp --fail-on warning"
 
 SENTENCE_FOUND = "{a} found something"
 SENTENCE_CLEAN = "{b} are clean"
 SENTENCE_CLEAN_ONE = "{b} is clean"
+# R8 reads the length of an error message only, so it is never called clean without saying so.
+RESULT_WORD_LENGTH = "Clean on length only"
+SENTENCE_LENGTH = "1 is clean on length only"
 SENTENCE_NEEDS = "{c} need a recorded session"
 SENTENCE_NEEDS_ONE = "{c} needs a recorded session"
+SENTENCE_OTHER = "{c} need more than a tool list or recordings"
+SENTENCE_OTHER_ONE = "{c} needs more than a tool list or recordings"
+RESULT_WORD_AUTH = "Needs the auth configuration"
+SENTENCE_LIST = "{c} need a tool list"
+SENTENCE_LIST_ONE = "{c} needs a tool list"
+SENTENCE_UNCHECKED = "{c} were not checked"
+SENTENCE_UNCHECKED_ONE = "{c} was not checked"
 CLEAN_LINE = "{ids} ran and found nothing."
 THIS_SERVER = "this server"
 THIS_SERVER_START = "This server"
@@ -294,6 +356,12 @@ def _collect_wording() -> tuple[str, ...]:
             R5_ONLY_INFO,
             R5_ONLY_INFO_ONE,
             R4_ONE_PAIR,
+            _R8_STEP,
+            _R8_STEP_ONE,
+            _R12_STEP,
+            _R12_STEP_ONE,
+            _R14_STEP,
+            _R14_STEP_ONE,
             R6_HEADING_REQUIRED,
             R6_HEADING_OBJECTS,
             R6_HEADING_BOTH,
@@ -304,6 +372,20 @@ def _collect_wording() -> tuple[str, ...]:
             R1_OTHERS,
             WHOLE_SURFACE,
             WHOLE_SURFACE_CHIP,
+            RECORDINGS,
+            RECORDINGS_CHIP,
+            NO_TOOLS_RECORDED,
+            NO_TOOL_LIST,
+            READ_NO_LIST,
+            RESULT_WORD_TOOL_LIST,
+            RESULT_WORD_NOT_CHECKED,
+            SENTENCE_LIST,
+            SENTENCE_LIST_ONE,
+            SENTENCE_OTHER,
+            SENTENCE_OTHER_ONE,
+            RESULT_WORD_AUTH,
+            SENTENCE_UNCHECKED,
+            SENTENCE_UNCHECKED_ONE,
             ONE_PAIR,
             SOME_CRITICAL,
             FALLBACK_LEAD,
@@ -315,6 +397,8 @@ def _collect_wording() -> tuple[str, ...]:
             SENTENCE_FOUND,
             SENTENCE_CLEAN,
             SENTENCE_CLEAN_ONE,
+            RESULT_WORD_LENGTH,
+            SENTENCE_LENGTH,
             SENTENCE_NEEDS,
             SENTENCE_NEEDS_ONE,
             CLEAN_LINE,
@@ -463,7 +547,8 @@ class ToolFinding:
 
 @dataclass(frozen=True)
 class ToolSection:
-    """A tool and its findings; `tool` is None for the whole surface.
+    """A tool and its findings; `tool` is None for the whole surface, or for the recorded
+    sessions when `recordings` is true.
 
     `description` is the tool's description as one line cut at `TOOL_LINE_SHOWN` characters (None
     when it has none, and for the whole surface); `held` is false for a tool the report does not
@@ -474,6 +559,7 @@ class ToolSection:
     findings: tuple[ToolFinding, ...]
     description: Text | None = None
     held: bool = True
+    recordings: bool = False  # the section is for findings about the recorded sessions
 
 
 @dataclass(frozen=True)
@@ -494,6 +580,8 @@ class ReportSummary:
     no_findings_line: str | None
     read_sentence: str = ""
     read_names: tuple[str, ...] = ()
+    tool_list: bool = True  # false for a run that read recordings and no tool list
+    recording_notes: tuple[str, ...] = ()  # the fixed sentences of a run that read recordings
 
     @property
     def steps(self) -> tuple[Step, ...]:
@@ -501,6 +589,14 @@ class ReportSummary:
 
 
 # ---------------------------------------------------------------- small helpers
+
+
+class _RecordingsKey:
+    """The key of the part of the report about the recorded sessions. It is a private object,
+    so no tool name a server serves, whatever characters it holds, can equal it."""
+
+
+RECORDING_KEY: Any = _RecordingsKey()
 
 _WHOLE_WITHOUT_ROW = frozenset({"R1", "R2", "R3"})
 _WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
@@ -510,6 +606,18 @@ _R2_NOTE = re.compile(
 )
 _R2_OLD_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tools?")
 _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
+_R8_NOTE = re.compile(
+    r"([0-9]{1,9}) of ([0-9]{1,9}) kept error messages?; fewer than ([0-9]{1,9}) words"
+)
+_R12_NOTE = re.compile(
+    r"([0-9]{1,9}) of ([0-9]{1,9}) sessions; the most calls in one: ([0-9]{1,9}); "
+    r"the limit: ([0-9]{1,9})"
+)
+_R14_NOTE = re.compile(
+    r"([0-9]{1,9}) of ([0-9]{1,9}) measured answers?; the largest: ([0-9]{1,9}) bytes; "
+    r"the limit: ([0-9]{1,9})"
+)
+RECORDING_RULES = ("R8", "R12", "R14")
 _SILENT_NOTES = ("no when-to-use word", "no words")
 
 
@@ -829,6 +937,11 @@ def _unit(rule_id: str, found: tuple[Finding, ...], count: int, named: bool = Tr
     return _plural(count, "tool")
 
 
+def _of_recording(found: tuple[Finding, ...] | list[Finding]) -> bool:
+    """True when the findings rest on the recorded sessions (their first evidence item says so)."""
+    return all(f.evidence and f.evidence[0].field == "recording" for f in found)
+
+
 def _notes(found: tuple[Finding, ...]) -> list[str]:
     return [e.note for item in found for e in item.evidence]
 
@@ -842,7 +955,9 @@ def _facts(rule_id: str, found: tuple[Finding, ...], tools: int) -> _Facts:
     named = rule_id != "R4" or _pairs_named(found)
     k = _count(rule_id, main, named) if main else 0
     ki = _count(rule_id, info, named) if info else 0
-    if whole:
+    if whole and _of_recording(found):
+        where, chip = RECORDINGS, f"{rule_id}, {RECORDINGS_CHIP}"
+    elif whole:
         where, chip = WHOLE_SURFACE, f"{rule_id}, {WHOLE_SURFACE_CHIP}"
     else:
         # the result shown beside it is the worst one, so a mix says how many have it
@@ -886,6 +1001,8 @@ def _specific(facts: _Facts, found: tuple[Finding, ...]) -> _Facts:
         values = (
             {"n": int(match[1]), "limit": int(match[2]), "ok": True} if match else {"ok": False}
         )
+    elif rule_id in RECORDING_RULES:
+        values = _recorded_values(rule_id, facts, found)
     elif rule_id == "R5":
         silent = bool(facts.main) and all(
             any(any(s in e.note for s in _SILENT_NOTES) for e in f.evidence) for f in facts.main
@@ -898,6 +1015,24 @@ def _specific(facts: _Facts, found: tuple[Finding, ...]) -> _Facts:
     elif rule_id not in WORDING:
         values = {"ok": False}
     return _replace(facts, values)
+
+
+def _recorded_values(rule_id: str, facts: _Facts, found: tuple[Finding, ...]) -> dict[str, object]:
+    """The numbers the wording of R8, R12 or R14 needs, read from the notes of its evidence."""
+    pattern = {"R8": _R8_NOTE, "R12": _R12_NOTE, "R14": _R14_NOTE}[rule_id]
+    match = None
+    for note in _notes(found):
+        match = pattern.fullmatch(note)
+        if match:
+            break
+    if match is None:
+        return {"ok": False}
+    if rule_id == "R12":
+        over, total, most, limit = (int(match[n]) for n in (1, 2, 3, 4))
+        return {"k": over, "n": total, "r": most, "limit": limit, "ok": True}
+    if rule_id == "R14":
+        return {"limit": int(match[4]), "ok": True}
+    return {"k": facts.ki, "limit": int(match[3]), "ok": True}
 
 
 def _r6_heading(main: tuple[Finding, ...]) -> str:
@@ -941,6 +1076,8 @@ def _format_args(facts: _Facts, server_mid: str, server_start: str) -> dict[str,
         "w": str(facts.w),
         "W": _num(facts.w),
         "limit": str(facts.limit),
+        "calls": "tool call" if facts.limit == 1 else "tool calls",
+        "bytes": "byte" if facts.limit == 1 else "bytes",
         "words": str(MIN_WORDS),
         "s": server_mid,
         "S": server_start,
@@ -988,7 +1125,7 @@ def _make_step(facts: _Facts, tools: int, server: str | None) -> Step:
             row = replace(
                 row, lead=R5_LEAD_EMPTY, lead_one=R5_LEAD_EMPTY_ONE, lead_only=R5_LEAD_EMPTY_ONLY
             )
-        if tools == 1:
+        if tools == 1 and facts.rule_id not in RECORDING_RULES:
             template = row.lead_only
         else:
             template = row.lead_one if _single(facts) else row.lead
@@ -1087,27 +1224,46 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     for found in report.findings:
         grouped.setdefault(found.rule, []).append(found)
     facts = {rule_id: _facts(rule_id, tuple(fs), tools) for rule_id, fs in grouped.items()}
+    recorded = report.recordings
+    ran = REGISTERED if recorded is None else frozenset(recorded.rules_run)
+    listed = recorded is None or recorded.tool_list_read
 
     # the fourteen tiles
     groups: list[Group] = []
-    counts = {"found": 0, "clean": 0, "needs": 0}
+    counts = {"found": 0, "clean": 0, "needs": 0, "list": 0, "unchecked": 0, "other": 0}
     clean_ids: list[str] = []
+    length_only = False
     for title, ids in GROUPS:
         tiles: list[RuleResult] = []
         for rule_id in ids:
             f = facts.get(rule_id)
             result: Result
+            word: str | None = None
             if f is not None:
                 result = f.worst
                 counts["found"] += 1
-            elif rule_id in REGISTERED:
+            elif rule_id in ran:
                 result = "clean"
-                counts["clean"] += 1
-                clean_ids.append(rule_id)
+                if rule_id == "R8":
+                    length_only = True
+                    word = RESULT_WORD_LENGTH
+                else:
+                    counts["clean"] += 1
+                    clean_ids.append(rule_id)
             else:
                 result = "needs"
-                counts["needs"] += 1
-            word = RESULT_WORD_R13 if result == "needs" and rule_id == "R13" else None
+                if not listed and rule_id in REGISTERED:
+                    counts["list"] += 1
+                    word = RESULT_WORD_TOOL_LIST
+                elif recorded is not None and rule_id in RECORDING_RULES:
+                    counts["unchecked"] += 1
+                    word = RESULT_WORD_NOT_CHECKED
+                elif recorded is not None:
+                    counts["other"] += 1
+                    word = RESULT_WORD_AUTH if rule_id == "R10" else None
+                else:
+                    counts["needs"] += 1
+            word = RESULT_WORD_R13 if result == "needs" and rule_id == "R13" else word
             tiles.append(
                 RuleResult(
                     rule_id,
@@ -1124,9 +1280,16 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     if counts["clean"]:
         row = SENTENCE_CLEAN_ONE if counts["clean"] == 1 else SENTENCE_CLEAN
         parts.append(row.format(b=counts["clean"]))
-    if counts["needs"]:
-        row = SENTENCE_NEEDS_ONE if counts["needs"] == 1 else SENTENCE_NEEDS
-        parts.append(row.format(c=counts["needs"]))
+    if length_only:
+        parts.append(SENTENCE_LENGTH)
+    for key, many, one in (
+        ("needs", SENTENCE_NEEDS, SENTENCE_NEEDS_ONE),
+        ("list", SENTENCE_LIST, SENTENCE_LIST_ONE),
+        ("other", SENTENCE_OTHER, SENTENCE_OTHER_ONE),
+        ("unchecked", SENTENCE_UNCHECKED, SENTENCE_UNCHECKED_ONE),
+    ):
+        if counts[key]:
+            parts.append((one if counts[key] == 1 else many).format(c=counts[key]))
     sentence = _join(parts) if parts else ""
 
     # the steps
@@ -1143,7 +1306,11 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     if ranked:
         lead = ranked[0].lead
     elif not report.findings:
-        if tools == 0:
+        if recorded is not None and not listed:
+            lead = NO_TOOL_LIST
+        elif tools == 0 and recorded is not None:
+            lead = NO_TOOLS_RECORDED
+        elif tools == 0:
             lead = NO_TOOLS
         else:
             lead, ci_sentence, ci_command = NOTHING_TO_FIX, CI_SENTENCE, CI_COMMAND
@@ -1175,7 +1342,8 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     def row_of(found: Finding) -> Row:
         seen, fix = seen_and_fix(found)
         if found.tool is None:
-            return Row(found.severity, Text(before=WHOLE_SURFACE), seen, fix, Served("none"), True)
+            label = RECORDINGS if _of_recording([found]) else WHOLE_SURFACE
+            return Row(found.severity, Text(before=label), seen, fix, Served("none"), True)
         known = held.get(found.tool)
         if known is None:
             name = tool_text(found.tool)
@@ -1248,22 +1416,27 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     # the part for each tool
     by_tool: dict[str | None, list[tuple[int, int, int, Finding]]] = {}
     for index, found in enumerate(report.findings):
-        by_tool.setdefault(found.tool, []).append(
+        key = RECORDING_KEY if found.tool is None and _of_recording([found]) else found.tool
+        by_tool.setdefault(key, []).append(
             (SEVERITY_ORDER.index(found.severity), _order(found.rule), index, found)
         )
     tool_sections: list[ToolSection] = []
     sequence: list[str | None] = []
     if None in by_tool:
         sequence.append(None)
+    if RECORDING_KEY in by_tool:
+        sequence.append(RECORDING_KEY)
     sequence += [name for name in held if name in by_tool]
-    sequence += [name for name in by_tool if name is not None and name not in held]
+    sequence += [
+        name for name in by_tool if name is not None and name != RECORDING_KEY and name not in held
+    ]
     for name in sequence:
         entries = sorted(by_tool[name], key=lambda e: e[:3])
         items = []
         for _, _, _, found in entries:
             seen, fix = seen_and_fix(found)
             items.append(ToolFinding(found.rule, _title(found.rule), found.severity, seen, fix))
-        known = held.get(name) if name is not None else None
+        known = held.get(name) if name is not None and name != RECORDING_KEY else None
         line = None
         if known is not None and defined:
             line = _make_text(
@@ -1277,10 +1450,11 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
             )
         tool_sections.append(
             ToolSection(
-                None if name is None else tool_text(name),
+                None if name is None or name == RECORDING_KEY else tool_text(name),
                 tuple(items),
                 line,
-                name is None or (known is not None and defined),
+                name is None or name == RECORDING_KEY or (known is not None and defined),
+                name == RECORDING_KEY,
             )
         )
     without = sum(1 for name in held if name not in by_tool)
@@ -1291,12 +1465,15 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     read = read_list(report, tools)
     summary = report.summary
     numbers = Numbers(tools, clamp(summary.critical), clamp(summary.warning), clamp(summary.info))
+    counted = f"{numbers.critical} critical, {_plural(numbers.warnings, 'warning')}"
     numbers_line = (
-        f"{_plural(numbers.tools, 'tool')}, {numbers.critical} critical, "
-        f"{_plural(numbers.warnings, 'warning')}"
+        (f"{_plural(numbers.tools, 'tool')}, " if listed else "")
+        + counted
         + (f", {numbers.info} info" if numbers.info else "")
         + "."
     )
+    if not listed:
+        read = (READ_NO_LIST, ())
     return ReportSummary(
         numbers=numbers,
         numbers_line=numbers_line,
@@ -1314,4 +1491,6 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         no_findings_line=line,
         read_sentence=read[0],
         read_names=read[1],
+        tool_list=listed,
+        recording_notes=tuple(recorded.notes) if recorded is not None else (),
     )

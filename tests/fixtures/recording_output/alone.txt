@@ -1,0 +1,15 @@
+recordings: no tool list was read
+
+R12  Cap tool calls per session  (1 warning)
+  warning  -  2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5): cap the tool calls a session may make
+
+R14  Bound every result  (4 warning)
+  warning  get_ticket_by_id  1 of 7 measured answers is larger than 700 bytes (the largest is 769 bytes): bound the size of what the tool returns, by paging it or capping it
+  warning  get_tickets  2 of 2 measured answers are larger than 700 bytes (the largest is 1171 bytes): bound the size of what the tool returns, by paging it or capping it
+  warning  post_ticket_comments  1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes): bound the size of what the tool returns, by paging it or capping it
+  warning  put_ticket_by_id  1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes): bound the size of what the tool returns, by paging it or capping it
+
+R1 to R7, R9 and R11 need a tool list, which this run did not read.
+R8 was not checked: no error message was kept in the recordings. A recording keeps only the message of a protocol error, of at most 256 characters, and only with error.message on the keep list of config.toml.
+
+5 findings: 5 warning. 2 of the 14 rules ran (--verbose lists the rest). Exit code 0: no finding is critical.

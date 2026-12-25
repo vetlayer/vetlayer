@@ -38,6 +38,7 @@ vetlayer = "vetlayer.cli:app"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
 ]
 
@@ -66,6 +67,8 @@ include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Far above the slowest test: the stack dump can hang a test that still runs Python code.
+faulthandler_timeout = 600
 markers = [
     "network: talks to a public MCP server; runs only when VETLAYER_NETWORK_TESTS=1",
 ]

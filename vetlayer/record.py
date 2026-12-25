@@ -344,6 +344,13 @@ class SaltRefused(ValueError):
 def load_salt(directory: Path) -> bytes:
     """The secret salt in `<directory>/salt`: 32 random bytes, made with mode 0600 on first use.
 
+    A salt is made only when nothing has that name, and the name is given to it only when it is
+    a finished file (`_make_salt`), so a process that is killed in between leaves no half-made
+    `salt`. When another process puts one there first, that one is read and returned, so
+    processes that start together in a new folder use the same salt. An `OSError` from making
+    it, a file system without hard links included, reaches the caller: the salt is never
+    written under its own name instead.
+
     An existing file is used only when it is a regular file (not a symlink, whatever it points
     to), owned by the user running this process, with no permission for group or others, and
     exactly `SALT_BYTES` long. It is opened without blocking and without following a symlink,
@@ -363,13 +370,60 @@ def load_salt(directory: Path) -> bytes:
     _make_private_directory(directory)
     path = directory / "salt"
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _PRIVATE_FILE)
-    except FileExistsError:
-        return _read_salt(path)
+        os.lstat(path)
+    except FileNotFoundError:
+        made = _make_salt(path)
+        if made is not None:
+            return made
+    return _read_salt(path)
+
+
+def _make_salt(path: Path) -> bytes | None:
+    """Put a new salt at `path` and return it, or return None when something has that name.
+
+    The bytes are written and flushed to a file of mode 0600 with a random name in the same
+    folder, `.salt-<32 hex digits>.tmp`, which is then linked to `path`: a link never replaces
+    what is there. The temporary name is removed whatever happens, and a failure to remove it
+    changes nothing else. One that a killed process left is not looked for: it is never read,
+    and it is not removed because it can belong to a process that is making its salt now. After
+    a kill between the link and the removal, or a failed removal, it is a second name of the
+    salt in use, so it is as secret as `salt` itself.
+
+    Without the flush a power loss soon after the link could leave an empty `salt`, which every
+    later start refuses. The flush runs only when a folder gets its first salt. It has no time
+    limit, and the proxy makes the salt after it starts the upstream and before it relays
+    anything, so a stalled disk holds up the start of that session. A file system that refuses
+    the flush gives an `OSError`, like any other step that fails.
+    """
     salt = secrets.token_bytes(SALT_BYTES)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(salt)
+    temporary = path.with_name(f".salt-{secrets.token_hex(16)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(temporary, flags, _PRIVATE_FILE)
+    try:
+        try:
+            _write_whole(descriptor, salt)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            return None
+    finally:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
     return salt
+
+
+def _write_whole(descriptor: int, data: bytes) -> None:
+    """Write every byte of `data`, going on after a short write; a write of nothing is an error."""
+    while data:
+        written = os.write(descriptor, data)
+        if written <= 0:
+            raise OSError("nothing was written")
+        data = data[written:]
 
 
 def _read_salt(path: Path) -> bytes:

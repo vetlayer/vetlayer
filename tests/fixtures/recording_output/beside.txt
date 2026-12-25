@@ -1,0 +1,54 @@
+bikeshop: 9 tools
+
+R1  Tools are tasks, not endpoints  (1 critical)
+  critical  -  8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint
+
+R4  Do not ship the same action under two names  (1 warning)
+  warning  get_tickets  looks like the same action as "list_tickets" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other
+
+R5  A description says when to use the tool and when not to  (9 warning)
+  warning  delete_ticket  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  get_customer_by_id  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  get_customers  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  get_ticket_by_id  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  get_tickets  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  list_tickets  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  post_ticket_comments  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  post_tickets  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+  warning  put_ticket_by_id  description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call
+
+R6  Six required parameters at most  (4 warning)
+  warning  get_tickets  parameter "options" is a free-form object with no schema: replace it with a few typed parameters
+  warning  list_tickets  parameter "options" is a free-form object with no schema: replace it with a few typed parameters
+  warning  post_tickets  has 7 required parameters, over the limit of six: make some optional with defaults, or split the tool by task
+  warning  put_ticket_by_id  has 9 required parameters, over the limit of six: make some optional with defaults, or split the tool by task
+
+R7  Enums over free strings where the set is known  (3 warning)
+  warning  get_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum that lists the allowed values
+  warning  list_tickets  parameter "status" lists its allowed values in the description but has no enum: add an enum that lists the allowed values
+  warning  put_ticket_by_id  parameter "status" lists its allowed values in the description but has no enum: add an enum that lists the allowed values
+
+R9  Every write proposes, then confirms, then executes  (4 critical)
+  critical  delete_ticket  looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+  critical  post_ticket_comments  looks like a write ("post" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+  critical  post_tickets  looks like a write ("post" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+  critical  put_ticket_by_id  looks like a write ("put" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
+
+R11  Writes are idempotent  (4 warning)
+  warning  delete_ticket  looks like a write ("delete" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+  warning  post_ticket_comments  looks like a write ("post" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+  warning  post_tickets  looks like a write ("post" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+  warning  put_ticket_by_id  looks like a write ("put" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write
+
+R12  Cap tool calls per session  (1 warning)
+  warning  -  2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5): cap the tool calls a session may make
+
+R14  Bound every result  (4 warning)
+  warning  get_ticket_by_id  1 of 7 measured answers is larger than 700 bytes (the largest is 769 bytes): bound the size of what the tool returns, by paging it or capping it
+  warning  get_tickets  2 of 2 measured answers are larger than 700 bytes (the largest is 1171 bytes): bound the size of what the tool returns, by paging it or capping it
+  warning  post_ticket_comments  1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes): bound the size of what the tool returns, by paging it or capping it
+  warning  put_ticket_by_id  1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes): bound the size of what the tool returns, by paging it or capping it
+
+R8 was not checked: no error message was kept in the recordings. A recording keeps only the message of a protocol error, of at most 256 characters, and only with error.message on the keep list of config.toml.
+
+31 findings: 5 critical, 26 warning. 11 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.

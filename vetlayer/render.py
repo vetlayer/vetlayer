@@ -107,6 +107,21 @@ class Summary(_Model):
     info: int
 
 
+class RecordingsNote(_Model):
+    """What a lint run that read recordings did, when it did.
+
+    `tool_list_read` is false when the run had only recordings. `rules_run` holds the ids of the
+    rules that ran, in rule order; `max_calls` and `max_result_bytes` are the limits R12 and R14
+    used; `notes` are the fixed sentences about what was not checked or not read.
+    """
+
+    tool_list_read: bool
+    rules_run: list[str]
+    max_calls: int
+    max_result_bytes: int
+    notes: list[str]
+
+
 class Report(_Model):
     """The full report. Field order is the order of the JSON output.
 
@@ -122,6 +137,7 @@ class Report(_Model):
     tools: list[ToolReport]
     findings: list[Finding]
     summary: Summary
+    recordings: RecordingsNote | None = None
 
 
 def _text(value: str) -> str:
@@ -439,8 +455,12 @@ def _server_text(value: str | None) -> tuple[str | None, bool]:
     return (None, False) if value is None else _cut(_text(value), SERVER_LIMIT)
 
 
-def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
-    """The report of `surface` and `findings` (already sorted); inputs are not changed."""
+def build_report(
+    surface: Surface, findings: Sequence[Finding], recordings: RecordingsNote | None = None
+) -> Report:
+    """The report of `surface` and `findings` (already sorted); inputs are not changed.
+
+    A run that read recordings passes what it did as `recordings`."""
     raw: dict[str, list[Tool]] = {}
     for t in surface.tools:
         raw.setdefault(_held_name(t.name, TOOL_NAME_LIMIT), []).append(t)
@@ -457,4 +477,5 @@ def build_report(surface: Surface, findings: Sequence[Finding]) -> Report:
         tools=list(held.values()),
         findings=cleaned,
         summary=Summary(tools=len(surface.tools), findings=len(cleaned), **counts),
+        recordings=recordings,
     )

@@ -33,10 +33,11 @@ reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key
 
 The guard. The guard is on when the file has a `[guard]` table, also when `tools` is empty or
 left out; it is off without the table, and nothing but the table turns it on. What the
-settings mean is in `vetlayer.guard`. `tools` holds at most 1,000 names, each 1 to 200
-characters, none twice. A name is compared exactly, so the file must show the name that is
-guarded: a name with white space at either end, or with a control or invisible character, is
-refused. Those characters are the ones a proposal shows replaced, and
+settings mean is in `vetlayer.guard`. A tool whose name has a character outside printable ASCII
+cannot be called while the guard is on, unless it is guarded by exactly that name. `tools` holds
+at most 1,000 names, each 1 to 200 characters, none twice. A name is compared exactly, so the file
+must show the name that is guarded: a name with white space at either end, or with a control or
+invisible character, is refused. Those characters are the ones a proposal shows replaced, and
 `vetlayer.guard.cannot_be_shown` is the one definition of both: every character whose Unicode
 category starts with `C` (controls, format characters such as zero-width characters and
 directional overrides, private use, unassigned), the line and paragraph separators, and the
@@ -49,11 +50,11 @@ both). `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard
 and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
 `{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
-a name of 1 to 200 characters without a control or invisible character, and is neither the
-token parameter nor a look-alike of it (`vetlayer.guard.fold_shown` says what looks alike). With a
-`[guard]` table, a `keep` entry whose path starts at `args.<key>`, for any tool or `*`, is
-refused when `<key>` is the token parameter or a look-alike of it, a character that cannot be
-shown never making it another name; without the table `keep` is read as above.
+a name of 1 to 200 characters without a control or invisible character and without white space
+at either end, and is neither the token parameter nor a look-alike of it
+(`vetlayer.guard.looks_like` says what looks alike). With a `[guard]` table, a `keep` entry whose
+path starts at `args.<key>`, for any tool or `*`, is refused when `<key>` is the token parameter
+or a look-alike of it; without the table `keep` is read as above.
 
 `load_config` gives the guard's settings in `Config.guard`, and `vetlayer proxy` hands them to
 the relay, which enforces them: see "With the guard on" in `vetlayer.proxy.stdio`. A `[guard]`
@@ -105,11 +106,12 @@ from typing import Final
 
 from vetlayer.guard import (
     MAX_EXPIRES_S,
+    MAX_FOLDED,
     MIN_EXPIRES_S,
     GuardConfig,
     cannot_be_shown,
-    fold_shown,
     is_template,
+    looks_like,
 )
 from vetlayer.record import Allowlist
 
@@ -204,12 +206,14 @@ GUARD_CONFIG_ERRORS: Final = {
     + "[guard.idempotency] has a key that is not an entry of [guard] tools.",
     "idempotency_name": _FILE
     + "[guard.idempotency] has a value that is not a parameter name: a string of 1 to "
-    f"{MAX_PARAMETER_NAME} characters without a control or invisible character.",
+    f"{MAX_PARAMETER_NAME} characters without a control or invisible character and without white "
+    "space at either end.",
     "idempotency_token_param": _FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": _FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
-    "like it.",
+    f"like it, is longer than {MAX_FOLDED} characters, or has a character VetLayer does not "
+    "know.",
     "line_separator": _PREFIX
     + "config.toml has a line separator that TOML does not read as the end of a line "
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
@@ -443,23 +447,23 @@ def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[s
     names = table.get("idempotency", {})
     if type(names) is not dict:
         raise ConfigError("idempotency_not_table")
-    token = fold_shown(token_param)
     for tool, name in names.items():
         if tool not in tools:
             raise ConfigError("idempotency_tool")
         if type(name) is not str or not 1 <= len(name) <= MAX_PARAMETER_NAME or _unseen(name):
             raise ConfigError("idempotency_name")
-        if fold_shown(name) == token:
+        if looks_like(name, token_param):
             raise ConfigError("idempotency_token_param")
+        if name != name.strip():
+            raise ConfigError("idempotency_name")
     return dict(names)
 
 
 def _keep_token_param(record: dict, token_param: str) -> None:
     """Refuse a `keep` entry whose path starts at the argument that carries the token, or at
-    an argument whose name looks like it by the guard's own fold. Every entry has been read by
-    `_keep` before."""
-    token = fold_shown(token_param)
+    an argument whose name looks like it to the guard. Every entry has been read by `_keep`
+    before."""
     for position, entry in enumerate(record.get("keep", [])):
         for _, path in Allowlist.parse([entry]).entries:
-            if path[0] == "args" and fold_shown(path[1]) == token:
+            if path[0] == "args" and looks_like(path[1], token_param):
                 raise ConfigError("keep_token_param", position)

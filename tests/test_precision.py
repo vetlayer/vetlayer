@@ -3,12 +3,13 @@
 from pathlib import Path
 
 import pytest
+from recorded_fixtures import surface_fixtures
 
 from vetlayer.rules import RULES
 from vetlayer.surface import load_file
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-CLEAN_FILES = sorted(FIXTURES.glob("*/clean.json")) + [FIXTURES / "bikeshop_clean.json"]
+CLEAN_FILES = surface_fixtures("clean.json") + [FIXTURES / "bikeshop_clean.json"]
 
 
 def rule_dir(rule) -> Path:

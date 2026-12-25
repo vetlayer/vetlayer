@@ -15,6 +15,8 @@ Every mode writes its pid to the file named by PROXY_PID_FILE when that variable
   big      read stdin to EOF, then write one line of 2 MB
   canned   answer each stdin line with the next entry of the JSON list in PROXY_CANNED,
            then read stdin to EOF
+  records  write what it reads from stdin to the file PROXY_RECEIVED until EOF, and answer each
+           line with the next line of the file PROXY_ANSWERS, byte for byte
   closes   read one line, write `before`, close stdin, wait for the file PROXY_GATE_FILE,
            write `after`, exit 0
   flood    write 2 MB, then wait for a signal
@@ -108,6 +110,15 @@ def main() -> int:
                 os.write(1, answer.encode() + b"\n")
         while os.read(0, 65536):
             pass
+    elif mode == "records":
+        with open(os.environ["PROXY_ANSWERS"], "rb") as handle:
+            answers = handle.read().splitlines(keepends=True)
+        with open(os.environ["PROXY_RECEIVED"], "wb", buffering=0) as received:
+            while data := os.read(0, 65536):
+                received.write(data)
+                count = data.count(b"\n")
+                os.write(1, b"".join(answers[:count]))
+                del answers[:count]
     elif mode == "closes":
         buffer = b""
         while b"\n" not in buffer:
