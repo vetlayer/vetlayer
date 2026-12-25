@@ -1960,3 +1960,100 @@ def test_an_idempotency_value_cannot_be_added_changed_or_dropped_at_the_confirma
         made.decide(confirming("post_tickets", changed, tokens.token(2))), "other_arguments", 2
     )
     assert made.forwarded_calls == 0
+
+
+# What no parser produces
+
+
+def nested(depth: int, inner: object) -> object:
+    value = inner
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_a_list_that_holds_itself_is_dropped_and_does_not_hang_the_guard():
+    made = make()
+    loop: list[object] = [{"jsonrpc": "2.0", "id": 1, "method": "ping"}]
+    loop.append(loop)
+    assert_dropped(made.decide(loop), "unreadable")
+    inner: list[object] = []
+    outer = [inner, [inner]]
+    inner.append(outer)
+    assert_dropped(made.decide(outer), "unreadable")
+
+
+def test_a_very_deep_batch_is_read_without_recursion():
+    made = make()
+    assert_forwarded(made.decide(nested(200_000, 5)))
+    assert_dropped(made.decide(nested(200_000, call("get_tickets"))), "unreadable")
+
+
+def test_arguments_that_hold_themselves_or_are_too_deep_are_the_internal_refusal():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    loop: dict[str, object] = {"ticket_id": 7}
+    loop["self"] = loop
+    assert_refused(made.decide(call("delete_ticket", loop)), "internal")
+    deep = {"ticket_id": nested(200_000, 7)}
+    assert_refused(made.decide(call("delete_ticket", deep)), "internal")
+    assert tokens.made == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+    # An unguarded call is not read that far: its arguments are the upstream's business.
+    assert_forwarded(made.decide(call("get_tickets", loop)))
+
+
+class Unhashable:
+    __hash__ = None  # type: ignore[assignment]
+
+
+class Unreadable:
+    """A value that fails whenever it is compared, turned into text or written as JSON."""
+
+    def __eq__(self, other: object) -> bool:
+        raise Boom(MARK)
+
+    def __hash__(self) -> int:
+        return 7
+
+    def __repr__(self) -> str:
+        return "Unreadable()"
+
+    def __str__(self) -> str:
+        raise Boom(MARK)
+
+
+HOSTILE = {
+    "a name that cannot be hashed": lambda: raw_call({"name": Unhashable()}),
+    "an id that cannot be hashed": lambda: raw_call(
+        {"name": "delete_ticket"}, request_id=Unhashable()
+    ),
+    "a method that cannot be compared": lambda: {"jsonrpc": "2.0", "id": 1, "method": Unreadable()},
+    "an id that cannot be compared": lambda: {
+        "jsonrpc": "2.0",
+        "id": Unreadable(),
+        "method": "Tools/Call",
+    },
+    "a batch of one such value": lambda: [Unreadable()],
+    "such a value alone": lambda: Unreadable(),
+    "a token that cannot be compared": lambda: call(
+        "delete_ticket", {"confirm_token": Unreadable()}
+    ),
+    "arguments that cannot be hashed": lambda: call(
+        "delete_ticket", {"confirm_token": Unhashable(), "ticket_id": Unhashable()}
+    ),
+    "an argument key that cannot be compared": lambda: call("delete_ticket", {Unreadable(): 1}),
+    "an argument key that is a tuple": lambda: call("delete_ticket", {("confirm_token",): 1}),
+    "an argument value that is no JSON": lambda: call("delete_ticket", {"ticket_id": Unreadable()}),
+    "a params key that cannot be compared": lambda: raw_call({Unreadable(): "delete_ticket"}),
+}
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_decide_never_raises_and_never_forwards_what_it_cannot_read(name):
+    made = make()
+    decision = made.decide(HOSTILE[name]())
+    assert decision.kind in ("answer", "drop")
+    assert decision.guard == "refused"
+    assert MARK not in repr(decision) + repr(decision.message)
+    assert made.forwarded_calls == 0

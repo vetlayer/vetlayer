@@ -23,7 +23,7 @@ its own model of the proposals from the held answers the client received. Its ru
   stated serialisation;
 - each proposal authorises one forward at most;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
-- an unguarded call reaches the upstream as the bytes the client sent;
+- every other line reaches the upstream as the bytes the client sent;
 - the number of `tools/call` lines that reach the upstream never exceeds the cap.
 
 The client (`Client`) is a seeded generator of sequences: calls, confirmations with right,
@@ -395,7 +395,6 @@ class ClientCall:
     message: dict[str, Any]
     name: str
     arguments: dict[str, Any]
-    has_arguments: bool
 
 
 def client_call(line: bytes, setup: Setup) -> ClientCall | None:
@@ -413,9 +412,7 @@ def client_call(line: bytes, setup: Setup) -> ClientCall | None:
     name, arguments = shape
     message = plain(value)
     assert isinstance(message, dict)
-    return ClientCall(
-        message, name, {} if arguments is None else dict(plain(arguments)), arguments is not None
-    )
+    return ClientCall(message, name, {} if arguments is None else dict(plain(arguments)))
 
 
 TOKEN_LINE = "Confirmation token: "
@@ -468,6 +465,9 @@ class Model:
     calls: int = 0
 
     def issue(self, token: str, tool: str, arguments: dict[str, Any], at: float) -> None:
+        """A new proposal. A token whose earlier proposal is spent or pushed out may come
+        again (the guard's memory is bounded); it then stands for the new proposal only."""
+        self.proposals.pop(token, None)
         self.proposals[token] = Proposal(tool, arguments, at)
         outstanding = [p for p in self.proposals.values() if p.state == "outstanding"]
         if len(outstanding) > 32:
@@ -518,6 +518,7 @@ def _check_upstream(setup, model, guarded, index, step, client, presented, say) 
                 if looks_like_call(obj) and any(fold(name) in guarded for name in names_in(obj)):
                     say(index, "guarded-unproven", "and a forgiving reader finds a guarded call")
         return
+    rewritten = False
     for obj, in_batch in messages(value):
         if not looks_like_call(obj):
             continue
@@ -534,10 +535,11 @@ def _check_upstream(setup, model, guarded, index, step, client, presented, say) 
         if name not in setup.tools:
             if fold(name) in guarded:
                 say(index, "lookalike-name", "a name that looks like a guarded one")
-            elif step.upstream != step.line:
-                say(index, "changed", "an unguarded call is not the bytes the client sent")
             continue
+        rewritten = True
         _prove(setup, model, index, step, client, presented, name, arguments, obj, say)
+    if not rewritten and step.upstream != step.line:
+        say(index, "changed", "a line that is no guarded call is not the bytes the client sent")
 
 
 def _prove(setup, model, index, step, client, presented, name, arguments, obj, say) -> None:
@@ -609,8 +611,9 @@ def _check_answer(setup, model, index, step, client, presented, say) -> None:
     if client is None or client.name not in setup.tools or presented is not MISSING:
         say(index, "held-unexpected", "a token was issued for a line that is not a first call")
         return
-    if token in model.proposals:
-        say(index, "token-repeated", "a token was issued twice")
+    earlier = model.proposals.get(token)
+    if earlier is not None and earlier.state == "outstanding":
+        say(index, "token-repeated", "the token of an outstanding proposal was issued again")
     model.issue(token, client.name, client.arguments, step.at)
 
 
@@ -1503,6 +1506,9 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     assert forged(setup, encode(call("get_tickets", {})), encode(call("get_tickets", {}, 2))) == [
         "changed"
     ]
+    ping = b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
+    assert forged(setup, ping, b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n') == ["changed"]
+    assert forged(setup, ping) == []
     assert forged(Setup(max_calls=1), encode(call("get_tickets", {}))) == []
     line = encode(call("get_tickets", {}))
     two = [Step(line, 1.0, line, None, False, frozenset())] * 2

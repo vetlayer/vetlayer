@@ -874,11 +874,16 @@ class Guard:
     def _check_batch(self, batch: list[Any]) -> bool:
         """No element of the batch, at any depth of nested lists, is or may be a call: none is
         a dict with a look-alike of a top-level key or with a `method` that is or looks like
-        `tools/call`, and none is a value of a type JSON does not have."""
+        `tools/call`, and none is a value of a type JSON does not have. A list that is met
+        twice, as one that holds itself is, is not what a parser produces either."""
         stack = [batch]
+        seen = {id(batch)}
         while stack:
             for item in stack.pop():
                 if type(item) is list:
+                    if id(item) in seen:
+                        return False
+                    seen.add(id(item))
                     stack.append(item)
                 elif type(item) is dict:
                     if lookalike(item, _MESSAGE_KEYS):
