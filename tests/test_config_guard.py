@@ -72,7 +72,7 @@ GUARD_SENTENCES = {
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
-    "like it.",
+    "like it, is longer than 256 characters, or has a character VetLayer does not know.",
     "line_separator": PREFIX
     + "config.toml has a line separator that TOML does not read as the end of a line "
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
