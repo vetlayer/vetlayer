@@ -38,8 +38,8 @@ Tables (a `NULL` is an unknown):
   `pairing_stopped`: NULL when that side's value is null, when the `session_end` has no
   `pairing_stopped`, or when the session has no `session_end`; the word itself when it is one
   of `CAUSES`; and the fixed word `other` for anything else (a `pairing_stopped` that is not an
-  object, a side that is missing or not null or an object, a cause that is not a string in
-  `CAUSES`). No text of a file reaches these columns except through those fixed sets.
+  object, a side that is missing or that is neither null nor an object, a cause that is not a
+  string in `CAUSES`). No text of a file reaches these columns except through those fixed sets.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.

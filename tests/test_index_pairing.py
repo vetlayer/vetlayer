@@ -216,12 +216,56 @@ def test_nothing_from_the_file_reaches_the_database_through_these_columns(tmp_pa
     assert PLANTED.encode() not in (tmp_path / "index.db").read_bytes()
 
 
+# --- the first session_end decides ---------------------------------------------
+
+
+def late_response(events, word="gap"):
+    return dict(of_kind(events, "response")[-1], seq=900, unpaired=word)
+
+
+def test_the_first_session_end_decides_the_pairing_columns(tmp_path):
+    def edit(events):
+        events[-1]["pairing_stopped"] = {"client": {"seq": 1, "cause": "id"}, "server": None}
+        second = dict(events[-1], seq=901)
+        second["pairing_stopped"] = {"client": None, "server": {"seq": 2, "cause": "lost"}}
+        events.extend([late_response(events), second])
+
+    planted_copy(tmp_path, edit)
+    result = reindex(tmp_path)
+    row = session_row(tmp_path)
+    assert (row["pairing_stopped_client"], row["pairing_stopped_server"]) == ("id", None)
+    assert (row["responses"], row["unpaired"]) == (3, 0)
+    assert result.lines_skipped == 2
+
+
+def test_a_late_pairing_stopped_does_not_fill_in_an_end_without_one(tmp_path):
+    def edit(events):
+        del events[-1]["pairing_stopped"]
+        second = dict(events[-1], seq=901)
+        second["pairing_stopped"] = {"client": {"seq": 1, "cause": "id"}, "server": None}
+        events.extend([late_response(events), second])
+
+    planted_copy(tmp_path, edit)
+    reindex(tmp_path)
+    row = session_row(tmp_path)
+    assert (row["pairing_stopped_client"], row["pairing_stopped_server"]) == (None, None)
+    assert (row["responses"], row["unpaired"]) == (3, 0)
+
+
 # --- the version of the index --------------------------------------------------
 
 
+VERSION_ONE_SESSIONS = (
+    "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
+    " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
+    " end_reason TEXT, last_event TEXT)"
+)
+
+
 def old_index(path):
+    """An index as version 1 wrote it: `sessions` without the pairing columns."""
     connection = sqlite3.connect(path)
-    for statement in SCHEMA:
+    for statement in (VERSION_ONE_SESSIONS, *SCHEMA[1:]):
         connection.execute(statement)
     connection.execute("PRAGMA user_version = 1")
     connection.commit()
