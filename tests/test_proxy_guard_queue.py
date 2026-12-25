@@ -5,6 +5,7 @@ a lost line: the relay goes on as if nothing had happened, and the recorder is t
 anything later is handed over. Short lines are not lost because there are many of them.
 """
 
+import dataclasses
 import json
 import os
 import threading
@@ -16,6 +17,7 @@ from proxy_support import WAIT
 from test_guard import Clock
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
+from vetlayer.guard import Guard
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Timings
 from vetlayer.record import Recorder
@@ -523,3 +525,111 @@ def test_a_loss_the_queue_has_no_room_for_is_told_all_the_same(relay, no_server)
     told = drain(relay)
     assert told[0] == ("lost", "client") and told.count(("lost", "client")) == 1
     assert relay.lines_not_recorded() == 1
+
+
+# The server's stream in the guarded worker
+
+
+def test_the_piece_of_a_line_that_a_dropped_chunk_cut_is_not_told_at_the_end(relay):
+    for number in (1, 2, 3):
+        relay._record("server", b'{"id":%d}\n' % number)
+    relay._record("server", b'{"id":4}\n{"id":')
+    relay._record("server", b"5}\n")
+    assert relay.drops == {"client": 0, "server": 1}
+    assert drain(relay) == [
+        ("lost", "server"),
+        *(("message", "server", number, {}) for number in (1, 2, 3, 4)),
+        ("close", "close"),
+    ]
+    assert relay.lines_not_recorded() == 1
+
+
+def test_the_servers_unfinished_last_line_is_told(relay):
+    relay._record("server", b'{"id":1}\n{"id"')
+    relay._record("server", b":2}")
+    assert drain(relay) == [
+        ("message", "server", 1, {}),
+        ("message", "server", 2, {}),
+        ("close", "close"),
+    ]
+    assert relay.lines_not_recorded() == 0
+
+
+def test_a_chunk_of_the_server_that_cannot_be_cut_into_lines_is_told_as_lost(relay, monkeypatch):
+    real = stdio.LineSplitter.feed
+
+    def feed(self, data):
+        if b"boom" in data:
+            raise RuntimeError("the splitter is broken")
+        return real(self, data)
+
+    monkeypatch.setattr(stdio.LineSplitter, "feed", feed)
+    relay._record("server", b'{"id":1}\n{"id":')
+    relay._record("server", b'2,"p":"boom"}\n{"id":')
+    relay._record("server", b'3}\n{"id":4}\n')
+    assert drain(relay) == [
+        ("message", "server", 1, {}),
+        ("lost", "server"),
+        ("message", "server", 4, {}),
+        ("close", "close"),
+    ]
+    assert relay.failures == 1 and relay.lines_not_recorded() == 2
+
+
+# What is told and counted about the client's lines
+
+
+def test_the_clients_unfinished_last_line_is_counted_until_it_is_told(relay):
+    relay._seen(b'{"id":1}\n{"id"')
+    relay._seen(b":2}")
+    over(relay, b'{"id":1}')
+    over(relay, b'{"id":2}')
+    assert relay.lines_not_recorded() == 2
+    drain(relay)
+    assert relay.lines_not_recorded() == 0
+
+
+def test_a_line_without_a_real_decision_is_not_told_with_the_verdict_of_the_line_before(
+    tmp_path, monkeypatch
+):
+    """A decision of a kind there is none of goes nowhere, and the recording says that it was
+    refused for a fault, whatever became of the line before it."""
+    real = Guard.decide_line
+
+    def decide_line(guard, text, max_line):
+        decision = real(guard, text, max_line)
+        return dataclasses.replace(decision, kind="allow") if b'"id":2' in text else decision
+
+    monkeypatch.setattr(Guard, "decide_line", decide_line)
+    with Session(tmp_path, config()) as session:
+        session.works(1)
+        session.dropped(line(ping(2)))
+        session.held(line(call("delete_ticket", ARGS, 3)), 3)
+        session.dropped(line(ping(2)))
+        session.works(5)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, dropped=2)
+    told = [
+        (event.get("id"), event.get("guard"), event.get("cause"))
+        for event in recorded(session)
+        if event.get("from") == "client"
+    ]
+    assert told == [
+        (1, None, None),
+        (2, "refused", "internal"),
+        (3, "held", None),
+        (2, "refused", "internal"),
+        (5, None, None),
+    ]
+
+
+def test_a_guarded_session_that_fails_is_closed_with_the_reason_error(tmp_path, monkeypatch, capfd):
+    def boom(self):
+        raise RuntimeError("the supervisor is broken")
+
+    monkeypatch.setattr(stdio._GuardedRelay, "_supervise", boom)
+    with Session(tmp_path, config(), has_child=False) as session:
+        session.finish(code=1)
+    events = recorded(session)
+    assert events[-1]["kind"] == "session_end" and events[-1]["reason"] == "error"
+    assert capfd.readouterr().err == stdio.DIAGNOSTICS["internal"] + "\n"

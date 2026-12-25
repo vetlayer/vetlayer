@@ -8,10 +8,10 @@ import json
 import random
 
 import pytest
-from recording import Session
+from recording import Session, tool
 
 from vetlayer import guard, record
-from vetlayer.record import AMBIGUOUS, BLANK
+from vetlayer.record import AMBIGUOUS, BLANK, Allowlist
 
 CALL = {
     "jsonrpc": "2.0",
@@ -353,6 +353,20 @@ def test_a_refused_batch_is_written_as_the_same_batch_without_the_guard(tmp_path
 def test_a_batch_of_one_call_carries_the_fields(session):
     events = batch_events(session, [CALL], guard="refused", cause="unreadable")
     assert decided(events) == [REFUSED]
+
+
+def test_an_event_that_is_cut_to_fit_its_line_keeps_the_fields(tmp_path):
+    names = [f"note_{number}" for number in range(50)]
+    keep = Allowlist.parse([f"delete_ticket:args.{name}" for name in names])
+    session = Session(tmp_path, keep, token_param="confirm_token")
+    session.list_tools([tool("delete_ticket", names)])
+    arguments = {name: "\u00e9" * 256 for name in names}  # six characters each in the file
+    message = {**CALL, "params": {"name": "delete_ticket", "arguments": arguments}}
+    session.recorder.message("client", message, guard="refused", cause="cap")
+    event = session.last()
+    assert event["args"] == "<redacted:too-large>" and event["tool"] == "delete_ticket"
+    assert (event["guard"], event["cause"]) == ("refused", "cap")
+    assert session.recorder.dropped == 0
 
 
 def test_the_fields_of_one_message_never_reach_the_event_of_the_next(session):
