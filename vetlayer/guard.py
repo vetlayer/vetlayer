@@ -455,7 +455,13 @@ def cannot_be_shown(char: str) -> bool:
     return category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
 
 
-@functools.lru_cache(maxsize=65536)
+# How many characters `_letters` and `_settled` remember: more than there are for which the guard
+# goes on to the fold, so no line makes it work out one of those twice. A client that sends every
+# one of them fills about 65 MB, once for the process.
+_REMEMBERED = 1 << 18
+
+
+@functools.lru_cache(maxsize=_REMEMBERED)
 def _letters(char: str) -> str:
     """What `char`, one character, folds to: the letters, digits and underscores it stands for,
     taken apart, in the case of the fold, or nothing.
@@ -501,7 +507,7 @@ def _short(text: str) -> bool:
 _OLDER = unicodedata.ucd_3_2_0
 
 
-@functools.lru_cache(maxsize=65536)
+@functools.lru_cache(maxsize=_REMEMBERED)
 def _settled(char: str) -> bool:
     """Every server that this guard is made for reads `char`, one character, as `_letters` does.
 

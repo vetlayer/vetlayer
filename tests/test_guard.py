@@ -4223,6 +4223,20 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
     assert made.forwarded_calls == 1
 
 
+def test_what_a_character_reads_as_is_worked_out_once_however_many_a_line_holds():
+    """Keys that run through every character the guard folds, twice: the second time costs no
+    more than a look at what is remembered."""
+    settled = [char for char in map(chr, range(0x110000)) if guard_module._settled(char)]
+    assert len(settled) > 200_000
+    line = {"".join(settled[start : start + 256]): 1 for start in range(0, len(settled), 256)}
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", **line}
+    make().decide(message)
+    remembered = (guard_module._settled, guard_module._letters)
+    before = [cached.cache_info().misses for cached in remembered]
+    make().decide(message)
+    assert [cached.cache_info().misses for cached in remembered] == before
+
+
 def test_the_guard_folds_in_these_helpers_and_nowhere_else():
     """A string out of a message is folded by `Guard._looks_like` alone, and a tool name by
     `_fold_name`, each behind the cap; `looks_like` compares where there is no session, behind
