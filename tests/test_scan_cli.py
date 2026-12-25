@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from test_cli import invoke, plain_env, run, script
-from url_servers import REFLECTED, closed_port, stub_server
+from url_servers import GENEROUS_TIMEOUT_S, REFLECTED, closed_port, stub_server
 
 import vetlayer.scan as scan_module
 
@@ -67,7 +67,6 @@ def test_scan_help_names_both_options():
         ["--out", "out"],
         ["--servers", "x.yaml", "--out", "out", "extra"],
         ["--servers", "x.yaml", "--out", "out", "--unknown", "1"],
-        ["--servers", "x.yaml", "--out", "out", "--timeout", "3"],
     ],
 )
 def test_wrong_usage_is_a_usage_error_that_echoes_nothing(args):
@@ -78,7 +77,7 @@ def test_wrong_usage_is_a_usage_error_that_echoes_nothing(args):
     assert "--unknown" not in result.stderr
 
 
-@pytest.mark.parametrize("extra", [["extra"], ["--unknown", "1"], ["--timeout", "3"]])
+@pytest.mark.parametrize("extra", [["extra"], ["--unknown", "1"]])
 def test_extra_arguments_are_refused_even_when_the_file_is_good(tmp_path, extra):
     path = servers_file(tmp_path)
     out = tmp_path / "out"
@@ -103,6 +102,114 @@ def test_the_command_gives_each_attempt_the_documented_timeout(tmp_path, monkeyp
     result = scan(tmp_path, ("a", "https://a.example/mcp"))
     assert result.exit_code == 0
     assert seen == [scan_module.TIMEOUT_S] * 2 == [15.0] * 2
+
+
+# --- --timeout ------------------------------------------------------
+
+
+def test_scan_help_names_timeout():
+    result = invoke("scan", "--help")
+    assert result.exit_code == 0
+    assert "--timeout" in result.stdout
+
+
+def test_the_default_timeout_is_the_one_constant():
+    from typer.main import get_command
+
+    from vetlayer.cli import app
+
+    command = get_command(app).commands["scan"]
+    [option] = [p for p in command.params if p.name == "timeout"]
+    assert option.default == scan_module.TIMEOUT_S == 15.0
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "-0.5", "nan", "-inf", "abc", ""])
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_bad_timeout_is_refused_before_any_contact_or_file(tmp_path, value, resume):
+    out = tmp_path / "out"
+    with stub_server("tools") as stub:
+        path = servers_file(tmp_path, ("Shop", f"{stub.origin}/mcp"))
+        args = ["scan", "--servers", str(path), "--out", str(out), "--timeout", value]
+        if resume:
+            out.mkdir()
+            (out / "summary.csv").write_text("kept\n")
+            args.append("--resume")
+        result = invoke(*args)
+        assert stub.requests == []
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "Invalid value for '--timeout'" in result.stderr
+    assert "Traceback" not in result.stderr
+    if resume:
+        assert sorted(p.name for p in out.iterdir()) == ["summary.csv"]
+        assert (out / "summary.csv").read_text() == "kept\n"
+    else:
+        assert not out.exists()
+
+
+def test_the_refusal_says_what_lint_says():
+    lint_result = invoke("lint", "--stdio", "x", "--timeout", "0")
+    scan_result = invoke("scan", "--servers", "x.yaml", "--out", "out", "--timeout", "0")
+    wording = "Invalid value for '--timeout': must be greater than zero."
+    assert wording in lint_result.stderr and wording in scan_result.stderr
+
+
+def test_the_given_timeout_reaches_each_attempt(tmp_path, monkeypatch):
+    seen = []
+
+    async def fake(url, *, headers=(), timeout_s=-1.0):
+        seen.append(timeout_s)
+        raise scan_module.SurfaceError("Could not connect.", kind="unreachable")
+
+    monkeypatch.setattr(scan_module, "read_url", fake)
+    monkeypatch.setattr(scan_module, "RETRY_PAUSE_S", 0)
+    result = invoke(
+        "scan",
+        "--servers",
+        str(servers_file(tmp_path, ("a", "https://a.example/mcp"))),
+        "--out",
+        str(tmp_path / "out"),
+        "--timeout",
+        "3.5",
+    )
+    assert result.exit_code == 0
+    assert seen == [3.5, 3.5]
+
+
+def test_a_short_timeout_gives_the_timeout_row_in_bounded_time(tmp_path):
+    with stub_server("hang") as stub:
+        started = time.monotonic()
+        result = invoke(
+            "scan",
+            "--servers",
+            str(servers_file(tmp_path, ("Slow", f"{stub.origin}/mcp"))),
+            "--out",
+            str(tmp_path / "out"),
+            "--timeout",
+            "0.5",
+        )
+        elapsed = time.monotonic() - started
+        stub._release.set()
+    assert result.exit_code == 0
+    assert elapsed < 60
+    assert result.stdout.splitlines()[0] == "unreachable  Slow"
+    with open(tmp_path / "out" / "summary.csv", newline="") as handle:
+        [row] = list(csv.DictReader(handle))
+    assert row["status"] == "unreachable"
+    assert "No answer" in row["message"] and "0.5s" in row["message"]
+
+
+def test_resume_with_another_timeout_does_not_redo_a_row(tmp_path):
+    with stub_server("tools") as stub:
+        stub.tools = [tool("list_tickets")]
+        path = servers_file(tmp_path, ("Shop", f"{stub.origin}/mcp"))
+        common = ["--servers", str(path), "--out", str(tmp_path / "out")]
+        first = invoke("scan", *common, "--timeout", "40")
+        sessions = stub.methods.count("initialize")
+        second = invoke("scan", *common, "--resume", "--timeout", "2")
+        assert stub.methods.count("initialize") == sessions
+    assert first.exit_code == second.exit_code == 0
+    assert "(0 in this run)" in second.stdout
 
 
 def test_a_name_with_nothing_printable_is_shown_as_a_dash(tmp_path):
@@ -315,6 +422,8 @@ def test_the_console_script_scans_a_loopback_server(tmp_path):
             str(path),
             "--out",
             str(tmp_path / "out"),
+            "--timeout",
+            str(GENEROUS_TIMEOUT_S),
             env=plain_env(),
         )
         agents = {dict(h).get("User-Agent") for _, _, h in good.requests}
