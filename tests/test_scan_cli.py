@@ -123,7 +123,10 @@ def test_the_default_timeout_is_the_one_constant():
     assert option.default == scan_module.TIMEOUT_S == 15.0
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "-0.5", "nan", "-inf", "abc", ""])
+NOT_FINITE = ["inf", "+inf", "infinity", "Infinity", "1e999"]
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "-0.5", "nan", "-inf", "abc", ""] + NOT_FINITE)
 @pytest.mark.parametrize("resume", [False, True])
 def test_a_bad_timeout_is_refused_before_any_contact_or_file(tmp_path, value, resume):
     out = tmp_path / "out"

@@ -1,5 +1,6 @@
 """Command line entry point."""
 
+import math
 import os
 from collections import Counter
 from datetime import UTC, datetime
@@ -104,8 +105,11 @@ def _repeats_header(headers: list[tuple[str, str]], *texts: str) -> bool:
 
 
 def _positive(value: float) -> float:
+    """A `--timeout`: greater than zero and finite, so that no server can be waited on forever."""
     if not value > 0:
         raise typer.BadParameter("must be greater than zero.")
+    if not math.isfinite(value):
+        raise typer.BadParameter("must be a finite number.")
     return value
 
 
