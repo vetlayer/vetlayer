@@ -198,13 +198,16 @@ def test_a_request_of_another_method_carries_the_fields(session):
     assert (event["guard"], event["cause"]) == ("refused", "lookalike")
 
 
-def test_a_batch_carries_the_fields_on_its_first_written_event_only(session):
+def test_every_event_of_a_batch_carries_the_fields(session):
+    """The guard refuses a batch as a whole, so the call inside it is recorded as refused."""
     count = len(session.events())
     session.recorder.message("client", [PING, CALL, 7], guard="refused", cause="unreadable")
     events = session.events()[count:]
     assert [event["kind"] for event in events] == ["request", "request", "other"]
-    assert (events[0]["guard"], events[0]["cause"]) == ("refused", "unreadable")
-    assert all("guard" not in event and "cause" not in event for event in events[1:])
+    assert events[1]["tool"] == "delete_ticket"
+    for event in events:
+        assert (event["guard"], event["cause"]) == ("refused", "unreadable")
+        assert list(event)[-2:] == ["guard", "cause"]
 
 
 def test_the_fields_of_one_message_never_reach_the_event_of_the_next(session):
@@ -217,11 +220,19 @@ def test_the_fields_of_one_message_never_reach_the_event_of_the_next(session):
     assert all("guard" not in event for event in events[1:])
 
 
-def test_an_event_that_is_not_written_takes_the_fields_with_it(tmp_path):
+def test_the_events_the_recorder_writes_for_itself_never_carry_the_fields(tmp_path):
     session = Session(tmp_path, max_file_bytes=1200)
     for number in range(40):
         session.recorder.message("client", {**PING, "id": number}, guard="held")
     kinds = [event["kind"] for event in session.events()]
     assert kinds[-1] == "truncated" and "guard" not in session.last()
+    session.recorder.lost("client")
+    session.recorder.note("upstream_stdin_closed")
     session.close()
-    assert "guard" not in session.last()
+    assert "guard" not in session.last() and session.last()["kind"] == "session_end"
+    plain = Session(tmp_path / "plain")
+    plain.recorder.message("client", {**PING, "id": 1}, guard="held")
+    plain.recorder.lost("client")
+    plain.recorder.note("upstream_stdin_closed")
+    plain.close()
+    assert ["guard" in event for event in plain.events()] == [False, True, False, False, False]

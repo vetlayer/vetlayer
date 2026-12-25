@@ -157,7 +157,8 @@ The doors:
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
-   full arguments (sorted keys, compact, ASCII), keyed with the local salt. The salt is never
+   full arguments (sorted keys, compact, ASCII; less the token parameter when the recorder has
+   one, see "The token parameter"), keyed with the local salt. The salt is never
    written to a session file. An existing salt file is used only under the rule of `load_salt`
    (the user's own private 32-byte regular file), which also says what that rule does not stop.
 
@@ -179,9 +180,10 @@ about a client's line: `Recorder.message(..., guard=, cause=)`. The event that t
 produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when
 it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes). The two fields
 stand last in the event, `guard` before `cause`, on whatever event the message produces: the
-`request` event of a call, or the `other` event of a line that is not plain. A batch carries
-them on its first event only. Both are fixed words chosen by the proxy, so they carry nothing
-from either peer and have no door. They are written only for a message of the client; a word
+`request` event of a call, or the `other` event of a line that is not plain. The guard decides
+a line as a whole, so every event of a batch carries them: a call inside a batch that was
+refused is recorded as refused. Both are fixed words chosen by the proxy, so they carry
+nothing from either peer and have no door. They are written only for a message of the client; a word
 or a cause outside the sets, a cause beside a word that is not `refused`, and either of them on
 a message that is not the client's are not written, the event is written without them, and the
 message is counted once in `dropped`.
@@ -195,6 +197,20 @@ writes a `tools` event. A message of the proxy that is not a plain response is w
 `other` event with `from` `proxy` and stops nobody's pairing. The text of such an answer, the
 proposal and the token in it, has no door: the event holds the types and lengths of its
 content blocks and nothing else of it.
+
+The token parameter. A recorder that is given `token_param`, the name of the argument a
+confirming call carries its token in, applies one more rule to every `tools/call` of the
+client, whatever the tool: a top-level key of the arguments that is the token parameter or
+looks like it (`fold`; a key of more than MAX_FOLDED characters is not folded and is taken for
+a look-alike, as the guard takes it) is never written as a key. It is counted under
+`<redacted:key>` even when the tool declared it, so its value is never looked into and nothing
+under it passes the allowlist, whatever the allowlist holds. `args_hash` is computed over the
+arguments without those keys: nothing derived from a token is in the file, and a call and the
+call that confirms it have the same hash. Without `token_param` there is no such rule.
+
+`session_start` carries `"guard": true` when the recorder was given a `token_param`, which the
+proxy gives exactly when its guard is on, and has no `guard` key otherwise. In a session that
+has it, a call without a `guard` field is one the guard looked at and let through.
 
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
@@ -274,6 +290,7 @@ MAX_NODES = 200
 MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
+MAX_FOLDED = 256  # a longer argument key is not folded when it is compared with the token parameter
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
@@ -958,7 +975,9 @@ class Recorder:
     `\\ud800`-style escape: it neither crashes the writer nor is replaced, and it round-trips.
 
     The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes,
-    or a `transport` other than "stdio" and "http". An unusable directory of any kind never
+    a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
+    string that is not empty. With `token_param`, the argument of that name is never written
+    (see "The token parameter" in the module docstring). An unusable directory of any kind never
     raises; the recorder then only counts dropped events. After a failed write the next line
     starts on a new line, so a torn line stands alone (a blank line is possible). There is no
     parameter for headers, URLs, environment variables or a command line.
@@ -974,11 +993,16 @@ class Recorder:
         monotonic: Callable[[], float] = time.monotonic,
         max_file_bytes: int = 64 * 1024 * 1024,
         transport: Literal["stdio", "http"] = "stdio",
+        token_param: str | None = None,
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
         if not isinstance(transport, str) or transport not in TRANSPORTS:
             raise ValueError("the transport must be 'stdio' or 'http'")
+        if token_param is not None and (type(token_param) is not str or not token_param):
+            raise ValueError("the token parameter must be None or a string that is not empty")
+        self._token_param = token_param
+        self._token_fold = None if token_param is None else fold(token_param)
         self._salt = salt
         self._allowlist = allowlist
         self._clock = clock
@@ -1012,10 +1036,14 @@ class Recorder:
             self._open(directory)
         except (OSError, ValueError):
             self._failed = True
-        self._write(
-            "session_start",
-            {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": transport},
-        )
+        start: dict[str, object] = {
+            "v": FORMAT_VERSION,
+            "vetlayer": __version__,
+            "transport": transport,
+        }
+        if token_param is not None:
+            start["guard"] = True
+        self._write("session_start", start)
 
     @property
     def dropped(self) -> int:
@@ -1101,7 +1129,7 @@ class Recorder:
         closing event (`final`) is always tried once.
         """
         if self._guard_fields:
-            fields, self._guard_fields = {**fields, **self._guard_fields}, {}
+            fields = {**fields, **self._guard_fields}
         if not final and (self._failed or self._truncated):
             self._dropped += 1
             return
@@ -1172,7 +1200,7 @@ class Recorder:
             self._guard_fields = {}
 
     def _guard_door(self, sender: str, guard: object, cause: object) -> dict[str, object]:
-        """The `guard` and `cause` fields for the first event of a message: a word of
+        """The `guard` and `cause` fields for the events of a message: a word of
         `GUARD_WORDS` on a client's message and, beside `refused`, a cause of `GUARD_CAUSES`.
         Anything else that was given is left out, and the message is counted once in
         `dropped`."""
@@ -1367,6 +1395,13 @@ class Recorder:
             number = self._id_numbers[digest] = len(self._id_numbers)
         return f"#{number}"
 
+    def _token_key(self, key: object) -> bool:
+        """True when a top-level argument key is the token parameter or looks like it. A key
+        that is not exactly a str, or is too long to fold, is taken for a look-alike."""
+        if type(key) is not str or len(key) > MAX_FOLDED:
+            return True
+        return key == self._token_param or fold(key) == self._token_fold
+
     def _args_hash(self, arguments: object) -> str | None:
         try:
             canonical = json.dumps(
@@ -1394,8 +1429,13 @@ class Recorder:
             if listed is not None:
                 event["class"] = listed.kind
             declared = listed.declared if listed is not None else frozenset()
+            hashed = arguments
+            if self._token_param is not None:
+                declared = frozenset(name for name in declared if not self._token_key(name))
+                if type(arguments) is dict:
+                    hashed = {k: v for k, v in arguments.items() if not self._token_key(k)}
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
-            digest = self._args_hash(arguments)
+            digest = self._args_hash(hashed)
             if digest is not None:
                 event["args_hash"] = digest
             pending.call = True
