@@ -262,13 +262,119 @@ def test_a_tool_whose_calls_were_all_held_is_not_listed_as_never_called(shop):
 
 def test_the_totals_say_how_many_calls_the_guard_answered_only_when_there_are_any(shop, tmp_path):
     text = render_text(data_of(shop))
-    assert "  Tool calls answered by the guard and not passed on: 8\n" in text
+    assert "  Tool calls held or refused by the guard and not passed on: 8\n" in text
+    assert "  Tool calls passed on: 7\n" in text
     plain = tmp_path / "plain"
     plain.mkdir()
     shop_sessions(plain)
     data = data_of(plain)
     assert data["totals"]["calls_answered_by_guard"] == 0
-    assert "answered by the guard" not in render_text(data)
+    text = render_text(data)
+    assert "by the guard" not in text and "passed on" not in text
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_a_session_with_only_a_held_call_is_not_said_to_have_no_recorded_call(tmp_path):
+    """The call is recorded and was not passed on, and each section says which of the two it
+    counts."""
+    session = guarded(tmp_path, 1)
+    ask(session, "delete_ticket", {"ticket_id": 1}, "held")
+    session.close()
+    data = data_of(tmp_path)
+    assert data["sessions_ending_in_error"] == {
+        "sessions_with_calls": 0,
+        "ending_in_error": 0,
+        "tools": [],
+    }
+    text = render_text(data)
+    assert "No tool calls are recorded." not in text
+    assert "recorded tool call" not in text and "Tool calls: " not in text
+    assert (
+        "2. Tools\n  No tool call was passed on.\n"
+        "\n"
+        "3. Pairs and triples of calls\n  No session has two tool calls passed on.\n"
+        "\n"
+        "  No session has three tool calls passed on.\n"
+        "\n"
+        "4. Sessions whose last tool call passed on returned an error\n"
+        "  0 of 0 sessions with a tool call passed on.\n"
+        "\n"
+        "  In no session did the last tool call passed on return an error.\n"
+    ) in text
+    assert flat(text[text.index("5. Calls") : text.index("6. Tools")]).endswith(
+        "No call passed on to a tool VetLayer classes as a write came without an earlier call "
+        "passed on to a tool it classes as a read."
+    )
+    assert (
+        "7. Repeated identical calls\n"
+        "  No call passed on was repeated with the same tool and the same arguments in a session.\n"
+    ) in text
+
+
+def test_a_refused_batch_is_not_said_to_have_got_an_answer(tmp_path):
+    session = guarded(tmp_path, 1)
+    params = {"name": "delete_ticket", "arguments": {"ticket_id": 1}}
+    message = {"jsonrpc": "2.0", "id": 50, "method": "tools/call", "params": params}
+    session.recorder.message("client", [message], guard="refused", cause="unreadable")
+    session.close()
+    text = flat(render_text(data_of(tmp_path)))
+    assert "answered by the guard" not in text and "a refused call got a refusal" not in text
+    assert "Tool calls held or refused by the guard and not passed on: 1" in text
+    assert "a refused call was not passed on, and got a refusal where the proxy could" in text
+
+
+def test_the_section_does_not_say_that_held_calls_are_in_no_other_section(shop):
+    """The totals count them, a tool that was only held was called, and the proxy's answers
+    are among the responses."""
+    text = flat(render_text(data_of(shop)))
+    assert "in no section above" not in text
+    assert "The responses include the proxy's own answers to calls it held or refused." in text
+    assert "A tool call that was passed on and whose response was not paired" in text
+
+
+def test_the_sentences_of_the_sections_with_calls_say_what_is_counted(tmp_path):
+    """Each figure is of the calls passed on, and the held calls between them are not in it."""
+    session = guarded(tmp_path, 1)
+    for _ in range(2):
+        ask(session, "delete_ticket", {"ticket_id": 1}, "confirmed")
+        ask(session, "delete_ticket", {"ticket_id": 1}, "held")
+    ask(session, "list_tickets", {"status": "open"})
+    failed = session.call("list_tickets", {"status": "x"})
+    session.result(failed, error={"code": -32000, "message": "refused"})
+    session.close()
+    text = flat(render_text(data_of(tmp_path)))
+    for sentence in (
+        "Tool calls passed on, per tool; calls the guard held or refused are left out. Err rate is",
+        "Two calls that follow one another among the tool calls passed on in a session: most",
+        "Three calls that follow one another among the tool calls passed on in a session: most",
+        "1 of 1 sessions with a tool call passed on. How often each tool's call was the last one "
+        "passed on in such a session.",
+        "Calls passed on to a tool VetLayer classes as a write from its tool list entry, with no "
+        "call passed on to a tool it classes as a read earlier in the same session.",
+        "Tools a tool list named that no recorded call used; calls the guard held or refused "
+        "count as calls here.",
+        "Identical means the same tool and the same arguments, the confirmation token left out. "
+        "Only calls passed on are looked at.",
+        "Calls passed on that returned an error: 1",
+        "Calls passed on with no recorded response: 0",
+    ):
+        assert sentence in text, sentence
+
+
+def test_the_token_sentence_says_what_the_recorder_does(shop):
+    text = flat(render_text(data_of(shop)))
+    assert "never recorded" not in text
+    assert "the value of a call's token parameter is not recorded." in text
+
+
+def test_every_guarded_sentence_stands_for_one_of_a_report_without_a_guard():
+    assert set(report_module.GUARDED_SENTENCES) < set(SENTENCES)
+    assert set(report_module.GUARDED_HEADINGS) < set(report_module.HEADINGS)
+    for text in report_module.GUARDED_SENTENCES.values():
+        assert text.isascii() and not any(letter.isdigit() for letter in text)
 
 
 # The section

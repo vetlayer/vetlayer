@@ -16,12 +16,15 @@ outside every window and inside the report without one. Section 6 goes by sessio
 is listed when a session in scope has a `session_tools` row for it, and is never called when no
 call in scope names it.
 
-The guard. A call the proxy's guard held or refused was answered by the proxy and never sent to
-the server. Sections 1 to 5 and 7 count the calls that were sent: the rows of `calls` whose
-`guard` is NULL or `confirmed`. A held or refused call is counted in the totals' own line and
-in the section "The guard" only, so that a held call does not read as a tool error, nor a held
-call and the call that confirms it as a repeated call. Section 6 takes a tool for called when
-any call names it, held and refused ones included.
+The guard. A call the proxy's guard held or refused was not passed on to the server. Sections 1
+to 5 and 7 count the calls that were passed on: the rows of `calls` whose `guard` is NULL or
+`confirmed`. A held or refused call is counted in a line of its own in the totals and in the
+section "The guard", so that a held call does not read as a tool error, nor a held call and
+the call that confirms it as a repeated call. Section 6 takes a tool for called when any call
+names it, held and refused ones included, and section 8 counts the proxy's own answers among
+the responses. When a session in scope ran with the guard on, the sentences say what is
+counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report has no word of it
+but the one sentence of section 9.
 """
 
 import heapq
@@ -354,7 +357,7 @@ def _scan(source: Source) -> Scan:
     repeated: set[int] = set()
     previous: tuple[int, str] | None = None
     run = 0
-    sent = False  # the session has a call that was sent to the server
+    sent = False  # the session has a call that was passed on to the server
     waiting: dict[tuple[str, str], int] = {}  # held calls not confirmed yet, by tool and hash
 
     def end_session() -> None:
@@ -426,8 +429,8 @@ def _scan(source: Source) -> Scan:
 
 
 def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> bool:
-    """Count a call the guard decided; True when the proxy answered it, so that it was not sent
-    to the server and is no call of the other sections."""
+    """Count a call the guard decided; True when it was held or refused, so that it was not
+    passed on to the server and is no call of the other sections."""
     counts = scan.guarded.setdefault(call.tool, [0, 0, 0])
     counts[GUARD_WORDS.index(call.guard)] += 1  # type: ignore[arg-type]
     if call.guard == "confirmed":
@@ -450,8 +453,9 @@ def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> boo
 
 
 def totals(source: Source) -> dict[str, Any]:
-    """Section 1: sessions, the calls that were sent to the server, those that returned an
-    error and those with no response, and the calls the guard answered itself."""
+    """Section 1: sessions, the calls that were passed on to the server, those that returned
+    an error and those with no response, and the calls the guard held or refused
+    (`calls_answered_by_guard`; a call in a refused batch is one of them and got no answer)."""
     (count,) = source.connection.execute(_SESSION_COUNT, (source.since, source.since)).fetchone()
     first, last = source.connection.execute(_SESSION_SPAN, (source.since, source.since)).fetchone()
     scan = source.result()
@@ -568,7 +572,8 @@ def sequences(source: Source, length: int) -> list[dict[str, Any]]:
 
 def last_call_errors(source: Source) -> dict[str, Any]:
     """Section 4: sessions whose last recorded tool call returned an error, of the sessions
-    with a recorded call, and how often each tool was that last call."""
+    with a recorded call, and how often each tool was that last call. A held or refused call is
+    none of them."""
     scan = source.result()
     ordered = sorted(
         ((scan.names[tool], n) for tool, n in scan.ending.items()),
@@ -940,23 +945,23 @@ SENTENCES = {
     "causes": "Meaning of the causes shown:",
     "repeats_empty": "No call was repeated with the same tool and the same arguments in a session.",
     "guard": (
-        "With the guard on, the proxy answers a call of a guarded tool itself. A call it held "
-        "got a proposal and a confirmation token in place of a result; a confirmed call "
-        "carried such a token and was passed on; a refused call got a refusal. Held and refused "
-        "calls were not passed on: they are counted here and in no section above. Confirmed "
-        "calls are counted above as well."
+        "With the guard on, the proxy decides about a call before it passes it on. For a held "
+        "call it made a proposal and a confirmation token in place of passing the call on; a "
+        "confirmed call carried such a token and was passed on; a refused call was not passed "
+        "on, and got a refusal where the proxy could answer it. The sections above that count "
+        "calls passed on count confirmed calls and leave held and refused ones out."
     ),
     "guard_none": "No session in scope was recorded with the guard on.",
-    "guard_tools_empty": "No call was held, confirmed or refused.",
+    "guard_tools_empty": "No request for a tool call was held, confirmed or refused.",
     "guard_causes": "Refused calls by cause, most frequent first.",
     "guard_outside": (
-        "Lines of the client that the guard refused and that are not recorded as tool calls, by "
-        "cause."
+        "Lines of the client that the guard refused and that are not recorded as a request for a "
+        "tool call, by cause."
     ),
     "guard_never": (
         "A held call counts as never confirmed when no later call in the same session, of the "
         "same tool with the same arguments, was confirmed. This is counted from the recording, "
-        "by tool and argument hash, not from the tokens, which are never recorded."
+        "by tool and argument hash; the value of a call's token parameter is not recorded."
     ),
     "guard_never_none": "No held call is without a later confirmed call.",
     "guard_writes_on": (
@@ -977,6 +982,62 @@ SENTENCES = {
         "write."
     ),
 }
+# What stands in place of a sentence of the same key when a session in scope ran with the guard
+# on: there a recorded call need not have been passed on to the server.
+GUARDED_SENTENCES = {
+    "tools": (
+        "Tool calls passed on, per tool; calls the guard held or refused are left out. Err rate "
+        "is the errors over the calls that have a recorded response; No resp is the calls with "
+        "no recorded response."
+    ),
+    "tools_empty": "No tool call was passed on.",
+    "pairs": (
+        "Two calls that follow one another among the tool calls passed on in a session: most "
+        "frequent first, at most ten; equal counts in name order."
+    ),
+    "pairs_empty": "No session has two tool calls passed on.",
+    "triples": (
+        "Three calls that follow one another among the tool calls passed on in a session: most "
+        "frequent first, at most ten; equal counts in name order."
+    ),
+    "triples_empty": "No session has three tool calls passed on.",
+    "ending": "How often each tool's call was the last one passed on in such a session.",
+    "ending_empty": "In no session did the last tool call passed on return an error.",
+    "writes": (
+        "Calls passed on to a tool VetLayer classes as a write from its tool list entry, with no "
+        "call passed on to a tool it classes as a read earlier in the same session."
+    ),
+    "writes_empty": (
+        "No call passed on to a tool VetLayer classes as a write came without an earlier call "
+        "passed on to a tool it classes as a read."
+    ),
+    "never": (
+        "Tools a tool list named that no recorded call used; calls the guard held or refused "
+        "count as calls here."
+    ),
+    "never_window": (
+        "Tools named in a tool list of a session in the window that no call in the window used; "
+        "calls the guard held or refused count as calls here."
+    ),
+    "repeats": (
+        "Identical means the same tool and the same arguments, the confirmation token left out. "
+        "Only calls passed on are looked at. Repeated is every call after the first of its group "
+        "in a session; Longest run is the most identical calls directly one after another."
+    ),
+    "repeats_empty": (
+        "No call passed on was repeated with the same tool and the same arguments in a session."
+    ),
+    "pairing": (
+        "The recorder pairs a response with its request until, on the requesting side, a line is "
+        "not plain, a line is reported lost, or more requests are outstanding than it tracks. A "
+        "response it did not pair is recorded as unpaired. While pairing runs, a single response "
+        "is unpaired too when it matches no single outstanding request, or when its result has a "
+        "key that looks like one the recorder reads. A tool call that was passed on and whose "
+        "response was not paired is counted above as a call with no recorded response: whether "
+        "it returned an error is not known. The responses include the proxy's own answers to "
+        "calls it held or refused."
+    ),
+}
 HEADINGS = (
     "Totals",
     "Tools",
@@ -988,6 +1049,11 @@ HEADINGS = (
     "Pairing of responses with requests",
     "The guard",
 )
+GUARDED_HEADINGS = {
+    "Sessions whose last recorded tool call returned an error": (
+        "Sessions whose last tool call passed on returned an error"
+    ),
+}
 GUARD_CAUSE_MEANINGS = {
     "expired": "the call carried a confirmation token that was too old",
     "used": "the call carried a confirmation token that was already spent",
@@ -1087,8 +1153,11 @@ def _paragraph(text: str) -> list[str]:
     return textwrap.wrap(text, WIDTH - 2, initial_indent="  ", subsequent_indent="  ")
 
 
-def _section(number: int, body: list[str]) -> list[str]:
-    return [f"{number}. {HEADINGS[number - 1]}", *body, ""]
+def _section(number: int, body: list[str], guarded: bool = False) -> list[str]:
+    heading = HEADINGS[number - 1]
+    if guarded:
+        heading = GUARDED_HEADINGS.get(heading, heading)
+    return [f"{number}. {heading}", *body, ""]
 
 
 def _empty_sentence(data: dict[str, Any]) -> str:
@@ -1101,9 +1170,9 @@ def _empty_sentence(data: dict[str, Any]) -> str:
     )
 
 
-def _pairing_body(found: dict[str, Any]) -> list[str]:
+def _pairing_body(found: dict[str, Any], sentence: str) -> list[str]:
     body = [
-        *_paragraph(SENTENCES["pairing"]),
+        *_paragraph(sentence),
         "",
         f"  Sessions in which pairing stopped: {found['sessions_stopped']} of {found['sessions']}",
         f"  Responses recorded: {found['responses']}",
@@ -1139,8 +1208,13 @@ def _cause_lines(shown: set[str]) -> list[str]:
     return lines
 
 
+def _guard_ran(found: dict[str, Any]) -> bool:
+    """True when the index holds anything of a guard for the sessions in scope."""
+    return bool(found["sessions"] or found["tools"] or found["refused_outside_calls"])
+
+
 def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
-    if not found["sessions"] and not found["tools"] and not found["refused_outside_calls"]:
+    if not _guard_ran(found):
         return _paragraph(SENTENCES["guard_none"])
     body = [
         *_paragraph(SENTENCES["guard"]),
@@ -1212,6 +1286,8 @@ def render_text(data: dict[str, Any]) -> str:
     head = data["totals"]
     if head["sessions"] == 0:
         return _empty_sentence(data)
+    guarded = _guard_ran(data["guard"])
+    say = {**SENTENCES, **GUARDED_SENTENCES} if guarded else SENTENCES
     lines = [TITLE]
     if data["since"] is not None:
         lines.append(
@@ -1219,16 +1295,17 @@ def render_text(data: dict[str, Any]) -> str:
             f"{_show(data['since'])}; each is counted whole."
         )
     lines.append("")
+    passed = " passed on" if guarded else ""
     lines += _section(
         1,
         [
             f"  Sessions: {head['sessions']}",
-            f"  Tool calls: {head['tool_calls']}",
-            f"  Calls that returned an error: {head['errors']}",
-            f"  Calls with no recorded response: {head['no_response']}",
+            f"  Tool calls{passed}: {head['tool_calls']}",
+            f"  Calls{passed} that returned an error: {head['errors']}",
+            f"  Calls{passed} with no recorded response: {head['no_response']}",
             *(
                 [
-                    "  Tool calls answered by the guard and not passed on: "
+                    "  Tool calls held or refused by the guard and not passed on: "
                     f"{head['calls_answered_by_guard']}"
                 ]
                 if head["calls_answered_by_guard"]
@@ -1253,29 +1330,29 @@ def render_text(data: dict[str, Any]) -> str:
             for row in data["tools"]
         ]
         body = [
-            *_paragraph(SENTENCES["tools"]),
+            *_paragraph(say["tools"]),
             "",
             *_table(["Tool", "Calls", "Errors", "No resp", "Err rate"], rows),
         ]
     else:
-        body = _paragraph(SENTENCES["tools_empty"])
+        body = _paragraph(say["tools_empty"])
     lines += _section(2, body)
     body = []
     for key in ("pairs", "triples"):
         items = data[key]
         if body:
             body.append("")
-        body += _paragraph(SENTENCES[key] if items else SENTENCES[key + "_empty"])
+        body += _paragraph(say[key] if items else say[key + "_empty"])
         if items:
             show = _namer([name for item in items for name in item["tools"]])
             body += ["", *_sequence_lines(items, show)]
     if data["sequence_limit_reached"]:
-        body += ["", *_paragraph(SENTENCES["limit"])]
+        body += ["", *_paragraph(say["limit"])]
     lines += _section(3, body)
     ending = data["sessions_ending_in_error"]
     figure = (
         f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
-        "with a recorded tool call."
+        f"with a {'tool call passed on' if guarded else 'recorded tool call'}."
     )
     if ending["ending_in_error"]:
         show = _namer([row["tool"] for row in ending["tools"]])
@@ -1283,28 +1360,28 @@ def render_text(data: dict[str, Any]) -> str:
         body = [
             figure,
             "",
-            *_paragraph(SENTENCES["ending"]),
+            *_paragraph(say["ending"]),
             "",
             *_table(["Tool", "Times last"], rows),
         ]
     else:
-        body = [figure, "", *_paragraph(SENTENCES["ending_empty"])]
-    lines += _section(4, body)
+        body = [figure, "", *_paragraph(say["ending_empty"])]
+    lines += _section(4, body, guarded)
     if data["writes_without_prior_read"]:
         show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
         rows = [
             [show(row["tool"]), str(row["calls"]), str(row["sessions"])]
             for row in data["writes_without_prior_read"]
         ]
-        body = [*_paragraph(SENTENCES["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
+        body = [*_paragraph(say["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
     else:
-        body = _paragraph(SENTENCES["writes_empty"])
+        body = _paragraph(say["writes_empty"])
     lines += _section(5, body)
     never = data["never_called"]
     listed = f"  Tools listed: {never['listed']}"
     if never["tools"]:
         show = _namer(never["tools"])
-        sentence = SENTENCES["never" if data["since"] is None else "never_window"]
+        sentence = say["never" if data["since"] is None else "never_window"]
         body = [
             *_paragraph(sentence),
             "",
@@ -1314,7 +1391,7 @@ def render_text(data: dict[str, Any]) -> str:
             *(f"  {show(name)}" for name in never["tools"]),
         ]
     else:
-        body = [listed, "", *_paragraph(SENTENCES["never_empty"])]
+        body = [listed, "", *_paragraph(say["never_empty"])]
     lines += _section(6, body)
     if data["repeated_calls"]:
         show = _namer([row["tool"] for row in data["repeated_calls"]])
@@ -1328,14 +1405,14 @@ def render_text(data: dict[str, Any]) -> str:
             for row in data["repeated_calls"]
         ]
         body = [
-            *_paragraph(SENTENCES["repeats"]),
+            *_paragraph(say["repeats"]),
             "",
             *_table(["Tool", "Repeated", "Sessions", "Longest run"], rows),
         ]
     else:
-        body = _paragraph(SENTENCES["repeats_empty"])
+        body = _paragraph(say["repeats_empty"])
     lines += _section(7, body)
-    lines += _section(8, _pairing_body(data["pairing"]))
+    lines += _section(8, _pairing_body(data["pairing"], say["pairing"]))
     lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"
 
