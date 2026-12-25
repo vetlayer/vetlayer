@@ -1179,14 +1179,22 @@ class Builder:
             leaf.eligible = leaf.eligible and usable
             leaf.tool = request.tool if usable and request.call else None
             leaf.raw_tool = request.raw_tool if usable and request.call else None
-        for gate in plan.gates:
+        # A side's identity is written once: only the first plain `initialize` request and the
+        # first paired `initialize` answer keep their tokens.
+        identified = {"request": False, "response": False}
+        for gate in sorted(plan.gates, key=lambda gate: gate.msg):
             request = paired.get(gate.msg)
             if gate.request and gate.msg in plain_requests:
-                self.allow(*gate.allowed)
-                plan.must.update(token.lower() for token in gate.must)
+                written = "request"
             elif request is not None and request.method == gate.method:
-                self.allow(*gate.allowed)
-                plan.must.update(token.lower() for token in gate.must)
+                written = "response"
+            else:
+                continue
+            if gate.method == "initialize" and identified[written]:
+                continue
+            identified[written] = identified[written] or gate.method == "initialize"
+            self.allow(*gate.allowed)
+            plan.must.update(token.lower() for token in gate.must)
         entries: list[str] = []
         for leaf in plan.leaves:
             if rng.random() < 0.5:
