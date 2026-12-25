@@ -169,7 +169,9 @@ session starts.
   the weight of the lines that wait over `QUEUE_CHUNKS * CHUNK`, unless none waits. A line the
   queue does not take is a lost line, and the proxy's answer to it is lost with it: the pair is
   counted once, as a dropped chunk is, and told with `lost("client")` before anything later is
-  handed over. `Outcome.dropped` counts the lines of the two streams that were not handed over;
+  handed over. A line, or a chunk of the server, on which handing over fails is lost in the same
+  way and counted in `Outcome.failures` too: what is relayed does not depend on it.
+  `Outcome.dropped` counts the lines of the two streams that were not handed over;
   the proxy's own lines and the client's blank lines are outside that count.
 - `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
   `guard_dropped` sentence to stderr; later ones are only counted. A session whose guard
@@ -1159,7 +1161,8 @@ class _GuardedRelay(_Relay):
         """Queue a decided client line for the worker with its `verdict` and, when `target` is
         the client, the proxy's own answer, as one item. An item the queue does not take is
         counted as a dropped chunk is. A blank line is not queued. It never raises: a fault
-        here is counted in `failures` and the line is carried out as it was decided."""
+        here is a loss too, counted in `failures` as well, and the line is carried out as it
+        was decided."""
         if self.worker is None:
             return
         try:
@@ -1171,6 +1174,26 @@ class _GuardedRelay(_Relay):
         except queue.Full:
             self.drops["client"] += 1
         except Exception:
+            self.drops["client"] += 1
+            self.failures += 1
+
+    def _record(self, sender: Sender, data: bytes) -> None:
+        """Queue a chunk of the server as without a guard. It never raises: a fault is a lost
+        chunk, counted in `failures` as well, and the chunk is relayed."""
+        try:
+            super()._record(sender, data)
+        except Exception:
+            self.drops[sender] += 1
+            self.gap[sender] = True
+            self.failures += 1
+
+    def _note_upstream_stdin_closed(self) -> None:
+        """Queue the note as without a guard. It never raises: after a fault, counted in
+        `failures`, the worker writes the note the next time it acts."""
+        try:
+            super()._note_upstream_stdin_closed()
+        except Exception:
+            self.note_pending = True
             self.failures += 1
 
     def _work(self) -> None:

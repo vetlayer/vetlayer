@@ -397,17 +397,24 @@ def test_the_waiting_weight_is_exact_after_a_session(tmp_path, held_back):
     assert (relay.queue.weight, relay.queue.chunks, relay.queue.qsize()) == (0, 0, 0)
 
 
-def test_a_fault_while_handing_a_line_over_does_not_stop_or_change_the_relay(tmp_path, monkeypatch):
-    """The recorder's side fails open: the guard's decisions are carried out all the same."""
-
+def broken_queue(monkeypatch, *kinds: str) -> None:
+    """The queue raises when an item of one of `kinds` is put into it."""
     real = stdio._LineQueue.put_nowait
 
     def boom(self, item):
-        if item[0] == "line":
+        if item[0] in kinds:
             raise RuntimeError("the queue is broken")
         real(self, item)
 
     monkeypatch.setattr(stdio._LineQueue, "put_nowait", boom)
+
+
+def test_a_fault_while_a_line_is_handed_over_is_a_loss_and_does_not_change_the_relay(
+    tmp_path, monkeypatch
+):
+    """The recorder's side fails open: the guard's decisions are carried out all the same. The
+    recorder is told of the loss, so nothing is paired with a line it did not get."""
+    broken_queue(monkeypatch, "line")
     with Session(tmp_path, config()) as session:
         session.works(100)
         session.held(line(call("delete_ticket", ARGS, 3)), 3)
@@ -416,3 +423,34 @@ def test_a_fault_while_handing_a_line_over_does_not_stop_or_change_the_relay(tmp
         outcome = session.finish()
     assert outcome.guard == GuardCounts(held=1, dropped=1)
     assert outcome.failures == 4 and outcome.dropped == 4
+    events = recorded(session)
+    end = events[-1]
+    assert end["lost"]["client"] >= 1 and end["lost"]["server"] == 0
+    assert end["pairing_stopped"]["client"]["cause"] == "lost"
+    lost_at = [event.get("reason") for event in events].index("lost")
+    answers = [event for event in events if event["kind"] == "response"]
+    assert [event["unpaired"] for event in answers] == ["gap", "gap"]
+    assert lost_at < events.index(answers[0])
+
+
+def test_a_fault_while_a_chunk_of_the_server_is_queued_is_a_loss_and_does_not_change_the_relay(
+    tmp_path, monkeypatch
+):
+    broken_queue(monkeypatch, "chunk")
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        session.held(line(call("delete_ticket", ARGS, 3)), 3)
+        session.works(101)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1)
+    assert outcome.failures >= 1 and outcome.dropped == 2
+    end = recorded(session)[-1]
+    assert end["lost"]["server"] >= 1 and end["lost"]["client"] == 0
+    assert end["pairing_stopped"]["server"]["cause"] == "lost"
+
+
+def test_a_fault_while_the_note_is_queued_leaves_the_note_to_the_worker(relay, monkeypatch):
+    broken_queue(monkeypatch, "note")
+    relay._note_upstream_stdin_closed()
+    assert relay.failures == 1
+    assert drain(relay) == [("note", "upstream_stdin_closed"), ("close", "close")]

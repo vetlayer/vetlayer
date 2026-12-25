@@ -53,7 +53,8 @@ def test_an_outcome_without_a_guard_is_equal_to_one_made_without_the_field():
 def test_the_unguarded_relay_knows_nothing_of_the_guard():
     """The relay without a guard is a class of its own; the guarded one replaces both pumps
     and the recorder's worker, makes the recorder itself, leaves blank lines out of the count of
-    lines that were not recorded, and changes nothing else of a session."""
+    lines that were not recorded, catches a fault of the queue, and changes nothing else of a
+    session."""
     source = inspect.getsource(stdio._Relay)
     for word in ("guard", "Guard", "decide", "serialise"):
         assert word not in source, word
@@ -66,6 +67,8 @@ def test_the_unguarded_relay_knows_nothing_of_the_guard():
         "_pump_out",
         "_work",
         "lines_not_recorded",
+        "_record",
+        "_note_upstream_stdin_closed",
     }
     assert stdio._GuardedRelay.__bases__ == (stdio._Relay,)
 
