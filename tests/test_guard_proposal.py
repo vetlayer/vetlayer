@@ -781,6 +781,28 @@ def test_no_hostile_piece_leaves_a_character_that_cannot_be_shown():
             assert len(plain) <= 4000 and len(templated) <= 4000
 
 
+@pytest.mark.parametrize("template", [None, "Delete {a0} for good."])
+def test_only_the_values_that_may_fit_are_rendered(template, monkeypatch):
+    """However many a call carries: the work for a proposal does not grow with those that are
+    only counted."""
+    rendered: list[object] = []
+    real = guard_module._json
+
+    def counting(value: object) -> str:
+        rendered.append(value)
+        return real(value)
+
+    monkeypatch.setattr(guard_module, "_json", counting)
+    many = {f"a{index}": index for index in range(100_000)}
+    text = carrying(many, {f"b{index}": index for index in range(100_000)}, template)
+    monkeypatch.undo()
+    assert len(text) <= 4000
+    assert len(rendered) < 1000
+    assert (
+        "\nArguments not shown: 99" in text and "\nMore beside its arguments, not shown: 99" in text
+    )
+
+
 def test_the_input_is_not_changed():
     arguments = {"ticket_id": 7, "note": {"b": [1, 2], "a": "x\u202e"}}
     carried = {"task": {"b": ["y\u202e"], "a": 1}, "a_first": 1}
@@ -1057,7 +1079,9 @@ class Caller:
     def call(self) -> tuple[str, str | None, dict, dict]:
         tool = self.rng.choice(["delete_ticket", "delete_ticket", "del\u202eete", "t" * 300])
         arguments = self.items()
-        return tool, self.template(arguments), arguments, self.items()
+        known = self.rng.sample(["task", "inputResponses", "requestState"], self.rng.randint(0, 3))
+        beside = {**{name: self.value() for name in known}, **self.items()}
+        return tool, self.template(arguments), arguments, beside
 
 
 PROPOSAL_SEEDS = seeds_from_environment(range(3000))
@@ -1093,7 +1117,7 @@ def test_a_held_answer_shows_every_value_its_token_binds_or_says_how_much_it_lef
     """The same through the guard: what is bound is read from the call the client sent, all of
     `params` but the name, the arguments and `_meta`."""
     held = 0
-    for seed in range(1500):
+    for seed in PROPOSAL_SEEDS:
         caller = Caller(seed)
         tool, template, arguments, beside = caller.call()
         params = [("name", tool), ("arguments", arguments), ("_meta", {"k": 1}), *beside.items()]
@@ -1112,7 +1136,7 @@ def test_a_held_answer_shows_every_value_its_token_binds_or_says_how_much_it_lef
             if name not in ("name", "arguments", "_meta")
         }
         assert Reader(tool, template, arguments, bound).problems(text) == [], seed
-    assert held > 1400
+    assert held > 0.9 * len(PROPOSAL_SEEDS)
 
 
 def test_the_random_calls_reach_every_kind_of_proposal():
