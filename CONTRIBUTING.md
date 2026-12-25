@@ -17,7 +17,7 @@ Example data in this repository is for an invented product (a bike-shop ticketin
 
 ## Security
 
-If you find a way for the proxy to leak credentials, widen scope, or execute a guarded write without confirmation, email the maintainer rather than opening a public issue. See `docs/security.md` once it exists.
+Report a vulnerability in private, as [SECURITY.md](SECURITY.md) says, not in a public issue. A way for the proxy to leak credentials, widen scope, or execute a guarded write without confirmation is one.
 
 ## Maintainer
 

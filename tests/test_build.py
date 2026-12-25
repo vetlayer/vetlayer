@@ -138,6 +138,20 @@ def test_the_sdist_holds_the_licence_readme_and_project_file(built_dist):
     assert {"LICENSE", "NOTICE", "README.md", "pyproject.toml"} <= names
 
 
+def test_the_sdist_holds_the_contributing_and_security_pages(built_dist):
+    """CONTRIBUTING.md links to SECURITY.md, and the tests in the sdist read both."""
+    names = set(_sdist_names(built_dist.sdist))
+    assert {"CONTRIBUTING.md", "SECURITY.md"} <= names
+
+
+def test_the_wheel_metadata_holds_the_readme_as_markdown(built_dist):
+    """PyPI shows this text as the project's page."""
+    raw = _wheel_text(built_dist.wheel, ".dist-info/METADATA")
+    headers, _, body = raw.partition("\n\n")
+    assert email.message_from_string(headers)["Description-Content-Type"] == "text/markdown"
+    assert body == (ROOT / "README.md").read_text(encoding="utf-8")
+
+
 IGNORED_IN_INCLUDED_FOLDERS = [
     "scan-out/summary.csv",
     "registry-1.json",
