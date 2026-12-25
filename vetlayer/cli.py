@@ -55,7 +55,7 @@ from vetlayer.surface import (
 
 app = typer.Typer(
     name="vetlayer",
-    help="Vetlayer vets the MCP server your customers' AI agents use.",
+    help="VetLayer vets the MCP server your customers' AI agents use.",
     no_args_is_help=True,
     add_completion=False,
     # Rich's pretty exceptions print locals and the chained cause; neither may reach the
@@ -81,7 +81,7 @@ def main(
         help="Show the version and exit.",
     ),
 ) -> None:
-    """Vetlayer vets the MCP server your customers' AI agents use."""
+    """VetLayer vets the MCP server your customers' AI agents use."""
 
 
 class FailOn(StrEnum):

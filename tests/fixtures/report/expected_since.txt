@@ -1,4 +1,4 @@
-Vetlayer report
+VetLayer report
 Window: sessions whose last recorded event is at or after 2026-03-05T00:00:00.000Z; each is counted whole.
 
 1. Totals
@@ -50,7 +50,7 @@ Window: sessions whose last recorded event is at or after 2026-03-05T00:00:00.00
   No session has a last recorded tool call that returned an error.
 
 5. Calls to write tools with no earlier read call
-  Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a tool it
+  Calls to a tool VetLayer classes as a write from its tool list entry, with no call to a tool it
   classes as a read earlier in the same session.
 
   Tool              Calls  Sessions

@@ -329,7 +329,7 @@ def test_a_compressed_reply_is_one_line_and_is_counted_in_the_tally(tmp_path):
         "1 servers: 0 ok, 0 auth_required, 0 unreachable, 1 compressed, 0 error (1 in this run)",
     ]
     assert lint.exit_code == 2
-    assert "sent a compressed reply although vetlayer asks for none" in lint.stderr
+    assert "sent a compressed reply although VetLayer asks for none" in lint.stderr
 
 
 def test_the_command_waits_for_the_pause_the_module_holds_when_it_runs(tmp_path, monkeypatch):

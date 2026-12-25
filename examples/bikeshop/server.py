@@ -1,6 +1,6 @@
 """An invented bike-shop repair-ticketing server, speaking MCP over stdio.
 
-The tool surface is deliberately poor: it is the lint target for Vetlayer, and
+The tool surface is deliberately poor: it is the lint target for VetLayer, and
 it is not an example of how to design a server. Endpoint-mirrored names,
 duplicate tools, loose parameter schemas, a long list of required parameters
 and an unconfirmed delete are all here on purpose. All data is made up.

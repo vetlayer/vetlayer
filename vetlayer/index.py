@@ -157,7 +157,7 @@ _SIDES = {"client": "server", "server": "client"}
 CANNOT_READ = "the directory does not exist or cannot be read"
 CANNOT_WRITE = "the index cannot be written there"
 UNUSABLE = (
-    "the index is missing, damaged or from another version of vetlayer; "
+    "the index is missing, damaged or from another version of VetLayer; "
     "run `vetlayer reindex` to build it again"
 )
 FAILED = "the index could not be built"

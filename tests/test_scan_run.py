@@ -856,7 +856,7 @@ def test_a_compressed_reply_is_its_own_status_with_one_attempt_and_no_directory(
     assert results[0].status == "compressed"
     [row] = rows(tmp_path)
     assert row["status"] == "compressed"
-    assert row["message"].endswith("vetlayer reads uncompressed replies only.")
+    assert row["message"].endswith("VetLayer reads uncompressed replies only.")
     assert row["directory"] == ""
     assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
 

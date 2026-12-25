@@ -722,7 +722,7 @@ def make_report(directory: Path, since: str | None = None, now: datetime | None 
 
 NAME_LIMIT = 60
 WIDTH = 100
-TITLE = "Vetlayer report"
+TITLE = "VetLayer report"
 SENTENCES = {
     "tools": (
         "Calls per tool. Err rate is the errors over the calls that have a recorded response; "
@@ -743,11 +743,11 @@ SENTENCES = {
     "ending": "How often each tool was the last recorded tool call of such a session.",
     "ending_empty": "No session has a last recorded tool call that returned an error.",
     "writes": (
-        "Calls to a tool vetlayer classes as a write from its tool list entry, with no call to a "
+        "Calls to a tool VetLayer classes as a write from its tool list entry, with no call to a "
         "tool it classes as a read earlier in the same session."
     ),
     "writes_empty": (
-        "No call to a tool vetlayer classes as a write came without an earlier call to a tool "
+        "No call to a tool VetLayer classes as a write came without an earlier call to a tool "
         "it classes as a read."
     ),
     "never": "Tools a tool list named that no recorded call used.",

@@ -1,4 +1,9 @@
-"""`vetlayer report`: the full output against goldens, `--since`, freshness and the exit codes."""
+"""`vetlayer report`: the full output against goldens, `--since`, freshness and the exit codes.
+
+`expected.txt` and `expected_since.txt` are the stdout of `report(shop)` and of
+`report(shop, "--since", "2026-03-05")` under the fixed clock `NOW`; write them again from those two
+calls, never by hand, and check that `git diff` shows only the lines that meant to change.
+"""
 
 import json
 import os
@@ -190,7 +195,7 @@ def test_a_section_with_nothing_prints_its_fixed_sentence(tmp_path):
         "No session has three tool calls.",
         "0 of 1 sessions with a recorded tool call.",
         "No session has a last recorded tool call that returned an error.",
-        "No call to a tool vetlayer classes as a write came without an earlier call to a tool "
+        "No call to a tool VetLayer classes as a write came without an earlier call to a tool "
         "it classes as a read.",
         "No call was repeated with the same tool and the same arguments in a session.",
     ):
