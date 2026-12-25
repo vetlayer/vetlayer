@@ -93,13 +93,18 @@ session starts.
 - The lines the proxy writes itself are of three kinds: to the child, a confirmed call (the
   client's call without its token); to the client, the guard's answer to a call it holds
   (the proposal and its token) or refuses; to the client, a tool list the guard extended.
-  Each is what `serialise` gives for the message: `json.dumps(message, ensure_ascii=True,
-  separators=(",", ":"), allow_nan=False).encode("ascii") + b"\\n"`. So the keys stand in the
+  The first two are the bytes of `Decision.line`, which the guard made once, from the values
+  it checked; the proxy writes them as they are and neither reads nor serialises the
+  decision's message. The third the proxy makes itself, with `serialise`, from the message
+  `Guard.tool_list_answer` gave it, before it reads anything else. So each of the three is
+  what `serialise` gives for a message: `json.dumps(message, ensure_ascii=True,
+  separators=(",", ":"), allow_nan=False).encode("ascii") + b"\\n"`. The keys stand in the
   order of the parsed message, there is no white space between tokens, a number is written
   from its parsed value and not as the sender spelled it, every character outside ASCII is a
   `\\uXXXX` escape, and the line can be longer than the one it stands for and longer than
-  `MAX_LINE`. A message that cannot be written this way is not written: the call is dropped,
-  the tool list is relayed as the server sent it.
+  `MAX_LINE`. A decision whose `line` is not exactly `bytes` that end in a newline and hold
+  no other is not carried out: the client's line is dropped. A tool list that cannot be
+  written is relayed as the server sent it.
 - Child to client. A line of the server is written to the client when it is complete, as the
   bytes the server sent, and the lines one read completes go out in one write; an unfinished
   last line at the server's EOF is relayed as it is. One lock orders the two writers to the
@@ -827,11 +832,14 @@ class _Relay:
 
 
 def _own_line(decision: Decision) -> bytes:
-    """The bytes of a line the proxy writes itself for a decision: what `serialise` gives for
-    the decision's message."""
-    if type(decision.message) is not dict:
-        raise ValueError("the decision has no message")
-    return serialise(decision.message)
+    """The bytes of a line the proxy writes itself for a decision: the decision's `line`, which
+    the guard made as what `serialise` gives for the decision's message. The message is not
+    read. Anything but one line raises `ValueError`: `line` must be exactly `bytes` that end
+    in a newline and hold no other."""
+    line = decision.line
+    if type(line) is not bytes or not line.endswith(b"\n") or line.count(b"\n") != 1:
+        raise ValueError("the decision has no line")
+    return line
 
 
 class _GuardedRelay(_Relay):

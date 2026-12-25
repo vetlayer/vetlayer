@@ -435,15 +435,47 @@ def test_a_guard_that_raises_on_a_line_over_the_cap_forwards_nothing_of_it(
     assert capfd.readouterr().err == shop.stderr(DROPPED)
 
 
+class _Bytes(bytes):
+    pass
+
+
+OWN = line(ping(7))
+BAD_LINES = {
+    "no line": None,
+    "a line that is text": OWN.decode(),
+    "a line that is a bytearray": bytearray(OWN),
+    "a line of a subclass of bytes": _Bytes(OWN),
+    "an empty line": b"",
+    "a line without a newline": OWN[:-1],
+    "two lines": OWN + OWN,
+    "a line that ends in two newlines": OWN + b"\n",
+    "a line that starts with a newline": b"\n" + OWN,
+}
 WRONG_DECISIONS = {
     "no decision": None,
     "a word": "forward",
     "a kind nobody knows": Decision("relay"),
-    "a rewrite without a message": Decision("rewrite"),
-    "a rewrite of something that is no message": Decision("rewrite", ["x"]),  # type: ignore[arg-type]
-    "an answer without a message": Decision("answer"),
-    "an answer that cannot be written": Decision("answer", {"id": 1, "x": float("nan")}),
-    "a rewrite that cannot be written": Decision("rewrite", {"id": 1, "x": float("nan")}),
+    "a kind nobody knows with a line": Decision("relay", ping(7), None, None, None, OWN),
+    "a rewrite without a message or a line": Decision("rewrite"),
+    "an answer without a message or a line": Decision("answer"),
+    # The message of each is one that could be written; the relay does not write it.
+    **{
+        f"a rewrite with {what}": Decision(
+            "rewrite", ping(7), "confirmed", None, "delete_ticket", bad
+        )
+        for what, bad in BAD_LINES.items()
+    },
+    **{
+        f"an answer with {what}": Decision(
+            "answer",
+            {"jsonrpc": "2.0", "id": 7, "result": {}},
+            "held",
+            None,
+            "delete_ticket",
+            bad,
+        )
+        for what, bad in BAD_LINES.items()
+    },
 }
 
 

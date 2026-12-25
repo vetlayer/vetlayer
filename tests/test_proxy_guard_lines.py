@@ -20,7 +20,7 @@ from proxy_support import wait_until
 from test_guard import Clock
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
-from vetlayer.guard import serialise
+from vetlayer.guard import Decision, Guard, serialise
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Timings
 
@@ -231,6 +231,42 @@ def test_a_rewritten_line_may_be_longer_than_the_clients_and_than_the_cap(tmp_pa
         assert len(expected) - 1 > cap == len(confirm) > len(first)
         session.passes_rewritten(confirm + b"\n", expected, stub_line(2, "tools/call"))
         outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, confirmed=1)
+
+
+OWN_TO_UPSTREAM = b' {"jsonrpc" : "2.0", "id" : 7, "method" : "ping", "from" : "line"} \n'
+OWN_TO_CLIENT = b' {"jsonrpc" : "2.0", "id" : 8, "result" : {"from" : "line"}} \n'
+OTHER_MESSAGES = {
+    "another message": (
+        {"jsonrpc": "2.0", "id": 7, "method": "ping", "from": "message"},
+        {"jsonrpc": "2.0", "id": 8, "result": {"from": "message"}},
+    ),
+    "a message that cannot be written": ({"from": float("nan")}, {"from": float("nan")}),
+    "no message": (None, None),
+}
+
+
+@pytest.mark.parametrize("what", OTHER_MESSAGES)
+def test_the_proxys_own_line_is_the_decisions_line_whatever_its_message_holds(
+    tmp_path, monkeypatch, what
+):
+    """A guard stand-in whose decisions carry a line that is not what `serialise` gives for
+    their message: each side gets the line, byte for byte."""
+    to_upstream, to_client = OTHER_MESSAGES[what]
+    decisions = iter(
+        [
+            Decision("rewrite", to_upstream, "confirmed", None, "delete_ticket", OWN_TO_UPSTREAM),
+            Decision("answer", to_client, "held", None, "delete_ticket", OWN_TO_CLIENT),
+        ]
+    )
+    monkeypatch.setattr(Guard, "decide_line", lambda self, line, max_line: next(decisions))
+    with Session(tmp_path, config()) as session:
+        session.passes_rewritten(line(ping(1)), OWN_TO_UPSTREAM, stub_line(7, "ping"))
+        session.send(line(ping(2)))
+        session.shown.append(OWN_TO_CLIENT)
+        assert session.read_line() == OWN_TO_CLIENT
+        outcome = session.finish()
+    assert b'"message"' not in session.upstream + session.out
     assert outcome.guard == GuardCounts(held=1, confirmed=1)
 
 
