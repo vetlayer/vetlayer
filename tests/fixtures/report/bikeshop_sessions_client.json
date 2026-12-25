@@ -1,0 +1,214 @@
+{
+  "schema": 1,
+  "since": null,
+  "client": "bikeshop-script",
+  "directory": "<directory>",
+  "totals": {
+    "sessions": 4,
+    "tool_calls": 16,
+    "errors": 2,
+    "no_response": 0,
+    "pairing_stopped": 0,
+    "unpaired": 0,
+    "first_session_start": "2026-12-25T00:15:58.617Z",
+    "last_session_start": "2026-12-25T04:15:38.380Z",
+    "sessions_without_client_name": 0
+  },
+  "tools": [
+    {
+      "tool": "get_ticket_by_id",
+      "calls": 7,
+      "errors": 1,
+      "no_response": 0,
+      "error_rate_percent": 14.3
+    },
+    {
+      "tool": "get_customer_by_id",
+      "calls": 2,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "get_tickets",
+      "calls": 2,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "<unlisted>",
+      "calls": 1,
+      "errors": 1,
+      "no_response": 0,
+      "error_rate_percent": 100.0
+    },
+    {
+      "tool": "delete_ticket",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "post_ticket_comments",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "post_tickets",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "put_ticket_by_id",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    }
+  ],
+  "pairs": [
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_ticket_by_id"
+      ],
+      "count": 4
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_customer_by_id"
+      ],
+      "count": 2
+    },
+    {
+      "tools": [
+        "get_tickets",
+        "get_ticket_by_id"
+      ],
+      "count": 2
+    },
+    {
+      "tools": [
+        "<unlisted>",
+        "delete_ticket"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_customer_by_id",
+        "post_ticket_comments"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "post_ticket_comments",
+        "put_ticket_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "post_tickets",
+        "<unlisted>"
+      ],
+      "count": 1
+    }
+  ],
+  "triples": [
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_ticket_by_id",
+        "get_ticket_by_id"
+      ],
+      "count": 3
+    },
+    {
+      "tools": [
+        "get_tickets",
+        "get_ticket_by_id",
+        "get_customer_by_id"
+      ],
+      "count": 2
+    },
+    {
+      "tools": [
+        "get_customer_by_id",
+        "post_ticket_comments",
+        "put_ticket_by_id"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "get_customer_by_id",
+        "post_ticket_comments"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "post_tickets",
+        "<unlisted>",
+        "delete_ticket"
+      ],
+      "count": 1
+    }
+  ],
+  "sequence_limit_reached": false,
+  "sessions_ending_in_error": {
+    "sessions_with_calls": 4,
+    "ending_in_error": 1,
+    "tools": [
+      {
+        "tool": "get_ticket_by_id",
+        "count": 1
+      }
+    ]
+  },
+  "writes_without_prior_read": [
+    {
+      "tool": "delete_ticket",
+      "calls": 1,
+      "sessions": 1
+    },
+    {
+      "tool": "post_tickets",
+      "calls": 1,
+      "sessions": 1
+    }
+  ],
+  "never_called": {
+    "listed": 9,
+    "tools": [
+      "get_customers",
+      "list_tickets"
+    ]
+  },
+  "repeated_calls": [
+    {
+      "tool": "get_ticket_by_id",
+      "repeated_calls": 2,
+      "sessions": 1,
+      "longest_run": 3
+    }
+  ],
+  "pairing": {
+    "sessions": 4,
+    "sessions_stopped": 0,
+    "responses": 25,
+    "unpaired": 0,
+    "causes": [],
+    "stopped": []
+  }
+}

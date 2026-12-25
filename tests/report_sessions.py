@@ -27,15 +27,19 @@ ERROR = {"code": -32000, "message": "refused"}
 FAILED = {"isError": True, "content": []}
 
 
-def started(directory: Path, moment: datetime, listed: bool = True) -> Session:
-    """A session whose first event is stamped `moment`, with the shop's tool list."""
+def started(directory: Path, moment: datetime, listed: bool = True, client: Any = None) -> Session:
+    """A session whose first event is stamped `moment`, with the shop's tool list.
+
+    `client` is the `clientInfo` the session opens with (the default bike client when None);
+    `False` opens no `initialize`, so the session records no client."""
     saved = recording.START
     recording.START = moment - timedelta(milliseconds=1)
     try:
         session = Session(directory)
     finally:
         recording.START = saved
-    initialize(session)
+    if client is not False:
+        initialize(session, client)
     if listed:
         session.list_tools(SHOP_TOOLS)
     return session

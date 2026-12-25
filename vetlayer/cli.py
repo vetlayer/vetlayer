@@ -612,6 +612,18 @@ def report(
     as_json: Annotated[
         bool, typer.Option("--json", help="Print one JSON object instead of text.")
     ] = False,
+    # Hidden, so the help does not name it: with NAME, every section counts only the sessions whose
+    # recorded client name is exactly NAME and one line counts the sessions with no recorded
+    # client. Given once; a repeat is refused below.
+    client: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--client",
+            metavar="NAME",
+            hidden=True,
+            help="Only sessions whose recorded client name is exactly NAME.",
+        ),
+    ] = None,
 ) -> None:
     """Print what the recorded sessions show, read from the index.
 
@@ -625,8 +637,11 @@ def report(
     stderr gives both counts. Exits 0 when the report was made and 2 when the directory or the
     index cannot be used or --since is not accepted.
     """
+    if client is not None and len(client) > 1:
+        typer.echo("vetlayer: --client may be given once.", err=True)
+        raise typer.Exit(2)
     try:
-        result = make_report(directory, since, _now())
+        result = make_report(directory, since, _now(), client[0] if client else None)
     except ReportError as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
