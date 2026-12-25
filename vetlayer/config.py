@@ -108,6 +108,9 @@ _SPECIAL_FILE = {errno.ENXIO, errno.ENODEV, errno.EOPNOTSUPP, getattr(errno, "EN
 FILE_NAME = "config.toml"
 MAX_CONFIG_BYTES = 64 * 1024
 MAX_KEEP = 1000
+MIB = 1024 * 1024
+DEFAULT_MAX_FILE_BYTES = 64 * MIB
+
 MAX_GUARD_TOOLS = 1000
 MAX_TOOL_NAME = 200
 MAX_TEMPLATE = 2000
@@ -119,8 +122,6 @@ _GUARD_KEYS = frozenset(
     {"tools", "expires_s", "max_calls", "token_param", "proposal", "idempotency"}
 )
 _TOKEN_PARAM = re.compile(r"[A-Za-z0-9_]{1,64}")
-MIB = 1024 * 1024
-DEFAULT_MAX_FILE_BYTES = 64 * MIB
 
 _PREFIX = "vetlayer proxy: "
 _KEEP_FORM = "is not of the form <tool>:args.<key>, <tool>:result.<key> or <tool>:error.message."
@@ -187,7 +188,8 @@ GUARD_CONFIG_ERRORS: Final = {
 
 
 class ConfigError(Exception):
-    """The config file is refused. The message is a fixed sentence picked by `key`."""
+    """The config file is refused. The message is a fixed sentence picked by `key` from
+    `CONFIG_ERRORS` or `GUARD_CONFIG_ERRORS`, with `position` written where it has a `{0}`."""
 
     def __init__(self, key: str, position: int | None = None) -> None:
         sentence = CONFIG_ERRORS[key] if key in CONFIG_ERRORS else GUARD_CONFIG_ERRORS[key]
