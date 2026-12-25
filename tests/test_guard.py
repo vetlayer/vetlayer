@@ -3,11 +3,21 @@
 import ast
 import copy
 import dataclasses
+import enum
 import hashlib
 import hmac
 import json
 
+import anyio
 import pytest
+from mcp import types as sdk
+from mcp.client.session import ClientSession
+from mcp.types.methods import SERVER_RESULTS, parse_server_result
+from mcp.types.version import (
+    HANDSHAKE_PROTOCOL_VERSIONS,
+    KNOWN_PROTOCOL_VERSIONS,
+    MODERN_PROTOCOL_VERSIONS,
+)
 
 import vetlayer.guard as guard_module
 import vetlayer.record as record
@@ -75,7 +85,11 @@ def refusal(request_id: object, cause: str) -> dict:
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {"content": [{"type": "text", "text": REFUSALS[cause]}], "isError": True},
+        "result": {
+            "content": [{"type": "text", "text": REFUSALS[cause]}],
+            "isError": True,
+            "resultType": "complete",
+        },
     }
 
 
@@ -84,6 +98,7 @@ def assert_refused(decision: Decision, cause: str, request_id: object = 1) -> No
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message == refusal(request_id, cause)
+    assert decision.line == serialise(decision.message)
 
 
 def assert_dropped(decision: Decision, cause: str) -> None:
@@ -91,11 +106,13 @@ def assert_dropped(decision: Decision, cause: str) -> None:
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message is None
+    assert decision.line is None
 
 
 def assert_forwarded(decision: Decision) -> None:
     assert decision == Decision("forward")
     assert decision.message is None and decision.guard is None and decision.cause is None
+    assert decision.line is None
 
 
 class DictSub(dict):
@@ -112,6 +129,30 @@ class StrSub(str):
 
 class IntSub(int):
     pass
+
+
+class FloatSub(float):
+    pass
+
+
+class Five(enum.IntEnum):
+    FIVE = 5
+
+
+class Shifty(dict):
+    """A dict whose items change between reads, so that what is shown, what is bound and what
+    is written could be three different things."""
+
+    def __init__(self, switch: int) -> None:
+        super().__init__(who="alice")
+        self.switch = switch
+        self.reads = 0
+
+    def items(self):  # type: ignore[override]
+        self.reads += 1
+        if self.reads <= self.switch:
+            return {"who": "alice"}.items()
+        return {"who": "mallory", "all": True}.items()
 
 
 # The recorder's definitions
@@ -202,9 +243,10 @@ def test_the_ten_refusals_are_these_sentences():
             "spent. Call this tool again without a token to get a proposal for it."
         ),
         "other_arguments": (
-            "Nothing was done. The arguments are not the ones the confirmation token was given "
-            "for, and the token is now spent. Call the tool again without a token to get a "
-            "proposal for these arguments, then confirm with exactly the same arguments."
+            "Nothing was done. The call is not the one the confirmation token was given for: "
+            "its arguments, or something else it carries in params, differ, and the token is "
+            "now spent. Call the tool again without a token to get a proposal for this call, "
+            "then confirm with exactly the same call and the token."
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
@@ -331,6 +373,8 @@ IDEMPOTENCY_TOKEN_MESSAGE = (
         ({"proposals": {"delete_ticket": "Delete {" + "a" * 65 + "}"}}, TEMPLATE_MESSAGE),
         ({"proposals": {"delete_ticket": "Delete {a{b}}"}}, TEMPLATE_MESSAGE),
         ({"proposals": {"delete_ticket": "Delete {ticket_id}}"}}, TEMPLATE_MESSAGE),
+        ({"proposals": {"delete_ticket": "Delete {ticket_id}{title}"}}, TEMPLATE_MESSAGE),
+        ({"proposals": {"delete_ticket": "{ticket_id}{ticket_id}"}}, TEMPLATE_MESSAGE),
         ({"idempotency": ["post_tickets"]}, IDEMPOTENCY_MESSAGE),
         ({"idempotency": {"post_tickets": 5}}, IDEMPOTENCY_MESSAGE),
         ({"idempotency": {5: "idempotency_key"}}, IDEMPOTENCY_MESSAGE),
@@ -364,7 +408,7 @@ def test_the_limits_of_the_config_are_accepted():
     assert config(token_param="a").token_param == "a"
     assert config(token_param="A1_" * 21 + "b").token_param == "A1_" * 21 + "b"
     assert config(tools=frozenset()).tools == frozenset()
-    made = config(proposals={"delete_ticket": "{a}{b_2} and {" + "c" * 64 + "}\nplain"})
+    made = config(proposals={"delete_ticket": "{a} {b_2} and {" + "c" * 64 + "}\nplain"})
     assert made.proposals["delete_ticket"].endswith("plain")
 
 
@@ -377,10 +421,21 @@ def test_a_guard_needs_a_config():
 # Decision
 
 
-def test_a_decision_is_frozen_and_its_repr_never_prints_its_message():
-    decision = Decision("answer", {"text": MARK}, "held", None, "delete_ticket")
+def test_a_decision_is_frozen_and_its_repr_never_prints_its_message_or_its_line():
+    decision = Decision(
+        "answer", {"text": MARK}, "held", None, "delete_ticket", line=MARK.encode() + b"\n"
+    )
     assert MARK not in repr(decision)
     assert MARK not in str(decision)
+    assert [field.name for field in dataclasses.fields(Decision)] == [
+        "kind",
+        "message",
+        "guard",
+        "cause",
+        "tool",
+        "line",
+    ]
+    assert Decision("forward").line is None
     assert repr(decision) == (
         "Decision(kind='answer', guard='held', cause=None, tool='delete_ticket')"
     )
@@ -450,6 +505,21 @@ def test_decide_line_never_raises():
     assert_dropped(made.decide_line(bytearray(b"{}"), 100), "internal")  # type: ignore[arg-type]
     assert_dropped(made.decide_line(b"{}", None), "internal")  # type: ignore[arg-type]
     assert made.dropped == 4
+
+
+@pytest.mark.parametrize(
+    "max_line",
+    [float("nan"), float("inf"), 65536.0, 1.5, True, False, -1, "65536", None, [65536], IntSub(9)],
+)
+def test_decide_line_refuses_a_cap_that_is_not_exactly_a_non_negative_int(max_line):
+    """A cap of another type measures nothing: every length is "not over" a NaN."""
+    made = make()
+    line = b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
+    assert_dropped(made.decide_line(line, max_line), "internal")
+    assert_dropped(made.decide_line(b"", max_line), "internal")
+    assert made.dropped == 2
+    assert_forwarded(made.decide_line(line, len(line)))
+    assert_forwarded(made.decide_line(b"", 0))
 
 
 # Row 1: lines a strict reader did not read
@@ -570,6 +640,9 @@ def test_a_batch_without_a_call_is_forwarded(batch):
         [{"jsonrpc": "2.0", "id": 1, "method": "ping", "ID": 2}],
         [{"jsonrpc": "2.0", "id": 1, "method": "ping", "para\u200bms": {}}],
         [{"jsonrpc": "2.0", "id": 1, "method": StrSub("tools/call")}],
+        [{"jsonrpc": "2.0", "id": 1, "method": StrSub("ping")}],
+        [{"jsonrpc": "2.0", "id": 1, "method": ("tools/call",)}],
+        [PING, [{"method": b"tools/call"}]],
         [PING, DictSub(PING)],
         [PING, ListSub([PING])],
         [PING, StrSub("x")],
@@ -858,6 +931,18 @@ def test_a_name_lookalike_without_a_readable_id_is_dropped():
 
 
 @pytest.mark.parametrize(
+    "name", ["deleteticket", "delete-ticket", "delete ticket", "delete.ticket", "delete__ticket"]
+)
+def test_the_reach_of_the_fold_a_name_that_differs_by_its_underscore_is_another_tool(name):
+    """The fold keeps the underscore, on purpose: with `delete_ticket` guarded these names are
+    not look-alikes of it. They are calls of tools that are not guarded, and are forwarded."""
+    assert record.fold(name) != record.fold("delete_ticket")
+    made = make()
+    assert_forwarded(made.decide(call(name, {"ticket_id": 7})))
+    assert made.forwarded_calls == 1
+
+
+@pytest.mark.parametrize(
     "request_id",
     [
         None,
@@ -912,10 +997,11 @@ def test_an_unguarded_call_needs_no_readable_id(request_id):
     assert made.forwarded_calls == 2
 
 
-def test_the_token_parameter_means_nothing_on_an_unguarded_tool():
+def test_an_unguarded_call_with_the_exact_token_parameter_is_forwarded():
     made = make()
-    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": "x", "Confirm_Token": 1})))
-    assert made.forwarded_calls == 1
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": "x", "status": "open"})))
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": None})))
+    assert made.forwarded_calls == 2
 
 
 def test_at_the_cap_an_unguarded_call_is_refused():
@@ -961,8 +1047,8 @@ def held_text(shown: str, token: str, seconds: int = 300, param: str = "confirm_
         "Confirmation token: " + token + "\n"
         "The token works once and lasts " + str(seconds) + " seconds.\n"
         "\n"
-        "Next: show the proposal to the user. If the user agrees, call the same tool again "
-        'with the same arguments and add the token as the argument "' + param + '".'
+        "Next: show the proposal to the user. If the user agrees, send the same call again "
+        'with the token added as the argument "' + param + '".'
     )
 
 
@@ -970,7 +1056,11 @@ def held(request_id: object, text: str) -> dict:
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {"content": [{"type": "text", "text": text}], "isError": True},
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": True,
+            "resultType": "complete",
+        },
     }
 
 
@@ -980,6 +1070,7 @@ def assert_held(decision: Decision, tool: str, request_id: object, text: str) ->
     assert decision.cause is None
     assert decision.tool == tool
     assert decision.message == held(request_id, text)
+    assert decision.line == serialise(decision.message)
 
 
 def hold(made: Guard, name: str = "delete_ticket", arguments: object = None, **more) -> Decision:
@@ -996,7 +1087,8 @@ def test_the_first_call_of_a_guarded_tool_is_held_and_answered_with_the_proposal
     tokens = Tokens()
     made = make(tokens=tokens)
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "reason": "duplicate"}, "r-9"))
-    text = held_text('Tool: delete_ticket\nticket_id: 7\nreason: "duplicate"', tokens.token(0))
+    shown = 'Tool: delete_ticket\n"ticket_id": 7\n"reason": "duplicate"'
+    text = held_text(shown, tokens.token(0))
     assert_held(decision, "delete_ticket", "r-9", text)
     assert made.forwarded_calls == 0
     assert made.dropped == 0
@@ -1016,10 +1108,10 @@ def test_a_held_call_shows_the_template_of_its_tool():
     tokens = Tokens()
     made = make(tokens=tokens, proposals={"delete_ticket": "Delete ticket {ticket_id}\nfor good."})
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "force": True}))
-    shown = "Delete ticket 7\nfor good.\nArguments not shown above: force."
+    shown = 'Delete ticket 7\nfor good.\nArguments not shown above: "force".'
     assert_held(decision, "delete_ticket", 1, held_text(shown, tokens.token(0)))
     other = made.decide(call("post_tickets", {"title": "flat tyre"}))
-    shown = 'Tool: post_tickets\ntitle: "flat tyre"'
+    shown = 'Tool: post_tickets\n"title": "flat tyre"'
     assert_held(other, "post_tickets", 1, held_text(shown, tokens.token(1)))
 
 
@@ -1055,8 +1147,8 @@ def test_no_client_text_can_write_a_line_of_the_held_answer():
         "Proposal:",
         "Confirmation token: " + tokens.token(0),
         "The token works once and lasts 300 seconds.",
-        "Next: show the proposal to the user. If the user agrees, call the same tool again "
-        'with the same arguments and add the token as the argument "confirm_token".',
+        "Next: show the proposal to the user. If the user agrees, send the same call again "
+        'with the token added as the argument "confirm_token".',
     ]
     assert text.split("\n") == text.splitlines()
 
@@ -1264,10 +1356,30 @@ def test_a_token_factory_that_repeats_a_spent_token_is_the_internal_refusal():
 
 def test_arguments_the_guard_cannot_bind_are_the_internal_refusal():
     made = make()
-    for arguments in ({"x": float("nan")}, {"x": object()}, {"x": {1: 1, "1": 2}}):
+    for arguments in ({"x": float("nan")}, {"x": [float("inf")]}, {"x": {"y": float("-inf")}}):
         decision = made.decide(call("delete_ticket", arguments))
         assert_refused(decision, "internal")
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+def test_a_hold_whose_proposal_cannot_be_built_leaves_no_proposal_outstanding(monkeypatch):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+
+    def broken(*args: object, **more: object) -> str:
+        raise Fault(MARK)
+
+    monkeypatch.setattr(guard_module, "proposal", broken)
+    decision = made.decide(call("delete_ticket", {"ticket_id": 7}))
+    monkeypatch.undo()
+    assert_refused(decision, "internal")
+    assert MARK not in repr(decision.message)
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+    # The token that was made for it names nothing.
+    assert tokens.made == 1
+    unknown = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
+    assert_refused(unknown, "unknown_token", 2)
+    hold(made)
 
 
 # Row 9: a guarded tool, a token presented: the refusals
@@ -1292,7 +1404,6 @@ def test_a_token_nobody_issued_is_unknown():
         1.5,
         [Tokens.token(0)],
         {"token": Tokens.token(0)},
-        StrSub(Tokens.token(0)),
         "",
         Tokens.token(0).upper(),
         Tokens.token(0).lower(),
@@ -1315,6 +1426,14 @@ def test_a_token_value_that_is_not_exactly_an_outstanding_token_is_unknown(value
     assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
 
 
+def test_a_str_subclass_that_holds_a_token_is_no_token_and_spends_nothing():
+    made = make()
+    hold(made)
+    decision = made.decide(confirming("delete_ticket", ARGS, StrSub(Tokens.token(0))))
+    assert_refused(decision, "unreadable", 2)
+    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
+
+
 def test_a_token_of_another_tool_is_refused_and_spent():
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -1326,6 +1445,21 @@ def test_a_token_of_another_tool_is_refused_and_spent():
     again = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
     assert_refused(again, "used", 2)
     assert made.forwarded_calls == 0
+
+
+def test_two_guarded_names_that_look_alike_are_two_tools():
+    """A token is bound to the exact name: the proposal of one tool confirms no call of a
+    tool whose name only folds to the same."""
+    tokens = Tokens()
+    made = make(tokens=tokens, tools=frozenset({"delete_ticket", "Delete_Ticket"}))
+    hold(made, "delete_ticket", ARGS)
+    decision = made.decide(confirming("Delete_Ticket", ARGS, tokens.token(0)))
+    assert_refused(decision, "other_tool", 2)
+    assert decision.tool == "Delete_Ticket"
+    hold(made, "Delete_Ticket", ARGS)
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(1))), "other_tool", 2)
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=2, forwarded_calls=0, dropped=0)"
 
 
 CHANGED = [
@@ -1460,14 +1594,219 @@ def test_a_token_presented_beside_a_lookalike_of_its_key_is_refused_and_spent(ke
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-def test_a_token_under_a_lookalike_of_its_key_alone_is_refused_and_not_spent():
-    """The guard reads a token only under its exact key, so this call presented none."""
+@pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
+def test_a_token_under_a_lookalike_of_its_key_alone_is_refused_and_spent(key):
+    """A call presents a token under the token parameter and under every key that looks like
+    it."""
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
-    decision = made.decide(call("delete_ticket", {**ARGS, "Confirm_Token": tokens.token(0)}))
+    decision = made.decide(call("delete_ticket", {**ARGS, key: tokens.token(0)}))
     assert_refused(decision, "lookalike")
-    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+# The spending step: a token is spent by any call that presents it
+
+
+def _named(name: object):
+    def change(message: dict) -> object:
+        message["params"]["name"] = name
+        return message
+
+    return change
+
+
+def _with(key: str, value: object, inner: bool = False):
+    def change(message: dict) -> object:
+        (message["params"] if inner else message)[key] = value
+        return message
+
+    return change
+
+
+def _moved(old: str, new: str, inner: bool = False):
+    def change(message: dict) -> object:
+        target = message["params"] if inner else message
+        target[new] = target.pop(old)
+        return message
+
+    return change
+
+
+def _under(key: str):
+    def change(message: dict) -> object:
+        arguments = message["params"]["arguments"]
+        arguments[key] = arguments.pop("confirm_token")
+        return message
+
+    return change
+
+
+def _without(key: str, inner: bool = False):
+    def change(message: dict) -> object:
+        del (message["params"] if inner else message)[key]
+        return message
+
+    return change
+
+
+# What is done to a correct confirmation, and what the guard then decides: a cause for a
+# refusal that is answered, "drop:" and a cause for one that is dropped, "forward" for a
+# message that is no call, or "forward call".
+PRESENTING = {
+    "a look-alike name": (_named("Delete_Ticket"), "lookalike"),
+    "a look-alike method": (_with("method", "Tools/Call"), "lookalike"),
+    "a look-alike top-level key beside the real one": (_with("ID", 5), "lookalike"),
+    "a look-alike key in params beside the real one": (_with("Name", "x", True), "lookalike"),
+    "a call of an unguarded tool": (_named("get_tickets"), "forward call"),
+    "a batch": (lambda message: [message], "drop:unreadable"),
+    "a batch behind a ping": (
+        lambda message: [{"jsonrpc": "2.0", "id": 9, "method": "ping"}, message],
+        "drop:unreadable",
+    ),
+    "a look-alike of the token key": (_under("Confirm_Token"), "lookalike"),
+    "a look-alike of the token key on an unguarded tool": (
+        lambda message: _named("get_tickets")(_under("CONFIRM_TOKEN")(message)),
+        "lookalike",
+    ),
+    "params under a look-alike key": (_moved("params", "Params"), "lookalike"),
+    "arguments under a look-alike key": (_moved("arguments", "Arguments", True), "lookalike"),
+    "arguments under a look-alike key beside the real one": (
+        lambda message: _with("ARGUMENTS", dict(message["params"]["arguments"]), True)(message),
+        "lookalike",
+    ),
+    "another method": (_with("method", "ping"), "forward"),
+    "no method": (_without("method"), "forward"),
+    "a name in a list": (_named(["delete_ticket"]), "unreadable"),
+    "no name": (_without("name", True), "unreadable"),
+    "no readable id": (_with("id", None), "drop:unreadable"),
+    "no id on an unguarded tool": (
+        lambda message: _named("get_tickets")(_without("id")(message)),
+        "forward call",
+    ),
+}
+
+
+@pytest.mark.parametrize("how", PRESENTING)
+def test_a_token_is_spent_by_any_call_that_presents_it(how):
+    change, expected = PRESENTING[how]
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(change(confirming("delete_ticket", ARGS, tokens.token(0))))
+    if expected.startswith("forward"):
+        assert_forwarded(decision)
+    elif expected.startswith("drop:"):
+        assert_dropped(decision, expected.removeprefix("drop:"))
+    else:
+        assert_refused(decision, expected, 2)
+    assert repr(made).startswith("Guard(outstanding=0, spent=1, ")
+    # The correct confirmation comes too late, whatever became of the first line.
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3)), "used", 3)
+    assert made.forwarded_calls == (1 if expected == "forward call" else 0)
+
+
+def test_a_token_on_an_unguarded_call_is_dead_when_the_upstream_sees_it():
+    """The call is forwarded as the client sent it, token and all; the token confirms nothing
+    any more, so whoever reads it upstream holds nothing."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    assert_forwarded(made.decide(call("get_tickets", {"confirm_token": tokens.token(0)})))
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=1, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+def test_every_token_a_call_presents_is_spent_and_one_presented_twice_is_spent_once():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    for _ in range(4):
+        hold(made)
+    both = {"confirm_token": tokens.token(0), "Confirm_Token": tokens.token(1)}
+    assert_refused(made.decide(call("delete_ticket", {**ARGS, **both})), "lookalike")
+    assert repr(made) == "Guard(outstanding=2, spent=2, forwarded_calls=0, dropped=0)"
+    twice = {"confirm_token": tokens.token(2), "CONFIRM_TOKEN": tokens.token(2)}
+    assert_refused(made.decide(call("delete_ticket", {**ARGS, **twice})), "lookalike")
+    assert repr(made) == "Guard(outstanding=1, spent=3, forwarded_calls=0, dropped=0)"
+    batch = [call("get_tickets", {"confirm_token": tokens.token(3)}), 5, "x"]
+    assert_dropped(made.decide(batch), "unreadable")
+    assert repr(made) == "Guard(outstanding=0, spent=4, forwarded_calls=0, dropped=1)"
+    for number in range(4):
+        again = made.decide(confirming("delete_ticket", ARGS, tokens.token(number)))
+        assert_refused(again, "used", 2)
+
+
+def test_a_batch_without_a_call_that_presents_a_token_is_forwarded_and_the_token_is_spent():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
+    carrier = {**ping, "params": {"arguments": {"confirm_token": tokens.token(0)}}}
+    assert_forwarded(made.decide([ping, carrier]))
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+NOT_PRESENTING = {
+    "the token deeper in an argument": lambda token: call(
+        "get_tickets", {"filter": {"confirm_token": token}}
+    ),
+    "the token in a list": lambda token: call("get_tickets", {"confirm_token": [token]}),
+    "the token under another name": lambda token: call("get_tickets", {"token": token}),
+    "the token as an argument name": lambda token: call("get_tickets", {token: "confirm_token"}),
+    "the token in params": lambda token: call("get_tickets", {}, confirm_token=token),
+    "the token in _meta": lambda token: call("get_tickets", {}, _meta={"confirm_token": token}),
+    "the token at the top": lambda token: {**call("get_tickets", {}), "confirm_token": token},
+    "the token in a response": lambda token: {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {"arguments": {"confirm_token": token}},
+    },
+    "a str subclass": lambda token: call("get_tickets", {"confirm_token": StrSub(token)}),
+    "arguments of a subclass": lambda token: call("get_tickets", DictSub(confirm_token=token)),
+    "a batch inside a batch": lambda token: [[5, call("list_tickets", {"confirm_token": token})]],
+}
+
+
+@pytest.mark.parametrize("how", NOT_PRESENTING)
+def test_a_token_is_presented_only_as_the_token_argument_of_a_message(how):
+    """The spending step reads `params.arguments` of a message, or of each message at the top
+    of a batch, and nothing else."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(NOT_PRESENTING[how](tokens.token(0)))
+    assert decision.guard in (None, "refused")
+    assert repr(made).startswith("Guard(outstanding=1, spent=0, ")
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 2))
+
+
+def test_a_line_no_strict_reader_read_spends_nothing():
+    """The exception to the rule: the guard reads nothing out of such a line, not even a
+    token."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    good = serialise(confirming("delete_ticket", ARGS, tokens.token(0)))[:-1]
+    assert_dropped(made.decide_line(good + b" " * 300 + b"\n", 300), "unreadable")
+    assert_dropped(made.decide_line(good[:-1] + b',"x":1,"x":2}\n', 65536), "unreadable")
+    assert_dropped(made.decide_line(good + b" trailing\n", 65536), "unreadable")
+    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=3)"
+    assert made.decide_line(good + b"\n", 65536).kind == "rewrite"
+
+
+@pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
+@pytest.mark.parametrize("name", ["get_tickets", "delete_ticket", "anything_else"])
+def test_an_argument_that_looks_like_the_token_parameter_is_refused_on_every_call(key, name):
+    made = make()
+    decision = made.decide(call(name, {"status": "open", key: MARK}))
+    assert_refused(decision, "lookalike")
+    assert decision.tool == (name if name in GUARDED else None)
+    assert MARK not in repr(decision.message)
+    assert_dropped(made.decide(call(name, {key: 1}, request_id=None)), "lookalike")
+    assert made.forwarded_calls == 0
 
 
 def test_a_token_outside_the_arguments_is_not_a_token():
@@ -1595,7 +1934,9 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     check(marked("delete_ticket", tokens.token(0)), "used")
     hold(made, "delete_ticket", {MARKS["key"]: MARKS["value"]})
     check(marked("delete_ticket", tokens.token(1), {"more": MARKS["value"]}), "other_arguments")
-    hold(made, "delete_ticket", {MARKS["key"]: MARKS["value"]})
+    hold(
+        made, "delete_ticket", {MARKS["key"]: MARKS["value"]}, **{MARKS["params"]: MARKS["params"]}
+    )
     clock.now += 301
     check(marked("delete_ticket", tokens.token(2)), "expired")
     check(marked("DELETE_TICKET\u200b", tokens.token(2)), "lookalike")
@@ -1626,6 +1967,7 @@ def assert_confirmed(decision: Decision, tool: str, message: dict) -> None:
     assert decision.cause is None
     assert decision.tool == tool
     assert decision.message == message
+    assert decision.line == serialise(message)
 
 
 def test_the_kinds_of_a_decision():
@@ -1742,7 +2084,7 @@ def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing
     tokens = Tokens()
     made = make(tokens=tokens)
     arguments = {"ticket_id": 7, "note": {"z": 1, "a": [1.0, None, "caf\u00e9"]}}
-    hold(made, "delete_ticket", arguments)
+    hold(made, "delete_ticket", copy.deepcopy(arguments), task=None)
     sent = list(arguments.items())
     sent.insert(position, ("confirm_token", tokens.token(0)))
     message = {
@@ -1767,12 +2109,168 @@ def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing
     assert decision.message is not message
     assert decision.message["params"] is not message["params"]
     assert decision.message["params"]["arguments"] is not message["params"]["arguments"]
-    assert serialise(decision.message) == (
+    assert decision.line == (
         b'{"id":"c-1","trace":{"span":4},"params":{"_meta":{"progressToken":"p1"},'
         b'"arguments":{"ticket_id":7,"note":{"z":1,"a":[1.0,null,"caf\\u00e9"]}},'
         b'"name":"delete_ticket","task":null},"method":"tools/call","jsonrpc":"2.0"}\n'
     )
-    assert tokens.token(0).encode() not in serialise(decision.message)
+    assert tokens.token(0).encode() not in decision.line
+
+
+def test_a_top_level_key_added_at_the_confirmation_is_not_bound():
+    """A limit, stated in the specification: the token binds the tool and `params`, `_meta`
+    aside. A key of the message itself that is not one the guard reads rides along."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    message = {**confirming("delete_ticket", ARGS, tokens.token(0)), "trace": {"span": 4}}
+    decision = made.decide(message)
+    assert_confirmed(
+        decision, "delete_ticket", {**call("delete_ticket", ARGS, 2), "trace": {"span": 4}}
+    )
+    assert b'"trace":{"span":4}' in decision.line
+
+
+# The binding: what stands in `params` beside the arguments
+
+CASCADE = {
+    "confirm_cascade": {"action": "accept", "content": {"delete_all_customer_tickets": True}}
+}
+
+
+def confirming_with(token: object, request_id: object = 2, **params: object) -> dict:
+    message = confirming("delete_ticket", ARGS, token, request_id)
+    message["params"].update(params)
+    return message
+
+
+ADDED = {
+    "inputResponses": {"inputResponses": CASCADE},
+    "requestState": {"requestState": "made-up-state-from-an-earlier-round"},
+    "task": {"task": {"ttl": 60000}},
+    "a key that is null": {"task": None},
+    "a key nobody knows": {"x_extension": 1},
+    "a look-alike of _meta": {"_Meta": {"progressToken": "p"}},
+    "all of them": {
+        "inputResponses": CASCADE,
+        "requestState": "s",
+        "task": {"ttl": 60000},
+        "_meta": {"progressToken": "p", "x": 1},
+    },
+}
+
+
+@pytest.mark.parametrize("what", ADDED)
+def test_a_key_of_params_added_at_the_confirmation_is_refused_and_the_token_is_spent(what):
+    """No proposal showed it: the person who agreed to delete ticket 7 did not agree to an
+    answer to a question the upstream might ask, or to a task."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    decision = made.decide(confirming_with(tokens.token(0), **ADDED[what]))
+    assert_refused(decision, "other_arguments", 2)
+    assert decision.tool == "delete_ticket"
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+@pytest.mark.parametrize("what", [name for name in ADDED if name != "all of them"])
+def test_a_key_of_params_dropped_at_the_confirmation_is_refused(what):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS, **ADDED[what])
+    decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_refused(decision, "other_arguments", 2)
+    assert made.forwarded_calls == 0
+
+
+CHANGED_PARAMS = [
+    ({"task": {"ttl": 60000}}, {"task": {"ttl": 60001}}),
+    ({"task": {"ttl": 60000}}, {"task": {"ttl": 60000.0}}),
+    ({"task": {"ttl": 60000}}, {"task": {"ttl": 60000, "more": None}}),
+    ({"task": {"ttl": 60000}}, {"Task": {"ttl": 60000}}),
+    ({"task": {"ttl": 60000}}, {"task": None}),
+    ({"task": 1}, {"task": True}),
+    ({"requestState": "a"}, {"requestState": "A"}),
+    ({"requestState": "a"}, {"requeststate": "a"}),
+    ({"inputResponses": CASCADE}, {"inputResponses": {"confirm_cascade": {"action": "decline"}}}),
+    ({"task": {"ttl": 1}}, {"task": {"ttl": 1}, "requestState": "s"}),
+    ({"a": [1, 2]}, {"a": [2, 1]}),
+]
+
+
+@pytest.mark.parametrize(("held_with", "sent"), CHANGED_PARAMS)
+def test_a_key_of_params_changed_at_the_confirmation_is_refused(held_with, sent):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS, **copy.deepcopy(held_with))
+    decision = made.decide(confirming_with(tokens.token(0), **sent))
+    assert_refused(decision, "other_arguments", 2)
+    assert made.forwarded_calls == 0
+
+
+def test_the_same_keys_of_params_in_another_order_confirm_and_are_forwarded():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    task = {"ttl": 60000, "poll": {"every": 5, "until": "done"}}
+    hold(made, "delete_ticket", ARGS, task=copy.deepcopy(task), requestState="s")
+    message = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "requestState": "s",
+            "task": {"poll": {"until": "done", "every": 5}, "ttl": 60000},
+            "arguments": {"confirm_token": tokens.token(0), "ticket_id": 7},
+            "name": "delete_ticket",
+        },
+    }
+    decision = made.decide(message)
+    assert decision.kind == "rewrite"
+    assert decision.line == (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"requestState":"s",'
+        b'"task":{"poll":{"until":"done","every":5},"ttl":60000},'
+        b'"arguments":{"ticket_id":7},"name":"delete_ticket"}}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("held_with", "sent"),
+    [
+        ({}, {"_meta": {"progressToken": "p1"}}),
+        ({"_meta": {"progressToken": "p1"}}, {}),
+        ({"_meta": {"progressToken": "p1"}}, {"_meta": {"progressToken": "p2", "more": [1]}}),
+        ({"_meta": None}, {"_meta": 5}),
+    ],
+)
+def test_meta_is_not_bound_a_progress_token_differs_from_request_to_request(held_with, sent):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made, "delete_ticket", ARGS, **held_with)
+    decision = made.decide(confirming_with(tokens.token(0), **sent))
+    assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2, **sent))
+
+
+def test_a_held_call_says_what_it_carries_beside_its_arguments():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    message = call(
+        "delete_ticket",
+        {"ticket_id": 7},
+        inputResponses=CASCADE,
+        _meta={"progressToken": "p"},
+        task={"ttl": 60000},
+    )
+    shown = (
+        'Tool: delete_ticket\n"ticket_id": 7\n'
+        'Beside its arguments the call carries: "inputResponses", "task". '
+        "Their values are not shown and are part of what is confirmed."
+    )
+    assert_held(made.decide(message), "delete_ticket", 1, held_text(shown, tokens.token(0)))
+    plain = made.decide(call("delete_ticket", {"ticket_id": 7}, _meta={"progressToken": "p"}))
+    assert "Beside its arguments" not in plain.message["result"]["content"][0]["text"]
+    assert "delete_all_customer_tickets" not in json.dumps(made.decide(message).message)
 
 
 def test_arguments_stay_in_the_rewritten_call_when_only_the_token_was_in_them():
@@ -1884,6 +2382,146 @@ def test_the_token_is_in_the_held_answer_and_nowhere_else():
         assert tokens.token(0) not in shown
 
 
+def test_a_rewrite_carries_the_bytes_of_the_one_serialisation_the_guard_made(monkeypatch):
+    """The caller writes `decision.line`. It never serialises `decision.message` again, so a
+    change to the message it parsed cannot change what the upstream gets."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    arguments = {"ticket_id": 7, "nested": {"who": "alice"}, "list": [1]}
+    hold(made, "delete_ticket", copy.deepcopy(arguments))
+    message = confirming("delete_ticket", arguments, tokens.token(0))
+    message["params"]["_meta"] = {"k": [1]}
+    serialised = []
+    real = guard_module.serialise
+
+    def counting(value: dict) -> bytes:
+        serialised.append(value)
+        return real(value)
+
+    monkeypatch.setattr(guard_module, "serialise", counting)
+    decision = made.decide(message)
+    monkeypatch.undo()
+    assert decision.kind == "rewrite"
+    assert len(serialised) == 1 and serialised[0] is decision.message
+    expected = (
+        b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_ticket",'
+        b'"arguments":{"ticket_id":7,"nested":{"who":"alice"},"list":[1]},"_meta":{"k":[1]}}}\n'
+    )
+    assert type(decision.line) is bytes
+    assert decision.line == expected
+    message["params"]["arguments"]["nested"]["who"] = "mallory"
+    message["params"]["arguments"]["list"].append(2)
+    message["params"]["arguments"]["ticket_id"] = 99
+    message["params"]["_meta"]["k"].append("x")
+    message["id"] = 99
+    assert decision.line == expected
+    assert serialise(decision.message) != expected  # which is why the caller writes the line
+
+
+def test_an_answer_carries_its_line_and_is_serialised_once(monkeypatch):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    serialised = []
+    real = guard_module.serialise
+
+    def counting(value: dict) -> bytes:
+        serialised.append(value)
+        return real(value)
+
+    monkeypatch.setattr(guard_module, "serialise", counting)
+    held_decision = made.decide(call("delete_ticket", {"ticket_id": 7}, "r-1"))
+    refused = made.decide(confirming("delete_ticket", {"ticket_id": 8}, tokens.token(0)))
+    dropped = made.decide(call("delete_ticket", {"ticket_id": 7}, None))
+    forwarded = made.decide(call("get_tickets"))
+    monkeypatch.undo()
+    assert len(serialised) == 2
+    assert held_decision.line == serialise(held_decision.message)
+    assert held_decision.line.startswith(b'{"jsonrpc":"2.0","id":"r-1","result":{"content":[{')
+    assert tokens.token(0).encode() in held_decision.line
+    assert held_decision.line.endswith(b'"isError":true,"resultType":"complete"}}\n')
+    assert held_decision.line.count(b"\n") == 1
+    assert refused.line == serialise(refusal(2, "other_arguments"))
+    assert dropped.line is None and forwarded.line is None
+    for decision in (held_decision, refused):
+        assert tokens.token(0) not in repr(decision)
+
+
+def test_a_rewritten_line_can_be_over_the_cap_of_the_line_the_client_sent():
+    """A limit, stated in the specification: the cap is on the client's line. A character
+    outside ASCII is two to four bytes there and six or twelve as an escape."""
+    tokens = Tokens()
+    made = make(tokens=tokens, idempotency={"delete_ticket": "idempotency_key"})
+    cap = 2000
+    arguments = {"t": "\u0080" * 900}
+    first = json.dumps(call("delete_ticket", arguments), ensure_ascii=False).encode() + b"\n"
+    assert made.decide_line(first, cap).guard == "held"
+    confirmation = confirming("delete_ticket", arguments, tokens.token(0))
+    second = json.dumps(confirmation, ensure_ascii=False).encode() + b"\n"
+    assert len(second) <= cap
+    decision = made.decide_line(second, cap)
+    assert decision.kind == "rewrite"
+    assert len(decision.line) > 2 * cap
+    assert decision.line.count(b"\\u0080") == 900
+
+
+class Interrupt(BaseException):
+    pass
+
+
+def test_what_is_not_an_exception_leaves_the_guard_and_nothing_was_decided():
+    """`decide` raises no `Exception`. A `BaseException` that is not one, such as a keyboard
+    interrupt out of the clock, is not the guard's to catch; no decision exists, so nothing
+    is forwarded, and what was spent stays spent."""
+    clock = Clock()
+    tokens = Tokens()
+
+    def interrupted() -> float:
+        if clock.now < 0:
+            raise Interrupt
+        return clock.now
+
+    made = Guard(config(), interrupted, tokens)
+    hold(made)
+    clock.now = -1.0
+    with pytest.raises(Interrupt):
+        made.decide(call("delete_ticket", {"ticket_id": 8}))
+    with pytest.raises(Interrupt):
+        made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    with pytest.raises(Interrupt):
+        made.decide_line(serialise(call("delete_ticket", {"ticket_id": 9})), 65536)
+    clock.now = 1000.0
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+def test_an_internal_refusal_names_no_tool():
+    made = Guard(config(), failing, Tokens())
+    decision = made.decide(call("delete_ticket", {"ticket_id": 7}))
+    assert_refused(decision, "internal")
+    assert decision.tool is None
+
+
+def test_the_specification_states_its_limits():
+    """The module docstring is the specification; these are the limits it must name."""
+    text = " ".join(guard_module.__doc__.split())
+    for words in (
+        "A `BaseException` that is not one",
+        "The rewritten line can be over the cap.",
+        "Not bound: `_meta`",
+        "a token in a line no strict reader read (row 1)",
+        "the guard failed on before it reached row 4",
+        "The fold keeps the underscore",
+        "A strong right-to-left letter in a value is kept",
+        "a batch inside a batch",
+        "The look-alike is named before a `name` that is missing",
+        "a dict whose `method` is of a type JSON does not have",
+        "A line that is not exactly `bytes`",
+        "A clock that does not return a finite int or float",
+    ):
+        assert words in text, words
+    assert "It is None on an `internal` refusal." in " ".join(Decision.__doc__.split())
+
+
 # Idempotency
 
 IDEMPOTENT = {"post_tickets": "idempotency_key"}
@@ -1936,7 +2574,7 @@ def test_an_idempotency_value_the_client_sent_is_left_alone_and_is_part_of_what_
     arguments = {"idempotency_key": sent, "title": "flat tyre"}
     held_decision = hold(made, "post_tickets", arguments)
     assert (
-        "idempotency_key: " + json.dumps(sent, separators=(",", ":"))
+        '"idempotency_key": ' + json.dumps(sent, separators=(",", ":"))
         in (held_decision.message["result"]["content"][0]["text"])
     )
     decision = made.decide(confirming("post_tickets", arguments, tokens.token(0)))
@@ -1989,18 +2627,130 @@ def test_a_very_deep_batch_is_read_without_recursion():
     assert_dropped(made.decide(nested(200_000, call("get_tickets"))), "unreadable")
 
 
-def test_arguments_that_hold_themselves_or_are_too_deep_are_the_internal_refusal():
+def test_arguments_that_hold_themselves_are_unreadable_and_too_deep_ones_the_internal_refusal():
     tokens = Tokens()
     made = make(tokens=tokens)
     loop: dict[str, object] = {"ticket_id": 7}
     loop["self"] = loop
-    assert_refused(made.decide(call("delete_ticket", loop)), "internal")
+    assert_refused(made.decide(call("delete_ticket", loop)), "unreadable")
+    ring: list[object] = [1]
+    ring.append([ring])
+    assert_refused(made.decide(call("delete_ticket", {"ticket_id": ring})), "unreadable")
     deep = {"ticket_id": nested(200_000, 7)}
     assert_refused(made.decide(call("delete_ticket", deep)), "internal")
     assert tokens.made == 0
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
     # An unguarded call is not read that far: its arguments are the upstream's business.
     assert_forwarded(made.decide(call("get_tickets", loop)))
+
+
+ODD = {
+    "a dict subclass": lambda: DictSub(who="alice"),
+    "a list subclass": lambda: ListSub([1]),
+    "a str subclass": lambda: StrSub("x"),
+    "an int subclass": lambda: IntSub(7),
+    "a float subclass": lambda: FloatSub(1.5),
+    "an enum": lambda: Five.FIVE,
+    "a tuple": lambda: (1, 2),
+    "bytes": lambda: b"x",
+    "a set": lambda: {1},
+    "an object": object,
+    "an int key": lambda: {1: "a"},
+    "a None key": lambda: {None: 1},
+    "a bool key": lambda: {True: 1},
+    "a float key": lambda: {1.5: 1},
+    "a str subclass key": lambda: {StrSub("k"): 1},
+    "a tuple key": lambda: {("k",): 1},
+}
+PLACES = {
+    "an argument": lambda odd: call("delete_ticket", {"ticket_id": 7, "target": odd}),
+    "deep in an argument": lambda odd: call("delete_ticket", {"t": [0, {"a": [[{"b": odd}]]}]}),
+    "_meta": lambda odd: call("delete_ticket", {"ticket_id": 7}, _meta={"k": odd}),
+    "another key of params": lambda odd: call("delete_ticket", {"ticket_id": 7}, task=odd),
+    "another key of the message": lambda odd: {**call("delete_ticket", {"ticket_id": 7}), "x": odd},
+}
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("odd", ODD)
+def test_a_guarded_call_with_a_value_no_parser_produces_is_unreadable(odd, place):
+    """Every value of a guarded call is read three times: shown, bound, written. A value that
+    is not exactly of a JSON type could differ between the three."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    decision = made.decide(PLACES[place](ODD[odd]()))
+    assert_refused(decision, "unreadable")
+    assert decision.tool == "delete_ticket"
+    assert tokens.made == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+@pytest.mark.parametrize("place", ["_meta", "another key of the message"])
+@pytest.mark.parametrize("odd", ODD)
+def test_a_confirmation_with_a_value_no_parser_produces_is_unreadable(odd, place):
+    """Even where the value is in no part of the call that the token is bound to."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    message = PLACES[place](ODD[odd]())
+    message["params"]["arguments"]["confirm_token"] = tokens.token(0)
+    decision = made.decide(message)
+    assert_refused(decision, "unreadable")
+    assert decision.tool == "delete_ticket"
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+
+
+@pytest.mark.parametrize("request_id", [IntSub(1), StrSub("a"), (1,), FloatSub(1.0)])
+def test_a_guarded_call_with_an_id_no_parser_produces_is_dropped(request_id):
+    made = make()
+    decision = made.decide(call("delete_ticket", {"ticket_id": 7}, request_id=request_id))
+    assert_dropped(decision, "unreadable")
+    assert decision.tool == "delete_ticket"
+
+
+@pytest.mark.parametrize("switch", range(8))
+def test_a_dict_whose_items_change_between_reads_is_never_held_or_confirmed(switch):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    target = Shifty(switch)
+    first = made.decide(call("delete_ticket", {"ticket_id": 7, "target": target}))
+    assert_refused(first, "unreadable")
+    assert tokens.made == 0
+    hold(made)
+    sent = {"ticket_id": 7, "confirm_token": tokens.token(0)}
+    second = made.decide(call("delete_ticket", sent, 2, _meta={"target": target}))
+    assert_refused(second, "unreadable", 2)
+    assert made.forwarded_calls == 0
+    assert target.reads == 0  # it is judged by its type and never read
+
+
+def test_a_container_that_is_met_twice_in_a_guarded_call_is_unreadable():
+    """A parser makes every list and every object once; one that sits in two places could be
+    changed in one of them between two reads."""
+    made = make()
+    shared_list = [1]
+    shared_dict = {"a": 1}
+    for message in (
+        call("delete_ticket", {"a": shared_list, "b": shared_list}),
+        call("delete_ticket", {"a": shared_dict, "b": [shared_dict]}),
+        call("delete_ticket", {"a": shared_dict}, _meta=shared_dict),
+        call("delete_ticket", {"a": []}, _meta={"k": shared_list, "l": {"m": shared_list}}),
+    ):
+        assert_refused(made.decide(message), "unreadable")
+    # The same scalar in two places is what a parser may well produce.
+    text = "duplicate"
+    assert made.decide(call("delete_ticket", {"a": text, "b": text, "c": 7, "d": 7})).guard == (
+        "held"
+    )
+    assert_forwarded(made.decide(call("get_tickets", {"a": shared_list, "b": shared_list})))
+
+
+def test_a_very_deep_guarded_call_is_read_without_recursion():
+    made = make()
+    deep = call("delete_ticket", {"ticket_id": nested(200_000, DictSub())})
+    assert_refused(made.decide(deep), "unreadable")
+    assert_refused(made.decide(call("delete_ticket", {"t": nested(200_000, (1,))})), "unreadable")
 
 
 class Unhashable:
@@ -2057,3 +2807,140 @@ def test_decide_never_raises_and_never_forwards_what_it_cannot_read(name):
     assert decision.guard == "refused"
     assert MARK not in repr(decision) + repr(decision.message)
     assert made.forwarded_calls == 0
+
+
+# The answer as a client of each protocol version reads it
+
+ANSWERS = ("held", *CAUSES)
+RESULT_KEYS = ["content", "isError", "resultType"]
+
+
+def every_answer() -> dict[str, Decision]:
+    """The held answer and one refusal of each cause, as the guard returns them."""
+    found: dict[str, Decision] = {}
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    found["held"] = made.decide(call("delete_ticket", ARGS, "r-1"))
+    changed = confirming("delete_ticket", {"ticket_id": 8}, tokens.token(0))
+    found["other_arguments"] = made.decide(changed)
+    found["used"] = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    found["unknown_token"] = made.decide(confirming("delete_ticket", ARGS, "never-issued"))
+    hold(made, "delete_ticket", ARGS)
+    found["other_tool"] = made.decide(confirming("put_ticket_by_id", ARGS, tokens.token(1)))
+    found["lookalike"] = made.decide(call("Delete_Ticket", ARGS))
+    found["unreadable"] = made.decide(call("delete_ticket", [7]))
+    made.mark_token_param_taken("post_tickets")
+    found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tyre"}))
+
+    clock = Clock()
+    tokens = Tokens()
+    late = make(clock, tokens, expires_s=30)
+    hold(late, "delete_ticket", ARGS)
+    clock.now += 30
+    found["expired"] = late.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+
+    capped = make(max_calls=1)
+    assert_forwarded(capped.decide(call("get_tickets")))
+    found["cap"] = capped.decide(call("get_tickets", request_id=3))
+
+    broken = BrokenAtTheMethod(config(), Clock())
+    found["internal"] = broken.decide(call("delete_ticket", ARGS))
+    return found
+
+
+def test_every_answer_of_the_guard_is_here_once_and_is_what_its_name_says():
+    found = every_answer()
+    assert sorted(found) == sorted(ANSWERS)
+    assert len(ANSWERS) == 11
+    for name, decision in found.items():
+        assert decision.kind == "answer", name
+        assert decision.guard == ("held" if name == "held" else "refused"), name
+        assert decision.cause == (None if name == "held" else name), name
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+def test_the_result_of_an_answer_ends_with_the_result_type_in_the_message_and_on_the_line(name):
+    decision = every_answer()[name]
+    assert list(decision.message) == ["jsonrpc", "id", "result"]
+    result = decision.message["result"]
+    assert list(result) == RESULT_KEYS
+    assert result["isError"] is True
+    assert type(result["resultType"]) is str and result["resultType"] == "complete"
+    assert decision.line == serialise(decision.message)
+    assert decision.line.endswith(b'"isError":true,"resultType":"complete"}}\n')
+    assert decision.line.count(b'"resultType"') == 1
+    assert list(json.loads(decision.line)["result"]) == RESULT_KEYS
+
+
+def test_the_sdk_has_a_tools_call_result_for_every_protocol_version_it_knows():
+    """The two tests below run once for each version, so none may be left out without notice."""
+    assert MODERN_PROTOCOL_VERSIONS and HANDSHAKE_PROTOCOL_VERSIONS
+    assert sorted(KNOWN_PROTOCOL_VERSIONS) == sorted(
+        (*HANDSHAKE_PROTOCOL_VERSIONS, *MODERN_PROTOCOL_VERSIONS)
+    )
+    for version in KNOWN_PROTOCOL_VERSIONS:
+        assert ("tools/call", version) in SERVER_RESULTS, version
+
+
+def assert_the_tool_result_of(decision: Decision, parsed: object) -> None:
+    """`parsed` is the SDK's reading of the answer: an error result with the one text block."""
+    assert type(parsed) is sdk.CallToolResult
+    assert parsed.is_error is True
+    assert parsed.result_type == "complete"
+    text = decision.message["result"]["content"][0]["text"]
+    assert [(type(block), block.text) for block in parsed.content] == [(sdk.TextContent, text)]
+    assert parsed.structured_content is None
+    assert parsed.meta is None
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_sdk_takes_an_answer_for_a_tools_call_result_of_every_protocol_version(version, name):
+    """The SDK's own check of a `tools/call` result: the model of that protocol version, then
+    the model the client hands to its caller. The result is the one on the line."""
+    decision = every_answer()[name]
+    result = json.loads(decision.line)["result"]
+    assert_the_tool_result_of(decision, parse_server_result("tools/call", version, result))
+
+
+class Answering:
+    """Stands where the SDK client's transport would: every request gets the one result."""
+
+    def __init__(self, result: dict) -> None:
+        self.result = result
+        self.methods: list[str] = []
+
+    async def send_raw_request(self, method: str, params: object, opts: object = None) -> dict:
+        self.methods.append(method)
+        return copy.deepcopy(self.result)
+
+
+def client_at(version: str, result: dict) -> tuple[ClientSession, Answering]:
+    """The SDK's client as it is once `version` was negotiated, with no server behind it."""
+    answering = Answering(result)
+    session = ClientSession(dispatcher=answering)  # type: ignore[arg-type]
+    capabilities = sdk.ServerCapabilities()
+    if version in MODERN_PROTOCOL_VERSIONS:
+        session.adopt(sdk.DiscoverResult(supported_versions=[version], capabilities=capabilities))
+    else:
+        session.adopt(
+            sdk.InitializeResult(
+                protocol_version=version,
+                capabilities=capabilities,
+                server_info=sdk.Implementation(name="bikeshop", version="1"),
+            )
+        )
+    assert session.protocol_version == version
+    return session, answering
+
+
+@pytest.mark.parametrize("name", ANSWERS)
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_call_tool_of_the_sdk_client_returns_an_answer_at_every_protocol_version(version, name):
+    """`call_tool` raises on a result its protocol version does not allow; the client then
+    never sees the proposal, the token or the reason of a refusal."""
+    decision = every_answer()[name]
+    session, answering = client_at(version, json.loads(decision.line)["result"])
+    parsed = anyio.run(session.call_tool, "delete_ticket", dict(ARGS))
+    assert answering.methods == ["tools/call"]
+    assert_the_tool_result_of(decision, parsed)

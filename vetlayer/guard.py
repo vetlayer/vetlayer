@@ -13,70 +13,112 @@ session and to one caller: it is not thread-safe.
 
 The guard fails closed. A line it cannot decide is not forwarded, and an exception anywhere in
 it is a refusal (`internal`), never a forward. No part of an exception is written anywhere.
+"An exception" is an `Exception`: `decide` and `decide_line` raise none. A `BaseException`
+that is not one (a `KeyboardInterrupt` or a `SystemExit` out of the clock or the token
+factory) is not caught and leaves the guard; the caller that lets it pass must not forward the
+line.
+
+What the guard is given is checked like what a client sends. A line that is not exactly
+`bytes`, and a line cap that is not exactly an int of 0 or more, give the `internal` drop. A
+clock that does not return a finite int or float, and a token factory that does not return a
+str of 1 to 256 of `[A-Za-z0-9_-]` that is neither outstanding nor remembered as spent, give
+the `internal` refusal of the call that needed them.
 
 The decision
 ============
 
 The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
 refuses one thing and passes whatever it is not about, so no check does the work of another,
-and a call is forwarded only when every check on its way passed. No flag, option or setting
-turns a check off. The rows, in order:
+and a call is forwarded only when every check on its way passed. One of them,
+`_check_single_use`, refuses nothing itself: it is the step that spends a presented token. No
+flag, option or setting turns a check off. The rows, in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
-   have) is dropped, cause `unreadable`. No id is read out of such a line. `BLANK` is forwarded.
+   have) is dropped, cause `unreadable`. No id is read out of such a line, and no token.
+   `BLANK` is forwarded.
 2. A bare JSON scalar is forwarded.
-3. A batch (a `list`) is dropped, cause `unreadable`, when any element, at any depth of nested
-   lists, is a dict with a look-alike of a top-level key or a `method` that is or looks like
-   `tools/call`, or is a value no parser produces (a type JSON does not have, a list met
-   twice). Any other batch is forwarded. A batch is never answered and never rewritten.
-4. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
+3. A batch (a `list`): first the spending step of row 4 runs for every element at the top of
+   the batch. Then the batch is dropped, cause `unreadable`, when any element, at any depth of
+   nested lists, is a dict with a look-alike of a top-level key or a `method` that is or looks
+   like `tools/call`, or a dict whose `method` is of a type JSON does not have, or is a value
+   no parser produces (a type JSON does not have, a list met twice). Any other batch is
+   forwarded. A batch is never answered and never rewritten.
+4. The spending step. A token is spent by any message that presents it, whatever the message
+   is and whatever becomes of it: accepted, refused, dropped or forwarded. A message presents
+   a token when it is exactly a dict and the token stands in it under `params`, then
+   `arguments`, then the token parameter, each of the three spelled exactly or as a
+   look-alike, the first two being exactly dicts and the token exactly a str. Every
+   outstanding proposal whose token is presented is spent now, before anything else is
+   decided. So a token is spent by a call of a tool that is not guarded (the call is then
+   forwarded with a token that is dead), by a call with a look-alike name, method or key, by a
+   message of another method, and by a message at the top of a batch. A token anywhere else
+   in a message is not presented: deeper inside an argument, outside `arguments`, in a batch
+   inside a batch.
+5. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
    being it is refused, cause `lookalike`.
-5. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`. A
-   message with any other `method`, or with none, is forwarded: the guard reads `tools/call`
-   and nothing else, so responses, notifications and every other request pass.
-6. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
+6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`,
+   and so is a `method` of a type JSON does not have. A message with any other `method`, or
+   with none, is forwarded: the guard decides `tools/call` and nothing else, so responses,
+   notifications and every other request pass.
+7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
-   `params` has a key that looks like `name` or `arguments` without being it. Absent arguments
-   are `{}`.
-7. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
+   `params` has a key that looks like `name` or `arguments` without being it. The look-alike
+   is named before a `name` that is missing or of another type. Absent arguments are `{}`.
+8. A `name` that looks like a guarded name without being it is refused, cause `lookalike`. So
    an unguarded tool whose name folds to a guarded name cannot be called while the guard is on.
-8. A call of a tool that is not guarded is refused, cause `cap`, when the session has forwarded
-   `max_calls` calls; otherwise it is counted and forwarded as the bytes the client sent. It
-   needs no readable id.
-9. A call that names a guarded tool exactly:
+9. A call that names a guarded tool exactly is refused, cause `unreadable`, when a value
+   anywhere in the message, at any depth, is not exactly a dict with keys that are exactly
+   str, a list, a str, an int, a float, a bool or None, or when a dict or list is met twice.
+   No parser produces either, and the guard reads a guarded call three times (to show it, to
+   bind it and to write it), so each read must give the same.
+10. A call, guarded or not, with an argument that looks like the token parameter without
+    being it is refused, cause `lookalike`. A call of a tool that is not guarded may carry the
+    token parameter itself.
+11. A call of a tool that is not guarded is refused, cause `cap`, when the session has
+    forwarded `max_calls` calls; otherwise it is counted and forwarded as the bytes the client
+    sent. It needs no readable id.
+12. A call that names a guarded tool exactly:
 
-   a. When the value of the token parameter is exactly a str and is the token of an outstanding
-      proposal, that proposal is spent now, before anything else is decided: a token is spent by
-      any call that presents it, accepted or refused. A token is read only from the token
-      parameter of `arguments`.
-   b. An argument that looks like the token parameter without being it: `lookalike`.
-   c. No readable id: the line is dropped, cause `unreadable`.
-   d. The cap is reached: `cap`.
-   e. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
-   f. No token parameter among the arguments: the call is held. The guard makes a token, keeps
-      it with the tool, the digest of the arguments and the time, and answers the client with
-      the proposal and the token. At most 32 proposals are outstanding; the oldest goes, and its
-      token is then unknown, not used. A held call does not count toward the cap.
-   g. The value is not the token of an outstanding proposal: `used` when it is a str whose
-      SHA-256 is in the memory of spent tokens, else `unknown_token`.
-   h. The proposal was made for another tool: `other_tool`.
-   i. The proposal was made for other arguments: `other_arguments`.
-   j. The proposal is `expires_s` old or older on the clock: `expired`.
-   k. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
+    a. No readable id: the line is dropped, cause `unreadable`.
+    b. The cap is reached: `cap`.
+    c. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
+    d. No token parameter among the arguments: the call is held. The guard makes a token,
+       keeps it with the tool, the digest of what it is bound to and the time, and answers
+       the client with the proposal and the token. At most 32 proposals are outstanding; the
+       oldest goes, and its token is then unknown, not used. A held call does not count
+       toward the cap. A hold that fails on the way (the clock, the token, the proposal)
+       leaves no proposal behind.
+    e. The value of the token parameter is not the token of a proposal that was outstanding
+       when the call arrived: `used` when it is a str whose SHA-256 is in the memory of spent
+       tokens, else `unknown_token`.
+    f. The proposal was made for another tool: `other_tool`.
+    g. The proposal was made for other arguments, or for other keys of `params` beside them
+       (see "The binding"): `other_arguments`.
+    h. The proposal is `expires_s` old or older on the clock: `expired`.
+    i. Otherwise the call is confirmed: it is counted and forwarded, rewritten.
+
+    A token the call presents was spent by row 4 before this row began, so every refusal
+    in it, and a fault in it, costs the token.
+
+Two things are not spent, because nothing is read out of them: a token in a line no strict
+reader read (row 1), and a token in a message the guard failed on before it reached row 4.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
-all fold away. Every value read from a message is judged by its exact type, never as an
-instance of a subclass.
+all fold away. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
+Every value read from a message is judged by its exact type, never as an instance of a
+subclass.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
 answer to a refusal and to a held call is a JSON-RPC response with the request's id and a tool
 result: one text block and `isError` true, because nothing was done, and because a client that
 checks a successful result against the tool's output schema skips that check for an error
-result. The text of a refusal is one fixed entry of `REFUSALS`; it says what to do next and
-never repeats anything the client sent.
+result. The result ends with `"resultType": "complete"`, because from protocol version
+2026-07-28 on MCP requires that key of every result and a client rejects a result without it,
+while a client of an earlier version ignores the key. The text of a refusal is one fixed entry
+of `REFUSALS`; it says what to do next and never repeats anything the client sent.
 
 Tokens
 ======
@@ -88,16 +130,28 @@ or a refusal. A presented value is compared with every outstanding token with
 tokens, at most 256, oldest out; a token that left it, was pushed out while outstanding, or
 was never issued is `unknown_token`.
 
+A token works once. It is spent by the first message that presents it (row 4), not by the
+call it confirms, so there is no second presentation that could find it outstanding.
+
 The binding
 ===========
 
-A token is bound to the tool name and to the SHA-256 of the canonical JSON of the arguments
-without the token parameter: `json.dumps(arguments, sort_keys=True, separators=(",", ":"),
-ensure_ascii=True, allow_nan=False)`. `parse_message` has already refused repeated keys,
-numbers JSON cannot say and lone surrogates, so the value is what a strict reader sees. The
-order of keys is not part of the arguments. `1` and `1.0` are different arguments, and so are
-`true` and `1`. Nothing else of the call is bound: not its id, not `_meta`, not any other key
-of `params` or of the message.
+A token is bound to the tool name, exactly as configured, and to the SHA-256 of the canonical
+JSON of two things: the arguments without the token parameter, and every key of `params` with
+its value, except `name`, `arguments` and `_meta`. The canonical JSON is `json.dumps({"arguments":
+..., "params": ...}, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+allow_nan=False)`. It is computed when the call is held and again when it is confirmed, and a
+confirmation that differs in either part is `other_arguments`.
+
+So what a client sends beside the arguments (`task`, `inputResponses`, `requestState`, a key
+the protocol does not know) cannot be added, dropped or changed between the proposal and the
+confirmation. `parse_message` has already refused repeated keys, numbers JSON cannot say and
+lone surrogates, so the value is what a strict reader sees. The order of keys is not part of
+what is bound. `1` and `1.0` are different values, and so are `true` and `1`.
+
+Not bound: `_meta`, because a progress token differs from request to request; the id; and the
+keys of the message itself beside `jsonrpc`, `id`, `method` and `params`. Those ride along on
+the confirmed call as the client sent them.
 
 The forwarded line
 ==================
@@ -109,26 +163,35 @@ the first 32 hex characters of the SHA-256 of the token (UTF-8). A value the cli
 is left alone; it is an argument like any other and so part of the digest. Every other key of
 the message and of `params` is kept, in the client's order, and `arguments` is present even
 when it is then empty. The client's message is not changed; the rewritten one is made of new
-dicts.
+dicts, and shares its nested values with the client's.
 
 The bytes are `serialise(message)`: `json.dumps(message, ensure_ascii=True, separators=(",",
 ":"), allow_nan=False).encode("ascii") + b"\\n"`. One line of printable ASCII, keys in the order
-held, no white space between tokens, every other character as a `\\uXXXX` escape. What the
-upstream receives is made from the same parsed values the digest covers, so a number is written
-as Python writes the parsed value (`1.10` arrives as `1.1`), and the line can be longer than
-the one the client sent.
+held, no white space between tokens, every other character as a `\\uXXXX` escape. The guard
+serialises once and hands the bytes over as `Decision.line`; the caller writes those bytes and
+does not serialise again. What the upstream receives is made from the same parsed values the
+digest covers, so a number is written as Python writes the parsed value (`1.10` arrives as
+`1.1`).
+
+The rewritten line can be over the cap. The cap of `decide_line` is on the line the client
+sent; a character outside ASCII takes 2 to 4 bytes there and 6 or 12 as an escape, and the
+idempotency value adds its own, so a line that was within the cap can come out several times
+as long. A caller whose upstream has a limit of its own measures `Decision.line`.
 
 The held answer and the proposal
 ================================
 
 The text of a held answer says, in this order: that nothing was done; the proposal; the token;
-how many seconds it lasts; and what to do next (show the proposal to the user, then call the
-same tool again with the same arguments and the token in the token parameter, which is named).
+how many seconds it lasts; and what to do next (show the proposal to the user, then send the
+same call again with the token added as the token parameter, which is named). "The same call"
+is what the token is bound to: the tool, the arguments and whatever else the call carries in
+`params`, `_meta` aside.
 Every line of the proposal is indented, so no client text starts a line at the margin, where
 the guard's own lines are.
 
-See `proposal` for what a person is shown: client text is cut and cleaned first, what is left
-out is stated, and no text is ever evaluated.
+See `proposal` for what a person is shown: client text is cut and cleaned first, an argument
+name is a JSON string wherever it stands, what is left out is stated, what the call carries
+beside its arguments is named, and no text is ever evaluated.
 
 What the guard does not do
 ==========================
@@ -136,10 +199,19 @@ What the guard does not do
 - It cannot make an agent ask its user. A client can confirm by itself; what the guard gives is
   two calls, a proposal to show, and a token that ties them.
 - It guards names. A tool that is not on the list passes, whatever it does.
-- It reads only `tools/call`. Every other method is relayed.
+- It decides only `tools/call`. Every other method is relayed.
 - It reads a line as `parse_message` does and takes a look-alike to be what `fold` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
-  loosely than `fold`, reads lines the guard did not.
+  loosely than `fold`, reads lines the guard did not. The fold keeps the underscore: with
+  `delete_ticket` guarded, `deleteticket` and `delete-ticket` are names of other tools.
+- It does not bind `_meta`, the id, or a key of the message beside the four it reads; a
+  confirmation may differ from the held call in those.
+- It does not show the values of what a call carries beside its arguments; the proposal names
+  those keys and binds their values.
+- It does not reorder text for display. A strong right-to-left letter in a value is kept, and a
+  display that orders text by direction can show the digits and punctuation beside it in
+  another order than the value has.
+- It does not hold the rewritten line to the cap of the line the client sent.
 - It does not check a config that came from a file; `GuardConfig` refuses only what would make
   the guard unsound.
 """
@@ -151,7 +223,7 @@ import math
 import re
 import secrets
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -205,9 +277,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
             "spent. Call this tool again without a token to get a proposal for it."
         ),
         "other_arguments": (
-            "Nothing was done. The arguments are not the ones the confirmation token was given "
-            "for, and the token is now spent. Call the tool again without a token to get a "
-            "proposal for these arguments, then confirm with exactly the same arguments."
+            "Nothing was done. The call is not the one the confirmation token was given for: "
+            "its arguments, or something else it carries in params, differ, and the token is "
+            "now spent. Call the tool again without a token to get a proposal for this call, "
+            "then confirm with exactly the same call and the token."
         ),
         "lookalike": (
             "Nothing was done. A key, the method or the tool name in this request looks like "
@@ -241,11 +314,13 @@ MAX_SPENT = 256
 MAX_VALUE_CHARS = 200
 MAX_PROPOSAL_CHARS = 4000
 MAX_TEMPLATE_CHARS = 3000
+MAX_BESIDE_CHARS = 500
 
 _CALL = "tools/call"
 _CALL_FOLDED = fold(_CALL)
 _MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
 _PARAMS_KEYS = ("name", "arguments")
+_UNBOUND_PARAMS = ("name", "arguments", "_meta")
 _JSON_TYPES = (dict, list, str, int, float, bool, type(None))
 _JSON_SCALARS = (str, int, float, bool, type(None))
 _WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
@@ -275,6 +350,15 @@ def _member(mapping: object, key: str) -> Any:
     return _ABSENT
 
 
+def _alike(mapping: object, name: str) -> list[Any]:
+    """The values of `mapping` under `name` and under every key that looks like it, when
+    `mapping` is exactly a dict; else none."""
+    if type(mapping) is not dict:
+        return []
+    folded = fold(name)
+    return [value for key, value in mapping.items() if type(key) is str and fold(key) == folded]
+
+
 def _readable_id(message: object) -> bool:
     """True when `message` is exactly a dict with an id that pairing accepts."""
     return id_kind(_member(message, "id")) is not None
@@ -284,7 +368,9 @@ def _scan(template: str) -> tuple[tuple[bool, str], ...]:
     """The parts of a template, in order: `(False, text)` and `(True, placeholder name)`.
 
     A placeholder is `{`, 1 to 64 of `[A-Za-z0-9_]`, `}`. Nothing else is syntax. A `{` that
-    does not start a placeholder, or a `}` that does not end one, raises `ValueError`.
+    does not start a placeholder, or a `}` that does not end one, raises `ValueError`, and so
+    does a placeholder that follows another with no text between them: `{a}{b}` would show 1
+    and 23 as it shows 12 and 3.
     """
     parts: list[tuple[bool, str]] = []
     text: list[str] = []
@@ -299,6 +385,8 @@ def _scan(template: str) -> tuple[tuple[bool, str], ...]:
             if text:
                 parts.append((False, "".join(text)))
                 text = []
+            elif parts:
+                raise ValueError(_BAD_TEMPLATE)
             parts.append((True, name))
             index = end + 1
         elif char == "}":
@@ -338,7 +426,8 @@ class GuardConfig:
     The constructor checks nothing a file would need checked; it refuses, with a `ValueError`
     whose message is fixed, what would make the guard unsound: a value of the wrong type, a
     template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
-    of `[A-Za-z0-9_]`, an idempotency parameter that is the token parameter or looks like it,
+    of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
+    that is the token parameter or looks like it,
     an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings are copied and
     cannot be changed afterwards.
     """
@@ -382,15 +471,36 @@ _REPLACED_NOTE = "Characters that cannot be shown were replaced with " + _BOX + 
 _NOT_GIVEN = "[not given]"
 
 
+# Characters that show as nothing or as a blank and are not of a category `C`: the combining
+# grapheme joiner, the Hangul fillers, two Khmer inherent vowels, the Mongolian variation
+# selectors and vowel separator, the blank Braille pattern and the variation selectors.
+_UNSEEN = frozenset(
+    {
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        *range(0x180B, 0x1810),
+        0x2800,
+        0x3164,
+        *range(0xFE00, 0xFE10),
+        0xFFA0,
+        *range(0xE0100, 0xE01F0),
+    }
+)
+
+
 def _clean(text: str, keep: str = "") -> str:
     """`text` with every character a person cannot be shown safely replaced by U+FFFD: those
     whose Unicode category starts with `C` (controls, format characters such as directional
-    overrides and zero-width characters, surrogates, private use, unassigned) and the line and
-    paragraph separators. Characters in `keep` are left alone."""
+    overrides and zero-width characters, surrogates, private use, unassigned), the line and
+    paragraph separators, and the characters of `_UNSEEN`, which show as nothing or as a
+    blank. Characters in `keep` are left alone."""
     out: list[str] = []
     for char in text:
         category = unicodedata.category(char)
-        unshowable = category[0] == "C" or category in ("Zl", "Zp")
+        unshowable = category[0] == "C" or category in ("Zl", "Zp") or ord(char) in _UNSEEN
         out.append(_BOX if unshowable and char not in keep else char)
     return "".join(out)
 
@@ -421,19 +531,29 @@ def _json(value: object) -> str:
     )
 
 
-def proposal(config: GuardConfig, tool: str, arguments: dict[str, Any]) -> str:
-    """What a person is shown for a held call of `tool` with `arguments`.
+def proposal(
+    config: GuardConfig, tool: str, arguments: dict[str, Any], *, beside: Iterable[str] = ()
+) -> str:
+    """What a person is shown for a held call of `tool` with `arguments`. `beside` are the
+    names of what the call carries in `params` beside its arguments.
 
     Client text is shown to a person here, so it is cut and cleaned first. A value is rendered
     as compact JSON with sorted keys, cut at 200 characters with the number left out stated,
-    and cleaned: every character whose Unicode category starts with `C`, and every line or
-    paragraph separator, becomes U+FFFD. JSON has already escaped the ASCII controls, so a
-    newline inside a value is the two characters of its escape. An argument name and the tool
-    name are cut and cleaned the same way, without the JSON.
+    and cleaned: every character whose Unicode category starts with `C`, every line or
+    paragraph separator, and every filler, variation selector or blank that shows as nothing
+    becomes U+FFFD. JSON has already escaped the ASCII controls, so a newline inside a value
+    is the two characters of its escape. An argument name is rendered as a JSON string, cut
+    and cleaned the same way, so it starts with a quotation mark wherever it stands and cannot
+    read as words of the guard. The tool name, which is a configured one, is cut and cleaned
+    without the JSON.
 
     Without a template for the tool: a first line with the tool name, then one line per
-    top-level argument, `name: value`, in the client's order, or a line that says there are no
-    arguments.
+    top-level argument, `"name": value`, in the client's order, or a line that says there are
+    no arguments.
+
+    Letters are shown as they are. A strong right-to-left letter is kept, and a display that
+    orders text by direction can then show what stands beside it (digits, punctuation) in
+    another order than the one it has in the value.
 
     With a template: the text of the template, each `{name}` replaced by the rendered value of
     the top-level argument `name`, or by fixed words when the call has none. The template's own
@@ -442,49 +562,89 @@ def proposal(config: GuardConfig, tool: str, arguments: dict[str, Any]) -> str:
     never read again as a template, and no text is ever given to `str.format`, to `%` or to
     any other evaluation.
 
+    When the call carries anything beside its arguments, one line after the arguments (after
+    the line of arguments not shown, when there is one) names those keys, as JSON strings
+    like argument names, and says that their values are not shown and are part of what is
+    confirmed. The line is at most 500 characters; the names that do not fit are counted.
+
     The whole proposal is at most 4,000 characters. A proposal that left anything out says so:
     a cut value or name says how many characters, the lines say how many arguments are not
     shown or not named, and a last line says that characters were replaced.
     """
     if type(arguments) is not dict or any(type(name) is not str for name in arguments):
         raise TypeError("arguments are a dict with string keys")
+    names = list(beside)
+    if any(type(name) is not str for name in names):
+        raise TypeError("the names of what a call carries beside its arguments are strings")
+    carried, in_carried = _beside(names)
     template = config.proposals.get(tool)
     if template is None:
-        return _listed(tool, arguments)
-    return _templated(_scan(template), arguments)
+        return _listed(tool, arguments, carried, in_carried)
+    return _templated(_scan(template), arguments, carried, in_carried)
 
 
-def _tail(not_shown: int, replaced: bool) -> list[str]:
+def _beside(names: list[str]) -> tuple[list[str], bool]:
+    """The line that names what a call carries beside its arguments, as a list of one line or
+    of none, and whether a character of a name was replaced. Names are added while the line
+    stays within MAX_BESIDE_CHARS; the rest are counted."""
+    if not names:
+        return [], False
+    named: list[str] = []
+    replaced = False
+    for index, name in enumerate(names):
+        piece, in_name = _piece(_json(name))
+        if len(_beside_line([*named, piece], len(names) - index - 1)) > MAX_BESIDE_CHARS:
+            break
+        named.append(piece)
+        replaced = replaced or in_name
+    return [_beside_line(named, len(names) - len(named))], replaced
+
+
+def _beside_line(named: list[str], not_named: int) -> str:
+    line = "Beside its arguments the call carries: " + ", ".join(named) + "."
+    if not_named:
+        line += " More not named: " + str(not_named) + "."
+    return line + " Their values are not shown and are part of what is confirmed."
+
+
+def _tail(not_shown: int, carried: list[str], replaced: bool) -> list[str]:
     """The closing lines of a proposal without a template."""
     lines = []
     if not_shown:
         lines.append("Arguments not shown: " + str(not_shown) + ".")
+    lines.extend(carried)
     if replaced:
         lines.append(_REPLACED_NOTE)
     return lines
 
 
-def _listed(tool: str, arguments: dict[str, Any]) -> str:
-    head, replaced = _piece(tool)
+def _listed(tool: str, arguments: dict[str, Any], carried: list[str], replaced: bool) -> str:
+    head, in_head = _piece(tool)
+    replaced = replaced or in_head
     lines = ["Tool: " + head]
     if not arguments:
-        return "\n".join([*lines, "No arguments.", *_tail(0, replaced)])
+        return "\n".join([*lines, "No arguments.", *_tail(0, carried, replaced)])
     length = len(lines[0])
     for index, (name, value) in enumerate(arguments.items()):
-        shown_name, in_name = _piece(name)
+        shown_name, in_name = _piece(_json(name))
         shown_value, in_value = _piece(_json(value))
         line = shown_name + ": " + shown_value
         with_line = replaced or in_name or in_value
-        closing = _tail(len(arguments) - index - 1, with_line)
+        closing = _tail(len(arguments) - index - 1, carried, with_line)
         if length + 1 + len(line) + sum(1 + len(item) for item in closing) > MAX_PROPOSAL_CHARS:
             break
         lines.append(line)
         length += 1 + len(line)
         replaced = with_line
-    return "\n".join([*lines, *_tail(len(arguments) - (len(lines) - 1), replaced)])
+    return "\n".join([*lines, *_tail(len(arguments) - (len(lines) - 1), carried, replaced)])
 
 
-def _templated(parts: tuple[tuple[bool, str], ...], arguments: dict[str, Any]) -> str:
+def _templated(
+    parts: tuple[tuple[bool, str], ...],
+    arguments: dict[str, Any],
+    carried: list[str],
+    in_carried: bool,
+) -> str:
     # `shown` and `given` are the same text after and before cleaning, of equal length, so
     # comparing their kept parts says whether a replaced character is among what is shown.
     shown: list[str] = []
@@ -507,27 +667,28 @@ def _templated(parts: tuple[tuple[bool, str], ...], arguments: dict[str, Any]) -
             ends.append((text, length))
     kept = min(length, MAX_TEMPLATE_CHARS)
     body = "".join(shown)[:kept]
-    replaced = body != "".join(given)[:kept]
+    replaced = in_carried or body != "".join(given)[:kept]
     if length > kept:
         body += _cut_note(length - kept)
     whole = {name for name, end in ends if end <= kept}
     rest = [name for name in arguments if name not in whole]
     if not rest:
-        return "\n".join([body, *([_REPLACED_NOTE] if replaced else [])])
+        return "\n".join([body, *carried, *([_REPLACED_NOTE] if replaced else [])])
+    after = sum(1 + len(item) for item in carried)
     named: list[str] = []
     line = ""
     for index, name in enumerate(rest):
-        piece, in_name = _piece(name)
+        piece, in_name = _piece(_json(name))
         candidate = _not_shown_line([*named, piece], len(rest) - index - 1)
         note = 1 + len(_REPLACED_NOTE) if replaced or in_name else 0
-        if len(body) + 1 + len(candidate) + note > MAX_PROPOSAL_CHARS:
+        if len(body) + 1 + len(candidate) + after + note > MAX_PROPOSAL_CHARS:
             break
         named.append(piece)
         line = candidate
         replaced = replaced or in_name
     if len(named) < len(rest):
         line = _not_shown_line(named, len(rest) - len(named))
-    return "\n".join([body, line, *([_REPLACED_NOTE] if replaced else [])])
+    return "\n".join([body, line, *carried, *([_REPLACED_NOTE] if replaced else [])])
 
 
 def _not_shown_line(named: list[str], not_named: int) -> str:
@@ -542,14 +703,21 @@ class Decision:
     """What to do with one client line.
 
     `kind` is one of `KINDS`: `forward` (send the upstream the bytes the client sent),
-    `rewrite` (send it `message` instead), `answer` (write `message`, a JSON-RPC response, to
-    the client and forward nothing) or `drop` (forward nothing, answer nothing).
+    `rewrite` (send it `line` instead), `answer` (write `line`, a JSON-RPC response, to the
+    client and forward nothing) or `drop` (forward nothing, answer nothing).
+
+    `line` is the bytes to write for a `rewrite` or an `answer`, and None otherwise. It is
+    `serialise(message)`, made once, by the guard, from the values it checked. The caller
+    writes `line` and never serialises `message` again: the `message` of a rewrite shares its
+    nested values with the message the caller parsed, so it can change after the decision,
+    and `line` cannot.
 
     `guard` is None, `"held"`, `"confirmed"` or `"refused"`; `cause` is None or one of
     `CAUSES`; `tool` is the configured name of the guarded tool the call named exactly, else
-    None, so it is never a string the client chose that is not a configured name.
+    None, so it is never a string the client chose that is not a configured name. It is None
+    on an `internal` refusal.
 
-    The repr leaves `message` out: the message of a held call carries its token.
+    The repr leaves `message` and `line` out: those of a held call carry its token.
     """
 
     kind: str
@@ -557,21 +725,29 @@ class Decision:
     guard: str | None = None
     cause: str | None = None
     tool: str | None = None
+    line: bytes | None = field(default=None, repr=False)
 
 
 _FORWARD = Decision("forward")
 
 
 def _result(request_id: object, text: str) -> dict[str, Any]:
-    """A JSON-RPC response that carries a tool result with one text block and `isError` true.
+    """A JSON-RPC response that carries a tool result with one text block, `isError` true and
+    `resultType` "complete", in that order.
 
     `isError` is true because nothing was done, and because a client that checks a successful
-    result against the tool's output schema skips that check for an error result.
+    result against the tool's output schema skips that check for an error result. `resultType`
+    is there because MCP requires it of every result from protocol version 2026-07-28 on; a
+    client of an earlier version ignores the key.
     """
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {"content": [{"type": "text", "text": text}], "isError": True},
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "isError": True,
+            "resultType": "complete",
+        },
     }
 
 
@@ -589,17 +765,21 @@ def _held_text(shown: str, token: str, expires_s: int, token_param: str) -> str:
             "Confirmation token: " + token,
             "The token works once and lasts " + str(expires_s) + " seconds.",
             "",
-            "Next: show the proposal to the user. If the user agrees, call the same tool again "
-            'with the same arguments and add the token as the argument "' + token_param + '".',
+            "Next: show the proposal to the user. If the user agrees, send the same call again "
+            'with the token added as the argument "' + token_param + '".',
         ]
     )
 
 
-def _digest(arguments: dict[str, Any], token_param: str) -> bytes:
-    """SHA-256 over the canonical JSON of the arguments without the token parameter: sorted
-    keys, no spaces, ASCII, no value JSON cannot say. `1` and `1.0` are different arguments,
-    and so are `true` and `1`."""
-    bound = {key: value for key, value in arguments.items() if key != token_param}
+def _digest(params: dict[str, Any], arguments: dict[str, Any], token_param: str) -> bytes:
+    """SHA-256 over the canonical JSON of what a token is bound to beside the tool: the
+    arguments without the token parameter, and every key of `params` but `name`, `arguments`
+    and `_meta`. Sorted keys, no spaces, ASCII, no value JSON cannot say. `1` and `1.0` are
+    different values, and so are `true` and `1`."""
+    bound = {
+        "arguments": {key: value for key, value in arguments.items() if key != token_param},
+        "params": {key: value for key, value in params.items() if key not in _UNBOUND_PARAMS},
+    }
     canonical = json.dumps(
         bound, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
     )
@@ -607,7 +787,8 @@ def _digest(arguments: dict[str, Any], token_param: str) -> bytes:
 
 
 def serialise(message: dict[str, Any]) -> bytes:
-    """The exact bytes of a rewritten call: one line of ASCII that ends in a line feed.
+    """The exact bytes of a rewritten call or of an answer: one line of ASCII that ends in a
+    line feed.
 
     It is `json.dumps(message, ensure_ascii=True, separators=(",", ":"), allow_nan=False)`
     encoded as ASCII, then `b"\\n"`: keys in the order the dict holds them, no white space,
@@ -704,10 +885,14 @@ class Guard:
 
     def decide_line(self, line: bytes, max_line: int) -> Decision:
         """The decision for one line of bytes: `OVERSIZE` when it is longer than `max_line`
-        bytes, else what `parse_message` reads from it. It never raises."""
+        bytes, else what `parse_message` reads from it. A line that is not exactly `bytes`,
+        and a `max_line` that is not exactly an int of 0 or more, give the `internal` drop.
+        It raises no `Exception`."""
         try:
             if type(line) is not bytes:
                 raise TypeError("a line is bytes")
+            if type(max_line) is not int or max_line < 0:
+                raise ValueError("the cap of a line is an int of 0 or more")
             message = OVERSIZE if len(line) > max_line else parse_message(line)
         except Exception:
             return self._check_exception_refuses(None)
@@ -715,7 +900,7 @@ class Guard:
 
     def decide(self, message: object) -> Decision:
         """The decision for one client line, given as `parse_message` returned it (a parsed
-        value, `AMBIGUOUS` or `BLANK`) or as `OVERSIZE`. It never raises."""
+        value, `AMBIGUOUS` or `BLANK`) or as `OVERSIZE`. It raises no `Exception`."""
         try:
             return self._decide(message)
         except Exception:
@@ -725,11 +910,14 @@ class Guard:
         if not self._check_ambiguous_line(message):
             return self._drop("unreadable")
         if type(message) is list:
+            for item in message:
+                self._spend_presented(item)
             if not self._check_batch(message):
                 return self._drop("unreadable")
             return _FORWARD
         if type(message) is not dict:
             return _FORWARD
+        presented = self._spend_presented(message)
         if not self._check_lookalike_message_key(message):
             return self._refuse("lookalike", message)
         method = _member(message, "method")
@@ -749,25 +937,51 @@ class Guard:
         name = _member(params, "name")
         if not self._check_lookalike_name(name):
             return self._refuse("lookalike", message)
-        if type(name) is str and name in self._config.tools:
-            return self._guarded(message, params, name)
+        arguments = _member(params, "arguments")
+        if type(arguments) is not dict:
+            arguments = {}
+        tool = name if type(name) is str and name in self._config.tools else None
+        if tool is not None and not self._check_values_exact(message):
+            return self._refuse("unreadable", message, tool)
+        if not self._check_lookalike_token_key(arguments):
+            return self._refuse("lookalike", message, tool)
+        if tool is not None:
+            return self._guarded(message, params, tool, arguments, presented)
         if not self._check_cap():
             return self._refuse("cap", message)
         self._forwarded_calls += 1
         return _FORWARD
 
-    def _guarded(self, message: dict[Any, Any], params: Any, tool: str) -> Decision:
-        """Row 9: a call that names a guarded tool exactly."""
-        token_param = self._config.token_param
-        arguments = _member(params, "arguments")
-        if type(arguments) is not dict:
-            arguments = {}
-        value = _member(arguments, token_param)
-        entry = self._find(value)
-        if not self._check_single_use(entry):
-            return self._refuse("used", message, tool)
-        if not self._check_lookalike_token_key(arguments):
-            return self._refuse("lookalike", message, tool)
+    def _spend_presented(self, message: object) -> dict[str, _Entry]:
+        """The spending step: every outstanding proposal whose token `message` presents is
+        spent, and returned under its token.
+
+        A message presents a token when it is exactly a dict and the token is exactly a str
+        that stands in it under `params`, then `arguments`, then the token parameter, each of
+        the three spelled exactly or as a look-alike, and each of the first two exactly a
+        dict. What the message is, and what becomes of it, plays no part.
+        """
+        spent: dict[str, _Entry] = {}
+        for params in _alike(message, "params"):
+            for arguments in _alike(params, "arguments"):
+                for value in _alike(arguments, self._config.token_param):
+                    entry = self._find(value)
+                    if entry is not None:
+                        self._check_single_use(entry)
+                        spent[value] = entry
+        return spent
+
+    def _guarded(
+        self,
+        message: dict[Any, Any],
+        params: dict[Any, Any],
+        tool: str,
+        arguments: dict[str, Any],
+        presented: dict[str, _Entry],
+    ) -> Decision:
+        """A call that names a guarded tool exactly and can be read one way only."""
+        value = _member(arguments, self._config.token_param)
+        entry = presented.get(value) if type(value) is str else None
         if not self._check_readable_id(message):
             return self._refuse("unreadable", message, tool)
         if not self._check_cap():
@@ -775,19 +989,19 @@ class Guard:
         if not self._check_token_param_free(tool):
             return self._refuse("token_param_taken", message, tool)
         if not self._check_token_present(value):
-            return self._hold(message, tool, arguments)
+            return self._hold(message, tool, params, arguments)
         if not self._check_token_known(value, entry):
             return self._refuse(self._unknown_or_used(value), message, tool)
         if not self._check_tool_bound(entry, tool):
             return self._refuse("other_tool", message, tool)
-        if not self._check_arguments_bound(entry, arguments):
+        if not self._check_arguments_bound(entry, params, arguments):
             return self._refuse("other_arguments", message, tool)
         if not self._check_expiry(entry):
             return self._refuse("expired", message, tool)
         rewritten = self._rewritten(message, params, arguments, value, tool)
-        serialise(rewritten)
+        line = serialise(rewritten)
         self._forwarded_calls += 1
-        return Decision("rewrite", rewritten, "confirmed", None, tool)
+        return Decision("rewrite", rewritten, "confirmed", None, tool, line)
 
     def _rewritten(
         self,
@@ -812,21 +1026,30 @@ class Guard:
         }
         return {key: (new_params if key == "params" else value) for key, value in message.items()}
 
-    def _hold(self, message: dict[Any, Any], tool: str, arguments: dict[str, Any]) -> Decision:
-        """Make a proposal for the call and answer the client with it and its token."""
-        digest = _digest(arguments, self._config.token_param)
+    def _hold(
+        self,
+        message: dict[Any, Any],
+        tool: str,
+        params: dict[str, Any],
+        arguments: dict[str, Any],
+    ) -> Decision:
+        """Make a proposal for the call and answer the client with it and its token. The
+        proposal is kept only when all of this worked."""
+        digest = _digest(params, arguments, self._config.token_param)
         issued = self._now()
         token = self._issue()
-        shown = proposal(self._config, tool, arguments)
+        beside = [key for key in params if key not in _UNBOUND_PARAMS]
+        shown = proposal(self._config, tool, arguments, beside=beside)
         text = _held_text(shown, token, self._config.expires_s, self._config.token_param)
         answer = _result(_member(message, "id"), text)
+        line = serialise(answer)
         self._serial += 1
         self._outstanding[self._serial] = _Entry(
             self._serial, token.encode("ascii"), tool, digest, issued
         )
         while len(self._outstanding) > MAX_OUTSTANDING:
             del self._outstanding[next(iter(self._outstanding))]
-        return Decision("answer", answer, "held", None, tool)
+        return Decision("answer", answer, "held", None, tool, line)
 
     def _now(self) -> float:
         """The clock, which must give a finite number."""
@@ -865,8 +1088,9 @@ class Guard:
                 return "used"
         return "unknown_token"
 
-    # The checks. Each returns True for a line it lets pass, but for the first, which returns
-    # the refusal a failure of the guard itself gets.
+    # The checks. Each returns True for a line it lets pass, but for two: the first returns the
+    # refusal a failure of the guard itself gets, and `_check_single_use` returns nothing,
+    # because it refuses nothing: it is the step that spends.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
@@ -956,21 +1180,51 @@ class Guard:
         cap = self._config.max_calls
         return cap is None or self._forwarded_calls < cap
 
-    def _check_single_use(self, entry: _Entry | None) -> bool:
-        """A proposal whose token was presented is spent now, before anything else about the
-        call is decided: it leaves the outstanding ones, and the SHA-256 of its token joins
-        the memory of spent tokens (at most MAX_SPENT, oldest out). True when the proposal was
-        outstanding until now, or when no proposal was named."""
-        if entry is None:
-            return True
-        removed = self._outstanding.pop(entry.serial, None)
+    def _check_single_use(self, entry: _Entry) -> None:
+        """A token works once: the proposal whose token a message presented is spent. It
+        leaves the outstanding ones, and the SHA-256 of its token joins the memory of spent
+        tokens (at most MAX_SPENT, oldest out).
+
+        This refuses nothing itself. It runs before anything about the message is decided,
+        and it is what makes every later presentation of the token a refusal, whatever became
+        of this one.
+        """
+        del self._outstanding[entry.serial]
         self._spent[hashlib.sha256(entry.token).digest()] = None
         while len(self._spent) > MAX_SPENT:
             del self._spent[next(iter(self._spent))]
-        return removed is entry
+
+    def _check_values_exact(self, message: object) -> bool:
+        """Every value of the message, at any depth, is exactly a dict whose keys are exactly
+        str, a list, a str, an int, a float, a bool or None, and no dict or list is met twice.
+
+        A guarded call is read three times: shown, bound and written. A value of any other
+        type, which no parser produces, could give each read something else, and so could a
+        container that sits in two places. A value is judged by its type and is not read.
+        """
+        stack = [message]
+        seen: set[int] = set()
+        while stack:
+            value = stack.pop()
+            kind = type(value)
+            if kind is dict or kind is list:
+                if id(value) in seen:
+                    return False
+                seen.add(id(value))
+                if kind is list:
+                    stack.extend(value)
+                    continue
+                for key, item in value.items():
+                    if type(key) is not str:
+                        return False
+                    stack.append(item)
+            elif kind not in _JSON_SCALARS:
+                return False
+        return True
 
     def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
-        """No argument of a guarded call looks like the token parameter without being it."""
+        """No argument of a call, guarded or not, looks like the token parameter without being
+        it."""
         return not lookalike(arguments, (self._config.token_param,))
 
     def _check_readable_id(self, message: object) -> bool:
@@ -986,18 +1240,23 @@ class Guard:
         return value is not _ABSENT
 
     def _check_token_known(self, value: object, entry: _Entry | None) -> bool:
-        """A presented value is the token of a proposal that was outstanding."""
+        """A presented value is the token of a proposal that was outstanding when the call
+        arrived."""
         return value is _ABSENT or entry is not None
 
     def _check_tool_bound(self, entry: _Entry | None, tool: str) -> bool:
         """The proposal the token names was made for this tool."""
         return entry is None or entry.tool == tool
 
-    def _check_arguments_bound(self, entry: _Entry | None, arguments: dict[str, Any]) -> bool:
-        """The proposal the token names was made for these arguments, the token aside."""
+    def _check_arguments_bound(
+        self, entry: _Entry | None, params: dict[str, Any], arguments: dict[str, Any]
+    ) -> bool:
+        """The proposal the token names was made for these arguments, the token aside, and
+        for the same other keys of `params` with the same values, `_meta` aside."""
         if entry is None:
             return True
-        return hmac.compare_digest(entry.digest, _digest(arguments, self._config.token_param))
+        digest = _digest(params, arguments, self._config.token_param)
+        return hmac.compare_digest(entry.digest, digest)
 
     def _check_expiry(self, entry: _Entry | None) -> bool:
         """The proposal the token names is younger than `expires_s` on the clock. A clock that
@@ -1013,7 +1272,7 @@ class Guard:
         that is a str, else dropped."""
         if _readable_id(message) and type(_member(message, "method")) is str:
             answer = _result(_member(message, "id"), REFUSALS[cause])
-            return Decision("answer", answer, "refused", cause, tool)
+            return Decision("answer", answer, "refused", cause, tool, serialise(answer))
         return self._drop(cause, tool)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:
