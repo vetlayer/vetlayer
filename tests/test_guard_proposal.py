@@ -723,6 +723,15 @@ def test_a_replaced_character_beside_the_arguments_that_was_left_out_is_not_repo
     assert REPLACED not in carrying({}, carried)
 
 
+def test_a_replaced_character_in_a_line_that_gave_way_to_the_count_is_not_reported():
+    """The line would have fitted by itself, but not with the count of those after it."""
+    line = '\n"r": "' + BOX + '"'
+    arguments = exact(4000 - len(line)) | {"r": "\u202e", "z": 1}
+    text = shown(arguments)
+    assert text.split("\n")[-1] == "Arguments not shown: 3."
+    assert BOX not in text
+
+
 def test_a_template_leaves_room_for_every_line_of_the_guard():
     """The rendering is cut earlier than at 3,000 characters when a large part beside the
     arguments needs the room, so every count and note still fits."""
