@@ -78,6 +78,8 @@ TABLE: dict[str, Row] = {
             ("a token beside a look-alike top-level key", "token-spent"),
             ("a token beside a look-alike key in params", "token-spent"),
             ("a token under a look-alike of its key", "token-spent"),
+            ("a token under a look-alike of params", "token-spent"),
+            ("a token under a look-alike of arguments", "token-spent"),
             ("a token in a batch", "token-spent"),
         ),
         spends_nothing,

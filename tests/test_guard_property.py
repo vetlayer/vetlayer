@@ -879,6 +879,15 @@ def _token_under(key: str) -> Callable[[dict], object]:
     return change
 
 
+def _moved(old: str, new: str, inner: bool = False) -> Callable[[dict], object]:
+    def change(message: dict) -> object:
+        target = message["params"] if inner else message
+        target[new] = target.pop(old)
+        return message
+
+    return change
+
+
 def token_in_a_line_over_the_cap(factory: Factory) -> Session:
     """The exception: a line the guard did not read spends nothing, and the token confirms."""
     session = Session(Setup(max_line=400), factory)
@@ -1083,6 +1092,12 @@ SCENARIOS: dict[str, Scenario] = {
     ),
     "a token under a look-alike of its key": Scenario(
         _presented_then_confirmed(_token_under("Confirm_Token")), 0
+    ),
+    "a token under a look-alike of params": Scenario(
+        _presented_then_confirmed(_moved("params", "Params")), 0
+    ),
+    "a token under a look-alike of arguments": Scenario(
+        _presented_then_confirmed(_moved("arguments", "ARGUMENTS", True)), 0
     ),
     "a token in a batch": Scenario(_presented_then_confirmed(lambda message: [message]), 0),
     "a token in a line over the cap": Scenario(token_in_a_line_over_the_cap, 1),
