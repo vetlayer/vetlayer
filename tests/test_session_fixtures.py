@@ -17,7 +17,7 @@ import socket
 import sqlite3
 import sys
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -373,38 +373,98 @@ def test_kept_values_appear_and_only_at_their_path(script, server):
     assert seen == kept
 
 
+FORMAT_WORD = re.compile(r"[A-Za-z_]+")
+
+
+def values_of_this_machine(
+    environ: Mapping[str, str],
+    user: str,
+    host: str,
+    paths: Iterable[str],
+    texts: Iterable[str],
+) -> set[str]:
+    """The values no recorded file may contain.
+
+    Paths (`/Users/`, `/home/` and each of `paths`) are forbidden without exception. A name-like
+    value (each environment value of 8 characters or more, the user name, the host name and its
+    first label) is forbidden unless it is exactly one word of the committed `texts`, a word being
+    a run of letters and underscores. A runner owned by "vetlayer" would otherwise match the
+    tool's own name; a value that merely contains such a word is still forbidden.
+    """
+    words = {w for text in texts for w in FORMAT_WORD.findall(text)}
+    names = {v for v in environ.values() if len(v) >= 8} | {user, host, host.split(".")[0]}
+    forbidden = {"/Users/", "/home/", *paths} | {n for n in names if n not in words}
+    return {v for v in forbidden if len(v) >= 4}
+
+
+def leaks(forbidden: set[str], files: Mapping[str, str]) -> list[str]:
+    return sorted(name for name, text in files.items() if any(v in text for v in forbidden))
+
+
+def machine_values(out: Path) -> set[str]:
+    return values_of_this_machine(
+        os.environ,
+        getpass.getuser(),
+        socket.gethostname(),
+        [str(Path.home()), sys.executable, str(ROOT), str(out)],
+        committed_text().values(),
+    )
+
+
 def test_nothing_of_this_machine_is_in_the_files(script, recorded):
     out, _ = recorded
-    host = socket.gethostname()
-    forbidden = {
-        "/Users/",
-        "/home/",
-        str(Path.home()),
-        sys.executable,
-        str(ROOT),
-        str(out),
-        host,
-        host.split(".")[0],
-    }
-    forbidden |= {v for v in os.environ.values() if len(v) >= 8}
-    # A user name that is also a word of the format (a CI runner named "tools", say) would match
-    # the files by accident; it is left out then, and only then.
-    user = getpass.getuser()
-    format_words = {
-        w for text in committed_text().values() for w in re.findall(r"[A-Za-z_]+", text)
-    }
-    if len(user) >= 3 and user not in format_words:
-        forbidden.add(user)
-    forbidden = {v for v in forbidden if len(v) >= 4}
+    forbidden = machine_values(out)
     fresh = {
         str(p.relative_to(out)): p.read_text()
         for p in sorted(out.rglob("*"))
         if p.is_file() and p.name != "salt"
     }
-    for where, files in (("committed", committed_text()), ("fresh", fresh)):
-        for name, text in files.items():
-            for value in forbidden:
-                assert value not in text, f"{where} {name} holds a value of this machine"
+    assert leaks(forbidden, committed_text()) == [], (
+        "a committed file holds a value of this machine"
+    )
+    assert leaks(forbidden, fresh) == [], "a fresh file holds a value of this machine"
+
+
+FORMAT_TEXTS = ["recorded through `vetlayer proxy`", '{"kind": "tools"}']
+
+
+def forbidden_for(environ=None, user="zq", host="box.example", paths=()):
+    return values_of_this_machine(environ or {}, user, host, paths, FORMAT_TEXTS)
+
+
+def test_an_environment_value_that_is_a_word_of_the_files_is_not_forbidden():
+    assert "vetlayer" not in forbidden_for({"GITHUB_REPOSITORY_OWNER": "vetlayer"})
+    assert "vetlayer" not in forbidden_for(user="vetlayer", host="vetlayer.example")
+
+
+def test_an_environment_value_that_is_not_a_word_of_the_files_is_forbidden():
+    assert "zq-not-a-word-91" in forbidden_for({"X": "zq-not-a-word-91"})
+    assert "vetlayer-internal-host" in forbidden_for({"X": "vetlayer-internal-host"})
+
+
+def test_names_are_forbidden_unless_they_are_a_word_of_the_files():
+    forbidden = forbidden_for(user="nobody-here", host="buildbox.corp.example")
+    assert {"nobody-here", "buildbox.corp.example", "buildbox"} <= forbidden
+
+
+def test_an_environment_value_of_seven_characters_is_not_looked_at():
+    assert "zq-n-91" not in forbidden_for({"X": "zq-n-91"})
+    assert "zq-n-912" in forbidden_for({"X": "zq-n-912"})
+
+
+def test_every_path_is_forbidden_even_when_a_segment_is_a_word_of_the_files():
+    paths = ["/home/runner/work/vetlayer/vetlayer", "vetlayer", "/opt/tools"]
+    forbidden = forbidden_for({"HOME": "vetlayer"}, paths=paths)
+    assert {"/Users/", "/home/", *paths} <= forbidden
+
+
+def test_a_value_of_this_machine_planted_in_a_session_line_is_found():
+    files = committed_text()
+    name = next(n for n in files if n.endswith(".jsonl"))
+    forbidden = forbidden_for(host="buildbox.corp.example")
+    assert leaks(forbidden, files) == []
+    planted = {**files, name: files[name] + '{"host": "buildbox.corp.example"}\n'}
+    assert leaks(forbidden, planted) == [name]
 
 
 # The repository's rule: nothing but the bike shop is ever recorded here
