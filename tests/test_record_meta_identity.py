@@ -498,6 +498,47 @@ def test_meta_then_initialize_on_the_server_side(session):
     assert b"other-server" not in session.raw()
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"error": {"code": -1, "message": "no"}},
+        {"result": "not an object"},
+        {"result": None},
+        {"result": [1]},
+    ],
+    ids=["error", "string", "null", "list"],
+)
+def test_an_initialize_answer_without_an_object_result_writes_no_server_and_no_protocol(
+    session, reply
+):
+    first = ask(session, "initialize")
+    session.server({"jsonrpc": "2.0", "id": first, **reply})
+    event = responses(session)[-1]
+    assert "server" not in event
+    assert "protocol" not in event
+    second = ask(session, "initialize")
+    answer(session, second, serverInfo=dict(SERVER), protocolVersion="2025-06-18")
+    assert responses(session)[-1]["server"] == SERVER
+    assert responses(session)[-1]["protocol"] == "2025-06-18"
+    assert session.raw().count(b'"server":') == 1
+
+
+def test_an_initialize_whose_client_info_is_not_an_object_writes_markers_and_closes(session):
+    ask(session, "initialize", clientInfo="x", protocolVersion="2025-06-18")
+    event = requests(session)[-1]
+    assert event["client"] == {"name": "<redacted:null>", "version": "<redacted:null>"}
+    assert event["protocol"] == "2025-06-18"
+    ask(session, meta=carrier(OTHER_CLIENT))
+    assert "client" not in requests(session)[-1]
+
+
+def test_an_initialize_with_a_look_alike_in_its_info_is_not_plain_and_does_not_close(session):
+    ask(session, "initialize", clientInfo={"name": "a", "Name": "b"})
+    assert session.events()[-1]["kind"] == "other"
+    ask(session, meta=carrier())
+    assert requests(session)[-1]["client"] == CLIENT
+
+
 def test_a_refused_initialize_does_not_use_up_the_server_identity(session):
     first = ask(session, "initialize")
     session.server({"jsonrpc": "2.0", "id": first, "error": {"code": -1, "message": "no"}})

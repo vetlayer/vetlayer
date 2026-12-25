@@ -119,27 +119,38 @@ The doors:
    Each side's identity is written once per session, on the event of the first message that
    carries it, in the fields `client` and `protocol` of a request event and `server` of a
    response event (`protocol` there only with an `initialize` answer). A message carries it
-   in one of two places. The client's `initialize` request carries it in `params.clientInfo`
-   and `params.protocolVersion`, and the server's answer to it in `result.serverInfo` and
-   `result.protocolVersion` (an answer that is an error carries none and does not use the
-   slot up). Any other plain request of the client carries it in `params._meta`, under
-   `io.modelcontextprotocol/clientInfo` and `io.modelcontextprotocol/protocolVersion`, and
-   any other paired, plain response of the server in `result._meta`, under
+   in one of two places.
+
+   `initialize`. The client's `initialize` request carries it in `params.clientInfo` and
+   `params.protocolVersion`. When the request is plain its event always writes `client` and
+   `protocol`, with markers for what is missing (a `clientInfo` that is not an exact `dict`
+   writes two `<redacted:null>` markers), and the client's identity is then written. A key of
+   `params` or of `clientInfo` that looks like one the recorder reads without being it makes
+   the request not plain, which writes nothing and closes nothing. The server's answer to it
+   carries the identity in `result.serverInfo` and `result.protocolVersion`, but only when
+   `result` is an exact `dict`: an answer that is an error, or whose `result` is anything
+   else, writes no `server` and no `protocol` and leaves the server's identity open.
+
+   `_meta`. Any other plain request of the client carries it in `params._meta`, under
+   `io.modelcontextprotocol/clientInfo` and `io.modelcontextprotocol/protocolVersion`, and any
+   other paired, plain response of the server in `result._meta`, under
    `io.modelcontextprotocol/serverInfo`; a client that opens with `server/discover` and a
    server that answers it say who they are this way, on every message. Nothing else of
-   `_meta` is read or counted: not the capabilities, not any other key. An unpaired response
-   never gives identity and does not close it.
+   `_meta` is read or counted: not the capabilities, not any other key. The `_meta` of an
+   `initialize` message is not read. An unpaired response never gives identity and does not
+   close it.
 
-   Once a side's identity is written, no later message changes or repeats it. A carrier is
-   ambiguous, and nothing is read from it, when `params` (or `result`) has a key that is not
-   `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta` has a key that
-   is not exactly an identity key but looks like one; or when `clientInfo` or `serverInfo` is
-   not an exact `dict` or has a key that looks like `name` or `version` without being it.
+   Once a side's identity is written, no later message changes or repeats it. A `_meta`
+   carrier is ambiguous, and nothing is read from it, when `params` (or `result`) has a key
+   that is not `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta`
+   has a key that is not exactly an identity key but looks like one; or when the info under it
+   is not an exact `dict` or has a key that looks like `name` or `version` without being it.
    Ambiguity closes that side's identity for the session, so it is recorded as absent and a
    later message cannot supply a different one. It does not stop pairing: identity is not used
    to pair a response or to read a tool call. A `_meta` with none of the identity keys and no
    look-alike of one is not a carrier, and a later message can be. A message that is not
    plain, a notification and a request of the server are never carriers.
+
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
@@ -1377,16 +1388,15 @@ class Recorder:
                 event["result"] = walk.value(structured, (_RESULT,), 0)
         if pending is not None and side == "server" and not self._identified["server"]:
             if pending.method == "initialize":
-                self._identified["server"] = type(result) is dict
-                info = result.get("serverInfo") if type(result) is dict else None
-                info = info if type(info) is dict else {}
-                event["server"] = {
-                    "name": _identity(info.get("name")),
-                    "version": _identity(info.get("version")),
-                }
-                event["protocol"] = _protocol(
-                    result.get("protocolVersion") if type(result) is dict else None
-                )
+                if type(result) is dict:
+                    self._identified["server"] = True
+                    info = result.get("serverInfo")
+                    info = info if type(info) is dict else {}
+                    event["server"] = {
+                        "name": _identity(info.get("name")),
+                        "version": _identity(info.get("version")),
+                    }
+                    event["protocol"] = _protocol(result.get("protocolVersion"))
             elif type(result) is dict:
                 event.update(self._carried("server", result, SERVER_INFO_META, "server", None))
         self._write("response", event)
