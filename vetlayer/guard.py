@@ -42,7 +42,10 @@ is a tool result with `isError` true and one fixed sentence from `REFUSALS`, whi
 repeats anything the client sent.
 """
 
+import hashlib
+import hmac
 import json
+import math
 import re
 import secrets
 import unicodedata
@@ -61,6 +64,7 @@ __all__ = [
     "Decision",
     "Guard",
     "GuardConfig",
+    "names_token_param",
     "proposal",
 ]
 
@@ -128,6 +132,8 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
 
 MIN_EXPIRES_S = 30
 MAX_EXPIRES_S = 3600
+MAX_OUTSTANDING = 32
+MAX_SPENT = 256
 MAX_VALUE_CHARS = 200
 MAX_PROPOSAL_CHARS = 4000
 MAX_TEMPLATE_CHARS = 3000
@@ -139,6 +145,7 @@ _PARAMS_KEYS = ("name", "arguments")
 _JSON_TYPES = (dict, list, str, int, float, bool, type(None))
 _JSON_SCALARS = (str, int, float, bool, type(None))
 _WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,256}")
 
 
 class _Marker:
@@ -464,6 +471,56 @@ def _result(request_id: object, text: str) -> dict[str, Any]:
     }
 
 
+def _held_text(shown: str, token: str, expires_s: int, token_param: str) -> str:
+    """The text of a held answer: that nothing was done, the proposal, the token, the seconds
+    it lasts and what to do next. Every line of the proposal is indented, so no client text
+    starts a line at the margin, where the guard's own lines are."""
+    return "\n".join(
+        [
+            "Nothing was done. VetLayer is holding this call until it is confirmed.",
+            "",
+            "Proposal:",
+            *["  " + line for line in shown.split("\n")],
+            "",
+            "Confirmation token: " + token,
+            "The token works once and lasts " + str(expires_s) + " seconds.",
+            "",
+            "Next: show the proposal to the user. If the user agrees, call the same tool again "
+            'with the same arguments and add the token as the argument "' + token_param + '".',
+        ]
+    )
+
+
+def _digest(arguments: dict[str, Any], token_param: str) -> bytes:
+    """SHA-256 over the canonical JSON of the arguments without the token parameter: sorted
+    keys, no spaces, ASCII, no value JSON cannot say. `1` and `1.0` are different arguments,
+    and so are `true` and `1`."""
+    bound = {key: value for key, value in arguments.items() if key != token_param}
+    canonical = json.dumps(
+        bound, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    )
+    return hashlib.sha256(canonical.encode("ascii")).digest()
+
+
+def names_token_param(config: GuardConfig, property_name: object) -> bool:
+    """True when a tool's own property is the token parameter or looks like it, so the tool
+    cannot be guarded with that parameter. A name that is not exactly a str counts as one."""
+    if type(property_name) is not str:
+        return True
+    return fold(property_name) == fold(config.token_param)
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """One outstanding proposal: its token, what the token is bound to, and when it was made."""
+
+    serial: int
+    token: bytes = field(repr=False)
+    tool: str
+    digest: bytes
+    issued: float
+
+
 def _new_token() -> str:
     return secrets.token_urlsafe(32)
 
@@ -487,12 +544,16 @@ class Guard:
         self._clock = clock
         self._new_token = new_token
         self._guarded_folded = frozenset(fold(name) for name in config.tools)
+        self._outstanding: dict[int, _Entry] = {}
+        self._spent: dict[bytes, None] = {}
+        self._taken: set[str] = set()
+        self._serial = 0
         self._forwarded_calls = 0
         self._dropped = 0
 
     def __repr__(self) -> str:
         return (
-            "Guard(outstanding=0, spent=0, "
+            f"Guard(outstanding={len(self._outstanding)}, spent={len(self._spent)}, "
             f"forwarded_calls={self._forwarded_calls}, dropped={self._dropped})"
         )
 
@@ -505,6 +566,13 @@ class Guard:
     def forwarded_calls(self) -> int:
         """How many `tools/call` lines were forwarded."""
         return self._forwarded_calls
+
+    def mark_token_param_taken(self, tool: str) -> None:
+        """Record that a guarded tool has a parameter of its own that is the token parameter
+        or looks like it (`names_token_param`): every later call of the tool is refused,
+        cause `token_param_taken`. A name that is not exactly a guarded one changes nothing."""
+        if type(tool) is str and tool in self._config.tools:
+            self._taken.add(tool)
 
     def decide_line(self, line: bytes, max_line: int) -> Decision:
         """The decision for one line of bytes: `OVERSIZE` when it is longer than `max_line`
@@ -553,7 +621,95 @@ class Guard:
         name = _member(params, "name")
         if not self._check_lookalike_name(name):
             return self._refuse("lookalike", message)
-        return self._refuse("internal", message)
+        if type(name) is str and name in self._config.tools:
+            return self._guarded(message, params, name)
+        if not self._check_cap():
+            return self._refuse("cap", message)
+        self._forwarded_calls += 1
+        return _FORWARD
+
+    def _guarded(self, message: dict[Any, Any], params: Any, tool: str) -> Decision:
+        """Row 9: a call that names a guarded tool exactly."""
+        token_param = self._config.token_param
+        arguments = _member(params, "arguments")
+        if type(arguments) is not dict:
+            arguments = {}
+        value = _member(arguments, token_param)
+        entry = self._find(value)
+        if not self._check_single_use(entry):
+            return self._refuse("used", message, tool)
+        if not self._check_lookalike_token_key(arguments):
+            return self._refuse("lookalike", message, tool)
+        if not self._check_readable_id(message):
+            return self._refuse("unreadable", message, tool)
+        if not self._check_cap():
+            return self._refuse("cap", message, tool)
+        if not self._check_token_param_free(tool):
+            return self._refuse("token_param_taken", message, tool)
+        if not self._check_token_present(value):
+            return self._hold(message, tool, arguments)
+        if not self._check_token_known(value, entry):
+            return self._refuse(self._unknown_or_used(value), message, tool)
+        if not self._check_tool_bound(entry, tool):
+            return self._refuse("other_tool", message, tool)
+        if not self._check_arguments_bound(entry, arguments):
+            return self._refuse("other_arguments", message, tool)
+        if not self._check_expiry(entry):
+            return self._refuse("expired", message, tool)
+        return self._refuse("internal", message, tool)
+
+    def _hold(self, message: dict[Any, Any], tool: str, arguments: dict[str, Any]) -> Decision:
+        """Make a proposal for the call and answer the client with it and its token."""
+        digest = _digest(arguments, self._config.token_param)
+        issued = self._now()
+        token = self._issue()
+        shown = proposal(self._config, tool, arguments)
+        text = _held_text(shown, token, self._config.expires_s, self._config.token_param)
+        answer = _result(_member(message, "id"), text)
+        self._serial += 1
+        self._outstanding[self._serial] = _Entry(
+            self._serial, token.encode("ascii"), tool, digest, issued
+        )
+        while len(self._outstanding) > MAX_OUTSTANDING:
+            del self._outstanding[next(iter(self._outstanding))]
+        return Decision("answer", answer, "held", None, tool)
+
+    def _now(self) -> float:
+        """The clock, which must give a finite number."""
+        now = self._clock()
+        if type(now) not in (int, float) or not math.isfinite(now):
+            raise ValueError("the clock gave no finite number")
+        return now
+
+    def _issue(self) -> str:
+        """A new token: 1 to 256 of `[A-Za-z0-9_-]`, not outstanding and not known as spent."""
+        token = self._new_token()
+        if type(token) is not str or _TOKEN.fullmatch(token) is None:
+            raise ValueError("the token factory gave no usable token")
+        spent = hashlib.sha256(token.encode("ascii")).digest() in self._spent
+        if spent or self._find(token) is not None:
+            raise ValueError("the token factory repeated a token")
+        return token
+
+    def _find(self, value: object) -> _Entry | None:
+        """The outstanding proposal whose token `value` is, else None. Only an exact str can
+        be a token; it is compared with every outstanding token, each in constant time."""
+        if type(value) is not str:
+            return None
+        presented = value.encode("utf-8", "surrogatepass")
+        found = None
+        for entry in self._outstanding.values():
+            if hmac.compare_digest(entry.token, presented):
+                found = entry
+        return found
+
+    def _unknown_or_used(self, value: object) -> str:
+        """The cause for a presented value that names no outstanding proposal."""
+        if type(value) is str:
+            presented = value.encode("utf-8", "surrogatepass")
+            if hashlib.sha256(presented).digest() in self._spent:
+                return "used"
+        return "unknown_token"
 
     # The checks. Each returns True for a line it lets pass.
 
@@ -634,6 +790,61 @@ class Guard:
         if type(name) is not str or name in self._config.tools:
             return True
         return fold(name) not in self._guarded_folded
+
+    def _check_cap(self) -> bool:
+        """The session has forwarded fewer `tools/call` lines than its cap, or has no cap."""
+        cap = self._config.max_calls
+        return cap is None or self._forwarded_calls < cap
+
+    def _check_single_use(self, entry: _Entry | None) -> bool:
+        """A proposal whose token was presented is spent now, before anything else about the
+        call is decided: it leaves the outstanding ones, and the SHA-256 of its token joins
+        the memory of spent tokens (at most MAX_SPENT, oldest out). True when the proposal was
+        outstanding until now, or when no proposal was named."""
+        if entry is None:
+            return True
+        removed = self._outstanding.pop(entry.serial, None)
+        self._spent[hashlib.sha256(entry.token).digest()] = None
+        while len(self._spent) > MAX_SPENT:
+            del self._spent[next(iter(self._spent))]
+        return removed is entry
+
+    def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
+        """No argument of a guarded call looks like the token parameter without being it."""
+        return not lookalike(arguments, (self._config.token_param,))
+
+    def _check_readable_id(self, message: object) -> bool:
+        """A guarded call has an id that can be read, so it can be answered and paired."""
+        return _readable_id(message)
+
+    def _check_token_param_free(self, tool: str) -> bool:
+        """The tool was not marked as having the token parameter among its own."""
+        return tool not in self._taken
+
+    def _check_token_present(self, value: object) -> bool:
+        """The call carries the token parameter, whatever its value."""
+        return value is not _ABSENT
+
+    def _check_token_known(self, value: object, entry: _Entry | None) -> bool:
+        """A presented value is the token of a proposal that was outstanding."""
+        return value is _ABSENT or entry is not None
+
+    def _check_tool_bound(self, entry: _Entry | None, tool: str) -> bool:
+        """The proposal the token names was made for this tool."""
+        return entry is None or entry.tool == tool
+
+    def _check_arguments_bound(self, entry: _Entry | None, arguments: dict[str, Any]) -> bool:
+        """The proposal the token names was made for these arguments, the token aside."""
+        if entry is None:
+            return True
+        return hmac.compare_digest(entry.digest, _digest(arguments, self._config.token_param))
+
+    def _check_expiry(self, entry: _Entry | None) -> bool:
+        """The proposal the token names is younger than `expires_s` on the clock. A clock that
+        ran backwards confirms nothing."""
+        if entry is None:
+            return True
+        return 0 <= self._now() - entry.issued < self._config.expires_s
 
     # Refusing
 
