@@ -382,17 +382,17 @@ def values_of_this_machine(
     user: str,
     host: str,
     paths: Iterable[str],
-    texts: Iterable[str],
+    source_texts: Iterable[str],
 ) -> set[str]:
     """The values no recorded file may contain.
 
-    Paths (`/Users/`, `/home/` and each of `paths`) are forbidden without exception. A name-like
-    value (each environment value of 8 characters or more, the user name, the host name and its
-    first label) is forbidden unless it is exactly one word of the committed `texts`, a word being
-    a run of letters and underscores. A runner owned by "vetlayer" would otherwise match the
-    tool's own name; a value that merely contains such a word is still forbidden.
+    A name-like value (each environment value of 8 characters or more, the user name, the host
+    name and its first label) is forbidden unless it is exactly one word (`[A-Za-z_]+`) of the
+    package's source, `source_texts`; paths (`/Users/`, `/home/` and each of `paths`) are
+    forbidden with no exception. The words come from text that cannot hold a recording, never
+    from the files under test, or a value that leaked into them would exempt itself.
     """
-    words = {w for text in texts for w in FORMAT_WORD.findall(text)}
+    words = {w for text in source_texts for w in FORMAT_WORD.findall(text)}
     names = {v for v in environ.values() if len(v) >= 8} | {user, host, host.split(".")[0]}
     forbidden = {"/Users/", "/home/", *paths} | {n for n in names if n not in words}
     return {v for v in forbidden if len(v) >= 4}
@@ -402,13 +402,17 @@ def leaks(forbidden: set[str], files: Mapping[str, str]) -> list[str]:
     return sorted(name for name, text in files.items() if any(v in text for v in forbidden))
 
 
+def source_texts() -> list[str]:
+    return [p.read_text() for p in sorted((ROOT / "vetlayer").rglob("*.py"))]
+
+
 def machine_values(out: Path) -> set[str]:
     return values_of_this_machine(
         os.environ,
         getpass.getuser(),
         socket.gethostname(),
         [str(Path.home()), sys.executable, str(ROOT), str(out)],
-        committed_text().values(),
+        source_texts(),
     )
 
 
@@ -426,24 +430,24 @@ def test_nothing_of_this_machine_is_in_the_files(script, recorded):
     assert leaks(forbidden, fresh) == [], "a fresh file holds a value of this machine"
 
 
-FORMAT_TEXTS = ["recorded through `vetlayer proxy`", '{"kind": "tools"}']
+SOURCE_TEXTS = ["the vetlayer package", "def tools(): pass"]
 
 
 def forbidden_for(environ=None, user="zq", host="box.example", paths=()):
-    return values_of_this_machine(environ or {}, user, host, paths, FORMAT_TEXTS)
+    return values_of_this_machine(environ or {}, user, host, paths, SOURCE_TEXTS)
 
 
-def test_an_environment_value_that_is_a_word_of_the_files_is_not_forbidden():
+def test_an_environment_value_that_is_a_word_of_the_source_is_not_forbidden():
     assert "vetlayer" not in forbidden_for({"GITHUB_REPOSITORY_OWNER": "vetlayer"})
     assert "vetlayer" not in forbidden_for(user="vetlayer", host="vetlayer.example")
 
 
-def test_an_environment_value_that_is_not_a_word_of_the_files_is_forbidden():
+def test_an_environment_value_that_is_not_a_word_of_the_source_is_forbidden():
     assert "zq-not-a-word-91" in forbidden_for({"X": "zq-not-a-word-91"})
     assert "vetlayer-internal-host" in forbidden_for({"X": "vetlayer-internal-host"})
 
 
-def test_names_are_forbidden_unless_they_are_a_word_of_the_files():
+def test_names_are_forbidden_unless_they_are_a_word_of_the_source():
     forbidden = forbidden_for(user="nobody-here", host="buildbox.corp.example")
     assert {"nobody-here", "buildbox.corp.example", "buildbox"} <= forbidden
 
@@ -457,6 +461,34 @@ def test_every_path_is_forbidden_even_when_a_segment_is_a_word_of_the_files():
     paths = ["/home/runner/work/vetlayer/vetlayer", "vetlayer", "/opt/tools"]
     forbidden = forbidden_for({"HOME": "vetlayer"}, paths=paths)
     assert {"/Users/", "/home/", *paths} <= forbidden
+
+
+def test_the_words_that_exempt_a_value_come_from_the_package_source_alone():
+    texts = source_texts()
+    assert len(texts) > 10
+    assert "vetlayer" in {w for t in texts for w in FORMAT_WORD.findall(t)}
+    assert all(not p.is_relative_to(SESSIONS) for p in (ROOT / "vetlayer").rglob("*.py"))
+
+
+def test_machine_values_check_the_environment_against_the_source_words(monkeypatch, tmp_path):
+    source = {w for text in source_texts() for w in FORMAT_WORD.findall(text)}
+    on_file = {w for text in committed_text().values() for w in FORMAT_WORD.findall(text)}
+    candidates = sorted(w for w in on_file - source if len(w) >= 8)
+    assert candidates, "every long word of the committed files is also a word of the source"
+    monkeypatch.setenv("VETLAYER_TEST_PLANTED", candidates[0])
+    assert candidates[0] in machine_values(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "environ, host", [({}, "zqbuildhost"), ({"X": "zqoperator"}, "box.example")]
+)
+def test_a_value_planted_as_a_whole_word_in_a_file_is_still_found(environ, host):
+    files = committed_text()
+    name = next(n for n in files if n.endswith(".jsonl"))
+    value = "zqbuildhost" if host == "zqbuildhost" else "zqoperator"
+    planted = {**files, name: files[name] + '{"host": "' + value + '"}\n'}
+    forbidden = values_of_this_machine(environ, "zq", host, [], SOURCE_TEXTS)
+    assert leaks(forbidden, planted) == [name]
 
 
 def test_a_value_of_this_machine_planted_in_a_session_line_is_found():

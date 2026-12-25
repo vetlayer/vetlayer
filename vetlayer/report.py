@@ -186,7 +186,8 @@ class Source:
 
     `skipped` is the number of rows the report could not use: rows with a value of the wrong
     type, and calls whose session has no row in `sessions`. Each is counted once however many
-    sections read it.
+    sections read it. `ids_left_out` counts stopped sessions whose id is not in the recorder's
+    format: only the `--json` list leaves them out, so it is not part of `skipped`.
     """
 
     def __init__(self, connection: sqlite3.Connection, since: str | None = None) -> None:
@@ -194,6 +195,7 @@ class Source:
         self.connection = connection
         self.since = since
         self._bad: dict[str, int] = {}
+        self.ids_left_out = 0
         self._scan: Scan | None = None
         self._pairing: dict[str, Any] | None = None
 
@@ -414,7 +416,7 @@ def pairing(source: Source) -> dict[str, Any]:
                     "unpaired": lone,
                 }
             )
-        source._bad["pairing_ids"] = bad_ids
+        source.ids_left_out = bad_ids
         ordered = sorted(causes.items(), key=lambda item: (-item[1], item[0]))
         source._pairing = {
             "sessions": sessions,
@@ -532,10 +534,13 @@ SCHEMA_NUMBER = 1
 
 @dataclass
 class Report:
-    """The report as plain data (`data`) and how many index rows could not be used."""
+    """The report as plain data (`data`), how many index rows could not be used, and how many
+    stopped sessions the `--json` list leaves out for an id that is not in the recorder's
+    format."""
 
     data: dict[str, Any]
     skipped: int = 0
+    ids_left_out: int = 0
 
 
 def empty_data(since: str | None, folder: Path) -> dict[str, Any]:
@@ -652,16 +657,20 @@ def _open(directory: Path) -> sqlite3.Connection | None:
     directory or any session file (an equal time counts as older; the index carries the file
     system's time at which its build began), or not usable while session files exist. None
     when there is no index and no sessions directory: nothing is built then."""
-    if not directory.is_dir():
-        raise ReportError(CANNOT_READ)
     path = directory / "index.db"
-    newest, files = _session_files_newest(directory)
     try:
-        built: int | None = os.stat(path).st_mtime_ns
+        if not directory.is_dir():
+            raise ReportError(CANNOT_READ)
+        try:
+            built: int | None = os.stat(path).st_mtime_ns
+        except (FileNotFoundError, NotADirectoryError):
+            built = None
+        no_sessions = built is None and not (directory / "sessions").is_dir()
     except OSError:
-        built = None
-    if built is None and not (directory / "sessions").is_dir():
+        raise ReportError(CANNOT_READ) from None
+    if no_sessions:
         return None
+    newest, files = _session_files_newest(directory)
     if built is None or built <= newest:
         _rebuild(directory)
     try:
@@ -685,14 +694,17 @@ def make_report(directory: Path, since: str | None = None, now: datetime | None 
     """
     start = None if since is None else parse_since(since, now or datetime.now(UTC))
     directory = Path(directory)
-    folder = directory.resolve() / "sessions"
+    try:
+        folder = directory.resolve() / "sessions"
+    except (OSError, RuntimeError):
+        raise ReportError(CANNOT_READ) from None
     connection = _open(directory)
     if connection is None:
         return Report(empty_data(start, folder))
     try:
         source = Source(connection, start)
         data = build_data(source, folder)
-        return Report(data, source.skipped)
+        return Report(data, source.skipped, source.ids_left_out)
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     finally:

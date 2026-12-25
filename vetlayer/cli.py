@@ -551,7 +551,7 @@ def _now() -> datetime:
 def report(
     directory: Annotated[
         Path,
-        typer.Option("--dir", metavar="PATH", help="The recording directory."),
+        typer.Option("--dir", metavar="PATH", readable=False, help="The recording directory."),
     ] = Path(".vetlayer"),
     since: Annotated[
         str | None,
@@ -582,10 +582,10 @@ def report(
     except ReportError as exc:
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
-    if result.skipped:
+    left_out = result.skipped + (result.ids_left_out if as_json else 0)
+    if left_out:
         typer.echo(
-            "vetlayer: Rows of the index left out because a value cannot be used: "
-            f"{result.skipped}.",
+            f"vetlayer: Rows of the index left out because a value cannot be used: {left_out}.",
             err=True,
         )
     typer.echo(render_json(result.data) if as_json else render_text(result.data), nl=False)
