@@ -1,11 +1,13 @@
 """The index is a cache on disk that anyone can edit: the report treats it as untrusted."""
 
 import json
+import os
 import sqlite3
 
+import pytest
 from test_cli import invoke
 
-from vetlayer.index import SCHEMA_VERSION, UNUSABLE
+from vetlayer.index import CANNOT_READ, SCHEMA_VERSION, UNUSABLE
 
 ESCAPE = "red\x1b[31m\x1b]0;title\x07tool"
 NEWLINE = "first\nsecond\r\nthird\ttab\x7f"
@@ -48,7 +50,7 @@ def write(path, sessions=(), calls=(), tools=(), listings=(), pairing=(), versio
     for sid, client, server, responses, unpaired in pairing:
         connection.execute(
             "UPDATE sessions SET pairing_stopped_client = ?, pairing_stopped_server = ?,"
-            " responses = ?, unpaired = ? WHERE id = ?",
+            " responses = ?, unpaired = ? WHERE id IS ?",
             (client, server, responses, unpaired, sid),
         )
     for sid, name in listings:
@@ -233,14 +235,30 @@ def test_a_row_with_more_unpaired_than_responses_or_a_huge_count_is_left_out(tmp
     assert (found["sessions"], found["responses"], found["unpaired"]) == (2, 2**53 + 3, 2**53 + 3)
 
 
-def test_a_session_id_outside_the_recorders_format_never_reaches_any_output(tmp_path):
-    weird = ["id\x1b[31m-PLANTEDID", "id\nPLANTEDID", "P" * 100_000, b"PLANTEDID", None, 12345]
-    good = "s_" + "0" * 25 + "1"
+GOOD_ID = "s_" + "0" * 25 + "1"
+WEIRD_IDS = [
+    "id\x1b[31m-PLANTEDID",
+    "id\nPLANTEDID",
+    "P" * 100_000,
+    b"PLANTEDID",
+    None,
+    12345,
+    "s_\x1b[31m" + "A" * 21,  # 28 characters, one of them an escape
+    "s_" + "0" * 25 + "1\n",  # a valid id and a newline
+    GOOD_ID + "A",  # a valid id and one more valid character
+]
+
+
+def stopped_index(path):
     write(
-        tmp_path / "index.db",
-        sessions=[(sid, "2026-03-01T00:00:00.000Z") for sid in [*weird, good]],
-        pairing=[(sid, "keys", "lost", 2, 1) for sid in [*weird, good]],
+        path / "index.db",
+        sessions=[(sid, "2026-03-01T00:00:00.000Z") for sid in [*WEIRD_IDS, GOOD_ID]],
+        pairing=[(sid, "keys", "lost", 2, 1) for sid in [*WEIRD_IDS, GOOD_ID]],
     )
+
+
+def test_a_session_id_outside_the_recorders_format_never_reaches_any_output(tmp_path):
+    stopped_index(tmp_path)
     text = invoke("report", "--dir", str(tmp_path))
     data = invoke("report", "--dir", str(tmp_path), "--json")
     for result in (text, data):
@@ -248,7 +266,43 @@ def test_a_session_id_outside_the_recorders_format_never_reaches_any_output(tmp_
         assert "\x1b" not in result.stdout + result.stderr
     assert data.exit_code == 0
     stopped = json.loads(data.stdout)["pairing"]["stopped"]
-    assert [row["session"] for row in stopped] == [good]
-    assert (
-        data.stderr == "vetlayer: Rows of the index left out because a value cannot be used: 5.\n"
+    assert [row["session"] for row in stopped] == [GOOD_ID]
+    assert json.loads(data.stdout)["pairing"]["sessions_stopped"] == 10
+
+
+def test_a_hostile_id_is_a_left_out_row_only_where_the_output_leaves_it_out(tmp_path):
+    stopped_index(tmp_path)
+    text = invoke("report", "--dir", str(tmp_path))
+    data = invoke("report", "--dir", str(tmp_path), "--json")
+    assert text.stderr == ""
+    assert data.stderr == (
+        "vetlayer: Rows of the index left out because a value cannot be used: 9.\n"
     )
+
+
+def test_the_stopped_list_is_in_ascending_id_order(tmp_path):
+    ids = [f"s_{n:026d}" for n in (5, 3, 9, 1)]
+    write(
+        tmp_path / "index.db",
+        sessions=[(sid, "2026-03-01T00:00:00.000Z") for sid in ids],
+        pairing=[(sid, "keys", None, 1, 0) for sid in ids],
+    )
+    stopped = json.loads(invoke("report", "--dir", str(tmp_path), "--json").stdout)["pairing"][
+        "stopped"
+    ]
+    assert [row["session"] for row in stopped] == sorted(ids)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+@pytest.mark.parametrize("mode", [0o600, 0o400, 0o000])
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+def test_a_directory_that_cannot_be_searched_is_a_fixed_refusal(tmp_path, mode, flags):
+    folder = tmp_path / "locked-PLANTEDDIR"
+    folder.mkdir()
+    folder.chmod(mode)
+    try:
+        result = invoke("report", "--dir", str(folder), *flags)
+    finally:
+        folder.chmod(0o700)
+    assert result.exit_code == 2 and result.stdout == ""
+    assert result.stderr == f"vetlayer: {CANNOT_READ}\n"

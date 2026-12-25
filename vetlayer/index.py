@@ -70,8 +70,9 @@ ignored by the tables; any other `note` is a skipped line.
 
 The index's modification time is the file system's own time at which its build began: the
 build's temporary file is created, and its modification time read, before the session
-directory is listed. A session file modified before that time is in the index; one modified at
-or after it is not guaranteed to be. Both times come from the file system's clock, so a reader
+directory is listed. Of the MAX_FILES session files with the smallest names (the others are
+not read), one modified before that time is in the index; one modified at or after it is not
+guaranteed to be. Both times come from the file system's clock, so a reader
 that compares them never misses a line that was appended while the build ran.
 
 `PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.

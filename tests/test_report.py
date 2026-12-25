@@ -579,7 +579,7 @@ def test_a_stopped_session_whose_id_is_not_in_the_recorders_format_is_left_out_a
     found = pairing(left)
     assert [row["session"] for row in found["stopped"]] == [sid(1)]
     assert found["sessions_stopped"] == 2
-    assert left.skipped == 1
+    assert left.skipped == 0 and left.ids_left_out == 1
 
 
 def test_the_session_id_pattern_accepts_exactly_the_recorders_alphabet(tmp_path):
