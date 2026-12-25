@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from recorded_fixtures import surface_fixtures
 
 from vetlayer import summary
 from vetlayer.render import (
@@ -1940,7 +1941,7 @@ def test_our_own_wording_says_only_what_the_tool_list_shows():
 
 def test_rule_messages_and_fixes_say_only_what_the_tool_list_shows():
     fixtures = ROOT / "tests" / "fixtures"
-    paths = [fixtures / "bikeshop.json", *sorted(fixtures.glob("*/bad.json"))]
+    paths = [fixtures / "bikeshop.json", *surface_fixtures("bad.json")]
     assert len(paths) > 5
     found = []
     for path in paths:

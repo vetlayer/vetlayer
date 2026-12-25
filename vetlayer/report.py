@@ -36,6 +36,7 @@ from vetlayer.index import (
     MAX_COUNT,
     MAX_FILES,
     OTHER,
+    OVER_CAP,
     UNUSABLE,
     IndexLocked,
     IndexUnavailable,
@@ -58,6 +59,8 @@ __all__ = [
     "make_report",
     "never_called",
     "open_recordings",
+    "open_recordings_counted",
+    "over_cap_line",
     "pairing",
     "parse_since",
     "render_json",
@@ -766,6 +769,18 @@ def _open(directory: Path) -> tuple[sqlite3.Connection | None, int]:
             raise ReportError(str(exc)) from None
     _rebuild(directory)
     return _connect(path), files
+
+
+def over_cap_line(files: int, read: int) -> str:
+    """The line a command prints on stderr when the folder holds `files` session files and the
+    index reads only `read` of them."""
+    return f"vetlayer: {OVER_CAP} ({files} in the folder, {read} read)"
+
+
+def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection | None, int]:
+    """`open_recordings`, and how many session files the sessions folder holds (0 when it was
+    not counted). The index reads at most MAX_FILES of them."""
+    return _open(Path(directory))
 
 
 def open_recordings(directory: Path) -> sqlite3.Connection | None:

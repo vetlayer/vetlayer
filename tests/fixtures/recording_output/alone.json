@@ -1,0 +1,118 @@
+{
+  "server": "recordings",
+  "server_version": null,
+  "capped": [],
+  "tools": [],
+  "findings": [
+    {
+      "rule": "R12",
+      "severity": "warning",
+      "tool": null,
+      "message": "2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5): cap the tool calls a session may make",
+      "fix": "cap the tool calls a session may make",
+      "doc": "https://vetlayer.dev/rules#r12",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 of 4 sessions; the most calls in one: 5; the limit: 4"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "get_ticket_by_id",
+      "message": "1 of 7 measured answers is larger than 700 bytes (the largest is 769 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "1 of 7 measured answers; the largest: 769 bytes; the limit: 700"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "get_tickets",
+      "message": "2 of 2 measured answers are larger than 700 bytes (the largest is 1171 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 of 2 measured answers; the largest: 1171 bytes; the limit: 700"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "post_ticket_comments",
+      "message": "1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "1 of 1 measured answer; the largest: 759 bytes; the limit: 700"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "put_ticket_by_id",
+      "message": "1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "1 of 1 measured answer; the largest: 773 bytes; the limit: 700"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "tools": 0,
+    "findings": 5,
+    "critical": 0,
+    "warning": 5,
+    "info": 0
+  },
+  "recordings": {
+    "tool_list_read": false,
+    "rules_run": [
+      "R12",
+      "R14"
+    ],
+    "max_calls": 4,
+    "max_result_bytes": 700,
+    "notes": [
+      "R1 to R7, R9 and R11 need a tool list, which this run did not read.",
+      "R8 was not checked: no error message was kept in the recordings. A recording keeps only the message of a protocol error, of at most 256 characters, and only with error.message on the keep list of config.toml."
+    ]
+  }
+}

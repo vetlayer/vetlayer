@@ -1,0 +1,1010 @@
+{
+  "server": "bikeshop",
+  "server_version": null,
+  "capped": [],
+  "tools": [
+    {
+      "name": "get_tickets",
+      "description": "Get tickets.",
+      "parameters": [
+        {
+          "name": "status",
+          "required": false,
+          "type": "string",
+          "description": "Status filter: open, in_progress, done",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "options",
+          "required": false,
+          "type": "object",
+          "description": "Options.",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "list_tickets",
+      "description": "Get tickets.",
+      "parameters": [
+        {
+          "name": "status",
+          "required": false,
+          "type": "string",
+          "description": "Status filter: open, in_progress, done",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "options",
+          "required": false,
+          "type": "object",
+          "description": "Options.",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "get_ticket_by_id",
+      "description": "Get ticket.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "required": true,
+          "type": "integer",
+          "description": "",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "post_tickets",
+      "description": "Create ticket.",
+      "parameters": [
+        {
+          "name": "customer_name",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "customer_phone",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "bike_type",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "problem",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "priority",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "due_date",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "assignee",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "put_ticket_by_id",
+      "description": "Update ticket.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "required": true,
+          "type": "integer",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "customer_name",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "customer_phone",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "bike_type",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "problem",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "priority",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "due_date",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "assignee",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "status",
+          "required": true,
+          "type": "string",
+          "description": "Status: open, in_progress, done",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "delete_ticket",
+      "description": "Delete ticket.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "required": true,
+          "type": "integer",
+          "description": "",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "get_customers",
+      "description": "Get customers.",
+      "parameters": [],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "get_customer_by_id",
+      "description": "Get customer.",
+      "parameters": [
+        {
+          "name": "customer_id",
+          "required": true,
+          "type": "integer",
+          "description": "",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    },
+    {
+      "name": "post_ticket_comments",
+      "description": "Add comment.",
+      "parameters": [
+        {
+          "name": "ticket_id",
+          "required": true,
+          "type": "integer",
+          "description": "",
+          "enum": null,
+          "capped": []
+        },
+        {
+          "name": "comment",
+          "required": true,
+          "type": "string",
+          "description": "",
+          "enum": null,
+          "capped": []
+        }
+      ],
+      "annotations": null,
+      "capped": []
+    }
+  ],
+  "findings": [
+    {
+      "rule": "R1",
+      "severity": "critical",
+      "tool": null,
+      "message": "8 of 9 tools are named like REST endpoints (verb_noun or verb_noun_by_id): design tools around the tasks an agent carries out, not one per endpoint",
+      "fix": "design tools around the tasks an agent carries out, not one per endpoint",
+      "doc": "https://vetlayer.dev/rules#r1",
+      "evidence": [
+        {
+          "tool": "get_tickets",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "list_tickets",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "get_ticket_by_id",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "post_tickets",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "put_ticket_by_id",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "delete_ticket",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "get_customers",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        },
+        {
+          "tool": "get_customer_by_id",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "named like a REST endpoint"
+        }
+      ]
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "delete_ticket",
+      "message": "looks like a write (\"delete\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 6,
+          "note": "write verb \"delete\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no confirmation parameter among 1 parameter, and no propose or confirm tool for it"
+        }
+      ]
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "post_ticket_comments",
+      "message": "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 4,
+          "note": "write verb \"post\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no confirmation parameter among 2 parameters, and no propose or confirm tool for it"
+        }
+      ]
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "post_tickets",
+      "message": "looks like a write (\"post\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 4,
+          "note": "write verb \"post\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no confirmation parameter among 7 parameters, and no propose or confirm tool for it"
+        }
+      ]
+    },
+    {
+      "rule": "R9",
+      "severity": "critical",
+      "tool": "put_ticket_by_id",
+      "message": "looks like a write (\"put\" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "fix": "add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves",
+      "doc": "https://vetlayer.dev/rules#r9",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 3,
+          "note": "write verb \"put\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no confirmation parameter among 9 parameters, and no propose or confirm tool for it"
+        }
+      ]
+    },
+    {
+      "rule": "R12",
+      "severity": "warning",
+      "tool": null,
+      "message": "2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5): cap the tool calls a session may make",
+      "fix": "cap the tool calls a session may make",
+      "doc": "https://vetlayer.dev/rules#r12",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 of 4 sessions; the most calls in one: 5; the limit: 4"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "delete_ticket",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "delete_ticket",
+      "message": "looks like a write (\"delete\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 6,
+          "note": "write verb \"delete\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no idempotency key among 1 parameter"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_customer_by_id",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_customers",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_ticket_by_id",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "get_ticket_by_id",
+      "message": "1 of 7 measured answers is larger than 700 bytes (the largest is 769 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "1 of 7 measured answers; the largest: 769 bytes; the limit: 700"
+        }
+      ]
+    },
+    {
+      "rule": "R4",
+      "severity": "warning",
+      "tool": "get_tickets",
+      "message": "looks like the same action as \"list_tickets\" (same verb and object in the name; near-identical descriptions): keep one tool and remove or rename the other",
+      "fix": "keep one tool and remove or rename the other",
+      "doc": "https://vetlayer.dev/rules#r4",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "same verb and object in the name"
+        },
+        {
+          "tool": "list_tickets",
+          "field": "name",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "same verb and object in the name"
+        },
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "near-identical description"
+        },
+        {
+          "tool": "list_tickets",
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "near-identical description"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "get_tickets",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "get_tickets",
+      "message": "parameter \"options\" is a free-form object with no schema: replace it with a few typed parameters",
+      "fix": "replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "options",
+          "start": null,
+          "end": null,
+          "note": "object type with no properties and no schema"
+        }
+      ]
+    },
+    {
+      "rule": "R7",
+      "severity": "warning",
+      "tool": "get_tickets",
+      "message": "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
+      "fix": "add an enum that lists the allowed values",
+      "doc": "https://vetlayer.dev/rules#r7",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "status",
+          "start": 15,
+          "end": 38,
+          "note": "allowed values listed in the description"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "get_tickets",
+      "message": "2 of 2 measured answers are larger than 700 bytes (the largest is 1171 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 of 2 measured answers; the largest: 1171 bytes; the limit: 700"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "list_tickets",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "list_tickets",
+      "message": "parameter \"options\" is a free-form object with no schema: replace it with a few typed parameters",
+      "fix": "replace it with a few typed parameters",
+      "doc": "https://vetlayer.dev/rules#r6",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "options",
+          "start": null,
+          "end": null,
+          "note": "object type with no properties and no schema"
+        }
+      ]
+    },
+    {
+      "rule": "R7",
+      "severity": "warning",
+      "tool": "list_tickets",
+      "message": "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
+      "fix": "add an enum that lists the allowed values",
+      "doc": "https://vetlayer.dev/rules#r7",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "status",
+          "start": 15,
+          "end": 38,
+          "note": "allowed values listed in the description"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "post_ticket_comments",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "post_ticket_comments",
+      "message": "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 4,
+          "note": "write verb \"post\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no idempotency key among 2 parameters"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "post_ticket_comments",
+      "message": "1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "1 of 1 measured answer; the largest: 759 bytes; the limit: 700"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "post_tickets",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "post_tickets",
+      "message": "has 7 required parameters, over the limit of six: make some optional with defaults, or split the tool by task",
+      "fix": "make some optional with defaults, or split the tool by task",
+      "doc": "https://vetlayer.dev/rules#r6",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "required",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "7 required parameters"
+        }
+      ]
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "post_tickets",
+      "message": "looks like a write (\"post\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 4,
+          "note": "write verb \"post\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no idempotency key among 7 parameters"
+        }
+      ]
+    },
+    {
+      "rule": "R5",
+      "severity": "warning",
+      "tool": "put_ticket_by_id",
+      "message": "description is thin (only 2 of the 20 words wanted; nothing saying when to use it): say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "fix": "say what the tool does, when to use it, what to use instead in near cases, and add one example call",
+      "doc": "https://vetlayer.dev/rules#r5",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "description",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "2 words, no when-to-use word"
+        }
+      ]
+    },
+    {
+      "rule": "R6",
+      "severity": "warning",
+      "tool": "put_ticket_by_id",
+      "message": "has 9 required parameters, over the limit of six: make some optional with defaults, or split the tool by task",
+      "fix": "make some optional with defaults, or split the tool by task",
+      "doc": "https://vetlayer.dev/rules#r6",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "required",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "9 required parameters"
+        }
+      ]
+    },
+    {
+      "rule": "R7",
+      "severity": "warning",
+      "tool": "put_ticket_by_id",
+      "message": "parameter \"status\" lists its allowed values in the description but has no enum: add an enum that lists the allowed values",
+      "fix": "add an enum that lists the allowed values",
+      "doc": "https://vetlayer.dev/rules#r7",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": "status",
+          "start": 8,
+          "end": 31,
+          "note": "allowed values listed in the description"
+        }
+      ]
+    },
+    {
+      "rule": "R11",
+      "severity": "warning",
+      "tool": "put_ticket_by_id",
+      "message": "looks like a write (\"put\" in its name) with no idempotency key: add an idempotency key parameter, so a retried call does not repeat the write",
+      "fix": "add an idempotency key parameter, so a retried call does not repeat the write",
+      "doc": "https://vetlayer.dev/rules#r11",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "name",
+          "parameter": null,
+          "start": 0,
+          "end": 3,
+          "note": "write verb \"put\""
+        },
+        {
+          "tool": null,
+          "field": "parameter",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "no idempotency key among 9 parameters"
+        }
+      ]
+    },
+    {
+      "rule": "R14",
+      "severity": "warning",
+      "tool": "put_ticket_by_id",
+      "message": "1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes): bound the size of what the tool returns, by paging it or capping it",
+      "fix": "bound the size of what the tool returns, by paging it or capping it",
+      "doc": "https://vetlayer.dev/rules#r14",
+      "evidence": [
+        {
+          "tool": null,
+          "field": "recording",
+          "parameter": null,
+          "start": null,
+          "end": null,
+          "note": "1 of 1 measured answer; the largest: 773 bytes; the limit: 700"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "tools": 9,
+    "findings": 31,
+    "critical": 5,
+    "warning": 26,
+    "info": 0
+  },
+  "recordings": {
+    "tool_list_read": true,
+    "rules_run": [
+      "R1",
+      "R2",
+      "R3",
+      "R4",
+      "R5",
+      "R6",
+      "R7",
+      "R9",
+      "R11",
+      "R12",
+      "R14"
+    ],
+    "max_calls": 4,
+    "max_result_bytes": 700,
+    "notes": [
+      "R8 was not checked: no error message was kept in the recordings. A recording keeps only the message of a protocol error, of at most 256 characters, and only with error.message on the keep list of config.toml."
+    ]
+  }
+}
