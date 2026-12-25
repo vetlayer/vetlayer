@@ -1489,6 +1489,16 @@ def test_an_argument_name_outside_ascii_is_an_argument_like_any_other(name):
     assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", {name: 7}, 2))
 
 
+@pytest.mark.parametrize("name", ["\u30c8\u30fc\u30af\u30f3", "confirm_token\u0436"])
+def test_a_token_under_an_argument_name_in_another_script_is_not_presented(name):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    assert_forwarded(made.decide(call("get_tickets", {name: tokens.token(0)})))
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 2))
+
+
 def test_what_the_module_says_the_guard_does_not_follow_is_so():
     made = make()
     for name in ("delete%5Fticket", "x/../delete_ticket", "delete_tickets"):
