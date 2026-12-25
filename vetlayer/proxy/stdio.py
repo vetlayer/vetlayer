@@ -170,7 +170,14 @@ from typing import Final, Literal
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
 from vetlayer.guard import Decision, Guard, GuardConfig, serialise
-from vetlayer.record import Allowlist, Recorder, id_kind, load_salt, parse_message
+from vetlayer.record import (
+    Allowlist,
+    Recorder,
+    SaltRefused,
+    id_kind,
+    load_salt,
+    parse_message,
+)
 
 __all__ = [
     "DIAGNOSTICS",
@@ -192,6 +199,9 @@ MAX_LISTS = 64  # `tools/list` requests whose answers the guarded relay looks fo
 
 DIAGNOSTICS: Final = {
     "recording_off": ("vetlayer proxy: recording is off: the session directory cannot be used."),
+    "salt_unusable": (
+        "vetlayer proxy: recording is off: the salt file in the session directory cannot be used."
+    ),
     "not_found": "vetlayer proxy: the upstream command was not found.",
     "not_runnable": "vetlayer proxy: the upstream command could not be run.",
     "internal": "vetlayer proxy: the relay stopped because of an internal error.",
@@ -379,6 +389,9 @@ def _make_recorder(
             allowlist=allowlist,
             max_file_bytes=max_file_bytes,
         )
+    except SaltRefused:
+        _say("salt_unusable")
+        return None
     except Exception:
         _say("recording_off")
         return None

@@ -574,6 +574,51 @@ def test_many_names_beside_the_arguments_are_named_while_they_fit_then_counted()
     assert len(one_more + CONFIRMED_TOO) > 500
 
 
+def test_the_line_of_names_is_whole_at_exactly_500_characters_and_not_at_501():
+    """Three names fill the room; a fourth of 15 letters makes the line 500 with all four,
+    and one of 16 letters would make it 501, so it is counted and the line is 500 again."""
+    fixed = len(BESIDE) + len(".") + len(CONFIRMED_TOO)
+    fourth = 15
+    room = 500 - fixed - (fourth + 2) - 3 * len(", ")
+    names = ["a" * 100, "b" * 100, "c" * (room - 2 * 102 - 2)]
+    assert sum(len(name) + 2 for name in names) == room
+
+    def quoted(given: list[str]) -> str:
+        return ", ".join(json.dumps(name) for name in given)
+
+    fits = carrying({}, [*names, "d" * 15]).split("\n")[2]
+    assert fits == BESIDE + quoted([*names, "d" * 15]) + "." + CONFIRMED_TOO
+    assert len(fits) == 500
+    one_more = [*names, "d" * 16]
+    assert len(BESIDE + quoted(one_more) + "." + CONFIRMED_TOO) == 501
+    counted = carrying({}, one_more).split("\n")[2]
+    assert counted == BESIDE + quoted(names) + ". More not named: 1." + CONFIRMED_TOO
+    assert len(counted) == 500
+
+
+def test_the_names_beside_the_arguments_are_shown_in_the_order_they_are_given():
+    """Not sorted: the order is the client's, and it decides which names are shown when not
+    all of them fit."""
+    text = carrying({}, ["task", "inputResponses", "a_first"])
+    assert text.split("\n")[2] == BESIDE + '"task", "inputResponses", "a_first".' + CONFIRMED_TOO
+    line = carrying({}, ["z" * 150, "y" * 150, "a" * 150]).split("\n")[2]
+    assert line == (
+        BESIDE + '"' + "z" * 150 + '", "' + "y" * 150 + '". More not named: 1.' + CONFIRMED_TOO
+    )
+
+
+def test_under_a_template_a_replaced_character_in_a_name_beside_the_arguments_is_reported():
+    """Also when nothing in the template's own text or values was replaced."""
+    line = BESIDE + '"ta' + BOX + 'sk".' + CONFIRMED_TOO
+    assert carrying({"ticket_id": 7}, ["ta\u202esk"], "Delete {ticket_id}") == "\n".join(
+        ["Delete 7", line, REPLACED]
+    )
+    assert carrying({"ticket_id": 7, "force": True}, ["ta\u202esk"], "Delete {ticket_id}") == (
+        "\n".join(["Delete 7", 'Arguments not shown above: "force".', line, REPLACED])
+    )
+    assert REPLACED not in carrying({"ticket_id": 7}, ["task"], "Delete {ticket_id}")
+
+
 def test_the_longest_names_arguments_and_template_still_fit_in_4000_characters():
     names = [("n\u202e" * 150) + str(index) for index in range(300)]
     arguments = {("a\u202e" * 150) + str(index): "\u200b" * 500 for index in range(300)}

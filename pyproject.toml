@@ -1,7 +1,7 @@
 [project]
 name = "vetlayer"
 version = "0.1.0"
-description = "VetLayer vets the MCP server your customers' AI agents use."
+description = "The vetting layer for MCP servers."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -68,6 +68,11 @@ include = [
 testpaths = ["tests"]
 markers = [
     "network: talks to a public MCP server; runs only when VETLAYER_NETWORK_TESTS=1",
+]
+filterwarnings = [
+    # A DeprecationWarning attributed to a module of this package fails the test that raised it;
+    # one attributed to a dependency does not.
+    'error::DeprecationWarning:vetlayer(\.|$)',
 ]
 
 [tool.ruff]
