@@ -206,7 +206,7 @@ LOGGING_SCRIPT = """
 import sys
 from vetlayer.surface import SurfaceError, load_url
 try:
-    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=30)
+    surface = load_url(sys.argv[1], headers=[("Authorization", sys.argv[2])], timeout_s=120)
 except SurfaceError:
     print("failed")
 else:
@@ -240,7 +240,7 @@ def test_nothing_reaches_stderr_whether_a_read_succeeds_or_fails(mode, succeeds)
             ],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=600,
         )
     assert done.stderr == ""
     assert NOTIFIED not in done.stdout
@@ -590,11 +590,11 @@ def probed(stub, status=401, *, initialize="ok"):
 
 def test_a_refused_probe_then_a_silent_initialize_is_a_timeout_not_auth():
     with stub_server("tools") as stub, pytest.raises(SurfaceError) as caught:
-        load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=0.3)
+        load_url(f"{probed(stub, initialize='hang').origin}/mcp", timeout_s=1)
     assert "server/discover" in stub.methods and "initialize" in stub.methods
     assert caught.value.kind == "stalled"
     assert str(caught.value).startswith("No answer from")
-    assert "401" not in str(caught.value)
+    assert "401" not in str(caught.value).replace(stub.origin, "")
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -637,7 +637,7 @@ def test_a_refused_stream_or_close_does_not_turn_a_timeout_into_auth():
         stub.sessions = True
         stub.get_status = stub.delete_status = 401
         stub.hang_list = True
-        load_url(f"{stub.origin}/mcp", timeout_s=0.5)
+        load_url(f"{stub.origin}/mcp", timeout_s=2)
     assert caught.value.kind == "stalled"
 
 

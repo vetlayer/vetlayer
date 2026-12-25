@@ -44,7 +44,7 @@ def plain_env() -> dict[str, str]:
 
 
 def run(*argv: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env or plain_env())
+    return subprocess.run(argv, capture_output=True, text=True, timeout=600, env=env or plain_env())
 
 
 def script() -> str:

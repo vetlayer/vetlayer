@@ -257,3 +257,21 @@ def test_write_stops_when_asked(tmp_path):
         assert stdio._write_all(w, b"data", threading.Event()) == "gone"
     finally:
         os.close(w)
+
+
+def test_a_signal_ends_the_childs_group_at_once_and_not_after_the_drain(tmp_path):
+    """With a long drain and grace, the child is gone as soon as the signal is handled."""
+    pid_file = tmp_path / "pid"
+    slow = Timings(grace=60, kill_after=60, drain=60, recorder=1)
+    driven = drive(
+        "sleeper",
+        b"",
+        tmp_path / "d",
+        slow,
+        eof=False,
+        pid_file=pid_file,
+        signal_after=b"ready\n",
+    )
+    assert driven.outcome.code == 128 + signal.SIGTERM
+    assert driven.elapsed < 30
+    assert_dead(read_pid(pid_file))

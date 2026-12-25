@@ -31,7 +31,7 @@
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Cut the always-on surface** (R3, whole surface)
    47 tools, over the budget of 25.
-3. **Say when to use each tool** (R5, 27 tools)
+3. **Write fuller descriptions for 27 tools** (R5, 27 tools)
    27 descriptions are under 20 words.
 
 ## Findings

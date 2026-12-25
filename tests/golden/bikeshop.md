@@ -31,7 +31,7 @@ Four of bikeshop’s nine tools look like writes with no confirmation step.
    None has a confirmation parameter, and no propose or confirm tool sits beside it.
 2. **Name tools for tasks, not endpoints** (R1, whole surface)
    8 of the 9 names are a verb and a noun in the shape of a REST endpoint.
-3. **Say when to use each tool** (R5, 9 tools)
+3. **Write fuller descriptions for 9 tools** (R5, 9 tools)
    9 descriptions are under 20 words. None of them says when to reach for the tool.
 
 ## Findings

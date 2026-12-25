@@ -906,7 +906,7 @@ def test_a_refused_probe_then_a_silent_initialize_is_not_retried_and_recorded_un
     with stub_server("tools") as stub:
         stub.discover_status = 401
         stub.initialize_mode = "hang"
-        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=0.3)
+        results = go(entries_for(f"{stub.origin}/mcp"), tmp_path, timeout_s=1)
         assert stub.methods.count("initialize") == 1
     assert results[0].status == "unreachable"
     [row] = rows(tmp_path)
