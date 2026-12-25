@@ -118,27 +118,24 @@ def test_no_answer_is_written_after_the_servers_stream_ended_inside_a_line(
     tmp_path, monkeypatch, size
 ):
     """The guard gives its decision about a guarded call only once the server's stream has
-    ended, and the client has the server's unfinished last line."""
+    ended, and the client has the server's unfinished last line. The line after the call came in
+    the same chunk, and the guard is not asked about it."""
     monkeypatch.setattr(stdio, "MAX_LINE", CAP)
-    release = threading.Event()
-    real = Guard.decide_line
-
-    def decide_line(guard, text, max_line):
-        if b"delete_ticket" in text:
-            assert release.wait(WAIT)
-        return real(guard, text, max_line)
-
-    monkeypatch.setattr(Guard, "decide_line", decide_line)
+    release, decided = decisions_wait(monkeypatch)
     with Session(tmp_path, config(), answers={"5": {"last": UNFINISHED[size]}}) as session:
         session.works(100)
-        # One write, so the relay reads both lines before the server's stream can end.
-        session.send(line(ping(5)) + line(call("delete_ticket", ARGS, 1)))
-        session.forwarded.append(line(ping(5)))
+        # One write, so the relay reads the three lines before the server's stream can end.
+        lines = [line(ping(5)), line(call("delete_ticket", ARGS, 1)), line(ping(2))]
+        session.send(b"".join(lines))
+        session.forwarded.append(lines[0])
         session.shown.append(UNFINISHED[size].encode())
         wait_until(lambda: not pump_alive("out"), what="the end of the server's stream")
         release.set()
         outcome = session.finish()
+    assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
     assert outcome.guard == GuardCounts(held=1)
+    assert outcome.failures == 0
+    assert events(session.directory)[-1]["reason"] == "close"
 
 
 def test_an_answer_that_waits_for_a_line_over_the_cap_is_not_written_when_the_stream_ends_in_it(
