@@ -21,6 +21,7 @@ from vetlayer.summary import (
     R1_OTHERS,
     ReportSummary,
     RuleSection,
+    RunNotes,
     Served,
     Text,
     shown_name,
@@ -147,11 +148,15 @@ def _read(summary: ReportSummary) -> list[str]:
     return [summary.read_sentence, "\n".join(items)]
 
 
-def to_markdown(report: "Report") -> str:
-    """The report as GitHub-flavored Markdown, ending in one newline."""
+def to_markdown(report: "Report", notes: RunNotes | None = None) -> str:
+    """The report as GitHub-flavored Markdown, ending in one newline.
+
+    `notes` is what a run that read recordings adds: its rules that ran, and a section with its
+    fixed sentences.
+    """
     name = _name(report.server, "server" in report.capped)
     version = _name(report.server_version, "server_version" in report.capped)
-    summary = summarize(report, server=_name_for_lead(report))
+    summary = summarize(report, server=_name_for_lead(report), notes=notes)
     title = f"# {name or 'server'} {version}".rstrip()
     blocks = [title, summary.numbers_line, summary.sentence]
     blocks += ["## Fourteen rules", *_tiles(summary)]
@@ -164,6 +169,8 @@ def to_markdown(report: "Report") -> str:
             blocks += _section(rule)
         if summary.clean_line:
             blocks.append(summary.clean_line)
+    if notes is not None and notes.sentences:
+        blocks += ["## Recordings", *notes.sentences]
     return "\n\n".join(blocks) + "\n"
 
 
