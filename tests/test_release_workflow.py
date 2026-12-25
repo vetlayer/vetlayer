@@ -15,15 +15,21 @@ RELEASE_TEXT = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
 RELEASE = yaml.safe_load(RELEASE_TEXT)
 JOBS = RELEASE["jobs"]
 CI_JOBS = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
-VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
+VERSION = PYPROJECT["project"]["version"]
+PARALLEL_TESTS = "uv run pytest -n 4 --dist worksteal"
 PUBLISH_ACTION = "pypa/gh-action-pypi-publish"
 
 
-def test_every_job_of_ci_stops_after_at_most_15_minutes():
-    assert set(CI_JOBS) == {"secrets", "test"}
-    for name, job in CI_JOBS.items():
-        minutes = job.get("timeout-minutes")
-        assert type(minutes) is int and 0 < minutes <= 15, name
+CI_LIMITS = {"secrets": 15, "test": 30}
+RELEASE_LIMITS = {"tag": 5, "test": 30, "build": 10, "smoke": 10, "publish": 10}
+
+
+@pytest.mark.parametrize(
+    ("jobs", "limits"), [(CI_JOBS, CI_LIMITS), (JOBS, RELEASE_LIMITS)], ids=["ci", "release"]
+)
+def test_every_job_stops_after_its_limit_of_minutes(jobs, limits):
+    assert {name: job.get("timeout-minutes") for name, job in jobs.items()} == limits
 
 
 def test_the_triggers_are_a_published_release_and_a_manual_run():
@@ -163,6 +169,18 @@ def test_only_the_publish_job_has_a_condition():
 def test_the_test_job_runs_what_ci_runs():
     assert _runs("test") == [s["run"] for s in CI_JOBS["test"]["steps"] if "run" in s]
     assert len(_runs("test")) == 1
+
+
+def test_the_tests_run_in_parallel_with_the_command_the_contributing_page_shows():
+    (run,) = _runs("test")
+    command = run.split(" && ")[-1]
+    assert command == PARALLEL_TESTS
+    assert f"`{PARALLEL_TESTS}`" in (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+
+def test_pytest_without_options_stays_serial():
+    pytest_options = PYPROJECT["tool"]["pytest"]["ini_options"]
+    assert "addopts" not in pytest_options
 
 
 def test_the_build_job_runs_exactly_uv_build():

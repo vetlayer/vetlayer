@@ -13,6 +13,7 @@ Example data in this repository is for an invented product (a bike-shop ticketin
 - Open an issue first for anything bigger than a bug fix. Lint rules in particular need a short argument for why the rule is true and a fixture pair (one tool list that must trigger it, one that must not).
 - Every rule and every report feature ships with tests. A rule that fires on another rule's clean fixture fails the build.
 - `uv run pytest`, `ruff check`, `ruff format --check` and `gitleaks detect` must pass.
+- `uv run pytest -n 4 --dist worksteal` runs the same tests in four processes, as CI does.
 - Commits are small and named after what they do.
 
 ## Security
