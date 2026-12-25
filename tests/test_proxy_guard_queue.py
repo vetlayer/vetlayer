@@ -454,3 +454,72 @@ def test_a_fault_while_the_note_is_queued_leaves_the_note_to_the_worker(relay, m
     relay._note_upstream_stdin_closed()
     assert relay.failures == 1
     assert drain(relay) == [("note", "upstream_stdin_closed"), ("close", "close")]
+
+
+# Lines that were read and never decided
+
+
+@pytest.fixture
+def no_server(relay):
+    """The write end of a pipe that nobody reads, as the child's closed stdin is."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    relay.client_in = os.dup(relay.client_in)  # the relay closes it when the write fails
+    yield writer
+    os.close(writer)
+
+
+UPSTREAM_CLOSED = ("note", "upstream_stdin_closed")
+
+
+def test_the_lines_after_a_failed_write_to_the_server_are_told_as_lost_after_the_note(
+    relay, no_server
+):
+    lines = [b'{"id":1}', b'{"id":2}', b"", b'{"id":3}']
+    relay._record("server", b'{"id":9}\n')
+    relay._seen(b"\n".join(lines) + b"\n")
+    assert relay._client_lines(no_server, lines, b"\n", 1000) is False
+    assert drain(relay) == [
+        ("message", "server", 9, {}),
+        ("message", "client", 1, {}),
+        UPSTREAM_CLOSED,
+        ("lost", "client"),
+        ("close", "close"),
+    ]
+    assert relay.lines_not_recorded() == 2  # the blank line is in no count
+
+
+@pytest.mark.parametrize("rest", [[], [b""], [b" \r", b""]])
+def test_no_loss_is_told_when_nothing_but_blank_lines_follows_a_failed_write(
+    relay, no_server, rest
+):
+    lines = [b'{"id":1}', *rest]
+    relay._seen(b"\n".join(lines) + b"\n")
+    assert relay._client_lines(no_server, lines, b"\n", 1000) is False
+    assert drain(relay) == [("message", "client", 1, {}), UPSTREAM_CLOSED, ("close", "close")]
+    assert relay.lines_not_recorded() == 0
+
+
+def test_the_lines_after_an_answer_that_could_not_be_written_are_told_as_lost(relay, monkeypatch):
+    monkeypatch.setattr(stdio, "CHUNK", 5_000)  # room for the proposal and a line beside it
+    relay.stop_out.set()
+    lines = [line(call("delete_ticket", ARGS, 1))[:-1], b'{"id":2}']
+    relay._seen(b"\n".join(lines) + b"\n")
+    assert relay._client_lines(-1, lines, b"\n", 1000) is False
+    told = drain(relay)
+    assert [entry[:3] for entry in told] == [
+        ("message", "client", 1),
+        ("message", "proxy", 1),
+        ("lost", "client"),
+        ("close", "close"),
+    ]
+    assert relay.lines_not_recorded() == 1
+
+
+def test_a_loss_the_queue_has_no_room_for_is_told_all_the_same(relay, no_server):
+    lines = [sized(1, 200), b'{"id":2}']
+    relay._seen(b"\n".join(lines) + b"\n")
+    assert relay._client_lines(no_server, lines, b"\n", 1000) is False
+    told = drain(relay)
+    assert told[0] == ("lost", "client") and told.count(("lost", "client")) == 1
+    assert relay.lines_not_recorded() == 1

@@ -171,8 +171,13 @@ session starts.
   counted once, as a dropped chunk is, and told with `lost("client")` before anything later is
   handed over. A line, or a chunk of the server, on which handing over fails is lost in the same
   way and counted in `Outcome.failures` too: what is relayed does not depend on it.
-  `Outcome.dropped` counts the lines of the two streams that were not handed over;
-  the proxy's own lines and the client's blank lines are outside that count.
+- When the client is not read any more (the child closed its stdin, an answer of the proxy could
+  not be written, or the session is stopped), the lines that were read with the last decided one
+  and an unfinished one are not decided and reach nobody. The lines are told with one
+  `lost("client")`, the unfinished one with another, both in order after the lines before them.
+  What the client sent and the proxy did not read is in no count.
+- `Outcome.dropped` counts the lines of the two streams that were read and not handed over; the
+  proxy's own lines and the client's blank lines are outside that count.
 - `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
   `guard_dropped` sentence to stderr; later ones are only counted. A session whose guard
   cannot be made starts nothing: the `internal` sentence, exit code 1.
@@ -1056,6 +1061,7 @@ class _GuardedRelay(_Relay):
                 self._seen(data)
                 if not self._client_lines(sink, splitter.feed(data), b"\n", cap):
                     break
+            self._undecided(splitter.flush())
         except Exception:
             self.failures += 1
         finally:
@@ -1067,8 +1073,9 @@ class _GuardedRelay(_Relay):
 
     def _client_lines(self, sink: int, lines: list[object], end: bytes, cap: int) -> bool:
         """Carry out the decision for each line, in order; False when the client is not to be
-        read any more. `end` is what followed each line in the client's stream."""
-        for line in lines:
+        read any more, and the lines after that one are then not decided. `end` is what followed
+        each line in the client's stream."""
+        for place, line in enumerate(lines, 1):
             target, data = self._decided(line, end, cap)
             self._hand_over(line, target, data)
             if target == "upstream":
@@ -1081,12 +1088,14 @@ class _GuardedRelay(_Relay):
                     except OSError:
                         pass
                 if result != "ok":
+                    self._undecided(lines[place:])
                     return False
             elif target == "client":
                 result = self._own_to_client(data)
                 if result == "gone":
                     self.client_gone.set()
                 if result != "ok":
+                    self._undecided(lines[place:])
                     return False
         return True
 
@@ -1151,8 +1160,8 @@ class _GuardedRelay(_Relay):
 
     def lines_not_recorded(self) -> int:
         """Lines of the two streams that were read and not handed to the recorder: over the
-        limit, not taken by the queue, or read and still not handed over when the worker ended
-        or was abandoned. An unfinished last line is a line. A blank line of the client, for
+        limit, not taken by the queue, not decided, or still waiting when the worker was
+        abandoned. An unfinished last line is a line. A blank line of the client, for
         which the recorder writes nothing, is not queued and not counted; a blank line of the
         server is a line as any other."""
         return super().lines_not_recorded() - self.blank_lines
@@ -1176,6 +1185,16 @@ class _GuardedRelay(_Relay):
         except Exception:
             self.drops["client"] += 1
             self.failures += 1
+
+    def _undecided(self, lines: list[object]) -> None:
+        """Tell the recorder, once and in order with the lines before them, that `lines` were
+        read and will not be decided, unless every one of them is blank."""
+        if self.worker is None:
+            return
+        blank = sum(type(line) is bytes and not line.strip(_JSON_SPACE) for line in lines)
+        self.blank_lines += blank
+        if blank < len(lines):
+            self._hand_over(OVERSIZE, "nowhere", b"")
 
     def _record(self, sender: Sender, data: bytes) -> None:
         """Queue a chunk of the server as without a guard. It never raises: a fault is a lost

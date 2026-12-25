@@ -278,6 +278,41 @@ def test_the_upstream_closing_its_stdin_is_noted_once_in_order(tmp_path, monkeyp
     assert driven.outcome.guard == GuardCounts()
 
 
+@pytest.mark.parametrize("tail", [b"", b"\n \r\n", b" ", b'{"unfinished'])
+def test_what_was_read_after_the_upstream_closed_its_stdin_is_lost_and_counted(tmp_path, tail):
+    """Three lines and `tail` arrive in one read. The first is recorded, as a line whose write
+    fails is; the others were read and not decided. They are told as one loss, an unfinished
+    line as another, and blank lines are none."""
+    driven = drive_guarded(
+        "nostdin",
+        [b"", line(ping(1)) + line(ping(2)) + line(ping(3)) + tail],
+        tmp_path / "d",
+        gate_after=b"ready",
+    )
+    assert driven.outcome.guard == GuardCounts() and driven.outcome.failures == 0
+    unfinished = b"unfinished" in tail
+    assert driven.outcome.dropped == 2 + unfinished
+    found = events(tmp_path / "d")
+    of_client = [e for e in found if e.get("from") == "client" or e["kind"] == "note"]
+    assert [(e["kind"], e.get("id"), e.get("reason")) for e in of_client] == [
+        ("request", 1, None),
+        ("note", None, None),
+        ("other", None, "lost"),
+    ]
+    assert found[-1]["lost"] == {"client": 1 + unfinished, "server": 0}
+    assert found[-1]["pairing_stopped"]["client"]["cause"] == "lost"
+
+
+def test_an_unfinished_line_read_after_the_upstream_closed_its_stdin_is_lost_and_counted(
+    tmp_path,
+):
+    driven = drive_guarded(
+        "nostdin", [b"", line(ping(1)) + b'{"unfinished'], tmp_path / "d", gate_after=b"ready"
+    )
+    assert driven.outcome.dropped == 1
+    assert events(tmp_path / "d")[-1]["lost"] == {"client": 1, "server": 0}
+
+
 # The endings of `test_proxy_ending.py`, with the guard on. Not run again are the cases that
 # relay a line the guard drops or that never ends, and those that no code of the guard is in.
 
