@@ -21,11 +21,17 @@ upstream or records anything, for an unknown table or key, a table that is not a
 value of the wrong type or outside its range, a `command` that is empty or that `--stdio`
 would refuse, a `keep` entry that `Allowlist.parse` refuses, invalid TOML, bytes that are not
 UTF-8, a file over 64 KiB, a path that is not a regular file (a FIFO is refused without being
-opened for reading), and a file that cannot be read. A symlink to a regular file is read. A
-missing file is not an error. The proxy never writes the file and never changes its mode.
+opened for reading), and a file that cannot be read. A `keep` entry with white space at either
+end or a control character is refused too, since it could never match. A symlink to a regular
+file is read. A missing file is not an error. The proxy never writes the file and never
+changes its mode.
 
 Precedence. `--stdio` on the command line wins over `[upstream] command`, and a file the
 proxy cannot honour is refused even when `--stdio` is given. With neither, the proxy refuses.
+
+The file is trusted: whoever can write `<dir>/config.toml` chooses the upstream when `--stdio`
+is absent, and chooses which values are kept in the recording. `<dir>` defaults to `.vetlayer`
+in the working directory, so a proxy started in a folder someone else prepared reads their file.
 
 There is no key that turns redaction off: what is not in `keep` is never written.
 
@@ -43,6 +49,7 @@ import errno
 import os
 import stat
 import tomllib
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -59,6 +66,9 @@ __all__ = [
     "ConfigError",
     "load_config",
 ]
+
+# What `open` reports for a file that is not a regular one: a socket, a device without a reader.
+_SPECIAL_FILE = {errno.ENXIO, errno.ENODEV, errno.EOPNOTSUPP, getattr(errno, "ENOTSUP", -1)}
 
 FILE_NAME = "config.toml"
 MAX_CONFIG_BYTES = 64 * 1024
@@ -126,7 +136,7 @@ def load_config(directory: Path) -> Config:
 
 def _read(path: Path) -> str | None:
     """The file's text, or None when there is no file; the descriptor is checked, not the path."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
     try:
         descriptor = os.open(path, flags)
     except (FileNotFoundError, NotADirectoryError):
@@ -134,7 +144,7 @@ def _read(path: Path) -> str | None:
             raise ConfigError("unreadable") from None
         return None
     except OSError as exc:
-        if exc.errno == errno.ENXIO or exc.errno == errno.ENODEV:
+        if exc.errno in _SPECIAL_FILE:
             raise ConfigError("not_regular") from None
         raise ConfigError("unreadable") from None
     try:
@@ -209,6 +219,8 @@ def _keep(record: dict) -> Allowlist:
     if any(type(entry) is not str for entry in keep):
         raise ConfigError("keep_type")
     for position, entry in enumerate(keep):
+        if entry != entry.strip() or any(unicodedata.category(c) == "Cc" for c in entry):
+            raise ConfigError("keep_entry", position)
         try:
             Allowlist.parse([entry])
         except ValueError:

@@ -21,4 +21,3 @@ def test_a_proxy_test_starts_in_an_empty_working_directory(tmp_path):
 def test_a_proxy_test_does_not_run_in_the_repository(tmp_path):
     assert Path.cwd() != ROOT
     assert not Path(".vetlayer").exists()
-
