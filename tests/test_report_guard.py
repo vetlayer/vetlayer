@@ -556,6 +556,7 @@ def test_the_text_of_the_section_is_ascii_within_the_width_and_has_no_session_id
         "refused_outside_calls",
         "never_confirmed",
         "writes_not_guarded",
+        "guarded_not_listed",
     ]
 
 

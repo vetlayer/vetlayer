@@ -155,6 +155,12 @@
         }
       ],
       "guard_off": []
+    },
+    "guarded_not_listed": {
+      "sessions": 3,
+      "sessions_without_tool_list": 0,
+      "tools": [],
+      "more_tools": 0
     }
   }
 }

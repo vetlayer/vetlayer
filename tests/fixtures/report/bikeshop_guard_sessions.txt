@@ -120,3 +120,8 @@ VetLayer report
   post_ticket_comments      1
 
   In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
+
+  In sessions recorded with the guard on that hold a recorded tool list, every recorded name of a
+  guarded tool is in a recorded tool list of its session.
+
+  Sessions with the guard on and a recorded tool list: 3

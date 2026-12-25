@@ -24,7 +24,9 @@ the call that confirms it as a repeated call. Section 6 takes a tool for called 
 names it, held and refused ones included, and section 8 counts the proxy's own answers among
 the responses. When a session in scope ran with the guard on, the sentences say what is
 counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report has no word of it
-but the one sentence of section 9.
+but the one sentence of section 9. That section also names the tools of the guard list that no
+recorded tool list of their session names, over the sessions that hold a recorded tool list; a
+session without one shows nothing about them and is only counted.
 """
 
 import heapq
@@ -168,6 +170,19 @@ _GUARD_OTHER = (
 )
 _ORPHAN_GUARD_OTHER = (
     "SELECT COUNT(*) FROM guard_other AS g "
+    "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = g.session)"
+)
+_LISTS_RECORDED = "typeof(tool_lists) = 'integer' AND tool_lists > 0"
+_GUARD_SESSIONS_WITH_LIST = f"{_GUARD_SESSIONS} AND {_LISTS_RECORDED}"
+_GUARDED_NOT_LISTED = (
+    "SELECT DISTINCT g.name, g.session FROM sessions AS s "
+    "CROSS JOIN guarded_tools AS g ON g.session = s.id "
+    "WHERE (? IS NULL OR s.last_event >= ?) AND typeof(s.guard) = 'integer' AND s.guard = 1 "
+    f"AND {_LISTS_RECORDED} AND NOT EXISTS "
+    "(SELECT 1 FROM session_tools AS t WHERE t.session = g.session AND t.name = g.name)"
+)
+_ORPHAN_GUARDED_TOOLS = (
+    "SELECT COUNT(*) FROM guarded_tools AS g "
     "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = g.session)"
 )
 
@@ -637,7 +652,8 @@ def guard(source: Source) -> dict[str, Any]:
     calls have no hash (each is counted as never confirmed); and, per tool, the calls to a
     tool the index classes as a write that the guard decided nothing about, for the sessions
     with the guard on and for those without, the TOP tools of each. A cause outside the
-    guard's fixed set, or none, is `other`."""
+    guard's fixed set, or none, is `other`. When a session in scope ran with the guard on,
+    `guarded_not_listed` is there too (see `_guarded_not_listed`)."""
     if source._guard is None:
         scan = source.result()
         (on,) = source.connection.execute(_GUARD_SESSIONS, (source.since, source.since)).fetchone()
@@ -673,7 +689,27 @@ def guard(source: Source) -> dict[str, Any]:
                 "guard_off": _most(scan.open_writes[False], "tool", "calls", TOP),
             },
         }
+        if on:
+            source._guard["guarded_not_listed"] = _guarded_not_listed(source, on)
     return source._guard
+
+
+def _guarded_not_listed(source: Source, on: int) -> dict[str, Any]:
+    """Of the `on` sessions recorded with the guard on, how many hold a recorded tool list and
+    how many do not; and, over those that do, the guarded tools that no recorded tool list of
+    the session names, each with the number of such sessions: the TOP of them, and how many
+    more there are."""
+    window = (source.since, source.since)
+    (looked_at,) = source.connection.execute(_GUARD_SESSIONS_WITH_LIST, window).fetchone()
+    counts: dict[str, int] = {}
+    for name in source.rows("guarded_tools", _GUARDED_NOT_LISTED, _name):
+        counts[name] = counts.get(name, 0) + 1
+    return {
+        "sessions": looked_at,
+        "sessions_without_tool_list": on - looked_at,
+        "tools": _most(counts, "tool", "sessions", TOP),
+        "more_tools": max(0, len(counts) - TOP),
+    }
 
 
 def _empty_guard() -> dict[str, Any]:
@@ -760,7 +796,8 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
     (orphans,) = source.connection.execute(_ORPHANS).fetchone()
     (orphan_listings,) = source.connection.execute(_ORPHAN_LISTINGS).fetchone()
     (orphan_refusals,) = source.connection.execute(_ORPHAN_GUARD_OTHER).fetchone()
-    source._bad["orphans"] = orphans + orphan_listings + orphan_refusals
+    (orphan_names,) = source.connection.execute(_ORPHAN_GUARDED_TOOLS).fetchone()
+    source._bad["orphans"] = orphans + orphan_listings + orphan_refusals + orphan_names
     return {
         "schema": SCHEMA_NUMBER,
         "since": source.since,
@@ -980,6 +1017,16 @@ SENTENCES = {
     "guard_writes_off_none": (
         "In sessions recorded without the guard, no call went to a tool VetLayer classes as a "
         "write."
+    ),
+    "guard_names": (
+        "Guarded tools that no recorded tool list of the session names, in sessions recorded with "
+        "the guard on that hold a recorded tool list. This says what the recordings hold; a name "
+        "the recorder left out of a tool list is not named there. Most sessions first, at most "
+        "ten tools."
+    ),
+    "guard_names_none": (
+        "In sessions recorded with the guard on that hold a recorded tool list, every recorded "
+        "name of a guarded tool is in a recorded tool list of its session."
     ),
 }
 # What stands in place of a sentence of the same key when a session in scope ran with the guard
@@ -1278,6 +1325,26 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
                 "",
                 *_table(["Tool", "Calls"], [[show(r["tool"]), str(r["calls"])] for r in rows_]),
             ]
+    if "guarded_not_listed" in found:
+        body += _guard_names(found["guarded_not_listed"])
+    return body
+
+
+def _guard_names(found: dict[str, Any]) -> list[str]:
+    """The guarded tools that no recorded tool list of their session names."""
+    looked_at, without = found["sessions"], found["sessions_without_tool_list"]
+    body = [""]
+    if looked_at:
+        body += _paragraph(SENTENCES["guard_names" if found["tools"] else "guard_names_none"])
+        body += ["", f"  Sessions with the guard on and a recorded tool list: {looked_at}"]
+    if without:
+        body.append(f"  Sessions with the guard on and no recorded tool list: {without}")
+    if found["tools"]:
+        show = _namer([row["tool"] for row in found["tools"]])
+        rows = [[show(row["tool"]), str(row["sessions"])] for row in found["tools"]]
+        body += ["", *_table(["Tool", "Sessions"], rows)]
+    if found["more_tools"]:
+        body += ["", f"  Further such tools: {found['more_tools']}"]
     return body
 
 

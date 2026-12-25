@@ -294,10 +294,15 @@ def test_every_number_in_the_text_is_in_the_json_and_the_other_way_round(copy):
     text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z", "", text)
     printed = Counter(re.findall(r"[0-9]+(?:\.[0-9]%|)", text))
     expected = Counter(numbers(data)) + Counter([str(len(data["never_called"]["tools"]))])
-    # The text prints the sessions once more, beside the guarded ones; the count of held calls
-    # without a hash is printed only when there is one.
+    # The text prints the sessions once more, beside the guarded ones; the counts of held calls
+    # without a hash, of sessions without a tool list and of further guarded tools are each
+    # printed only when there is one.
     expected += Counter([str(data["totals"]["sessions"])])
-    expected -= Counter([str(data["guard"]["never_confirmed"]["without_hash"])])
+    names = data["guard"]["guarded_not_listed"]
+    unprinted = [names["sessions_without_tool_list"], names["more_tools"]]
+    unprinted.append(data["guard"]["never_confirmed"]["without_hash"])
+    assert unprinted == [0, 0, 0]
+    expected -= Counter(map(str, unprinted))
     assert printed == expected
 
 
@@ -311,5 +316,11 @@ def test_the_report_of_the_guarded_sessions_says_what_was_held_confirmed_and_ref
     assert found["writes_not_guarded"] == {
         "guard_on": [{"tool": "post_ticket_comments", "calls": 1}],
         "guard_off": [],
+    }
+    assert found["guarded_not_listed"] == {
+        "sessions": 3,
+        "sessions_without_tool_list": 0,
+        "tools": [],
+        "more_tools": 0,
     }
     assert data["repeated_calls"] == []
