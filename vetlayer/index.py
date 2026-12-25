@@ -96,7 +96,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vetlayer.record import FORMAT_VERSION, MAX_ERROR_CODE, MAX_NAME, MAX_TOOLS, NOTES
+from vetlayer.record import (
+    FORMAT_VERSION,
+    MAX_ERROR_CODE,
+    MAX_KEPT_STRING,
+    MAX_NAME,
+    MAX_TOOLS,
+    NOTES,
+    UNLISTED,
+)
 
 __all__ = [
     "SCHEMA",
@@ -105,6 +113,7 @@ __all__ = [
     "IndexUnavailable",
     "ReindexError",
     "ReindexResult",
+    "error_words",
     "open_index",
     "reindex",
 ]
@@ -227,6 +236,20 @@ def _protocol_label(value: object) -> str | None:
     return None
 
 
+def _kept_words(value: object) -> int | None:
+    """The number of whitespace-separated words of an error message the recorder kept, else None.
+
+    A message is kept when it is a string the recorder could have written as one: at most
+    MAX_KEPT_STRING characters, and neither a marker (`<redacted...`) nor `<unlisted>`. The
+    text is counted and not returned.
+    """
+    if not isinstance(value, str) or len(value) > MAX_KEPT_STRING:
+        return None
+    if value.startswith("<redacted") or value == UNLISTED:
+        return None
+    return len(value.split())
+
+
 def _tool_name(value: object) -> str | None:
     text = _text(value)
     return text if text and text.isprintable() else None
@@ -298,6 +321,7 @@ class _Call:
     ms: int | None = None
     bytes: int | None = None
     error_code: int | None = None
+    words: int | None = None  # words of a kept error message; the text itself is never held
 
 
 @dataclass(slots=True)
@@ -461,6 +485,8 @@ class _Session:
         error = event.get("error")
         if isinstance(error, dict):
             call.error_code = _count(error.get("code"), -MAX_ERROR_CODE, MAX_ERROR_CODE)
+            if ok is False:
+                call.words = _kept_words(error.get("message"))
         if ok is False:
             found = self.tools.get(call.tool)
             if found is not None:
@@ -807,7 +833,8 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
         raise
     except sqlite3.OperationalError as error:
         _close(connection)
-        if error.sqlite_errorcode is not None and error.sqlite_errorcode & 0xFF in (5, 6):
+        code = getattr(error, "sqlite_errorcode", None)  # absent on errors Python raises itself
+        if code is not None and code & 0xFF in (5, 6):
             raise IndexLocked(LOCKED) from None
         raise IndexUnavailable(UNUSABLE) from None
     except Exception:
@@ -849,3 +876,24 @@ def _has_expected_schema(connection: sqlite3.Connection) -> bool:
         if sql is None or sql.lstrip().upper().startswith("CREATE VIRTUAL"):
             return False
     return True
+
+
+def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
+    """For each call that was answered with an error, in the order of the session files and of
+    the calls in each, the tool and the number of words of its error message; None when the
+    recorder kept no message (it wrote a marker).
+
+    The session files are read as `reindex` reads them (the same files, the same checks, one
+    session in memory at a time) and nothing is written. Only a tool name the index accepts and
+    a count leave this function: the text of a message is counted and dropped. A folder that
+    cannot be listed raises `OSError`; a file that cannot be read is skipped, as `reindex`
+    skips it.
+    """
+    names, _ = _session_files(directory)
+    for name in names:
+        session = _load(directory, name)
+        if session is None:
+            continue
+        for call in session.calls:
+            if call.ok == 0:
+                yield call.tool, call.words
