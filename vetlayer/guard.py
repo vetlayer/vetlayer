@@ -45,7 +45,8 @@ flag, option or setting turns a check off. The rows, in order:
    no parser produces (a type JSON does not have, a list met twice). Any other batch is
    forwarded. A batch is never answered and never rewritten.
 4. The spending step. A token is spent by any message that presents it, whatever the message
-   is and whatever becomes of it: accepted, refused, dropped or forwarded. A message presents
+   is and whatever becomes of it: accepted, refused, dropped or forwarded. Only a fault of the
+   guard itself, before this row or in it, can leave one unspent (see below). A message presents
    a token when it is exactly a dict and the token stands in it under `params`, then
    `arguments`, then the token parameter, each of the three spelled exactly or as a
    look-alike, the first two being exactly dicts and the token exactly a str. Every
@@ -101,14 +102,32 @@ flag, option or setting turns a check off. The rows, in order:
     A token the call presents was spent by row 4 before this row began, so every refusal
     in it, and a fault in it, costs the token.
 
-Two things are not spent, because nothing is read out of them: a token in a line no strict
-reader read (row 1), and a token in a message the guard failed on before it reached row 4.
+What is not spent. First, a token in a line no strict reader read (row 1), because nothing is
+read out of such a line. Second, a token the guard had not come to when it failed (row 0). Row
+4 reads the tokens of a message one after another, so a fault before row 4 leaves every token
+of the message outstanding, and a fault in row 4 leaves those it had not come to, in a batch
+those of the later elements too. Spending a token is two steps: its proposal leaves the
+outstanding ones, then the digest of the token joins the memory of spent tokens. After a fault
+between the two the token confirms nothing, and a later call that presents it reads
+`unknown_token`, not `used`. The message the guard failed on gets the `internal` refusal and
+is not forwarded, and a token that was left outstanding confirms what it always could: the
+call it was issued for, once.
 
 "Looks like" is the recorder's one definition, `vetlayer.record.fold`: case, white space,
 punctuation other than the underscore, Unicode compatibility forms and invisible characters
 all fold away. In rows 5, 7 and 10 a key that is not exactly a str is taken for a look-alike.
 Every value read from a message is judged by its exact type, never as an instance of a
 subclass.
+
+A string of more than `MAX_FOLDED` (256) characters is not folded, because the fold of some
+strings costs time that grows with the square of their length. It is taken for a look-alike of
+whatever it is compared with (`_check_fold_cap`). An exact match is decided first, and the
+guard's own names and the token parameter are shorter. So a message with a top-level key or a
+`method` of more than 256 characters is refused, cause `lookalike` (in a batch: the batch is
+dropped), and so is a `tools/call` with a key of `params`, a tool name or an argument name
+that long: an unguarded tool with an argument name of more than 256 characters cannot be
+called while the guard is on. In row 4 such a key counts as a look-alike of `params`, of
+`arguments` and of the token parameter, so a token that stands under it is spent.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
@@ -131,7 +150,8 @@ tokens, at most 256, oldest out; a token that left it, was pushed out while outs
 was never issued is `unknown_token`.
 
 A token works once. It is spent by the first message that presents it (row 4), not by the
-call it confirms, so there is no second presentation that could find it outstanding.
+call it confirms, so no message that the guard decided without a fault of its own leaves a
+token it presented outstanding for a second presentation.
 
 The binding
 ===========
@@ -149,9 +169,11 @@ confirmation. `parse_message` has already refused repeated keys, numbers JSON ca
 lone surrogates, so the value is what a strict reader sees. The order of keys is not part of
 what is bound. `1` and `1.0` are different values, and so are `true` and `1`.
 
-Not bound: `_meta`, because a progress token differs from request to request; the id; and the
-keys of the message itself beside `jsonrpc`, `id`, `method` and `params`. Those ride along on
-the confirmed call as the client sent them.
+Not bound: `_meta`, because a progress token differs from request to request; the id;
+`jsonrpc`, which the guard neither binds nor reads; and the keys of the message itself beside
+`jsonrpc`, `id`, `method` and `params`. Those ride along on the confirmed call as the client
+sent them. So a confirmation may carry another `jsonrpc` than the held call did, or none, and
+the rewritten line carries what the confirmation carried.
 
 The forwarded line
 ==================
@@ -191,7 +213,7 @@ the guard's own lines are.
 
 See `proposal` for what a person is shown: client text is cut and cleaned first, an argument
 name is a JSON string wherever it stands, what is left out is stated, what the call carries
-beside its arguments is named, and no text is ever evaluated.
+beside its arguments is named in the order the client sent it, and no text is ever evaluated.
 
 What the guard does not do
 ==========================
@@ -204,8 +226,10 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than `fold`, reads lines the guard did not. The fold keeps the underscore: with
   `delete_ticket` guarded, `deleteticket` and `delete-ticket` are names of other tools.
-- It does not bind `_meta`, the id, or a key of the message beside the four it reads; a
-  confirmation may differ from the held call in those.
+- It does not bind `_meta`, the id, `jsonrpc`, or any other key of the message beside
+  `method` and `params`; a confirmation may differ from the held call in those.
+- It does not read `jsonrpc`. A message with another value there, or with none, is decided
+  like one with "2.0", and the upstream gets that value as the client sent it.
 - It does not show the values of what a call carries beside its arguments; the proposal names
   those keys and binds their values.
 - It does not reorder text for display. A strong right-to-left letter in a value is kept, and a
@@ -228,7 +252,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from vetlayer.record import AMBIGUOUS, BLANK, fold, id_kind, lookalike, parse_message
+from vetlayer.record import AMBIGUOUS, BLANK, fold, id_kind, parse_message
 
 __all__ = [
     "CAUSES",
@@ -265,7 +289,7 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         ),
         "used": (
             "Nothing was done. The confirmation token was already spent: a token works once, "
-            "whether its call was run or refused. "
+            "and any request that carries it spends it, also one that is refused. "
             "Call the tool again without a token to get a new proposal."
         ),
         "unknown_token": (
@@ -315,11 +339,39 @@ MAX_VALUE_CHARS = 200
 MAX_PROPOSAL_CHARS = 4000
 MAX_TEMPLATE_CHARS = 3000
 MAX_BESIDE_CHARS = 500
+MAX_FOLDED = 256
+
+
+def _folds(names: Iterable[str]) -> frozenset[str]:
+    """The folds of names the guard knows: its own and those of its config."""
+    return frozenset(fold(name) for name in names)
+
+
+def _foldable(text: str) -> bool:
+    """True when `text` is short enough to be folded: at most MAX_FOLDED characters. The fold
+    of a longer string can cost time that grows with the square of its length."""
+    return len(text) <= MAX_FOLDED
+
+
+def _looks_like(text: str, folded: frozenset[str]) -> bool:
+    """True when `text` looks like a name whose fold is in `folded`. A text too long to fold
+    is not folded and looks like every name.
+
+    This is for the two places that have no session: a property of a tool and a name of the
+    config. What a client sends goes through `Guard._looks_like`, where the same rule is a
+    check of the guard.
+    """
+    return not _foldable(text) or fold(text) in folded
+
 
 _CALL = "tools/call"
-_CALL_FOLDED = fold(_CALL)
+_CALL_FOLDED = _folds((_CALL,))
 _MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
+_MESSAGE_FOLDED = _folds(_MESSAGE_KEYS)
 _PARAMS_KEYS = ("name", "arguments")
+_PARAMS_FOLDED = _folds(_PARAMS_KEYS)
+_PARAMS_FOLD = _folds(("params",))
+_ARGUMENTS_FOLD = _folds(("arguments",))
 _UNBOUND_PARAMS = ("name", "arguments", "_meta")
 _JSON_TYPES = (dict, list, str, int, float, bool, type(None))
 _JSON_SCALARS = (str, int, float, bool, type(None))
@@ -348,15 +400,6 @@ def _member(mapping: object, key: str) -> Any:
     if type(mapping) is dict and key in mapping:
         return mapping[key]
     return _ABSENT
-
-
-def _alike(mapping: object, name: str) -> list[Any]:
-    """The values of `mapping` under `name` and under every key that looks like it, when
-    `mapping` is exactly a dict; else none."""
-    if type(mapping) is not dict:
-        return []
-    folded = fold(name)
-    return [value for key, value in mapping.items() if type(key) is str and fold(key) == folded]
 
 
 def _readable_id(message: object) -> bool:
@@ -427,9 +470,9 @@ class GuardConfig:
     whose message is fixed, what would make the guard unsound: a value of the wrong type, a
     template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
     of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
-    that is the token parameter or looks like it,
-    an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings are copied and
-    cannot be changed afterwards.
+    that is the token parameter or looks like it (one of more than 256 characters does, see
+    `MAX_FOLDED`), an `expires_s` outside 30..3600 and a `max_calls` below 1. The two mappings
+    are copied and cannot be changed afterwards.
     """
 
     tools: frozenset[str]
@@ -457,8 +500,8 @@ class GuardConfig:
             self.idempotency,
             "guard: idempotency must map tool names to parameter names, all strings",
         )
-        token_folded = fold(self.token_param)
-        if any(fold(name) == token_folded for name in idempotency.values()):
+        token_folded = _folds((self.token_param,))
+        if any(_looks_like(name, token_folded) for name in idempotency.values()):
             raise ValueError(
                 "guard: an idempotency parameter must not be the token parameter or look like it"
             )
@@ -565,7 +608,9 @@ def proposal(
     When the call carries anything beside its arguments, one line after the arguments (after
     the line of arguments not shown, when there is one) names those keys, as JSON strings
     like argument names, and says that their values are not shown and are part of what is
-    confirmed. The line is at most 500 characters; the names that do not fit are counted.
+    confirmed. The names stand in the order of `beside`, which for a held call is the order
+    the client sent them in. The line is at most 500 characters: names are added in that
+    order while the line fits, and the rest are counted.
 
     The whole proposal is at most 4,000 characters. A proposal that left anything out says so:
     a cut value or name says how many characters, the lines say how many arguments are not
@@ -585,8 +630,8 @@ def proposal(
 
 def _beside(names: list[str]) -> tuple[list[str], bool]:
     """The line that names what a call carries beside its arguments, as a list of one line or
-    of none, and whether a character of a name was replaced. Names are added while the line
-    stays within MAX_BESIDE_CHARS; the rest are counted."""
+    of none, and whether a character of a name was replaced. Names are added in the order
+    given while the line stays within MAX_BESIDE_CHARS; the rest are counted."""
     if not names:
         return [], False
     named: list[str] = []
@@ -801,10 +846,11 @@ def serialise(message: dict[str, Any]) -> bytes:
 
 def names_token_param(config: GuardConfig, property_name: object) -> bool:
     """True when a tool's own property is the token parameter or looks like it, so the tool
-    cannot be guarded with that parameter. A name that is not exactly a str counts as one."""
+    cannot be guarded with that parameter. A name that is not exactly a str counts as one,
+    and so does a name of more than MAX_FOLDED characters, which is not folded."""
     if type(property_name) is not str:
         return True
-    return fold(property_name) == fold(config.token_param)
+    return _looks_like(property_name, _folds((config.token_param,)))
 
 
 def is_template(text: object) -> bool:
@@ -852,7 +898,8 @@ class Guard:
         self._config = config
         self._clock = clock
         self._new_token = new_token
-        self._guarded_folded = frozenset(fold(name) for name in config.tools)
+        self._guarded_folded = _folds(config.tools)
+        self._token_folded = _folds((config.token_param,))
         self._outstanding: dict[int, _Entry] = {}
         self._spent: dict[bytes, None] = {}
         self._taken: set[str] = set()
@@ -962,14 +1009,45 @@ class Guard:
         dict. What the message is, and what becomes of it, plays no part.
         """
         spent: dict[str, _Entry] = {}
-        for params in _alike(message, "params"):
-            for arguments in _alike(params, "arguments"):
-                for value in _alike(arguments, self._config.token_param):
+        for params in self._alike(message, "params", _PARAMS_FOLD):
+            for arguments in self._alike(params, "arguments", _ARGUMENTS_FOLD):
+                token_param = self._config.token_param
+                for value in self._alike(arguments, token_param, self._token_folded):
                     entry = self._find(value)
                     if entry is not None:
                         self._check_single_use(entry)
                         spent[value] = entry
         return spent
+
+    def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
+        """True when `text`, a string out of a message, looks like a name whose fold is in
+        `folded`. The guard folds what a client sent here and nowhere else, behind the cap of
+        the fold: a string too long to fold looks like every name."""
+        return not self._check_fold_cap(text) or fold(text) in folded
+
+    def _alike(self, mapping: object, name: str, folded: frozenset[str]) -> list[Any]:
+        """The values of `mapping` under `name` and under every key that looks like it, when
+        `mapping` is exactly a dict; else none. `folded` holds the fold of `name`."""
+        if type(mapping) is not dict:
+            return []
+        return [
+            value
+            for key, value in mapping.items()
+            if type(key) is str and (key == name or self._looks_like(key, folded))
+        ]
+
+    def _twin_key(
+        self, mapping: dict[Any, Any], names: tuple[str, ...], folded: frozenset[str]
+    ) -> bool:
+        """True when a key of `mapping` is not one of `names` and looks like one of them.
+        `folded` holds the folds of `names`. A key that is not exactly a str is taken for a
+        look-alike."""
+        for key in mapping:
+            if type(key) is not str:
+                return True
+            if key not in names and self._looks_like(key, folded):
+                return True
+        return False
 
     def _guarded(
         self,
@@ -1088,9 +1166,10 @@ class Guard:
                 return "used"
         return "unknown_token"
 
-    # The checks. Each returns True for a line it lets pass, but for two: the first returns the
+    # The checks. Each returns True for what it lets pass, but for two: the first returns the
     # refusal a failure of the guard itself gets, and `_check_single_use` returns nothing,
-    # because it refuses nothing: it is the step that spends.
+    # because it refuses nothing: it is the step that spends. `_check_fold_cap` is asked about
+    # one string, wherever a string out of a message is compared with a name.
 
     def _check_exception_refuses(self, message: object) -> Decision:
         """The decision when the guard itself failed: the `internal` refusal, never a forward.
@@ -1128,10 +1207,10 @@ class Guard:
                     seen.add(id(item))
                     stack.append(item)
                 elif type(item) is dict:
-                    if lookalike(item, _MESSAGE_KEYS):
+                    if self._twin_key(item, _MESSAGE_KEYS, _MESSAGE_FOLDED):
                         return False
                     method = _member(item, "method")
-                    if type(method) is str and fold(method) == _CALL_FOLDED:
+                    if type(method) is str and self._looks_like(method, _CALL_FOLDED):
                         return False
                     if method is not _ABSENT and type(method) not in _JSON_TYPES:
                         return False
@@ -1141,7 +1220,7 @@ class Guard:
 
     def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
         """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
-        return not lookalike(message, _MESSAGE_KEYS)
+        return not self._twin_key(message, _MESSAGE_KEYS, _MESSAGE_FOLDED)
 
     def _check_lookalike_method(self, method: object) -> bool:
         """The method does not look like `tools/call` without being it. A method of a type
@@ -1149,7 +1228,7 @@ class Guard:
         if method is _ABSENT:
             return True
         if type(method) is str:
-            return method == _CALL or fold(method) != _CALL_FOLDED
+            return method == _CALL or not self._looks_like(method, _CALL_FOLDED)
         return type(method) in _JSON_TYPES
 
     def _check_params_exact(self, params: object) -> bool:
@@ -1158,7 +1237,7 @@ class Guard:
 
     def _check_lookalike_params_key(self, params: object) -> bool:
         """No key of `params` looks like `name` or `arguments` without being it."""
-        return type(params) is not dict or not lookalike(params, _PARAMS_KEYS)
+        return type(params) is not dict or not self._twin_key(params, _PARAMS_KEYS, _PARAMS_FOLDED)
 
     def _check_name_exact(self, params: object) -> bool:
         """`params` has a `name` that is exactly a str."""
@@ -1173,7 +1252,16 @@ class Guard:
         """The name does not look like a guarded name without being it."""
         if type(name) is not str or name in self._config.tools:
             return True
-        return fold(name) not in self._guarded_folded
+        return not self._looks_like(name, self._guarded_folded)
+
+    def _check_fold_cap(self, text: str) -> bool:
+        """The string is short enough to be folded: at most MAX_FOLDED characters.
+
+        A longer one is taken for a look-alike of whatever it is compared with and is never
+        folded: the fold of a long run of combining marks costs time that grows with the
+        square of its length, and the guard is asked about every line.
+        """
+        return _foldable(text)
 
     def _check_cap(self) -> bool:
         """The session has forwarded fewer `tools/call` lines than its cap, or has no cap."""
@@ -1225,7 +1313,7 @@ class Guard:
     def _check_lookalike_token_key(self, arguments: dict[Any, Any]) -> bool:
         """No argument of a call, guarded or not, looks like the token parameter without being
         it."""
-        return not lookalike(arguments, (self._config.token_param,))
+        return not self._twin_key(arguments, (self._config.token_param,), self._token_folded)
 
     def _check_readable_id(self, message: object) -> bool:
         """A guarded call has an id that can be read, so it can be answered and paired."""
