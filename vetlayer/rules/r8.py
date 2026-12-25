@@ -9,8 +9,11 @@ message is a marker too.
 
 With no kept message in the recording the rule has nothing to read: it finds nothing and is
 reported as not checked, with `NO_ERRORS` when no recorded tool call returned an error and
-`NOT_KEPT` when some did and none had a message kept. With some, it makes the smallest check the
-kept text allows: per tool, how many kept messages have fewer than `MIN_WORDS` words. Words are
+`NOT_KEPT` when some did and none had a message kept. When the index counts more calls that
+returned an error than the session files that could be read hold, the rule says so: `NOT_READ`
+in place of the other two when no kept message was read (the rule is not checked), `DID_NOT_SEE`
+beside its findings when some were (the rule ran on part of the errors). With some, it makes the smallest check
+the kept text allows: per tool, how many kept messages have fewer than `MIN_WORDS` words. Words are
 counted by white space, so a message in a language written without spaces between words counts as
 short. A finding is info, its evidence is counts and the tool name, and no character of a message
 leaves the counting.
@@ -27,8 +30,12 @@ TITLE = "Errors are instructions"
 SEVERITY: Severity = "info"
 NO_ERRORS = "R8 was not checked: no recorded tool call returned an error."
 NOT_READ = (
-    "R8 could not see every error: the index counts more calls that returned an error "
-    "than the session files could be read for."
+    "R8 was not checked: the index counts more calls that returned an error than the session "
+    "files that could be read hold."
+)
+DID_NOT_SEE = (
+    "R8 did not see every error: the index counts more calls that returned an error than the "
+    "session files that could be read hold."
 )
 NOT_KEPT = (
     "R8 was not checked: no error message was kept in the recordings. A recording keeps only "
@@ -42,9 +49,9 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     than `MIN_WORDS` words, in tool name order.
 
     `indexed` is how many calls answered with an error the index counts. When the session files
-    gave fewer than that, some could not be read: the rule says so (`NOT_READ`) in place of
-    saying that there were none or that none was kept, and beside its findings when it has
-    some.
+    gave fewer than that, some could not be read: with no kept message the note is `NOT_READ`,
+    in place of saying that there were none or that none was kept; with some it is `DID_NOT_SEE`,
+    beside the findings, if any.
     """
     seen = 0
     kept: dict[str, int] = {}
@@ -80,4 +87,4 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     if not kept:
         reason = NOT_READ if short_read else NOT_KEPT if seen else NO_ERRORS
         return Checked(False, [], reason)
-    return Checked(True, findings, NOT_READ if short_read else None)
+    return Checked(True, findings, DID_NOT_SEE if short_read else None)

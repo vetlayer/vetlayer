@@ -107,7 +107,7 @@ def test_one_of_two_unreadable_files_runs_r8_on_the_other_and_says_so(tmp_path):
     finally:
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)
     assert second.recorder.path.exists()
-    assert r8.NOT_READ in result.stdout
+    assert r8.DID_NOT_SEE in result.stdout and r8.NOT_READ not in result.stdout
     assert "R8  Errors are instructions" not in result.stdout  # the readable message is long
     assert "3 of the 14 rules ran" in result.stdout
 
@@ -136,15 +136,8 @@ def test_r8_compares_what_it_read_with_what_the_index_counts():
     assert (none.checked, none.note) == (False, r8.NOT_READ)
     some = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)])
     beside = r8.check(some, indexed=3)
-    assert (beside.checked, beside.note) == (True, r8.NOT_READ)
+    assert (beside.checked, beside.note) == (True, r8.DID_NOT_SEE)
     assert r8.check(some, indexed=1).note is None
-
-
-def test_the_third_r8_sentence_is_pinned():
-    assert r8.NOT_READ == (
-        "R8 could not see every error: the index counts more calls that returned an error "
-        "than the session files could be read for."
-    )
 
 
 def test_has_and_have_follow_the_messages_that_are_short_not_the_ones_kept():
@@ -265,3 +258,54 @@ def test_a_limit_of_one_is_singular_in_the_summary_wording(recordings):
     assert "larger than 1 byte." in text.stdout
     assert "more than 1 tool call," in text.stdout
     assert "OK" not in OK or True
+
+
+NOT_CHECKED_SENTENCE = (
+    "R8 was not checked: the index counts more calls that returned an error than the session "
+    "files that could be read hold."
+)
+RAN_SENTENCE = (
+    "R8 did not see every error: the index counts more calls that returned an error than the "
+    "session files that could be read hold."
+)
+
+
+def test_the_two_r8_read_sentences_are_exact():
+    assert r8.NOT_READ == NOT_CHECKED_SENTENCE
+    assert r8.DID_NOT_SEE == RAN_SENTENCE
+
+
+def _gone(tmp_path):
+    erred(tmp_path, allowlist=Allowlist.empty())
+    invoke("report", "--dir", str(tmp_path))
+    shutil.rmtree(tmp_path / "sessions")
+
+
+def _one_unreadable(tmp_path):
+    first = erred(tmp_path, "denied")
+    erred(tmp_path, "long enough message here")
+    invoke("report", "--dir", str(tmp_path))
+    return first.recorder.path
+
+
+def test_r8_not_checked_sentence_in_text_and_json(tmp_path):
+    _gone(tmp_path)
+    assert NOT_CHECKED_SENTENCE in lint(tmp_path).stdout
+    data = json.loads(lint(tmp_path, "--format", "json").stdout)
+    assert NOT_CHECKED_SENTENCE in data["recordings"]["notes"]
+    assert RAN_SENTENCE not in data["recordings"]["notes"]
+
+
+def test_r8_ran_sentence_in_text_and_json(tmp_path):
+    path = _one_unreadable(tmp_path)
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("files are readable whatever their mode here")
+        text = lint(tmp_path).stdout
+        data = json.loads(lint(tmp_path, "--format", "json").stdout)
+    finally:
+        path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    assert RAN_SENTENCE in text and NOT_CHECKED_SENTENCE not in text
+    assert RAN_SENTENCE in data["recordings"]["notes"]
+    assert NOT_CHECKED_SENTENCE not in data["recordings"]["notes"]

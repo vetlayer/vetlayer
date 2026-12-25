@@ -109,9 +109,8 @@ class Loaded:
     recorded: Recorded
     skipped: Callable[[], int]
     files: int = 0  # how many session files the folder holds; the index reads at most MAX_FILES
-    indexed_errors: Callable[[], int] = lambda: (
-        0
-    )  # calls the index says were answered with an error
+    # how many calls the index says were answered with an error
+    indexed_errors: Callable[[], int] = lambda: 0
 
 
 @contextmanager
