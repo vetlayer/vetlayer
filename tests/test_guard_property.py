@@ -33,6 +33,8 @@ the held answers the client received. Its rules:
 - no call that reaches the upstream, guarded or not, has an argument that looks like the token
   parameter without being it;
 - each proposal authorises one forward at most;
+- a line is answered only when it has a readable id, which the answer has too, and a method: a
+  `tools/call` with a tool result that is an error, any other request with a JSON-RPC error;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
 - a value built by hand is never one clear call: it gets no proposal and confirms nothing;
 - every other line reaches the upstream as the bytes the client sent;
@@ -535,6 +537,18 @@ def answer_text(answer: object) -> str | None:
     return block["text"]
 
 
+def error_text(answer: object) -> str | None:
+    """The sentence of an answer that is a JSON-RPC error of the guard's, else None."""
+    if type(answer) is not dict or list(answer) != ["jsonrpc", "id", "error"]:
+        return None
+    fault = answer["error"]
+    if answer["jsonrpc"] != "2.0" or type(fault) is not dict or set(fault) != {"code", "message"}:
+        return None
+    if type(fault["code"]) is not int or fault["code"] != -32600:
+        return None
+    return fault["message"] if type(fault["message"]) is str else None
+
+
 def held_token(text: str) -> str | None:
     """The token of a held answer: the one line at the margin that carries it. A refusal has
     no such line."""
@@ -706,15 +720,26 @@ def _prove(setup, model, index, step, client, presented, name, arguments, obj, s
 
 
 def _check_answer(setup, model, index, step, client, presented, say) -> None:
-    text = answer_text(step.answer)
-    if text is None:
-        say(index, "answer-shape", "an answer is not an error result with one text block")
-        return
     try:
         asked = strict(step.line)
     except NotStrict:
         asked = None
-    request_id = dict(asked).get("id", MISSING) if isinstance(asked, Obj) else MISSING
+    request = dict(asked) if isinstance(asked, Obj) else {}
+    request_id = request.get("id", MISSING)
+    if type(request.get("method")) is not str:
+        say(index, "answer-shape", "an answer to a line that has no method")
+        return
+    if request["method"] != "tools/call":
+        if error_text(step.answer) is None:
+            say(index, "answer-shape", "an answer to another method is not a JSON-RPC error")
+            return
+        if not canonical_id(request_id) or not same(step.answer["id"], request_id):
+            say(index, "answer-shape", "an error does not echo a readable id of its line")
+        return
+    text = answer_text(step.answer)
+    if text is None:
+        say(index, "answer-shape", "an answer is not an error result with one text block")
+        return
     if not canonical_id(request_id) or not same(step.answer["id"], request_id):  # type: ignore[index]
         say(index, "answer-shape", "an answer does not echo a readable id of its line")
     token = held_token(text)
@@ -2002,7 +2027,7 @@ def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
             else:
                 assert decision.line == serialise(decision.message)  # type: ignore[arg-type]
             if step.answer is not None:
-                text = answer_text(step.answer)
+                text = answer_text(step.answer) or error_text(step.answer)
                 assert text is not None
                 assert (held_token(text) is not None) == (decision.guard == "held"), seed
                 if decision.guard != "held":
@@ -2132,6 +2157,34 @@ def test_the_checker_reads_a_line_the_way_it_says():
     fold.cache_clear()
     assert alike("T" + "\u0301" * 40000, "name")
     assert fold.cache_info().misses == 0
+
+
+def test_the_checker_reads_the_form_of_an_answer_by_the_method_of_its_line():
+    result = {"content": [{"type": "text", "text": "x"}], "isError": True}
+    result["resultType"] = "complete"
+    fault = {"code": -32600, "message": "x"}
+    as_result = {"jsonrpc": "2.0", "id": 1, "result": result}
+    as_error = {"jsonrpc": "2.0", "id": 1, "error": fault}
+    a_call, a_ping = call("Get_Tickets", {}), {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+
+    def said(message: dict, answer: dict) -> list[str]:
+        step = Step(encode(message), 1.0, None, answer, False, frozenset())
+        return [problem.split(":")[0] for problem in check(Setup(), [step])]
+
+    assert said(a_call, as_result) == [] == said(a_ping, as_error)
+    for message, answer in (
+        (a_call, as_error),
+        (a_ping, as_result),
+        ({**a_ping, "method": "Tools/Call"}, as_result),
+        ({**a_ping, "id": 2}, as_error),
+        ({**a_ping, "id": None}, {**as_error, "id": None}),
+        ({"jsonrpc": "2.0", "id": 1, "result": {}}, as_error),
+        ({**a_ping, "method": 5}, as_error),
+        (a_ping, {**as_error, "error": {**fault, "data": "x"}}),
+        (a_ping, {**as_error, "error": {**fault, "code": -32601}}),
+        (a_ping, {**as_error, "result": result}),
+    ):
+        assert said(message, answer) == ["answer-shape"], (message, answer)
 
 
 def forged(setup: Setup, upstream: bytes, line: bytes | None = None) -> list[str]:

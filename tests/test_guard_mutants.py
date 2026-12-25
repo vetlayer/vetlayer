@@ -20,7 +20,7 @@ import pytest
 from test_guard_property import SCENARIOS, check, run_seeds, scenario_problems, seed_problems
 
 import vetlayer.guard as guard_module
-from vetlayer.guard import Guard, GuardConfig
+from vetlayer.guard import REFUSALS, Decision, Guard, GuardConfig, serialise
 from vetlayer.record import fold
 
 SEEDS = range(150)
@@ -155,9 +155,41 @@ class PassesNamesThatFoldToNothing(Guard):
         return super()._check_lookalike_name(name)
 
 
+def answered(decision: Decision, body: dict) -> Decision:
+    message = {"jsonrpc": "2.0", "id": decision.message["id"], **body}
+    return dataclasses.replace(decision, message=message, line=serialise(message))
+
+
+class AnswersEveryRefusalWithAToolResult(Guard):
+    def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
+        decision = super()._refuse(cause, message, tool)
+        if decision.kind != "answer":
+            return decision
+        block = {"type": "text", "text": REFUSALS[cause]}
+        result = {"content": [block], "isError": True, "resultType": "complete"}
+        return answered(decision, {"result": result})
+
+
+class AnswersEveryRefusalWithAnError(Guard):
+    def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
+        decision = super()._refuse(cause, message, tool)
+        if decision.kind != "answer":
+            return decision
+        return answered(decision, {"error": {"code": -32600, "message": REFUSALS[cause]}})
+
+
 WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
     FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
     PassesNamesThatFoldToNothing: (("a guarded name without a letter", "lookalike-name"),),
+    AnswersEveryRefusalWithAToolResult: (
+        ("a look-alike method", "answer-shape"),
+        ("a long method", "answer-shape"),
+    ),
+    AnswersEveryRefusalWithAnError: (
+        ("a look-alike name", "answer-shape"),
+        ("the guard fails", "answer-shape"),
+        ("a token used twice", "answer-shape"),
+    ),
 }
 
 
@@ -234,7 +266,12 @@ def test_a_guard_that_checks_less_than_it_should_is_caught(mutant):
         assert rule in rules(scenario_problems(scenario, mutant)), (scenario, rule)
 
 
-@pytest.mark.parametrize("mutant", [FoldsToolNamesLikeKeys], ids=lambda mutant: mutant.__name__)
+# `PassesNamesThatFoldToNothing` needs a guarded name without a letter, which no seed makes.
+@pytest.mark.parametrize(
+    "mutant",
+    [mutant for mutant in WEAKENED if mutant is not PassesNamesThatFoldToNothing],
+    ids=lambda mutant: mutant.__name__,
+)
 def test_a_guard_that_checks_less_than_it_should_is_caught_by_the_seeds(mutant):
     assert len(run_seeds(SEEDS, mutant)) >= 3
 

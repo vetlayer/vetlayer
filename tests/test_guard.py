@@ -14,6 +14,8 @@ import anyio
 import pytest
 from mcp import types as sdk
 from mcp.client.session import ClientSession
+from mcp.shared.exceptions import MCPError
+from mcp.shared.message import SessionMessage
 from mcp.types.methods import SERVER_RESULTS, parse_server_result
 from mcp.types.version import (
     HANDSHAKE_PROTOCOL_VERSIONS,
@@ -83,7 +85,7 @@ def call(name: object, arguments: object = None, request_id: object = 1, **param
 
 
 def refusal(request_id: object, cause: str) -> dict:
-    """The exact answer a refused request with a readable id gets."""
+    """The exact answer a refused `tools/call` with a readable id gets."""
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -100,6 +102,24 @@ def assert_refused(decision: Decision, cause: str, request_id: object = 1) -> No
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message == refusal(request_id, cause)
+    assert decision.line == serialise(decision.message)
+
+
+def error(request_id: object, cause: str) -> dict:
+    """The exact answer a refused request of any other method gets."""
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": -32600, "message": REFUSALS[cause]},
+    }
+
+
+def assert_refused_with_an_error(decision: Decision, cause: str, request_id: object = 1) -> None:
+    assert decision.kind == "answer"
+    assert decision.guard == "refused"
+    assert decision.cause == cause
+    assert decision.message == error(request_id, cause)
+    assert list(decision.message) == ["jsonrpc", "id", "error"]
     assert decision.line == serialise(decision.message)
 
 
@@ -470,7 +490,12 @@ class BrokenEverywhere(Guard):
 
 def test_an_exception_in_the_guard_is_the_internal_refusal():
     made = BrokenAtTheMethod(config(), Clock())
-    decision = made.decide({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+    for method in ("ping", "initialize", "Tools/Call", "tools/call\n", ""):
+        decision = made.decide({"jsonrpc": "2.0", "id": 4, "method": method})
+        assert_refused_with_an_error(decision, "internal", 4)
+        assert decision.tool is None
+        assert MARK not in repr(decision) + repr(decision.message)
+    decision = made.decide(call("get_tickets", request_id=4))
     assert_refused(decision, "internal", 4)
     assert decision.tool is None
     assert MARK not in repr(decision) + repr(decision.message)
@@ -685,7 +710,7 @@ def test_a_top_level_lookalike_key_is_refused(key):
     made = make()
     message = {"jsonrpc": "2.0", "id": 9, "method": "ping", key: MARK}
     decision = made.decide(message)
-    assert_refused(decision, "lookalike", 9)
+    assert_refused_with_an_error(decision, "lookalike", 9)
     assert decision.tool is None
     assert MARK not in repr(decision.message)
 
@@ -706,7 +731,9 @@ def test_a_top_level_lookalike_key_without_a_readable_id_or_a_method_is_dropped(
 
 
 def test_a_key_that_is_not_a_string_is_a_lookalike():
-    assert_refused(make().decide({"jsonrpc": "2.0", "id": 1, "method": "ping", 5: 1}), "lookalike")
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping", 5: 1}
+    assert_refused_with_an_error(make().decide(ping), "lookalike")
+    assert_refused(make().decide({**call("get_tickets"), 5: 1}), "lookalike")
 
 
 @pytest.mark.parametrize("key", ["extra", "result", "error", "Result", "_meta", "name", "ids"])
@@ -742,7 +769,7 @@ def test_a_method_that_looks_like_tools_call_is_refused(method):
         "params": {"name": "get_tickets", "arguments": {}},
     }
     decision = make().decide(message)
-    assert_refused(decision, "lookalike", "r-1")
+    assert_refused_with_an_error(decision, "lookalike", "r-1")
     assert decision.tool is None
 
 
@@ -1758,11 +1785,16 @@ def _without(key: str, inner: bool = False):
 
 
 # What is done to a correct confirmation, and what the guard then decides: a cause for a
-# refusal that is answered, "drop:" and a cause for one that is dropped, "forward" for a
-# message that is no call, or "forward call".
+# refusal that is answered with a tool result, "error:" and a cause for one that is answered
+# with a JSON-RPC error, "drop:" and a cause for one that is dropped, "forward" for a message
+# that is no call, or "forward call".
 PRESENTING = {
     "a look-alike name": (_named("Delete_Ticket"), "lookalike"),
-    "a look-alike method": (_with("method", "Tools/Call"), "lookalike"),
+    "a look-alike method": (_with("method", "Tools/Call"), "error:lookalike"),
+    "a look-alike top-level key on another method": (
+        lambda message: _with("method", "ping")(_with("ID", 5)(message)),
+        "error:lookalike",
+    ),
     "a look-alike top-level key beside the real one": (_with("ID", 5), "lookalike"),
     "a look-alike key in params beside the real one": (_with("Name", "x", True), "lookalike"),
     "a call of an unguarded tool": (_named("get_tickets"), "forward call"),
@@ -1805,6 +1837,8 @@ def test_a_token_is_spent_by_any_call_that_presents_it(how):
         assert_forwarded(decision)
     elif expected.startswith("drop:"):
         assert_dropped(decision, expected.removeprefix("drop:"))
+    elif expected.startswith("error:"):
+        assert_refused_with_an_error(decision, expected.removeprefix("error:"), 2)
     else:
         assert_refused(decision, expected, 2)
     assert repr(made).startswith("Guard(outstanding=0, spent=1, ")
@@ -2016,8 +2050,8 @@ def marked(name: str, token: object, arguments: dict | None = None) -> dict:
     return message
 
 
-def assert_nothing_repeated(decision: Decision, cause: str) -> None:
-    assert_refused(decision, cause, 5)
+def assert_nothing_repeated(decision: Decision, cause: str, answered=assert_refused) -> None:
+    answered(decision, cause, 5)
     written = json.dumps(decision.message) + repr(decision)
     for mark in MARKS.values():
         assert mark not in written and mark.upper() not in written.upper()
@@ -2046,6 +2080,8 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     check(marked("delete_ticket", tokens.token(2)), "expired")
     check(marked("DELETE_TICKET\u200b", tokens.token(2)), "lookalike")
     check({**marked("delete_ticket", MARKS["token"]), "Method": MARKS["top"]}, "lookalike")
+    other = {**marked("delete_ticket", MARKS["token"]), "method": "ping", "Method": MARKS["top"]}
+    assert_nothing_repeated(made.decide(other), "lookalike", assert_refused_with_an_error)
     unreadable = marked("delete_ticket", MARKS["token"])
     unreadable["params"]["name"] = [MARKS["name"]]
     check(unreadable, "unreadable")
@@ -2749,6 +2785,7 @@ def test_the_specification_states_its_limits():
         "a dict whose `method` is of a type JSON does not have",
         "A line that is not exactly `bytes`",
         "A clock that does not return a finite int or float",
+        "Any other request that is refused gets a JSON-RPC error",
     ):
         assert words in text, words
     assert "It is None on an `internal` refusal." in " ".join(Decision.__doc__.split())
@@ -3155,6 +3192,12 @@ def client_at(version: str, result: dict) -> tuple[ClientSession, Answering]:
     """The SDK's client as it is once `version` was negotiated, with no server behind it."""
     answering = Answering(result)
     session = ClientSession(dispatcher=answering)  # type: ignore[arg-type]
+    adopt(session, version)
+    return session, answering
+
+
+def adopt(session: ClientSession, version: str) -> None:
+    """Bring the client to where it is once `version` was negotiated."""
     capabilities = sdk.ServerCapabilities()
     if version in MODERN_PROTOCOL_VERSIONS:
         session.adopt(sdk.DiscoverResult(supported_versions=[version], capabilities=capabilities))
@@ -3167,7 +3210,6 @@ def client_at(version: str, result: dict) -> tuple[ClientSession, Answering]:
             )
         )
     assert session.protocol_version == version
-    return session, answering
 
 
 @pytest.mark.parametrize("name", ANSWERS)
@@ -3180,6 +3222,141 @@ def test_the_call_tool_of_the_sdk_client_returns_an_answer_at_every_protocol_ver
     parsed = anyio.run(session.call_tool, "delete_ticket", dict(ARGS))
     assert answering.methods == ["tools/call"]
     assert_the_tool_result_of(decision, parsed)
+
+
+# The answer to a refused request that is not a `tools/call`
+
+METHODS = ("initialize", "tools/list", "resources/read", "ping")
+
+
+@pytest.mark.parametrize("method", [*METHODS, "Tools/Call", "tools/call ", "", "x" * 300])
+def test_a_refused_request_that_is_not_a_tools_call_is_answered_with_an_error(method):
+    made = make()
+    decision = made.decide({"jsonrpc": "2.0", "id": "r-1", "method": method, "Params": {}})
+    assert_refused_with_an_error(decision, "lookalike", "r-1")
+    assert decision.tool is None
+    assert decision.line == (
+        b'{"jsonrpc":"2.0","id":"r-1","error":{"code":-32600,"message":"'
+        + REFUSALS["lookalike"].encode()
+        + b'"}}\n'
+    )
+    assert set(decision.message["error"]) == {"code", "message"}
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+def test_the_form_of_a_refusal_goes_by_the_method_alone():
+    """Not by what else looks like a call: the name, the arguments or a second method key."""
+    made = make()
+    message = {**call("delete_ticket", ARGS), "Method": "ping"}
+    assert_refused(made.decide(message), "lookalike")
+    message = {**call("delete_ticket", ARGS), "method": "ping", "Method": "tools/call"}
+    assert_refused_with_an_error(made.decide(message), "lookalike")
+
+
+def test_a_message_that_is_dropped_gets_no_error_either():
+    made = make()
+    for message in (
+        {"jsonrpc": "2.0", "method": "ping", "Params": {}},
+        {"jsonrpc": "2.0", "id": None, "method": "ping", "Params": {}},
+        {"jsonrpc": "2.0", "id": 1, "Method": "ping"},
+        {"jsonrpc": "2.0", "id": 1, "method": 5, "Params": {}},
+        {"jsonrpc": "2.0", "id": 1, "method": StrSub("tools/call")},
+        {"jsonrpc": "2.0", "id": 1, "result": {}, "ID": 2},
+        {"jsonrpc": "2.0", "id": 1, "error": {"code": 1, "message": "no"}, "ID": 2},
+    ):
+        assert_dropped(made.decide(message), "lookalike")
+    assert made.dropped == 7
+    broken = BrokenAtTheMethod(config(), Clock())
+    assert_dropped(broken.decide({"jsonrpc": "2.0", "id": 1, "result": {}}), "internal")
+    assert_dropped(broken.decide({"jsonrpc": "2.0", "id": 1, "method": ["ping"]}), "internal")
+    assert_dropped(broken.decide({"jsonrpc": "2.0", "method": "ping"}), "internal")
+
+
+def client_request(method: str) -> tuple[sdk.Request, type]:
+    """The SDK's own request of a method, and the type of its result."""
+    return {
+        "initialize": (
+            sdk.InitializeRequest(
+                params=sdk.InitializeRequestParams(
+                    protocol_version=HANDSHAKE_PROTOCOL_VERSIONS[-1],
+                    capabilities=sdk.ClientCapabilities(),
+                    client_info=sdk.Implementation(name="bikeshop-agent", version="1"),
+                )
+            ),
+            sdk.InitializeResult,
+        ),
+        "tools/list": (sdk.ListToolsRequest(), sdk.ListToolsResult),
+        "resources/read": (
+            sdk.ReadResourceRequest(
+                params=sdk.ReadResourceRequestParams(uri="bikeshop://tickets/7")
+            ),
+            sdk.ReadResourceResult,
+        ),
+        "ping": (sdk.PingRequest(), sdk.EmptyResult),
+        "tools/call": (
+            sdk.CallToolRequest(
+                params=sdk.CallToolRequestParams(name="delete_ticket", arguments=dict(ARGS))
+            ),
+            sdk.CallToolResult,
+        ),
+    }[method]
+
+
+async def through_the_guard(version: str, method: str, guard: Guard) -> tuple[object, Decision]:
+    """Send one request with the SDK's client, at a protocol version, over the lines of a stdio
+    transport: every line the client writes goes to the guard, with a look-alike key added on
+    the way, and the client reads the line the guard answers with. Returns what the client
+    returned or raised, and the decision."""
+    decisions: list[Decision] = []
+    to_client, client_reads = anyio.create_memory_object_stream[SessionMessage | Exception](8)
+    client_writes, from_client = anyio.create_memory_object_stream[SessionMessage](8)
+
+    async def relay() -> None:
+        async for sent in from_client:
+            written = json.loads(sent.message.model_dump_json(by_alias=True, exclude_unset=True))
+            assert written["method"] == method
+            decision = guard.decide_line(serialise({**written, "Params": {}}), 1 << 20)
+            decisions.append(decision)
+            read = sdk.jsonrpc_message_adapter.validate_json(decision.line, by_name=False)
+            await to_client.send(SessionMessage(read))
+
+    session = ClientSession(client_reads, client_writes)
+    adopt(session, version)
+    request, result_type = client_request(method)
+    outcome: object
+    with anyio.fail_after(10):
+        async with to_client, from_client, anyio.create_task_group() as tasks, session:
+            tasks.start_soon(relay)
+            try:
+                outcome = await session.send_request(request, result_type)
+            except MCPError as raised:
+                outcome = raised
+            tasks.cancel_scope.cancel()
+    (decision,) = decisions
+    return outcome, decision
+
+
+@pytest.mark.parametrize("cause", ["lookalike", "internal"])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_sdk_client_reads_a_refusal_of_another_request_as_an_error(version, method, cause):
+    guard = make() if cause == "lookalike" else BrokenEverywhere(config(), Clock())
+    outcome, decision = anyio.run(through_the_guard, version, method, guard)
+    assert (decision.kind, decision.guard, decision.cause) == ("answer", "refused", cause)
+    assert type(outcome) is MCPError, outcome
+    assert outcome.code == sdk.INVALID_REQUEST == -32600
+    assert outcome.message == REFUSALS[cause]
+    assert outcome.data is None
+
+
+@pytest.mark.parametrize("cause", ["lookalike", "internal"])
+@pytest.mark.parametrize("version", KNOWN_PROTOCOL_VERSIONS)
+def test_the_sdk_client_reads_a_refusal_of_a_tools_call_as_a_tool_result(version, cause):
+    guard = make() if cause == "lookalike" else BrokenEverywhere(config(), Clock())
+    outcome, decision = anyio.run(through_the_guard, version, "tools/call", guard)
+    assert decision.cause == cause
+    assert_the_tool_result_of(decision, outcome)
 
 
 # A string too long to fold
@@ -3211,12 +3388,12 @@ LONG_PLACES = {
     ),
     "a top-level key of another request": (
         lambda long: {"jsonrpc": "2.0", "id": 1, "method": "ping", long: 1},
-        "lookalike",
+        "error:lookalike",
         "forward",
     ),
     "the method": (
         lambda long: {**call("get_tickets", ARGS), "method": long},
-        "lookalike",
+        "error:lookalike",
         "forward",
     ),
     "a key of params of a call": (
@@ -3275,6 +3452,8 @@ def assert_decided(decision: Decision, expected: str) -> None:
         assert decision.kind == "answer" and decision.guard == "held"
     elif expected.startswith("drop:"):
         assert_dropped(decision, expected.removeprefix("drop:"))
+    elif expected.startswith("error:"):
+        assert_refused_with_an_error(decision, expected.removeprefix("error:"))
     else:
         assert_refused(decision, expected)
 
@@ -3373,11 +3552,11 @@ LONG_CARRIERS = {
     ),
     "in place of params": (
         lambda long, token: {long: {"arguments": {"confirm_token": token}}},
-        "lookalike",
+        "error:lookalike",
     ),
     "in all three places": (
         lambda long, token: {long: {long + "a": {long + "b": token}}},
-        "lookalike",
+        "error:lookalike",
     ),
 }
 

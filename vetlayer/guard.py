@@ -144,13 +144,24 @@ called while the guard is on. In row 4 such a key counts as a look-alike of `par
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
 `method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
-answer to a refusal and to a held call is a JSON-RPC response with the request's id and a tool
-result: one text block and `isError` true, because nothing was done, and because a client that
-checks a successful result against the tool's output schema skips that check for an error
-result. The result ends with `"resultType": "complete"`, because from protocol version
-2026-07-28 on MCP requires that key of every result and a client rejects a result without it,
-while a client of an earlier version ignores the key. The text of a refusal is one fixed entry
-of `REFUSALS`; it says what to do next and never repeats anything the client sent.
+answer is a JSON-RPC response with the request's id, in the form the client expects for the
+`method` it sent, whatever the cause, `internal` included.
+
+A held call, and a refused message whose `method` is exactly `tools/call`, get a tool result:
+one text block and `isError` true, because nothing was done, and because a client that checks a
+successful result against the tool's output schema skips that check for an error result. The
+result ends with `"resultType": "complete"`, because from protocol version 2026-07-28 on MCP
+requires that key of every result and a client rejects a result without it, while a client of
+an earlier version ignores the key.
+
+Any other request that is refused gets a JSON-RPC error: `{"jsonrpc": "2.0", "id": ID, "error":
+{"code": -32600, "message": SENTENCE}}`, with no `data`. -32600 is JSON-RPC's "Invalid Request".
+A tool result is not a result of another method: a client fails on it without the reason, or
+takes it for the success of a `ping`. A `method` that only looks like `tools/call` is another
+method here.
+
+The text of a refusal, in either form, is one fixed entry of `REFUSALS`; it says what to do next
+and never repeats anything the client sent.
 
 Tokens
 ======
@@ -390,6 +401,7 @@ def _looks_like(text: str, folded: frozenset[str]) -> bool:
 
 
 _CALL = "tools/call"
+_INVALID_REQUEST = -32600  # JSON-RPC's "Invalid Request"
 _CALL_FOLDED = _folds((_CALL,))
 _MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
 _MESSAGE_FOLDED = _folds(_MESSAGE_KEYS)
@@ -761,6 +773,8 @@ class Decision:
     `rewrite` (send it `line` instead), `answer` (write `line`, a JSON-RPC response, to the
     client and forward nothing) or `drop` (forward nothing, answer nothing).
 
+    An `answer` is a tool result for a `tools/call` and a JSON-RPC error for any other request.
+
     `line` is the bytes to write for a `rewrite` or an `answer`, and None otherwise. It is
     `serialise(message)`, made once, by the guard, from the values it checked. The caller
     writes `line` and never serialises `message` again: the `message` of a rewrite shares its
@@ -803,6 +817,16 @@ def _result(request_id: object, text: str) -> dict[str, Any]:
             "isError": True,
             "resultType": "complete",
         },
+    }
+
+
+def _error(request_id: object, text: str) -> dict[str, Any]:
+    """A JSON-RPC response that is an error with one sentence and no `data`: the answer to a
+    refused request that is not a `tools/call`."""
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "error": {"code": _INVALID_REQUEST, "message": text},
     }
 
 
@@ -1374,9 +1398,12 @@ class Guard:
 
     def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
         """The refusal for `cause`: answered when the message has a readable id and a `method`
-        that is a str, else dropped."""
-        if _readable_id(message) and type(_member(message, "method")) is str:
-            answer = _result(_member(message, "id"), REFUSALS[cause])
+        that is a str, else dropped. The answer is a tool result when the `method` is exactly
+        `tools/call`, else a JSON-RPC error."""
+        method = _member(message, "method")
+        if _readable_id(message) and type(method) is str:
+            form = _result if method == _CALL else _error
+            answer = form(_member(message, "id"), REFUSALS[cause])
             return Decision("answer", answer, "refused", cause, tool, serialise(answer))
         return self._drop(cause, tool)
 
