@@ -7,6 +7,7 @@ import pytest
 from proxy_support import WAIT
 from test_config import SECRET
 from test_config_guard import (
+    BIKE_SHOP,
     GUARD_REFUSED,
     GUARD_SENTENCES,
     MARK,
@@ -19,23 +20,6 @@ from test_config_guard import (
 from test_proxy_config import LINE, USAGE, Ran, assert_refused, command_for, run, run_here
 
 NOT_ENFORCED = GUARD_SENTENCES["guard_not_enforced"]
-
-BIKE_SHOP = """\
-[record]
-keep = ["list_tickets:args.status"]
-
-[guard]
-tools = ["delete_ticket", "post_tickets"]
-expires_s = 300
-max_calls = 200
-token_param = "confirm_token"
-
-[guard.proposal]
-delete_ticket = "Delete ticket {ticket_id}"
-
-[guard.idempotency]
-post_tickets = "idempotency_key"
-"""
 
 IN_THE_FORMAT = [
     "[guard]\n",

@@ -48,8 +48,8 @@ is the token parameter or a look-alike of it; without the table `keep` is read a
 
 `vetlayer proxy` does not enforce the guard. Given a file with a `[guard]` table it refuses to
 start, with exit code 2 and before it starts the upstream or records anything, so a file that
-asks for a guard never gets a relay without one. `load_config` refuses such a file with that
-sentence once the table itself is in the format.
+asks for a guard never gets a relay without one. `load_config` reads such a file and gives the
+guard's settings in `Config.guard`; the refusal is the command's.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
@@ -88,7 +88,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from vetlayer.guard import MAX_EXPIRES_S, MIN_EXPIRES_S, is_template
+from vetlayer.guard import MAX_EXPIRES_S, MIN_EXPIRES_S, GuardConfig, is_template
 from vetlayer.record import Allowlist, fold
 
 __all__ = [
@@ -199,10 +199,12 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Config:
-    """What the proxy reads at start-up: the allowlist and the cap."""
+    """What the proxy reads at start-up: the allowlist, the cap, and what the guard is set up
+    with. `guard` is None when the file has no `[guard]` table: the guard is off."""
 
     allowlist: Allowlist = Allowlist.empty()
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
+    guard: GuardConfig | None = None
 
 
 def load_config(directory: Path) -> Config:
@@ -263,14 +265,11 @@ def _build(text: str) -> Config:
     if not set(document) <= {"record", "guard"}:
         raise ConfigError("unknown_table")
     record = _record(document)
-    config = Config(
+    return Config(
         allowlist=_keep(record),
         max_file_bytes=_max_file_bytes(record),
+        guard=_guard(document, record),
     )
-    if "guard" in document:
-        _guard(document["guard"], record)
-        raise ConfigError("guard_not_enforced")
-    return config
 
 
 def _record(document: dict) -> dict:
@@ -311,19 +310,33 @@ def _max_file_bytes(record: dict) -> int:
     return megabytes * MIB
 
 
-def _guard(table: object, record: dict) -> None:
-    """Refuse a `[guard]` table that is not in the format, and a `keep` entry it rules out."""
+def _guard(document: dict, record: dict) -> GuardConfig | None:
+    """What `[guard]` sets the guard up with, or None when the file has no such table.
+
+    Everything `GuardConfig` refuses is refused here first, with a sentence of this module.
+    """
+    if "guard" not in document:
+        return None
+    table = document["guard"]
     if type(table) is not dict:
         raise ConfigError("guard_not_table")
     if not set(table) <= _GUARD_KEYS:
         raise ConfigError("unknown_guard_key")
     tools = _guard_tools(table)
-    _expires_s(table)
-    _max_calls(table)
+    expires_s = _expires_s(table)
+    max_calls = _max_calls(table)
     token_param = _token_param(table)
-    _proposals(table, tools)
-    _idempotency(table, tools, token_param)
+    proposals = _proposals(table, tools)
+    idempotency = _idempotency(table, tools, token_param)
     _keep_token_param(record, token_param)
+    return GuardConfig(
+        tools=tools,
+        expires_s=expires_s,
+        max_calls=max_calls,
+        token_param=token_param,
+        proposals=proposals,
+        idempotency=idempotency,
+    )
 
 
 def _has_control(text: str) -> bool:

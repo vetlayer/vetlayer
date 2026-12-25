@@ -1,6 +1,10 @@
 """The `[guard]` table of the proxy's config file: every refusal, none with a value of the file."""
 
+import dataclasses
 import inspect
+import json
+import stat
+from pathlib import Path
 
 import pytest
 from test_config import PREFIX, SECRET, SENTENCES, put, refusal
@@ -542,6 +546,7 @@ def test_a_fault_while_the_table_is_read_is_still_a_config_error(tmp_path, monke
     monkeypatch.setattr(config_module, "is_template", broken)
     error = refusal(put(tmp_path, under("proposal", 'delete_ticket = "Delete"')))
     assert type(error) is ConfigError
+    assert error.key == "unreadable"
     assert SECRET not in str(error) and SECRET not in repr(error)
 
 
@@ -748,3 +753,322 @@ def test_the_word_guard_in_a_comment_or_a_keep_entry_is_not_a_guard_table(tmp_pa
     made = load_config(put(tmp_path, text))
     assert made.allowlist == Allowlist.parse(["guard:args.guard", "*:result.guard"])
     assert made.max_file_bytes == 64 * 1024 * 1024
+
+
+# The accepted shapes
+
+MIB = 1024 * 1024
+BIKE_SHOP_TOOLS = json.loads(
+    (Path(__file__).resolve().parent / "fixtures" / "bikeshop.json").read_text()
+)["tools"]
+
+BIKE_SHOP = """\
+[record]
+keep = ["list_tickets:args.status"]
+
+[guard]
+tools = ["delete_ticket", "post_tickets"]
+expires_s = 300
+max_calls = 200
+token_param = "confirm_token"
+
+[guard.proposal]
+delete_ticket = "Delete ticket {ticket_id}"
+
+[guard.idempotency]
+post_tickets = "idempotency_key"
+"""
+
+
+def made(**settings: object) -> GuardConfig:
+    return GuardConfig(**{"tools": frozenset(), **settings})  # type: ignore[arg-type]
+
+
+def loaded(tmp_path, text: str) -> GuardConfig:
+    found = load_config(put(tmp_path, text)).guard
+    assert type(found) is GuardConfig
+    return found
+
+
+def settings(found: GuardConfig) -> tuple:
+    return (
+        found.tools,
+        found.expires_s,
+        found.max_calls,
+        found.token_param,
+        dict(found.proposals),
+        dict(found.idempotency),
+    )
+
+
+def test_no_file_gives_no_guard(tmp_path):
+    assert load_config(tmp_path / "absent").guard is None
+    assert load_config(tmp_path).guard is None
+    assert Config().guard is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "# [guard]\n",
+        "[record]\n",
+        '[record]\nkeep = ["list_tickets:args.status", "*:args.confirm_token"]\nmax_file_mb = 8\n',
+    ],
+)
+def test_a_file_without_the_table_gives_the_config_it_gave_and_no_guard(tmp_path, text):
+    found = load_config(put(tmp_path, text))
+    assert found.guard is None
+    assert found == Config(found.allowlist, found.max_file_bytes)
+    if "keep" in text:
+        entries = ["list_tickets:args.status", "*:args.confirm_token"]
+        assert found == Config(Allowlist.parse(entries), 8 * MIB)
+    else:
+        assert found == Config(Allowlist.empty(), 64 * MIB)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[guard]\n",
+        "guard = {}\n",
+        guard("tools = []"),
+        "[guard.proposal]\n",
+        "[guard.idempotency]\n",
+        "[guard]\nproposal = {}\nidempotency = {}\n",
+        "[record]\nmax_file_mb = 8\n[guard]\n",
+    ],
+)
+def test_an_empty_table_turns_the_guard_on_with_the_defaults(tmp_path, text):
+    found = loaded(tmp_path, text)
+    assert settings(found) == (frozenset(), 300, None, "confirm_token", {}, {})
+    assert settings(found) == settings(GuardConfig(tools=frozenset()))
+
+
+ONE_TOOL = 'tools = ["delete_ticket"]'
+LONG_TEMPLATE = "Delete ticket {ticket_id}\n" + "x" * (2000 - 26)
+ACCEPTED: list[tuple[str, GuardConfig]] = [
+    (guard('tools = ["delete_ticket"]'), made(tools=frozenset({"delete_ticket"}))),
+    (
+        guard('tools = ["delete_ticket", "post_tickets", "put_ticket_by_id"]'),
+        made(tools=frozenset({"delete_ticket", "post_tickets", "put_ticket_by_id"})),
+    ),
+    (
+        guard(
+            f"tools = [{q('Delete Ticket')}, {q('gr\u00f6\u00dfe:l\u00f6schen')}, {q('t' * 200)}]"
+        ),
+        made(tools=frozenset({"Delete Ticket", "gr\u00f6\u00dfe:l\u00f6schen", "t" * 200})),
+    ),
+    (
+        guard('tools = ["delete_ticket", "Delete_Ticket"]'),
+        made(tools=frozenset({"delete_ticket", "Delete_Ticket"})),
+    ),
+    (guard("expires_s = 30"), made(expires_s=30)),
+    (guard("expires_s = 3600"), made(expires_s=3600)),
+    (guard("expires_s = 0x12c"), made(expires_s=300)),
+    (guard("max_calls = 1"), made(max_calls=1)),
+    (guard("max_calls = 200"), made(max_calls=200)),
+    (guard("max_calls = 100000000000000000000000000000000"), made(max_calls=10**32)),
+    (guard('token_param = "a"'), made(token_param="a")),
+    (guard('token_param = "vl_token"'), made(token_param="vl_token")),
+    (guard(f'token_param = "{"A1_" * 21}b"'), made(token_param="A1_" * 21 + "b")),
+    (guard('token_param = "_"'), made(token_param="_")),
+    *[
+        (
+            under("proposal", f"delete_ticket = {q(template)}"),
+            made(tools=frozenset({"delete_ticket", SECRET}), proposals={"delete_ticket": template}),
+        )
+        for template in (*TEMPLATES, LONG_TEMPLATE, "Delete\u202e {ticket_id}\u0000")
+    ],
+    (
+        under("proposal", 'delete_ticket = "Delete {ticket_id}"', f'{q(SECRET)} = "x"'),
+        made(
+            tools=frozenset({"delete_ticket", SECRET}),
+            proposals={"delete_ticket": "Delete {ticket_id}", SECRET: "x"},
+        ),
+    ),
+    *[
+        (
+            under("idempotency", f"delete_ticket = {q(name)}"),
+            made(tools=frozenset({"delete_ticket", SECRET}), idempotency={"delete_ticket": name}),
+        )
+        for name in (
+            "idempotency_key",
+            "k",
+            "k" * 200,
+            "Idempotency-Key",
+            " key ",
+            "confirmtoken",
+            "confirm_tokens",
+            "gr\u00f6\u00dfe",
+        )
+    ],
+    (
+        f'[guard]\n{ONE_TOOL}\ntoken_param = "vl_token"\n'
+        '[guard.idempotency]\ndelete_ticket = "VL-TOKEN"\n',
+        made(
+            tools=frozenset({"delete_ticket"}),
+            token_param="vl_token",
+            idempotency={"delete_ticket": "VL-TOKEN"},
+        ),
+    ),
+    (
+        f'[guard]\n{ONE_TOOL}\ntoken_param = "vl_token"\n'
+        '[guard.idempotency]\ndelete_ticket = "confirm_token"\n',
+        made(
+            tools=frozenset({"delete_ticket"}),
+            token_param="vl_token",
+            idempotency={"delete_ticket": "confirm_token"},
+        ),
+    ),
+    (
+        f'[guard]\n{ONE_TOOL}\n[guard.proposal]\ndelete_ticket = "Delete {{ticket_id}}"\n'
+        '[guard.idempotency]\ndelete_ticket = "idempotency_key"\n',
+        made(
+            tools=frozenset({"delete_ticket"}),
+            proposals={"delete_ticket": "Delete {ticket_id}"},
+            idempotency={"delete_ticket": "idempotency_key"},
+        ),
+    ),
+    (
+        'guard = { tools = ["delete_ticket"], proposal = { delete_ticket = "Delete" } }\n',
+        made(tools=frozenset({"delete_ticket"}), proposals={"delete_ticket": "Delete"}),
+    ),
+    (
+        'guard.tools = ["delete_ticket"]\nguard.expires_s = 60\n',
+        made(tools=frozenset({"delete_ticket"}), expires_s=60),
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), ACCEPTED)
+def test_a_table_in_the_format_is_read(tmp_path, text, expected):
+    found = loaded(tmp_path, text)
+    assert settings(found) == settings(expected)
+
+
+def test_a_thousand_tools_are_read(tmp_path):
+    names = [f"t{n}" for n in range(1000)]
+    found = loaded(tmp_path, guard("tools = [" + ", ".join(map(q, names)) + "]"))
+    assert found.tools == frozenset(names)
+
+
+def test_the_bike_shop_example_is_read(tmp_path):
+    found = load_config(put(tmp_path, BIKE_SHOP))
+    assert found.allowlist == Allowlist.parse(["list_tickets:args.status"])
+    assert found.max_file_bytes == 64 * MIB
+    assert settings(found.guard) == (
+        frozenset({"delete_ticket", "post_tickets"}),
+        300,
+        200,
+        "confirm_token",
+        {"delete_ticket": "Delete ticket {ticket_id}"},
+        {"post_tickets": "idempotency_key"},
+    )
+
+
+def test_the_example_names_tools_and_a_parameter_of_the_bike_shop():
+    properties = {tool["name"]: tool["inputSchema"]["properties"] for tool in BIKE_SHOP_TOOLS}
+    assert {"delete_ticket", "post_tickets", "list_tickets"} <= set(properties)
+    assert "ticket_id" in properties["delete_ticket"]
+    assert "status" in properties["list_tickets"]
+    assert "idempotency_key" not in properties["post_tickets"]
+    assert "confirm_token" not in properties["delete_ticket"] | properties["post_tickets"]
+
+
+def test_the_file_with_a_marked_value_in_every_position_is_read(tmp_path):
+    found = load_config(put(tmp_path, marked()))
+    assert found.allowlist == Allowlist.parse([f"{SECRET}:args.{SECRET}", f"*:result.{MARK}"])
+    assert settings(found.guard) == (
+        frozenset(MARKED_TOOLS),
+        3600,
+        1,
+        MARK,
+        {SECRET: f"Delete {{{MARK}}} of {SECRET}"},
+        {SECRET + "-2": SECRET},
+    )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "*:result.confirm_token",
+        "delete_ticket:result.structuredContent.confirm_token",
+        "*:args.ticket.confirm_token",
+        "*:args.confirmtoken",
+        "*:args.confirm_tokens",
+        "*:args.token",
+        "confirm_token:args.status",
+        "args.confirm_token:args.status",
+        "*:error.message",
+    ],
+)
+def test_a_keep_entry_that_does_not_start_at_the_token_parameter_is_kept(tmp_path, entry):
+    found = load_config(put(tmp_path, f"[record]\nkeep = [{q(entry)}]\n[guard]\n"))
+    assert found.allowlist == Allowlist.parse([entry])
+    assert found.guard is not None
+
+
+def test_another_token_parameter_frees_the_usual_name_for_keep(tmp_path):
+    text = '[record]\nkeep = ["*:args.confirm_token"]\n[guard]\ntoken_param = "vl_token"\n'
+    found = load_config(put(tmp_path, text))
+    assert found.allowlist == Allowlist.parse(["*:args.confirm_token"])
+    assert found.guard.token_param == "vl_token"
+
+
+def test_the_loader_builds_the_guards_own_config(tmp_path, monkeypatch):
+    asked: list[dict] = []
+
+    def spy(**kwargs):
+        asked.append(kwargs)
+        return GuardConfig(**kwargs)
+
+    monkeypatch.setattr(config_module, "GuardConfig", spy)
+    found = load_config(put(tmp_path, BIKE_SHOP)).guard
+    assert type(found) is GuardConfig
+    assert [sorted(kwargs) for kwargs in asked] == [
+        ["expires_s", "idempotency", "max_calls", "proposals", "token_param", "tools"]
+    ]
+    assert load_config(put(tmp_path, "[record]\n")).guard is None
+    assert len(asked) == 1
+
+
+def test_a_refusal_of_the_constructor_would_still_be_a_config_error(tmp_path, monkeypatch):
+    def refuses(**kwargs):
+        raise ValueError(f"guard: quoted {SECRET}")
+
+    monkeypatch.setattr(config_module, "GuardConfig", refuses)
+    error = refusal(put(tmp_path, "[guard]\n"))
+    assert type(error) is ConfigError
+    assert error.key == "unreadable"
+    assert SECRET not in str(error) and SECRET not in repr(error)
+
+
+def test_the_config_and_its_guard_cannot_be_changed(tmp_path):
+    found = load_config(put(tmp_path, BIKE_SHOP))
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        found.guard = None  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        found.guard.tools = frozenset()  # type: ignore[misc,union-attr]
+    with pytest.raises(TypeError):
+        found.guard.proposals["post_tickets"] = "{"  # type: ignore[index,union-attr]
+    with pytest.raises(TypeError):
+        found.guard.idempotency["delete_ticket"] = "confirm_token"  # type: ignore[index,union-attr]
+    assert set(Config.__dataclass_fields__) == {"allowlist", "max_file_bytes", "guard"}
+
+
+def test_the_defaults_of_the_file_are_the_defaults_of_the_guard():
+    assert config_module.DEFAULT_EXPIRES_S == GuardConfig(tools=frozenset()).expires_s
+    assert config_module.DEFAULT_TOKEN_PARAM == GuardConfig(tools=frozenset()).token_param
+
+
+def test_loading_a_file_with_the_table_never_writes_or_changes_it(tmp_path):
+    directory = put(tmp_path, BIKE_SHOP)
+    path = directory / "config.toml"
+    path.chmod(0o640)
+    before = path.stat()
+    assert load_config(directory).guard is not None
+    after = path.stat()
+    assert stat.S_IMODE(after.st_mode) == 0o640
+    assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
+    assert sorted(found.name for found in directory.iterdir()) == ["config.toml"]

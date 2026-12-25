@@ -303,7 +303,7 @@ def test_a_symlink_to_a_regular_file_is_read(tmp_path):
 def test_the_config_is_frozen_and_has_no_switch_for_redaction():
     with pytest.raises(AttributeError):
         DEFAULTS.max_file_bytes = 1  # type: ignore[misc]
-    assert set(Config.__dataclass_fields__) == {"allowlist", "max_file_bytes"}
+    assert set(Config.__dataclass_fields__) == {"allowlist", "max_file_bytes", "guard"}
 
 
 def test_the_word_upstream_in_a_comment_or_a_keep_entry_is_not_an_upstream_table(tmp_path):
