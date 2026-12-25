@@ -1,4 +1,4 @@
-"""The `proxy` command and its config file: refusals, precedence, and the recorder it feeds."""
+"""The `proxy` command and its config file: refusals, the upstream from `--stdio`, the recorder."""
 
 import json
 import os
@@ -13,8 +13,8 @@ from proxy_support import UPSTREAM, WAIT, kill_pid_file, read_line
 from test_config import REFUSED, SECRET, SENTENCES
 
 USAGE = (
-    "vetlayer proxy: give --stdio once, with the whole command as one word, or put the "
-    "command in config.toml; --dir may be given once; nothing else is accepted.\n"
+    "vetlayer proxy: give the upstream command with --stdio, once, as one word; "
+    "--dir may be given once; nothing else is accepted.\n"
 )
 CLOSED = "vetlayer proxy: standard input and standard output must be open.\n"
 PLANTED = "zq-planted-value-31"
@@ -39,10 +39,6 @@ def command_for(mode: str, *extra: str) -> str:
     import shlex
 
     return shlex.join([sys.executable, str(UPSTREAM), mode, *extra])
-
-
-def toml_string(text: str) -> str:
-    return json.dumps(text)
 
 
 class Ran:
@@ -134,7 +130,7 @@ def make_big(path: Path) -> None:
 
 
 def make_binary(path: Path) -> None:
-    path.write_bytes(b'[upstream]\ncommand = "\xff"\n')
+    path.write_bytes(b'[record]\nkeep = ["\xff"]\n')
 
 
 @pytest.mark.parametrize(
@@ -182,9 +178,9 @@ def test_the_config_refusal_comes_before_the_streams_are_checked(tmp_path):
 def test_streams_that_are_closed_are_still_refused_with_a_good_config(tmp_path):
     directory = tmp_path / "d"
     directory.mkdir()
-    (directory / "config.toml").write_text(f'[upstream]\ncommand = "{sys.executable} x"\n')
+    (directory / "config.toml").write_text("[record]\nmax_file_mb = 8\n")
     done = subprocess.run(
-        f"'{sys.executable}' -m vetlayer proxy --dir '{directory}' <&-",
+        f"'{sys.executable}' -m vetlayer proxy --dir '{directory}' --stdio x <&-",
         shell=True,
         capture_output=True,
         timeout=WAIT,
@@ -193,35 +189,43 @@ def test_streams_that_are_closed_are_still_refused_with_a_good_config(tmp_path):
     assert done.stderr.decode() == CLOSED
 
 
-# Precedence
+# The upstream comes from --stdio only
 
 LINE = b'{"jsonrpc":"2.0","method":"notifications/x"}\n'
 
 
-def test_stdio_wins_over_the_command_in_the_config(tmp_path):
-    config = f"[upstream]\ncommand = {toml_string(command_for('silent'))}\n"
-    ran = run(tmp_path, config, "--stdio", command_for("echo"), data=LINE)
-    assert ran.code == 0 and ran.out == LINE
+@pytest.mark.parametrize("config", [None, "", "[record]\nmax_file_mb = 8\n"])
+def test_without_stdio_the_proxy_is_refused_with_the_usage_sentence(tmp_path, config):
+    assert_refused(run(tmp_path, config), USAGE.rstrip("\n"))
 
 
-def test_the_command_in_the_config_runs_when_stdio_is_not_given(tmp_path):
-    ran = run(tmp_path, f"[upstream]\ncommand = {toml_string(command_for('echo'))}\n", data=LINE)
+def test_a_command_in_the_config_is_never_run_without_stdio(tmp_path):
+    ran = run(tmp_path, f"[upstream]\ncommand = {json.dumps(command_for('echo'))}\n", data=LINE)
+    assert_refused(ran, SENTENCES["upstream_table"])
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_stdio_is_refused_and_nothing_starts(tmp_path, blank):
+    ran = run(tmp_path, None, "--stdio", blank)
+    assert ran.code == 2 and ran.out == b""
+    assert ran.err.startswith(b"vetlayer proxy: ") and ran.err.count(b"\n") == 1
+    assert not ran.started
+    assert not (ran.directory / "sessions").exists()
+    assert not (ran.directory / "salt").exists()
+
+
+def test_a_config_with_only_record_works_with_stdio(tmp_path):
+    ran = run(tmp_path, "[record]\nmax_file_mb = 8\n", "--stdio", command_for("echo"), data=LINE)
     assert ran.code == 0 and ran.out == LINE
     assert ran.started
 
 
-def test_the_config_command_is_split_without_a_shell(tmp_path):
+def test_the_stdio_command_is_split_without_a_shell(tmp_path):
     marker = tmp_path / "ran-in-a-shell"
     command = f"{command_for('echo')} ; touch {marker}"
-    ran = run(tmp_path, f"[upstream]\ncommand = {toml_string(command)}\n", data=LINE)
+    ran = run(tmp_path, None, "--stdio", command, data=LINE)
     assert ran.out == LINE
     assert not marker.exists()
-
-
-def test_neither_stdio_nor_a_config_command_is_refused_with_the_usage_sentence(tmp_path):
-    for config in (None, "", "[record]\nmax_file_mb = 8\n"):
-        ran = run(tmp_path, config)
-        assert_refused(ran, USAGE.rstrip("\n"))
 
 
 # Through the real recorder
@@ -233,11 +237,20 @@ def canned_session(tmp_path: Path, config: str | None, answers: list[str], calls
     directory.mkdir()
     canned = tmp_path / "canned.json"
     canned.write_text(json.dumps(answers))
-    text = f"[upstream]\ncommand = {toml_string(command_for('canned'))}\n" + (config or "")
-    (directory / "config.toml").write_text(text)
+    if config is not None:
+        (directory / "config.toml").write_text(config)
     pid = tmp_path / "upstream.pid"
     proc = subprocess.Popen(
-        [sys.executable, "-m", "vetlayer", "proxy", "--dir", str(directory)],
+        [
+            sys.executable,
+            "-m",
+            "vetlayer",
+            "proxy",
+            "--dir",
+            str(directory),
+            "--stdio",
+            command_for("canned"),
+        ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -311,7 +324,9 @@ def test_a_file_cap_in_the_config_ends_the_session_file_at_it(tmp_path):
     )
     ran = run(
         tmp_path,
-        f"[upstream]\ncommand = {toml_string(command_for('echo'))}\n[record]\nmax_file_mb = 1\n",
+        "[record]\nmax_file_mb = 1\n",
+        "--stdio",
+        command_for("echo"),
         data=data,
     )
     assert ran.code == 0 and ran.out == data
@@ -336,10 +351,10 @@ def test_the_proxy_never_writes_the_config_and_keeps_the_modes_of_what_it_makes(
     directory = tmp_path / f"dir-{SECRET}"
     directory.mkdir()
     path = directory / "config.toml"
-    path.write_text(f"[upstream]\ncommand = {toml_string(command_for('echo'))}\n")
+    path.write_text("[record]\nmax_file_mb = 8\n")
     path.chmod(0o640)
     before = path.read_bytes(), path.stat()
-    ran = run(tmp_path, None, data=LINE)
+    ran = run(tmp_path, None, "--stdio", command_for("echo"), data=LINE)
     assert ran.code == 0
     after = path.stat()
     assert path.read_bytes() == before[0]

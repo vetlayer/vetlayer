@@ -1,48 +1,43 @@
 """The proxy's config file, `<dir>/config.toml`, where `<dir>` is the proxy's `--dir`.
 
-The format has two tables and three keys, and nothing else is accepted:
-
-    [upstream]
-    command = "uv run python server.py"   # what --stdio takes: split shell-style, no shell runs
+The format has one table and two keys, and nothing else is accepted:
 
     [record]
     keep = ["list_products:args.status", "*:args.limit"]   # allowlist entries, see below
     max_file_mb = 64                                       # the size cap of one session file
 
-Defaults. Without the file, or for a table or key the file leaves out: no upstream command, an
-empty allowlist (every value is redacted), and a cap of 64 MiB per session file.
+The file decides only what is kept in the recording and the size cap. It does not name the
+upstream: the upstream command comes from `--stdio` alone, and a file with an `[upstream]`
+table, whatever it holds, is refused.
+
+Defaults. Without the file, or for a table or key the file leaves out: an empty allowlist
+(every value is redacted), and a cap of 64 MiB per session file.
 
 `keep` holds at most 1,000 entries of the form `<tool>:<path>`, the form `Allowlist.parse`
 reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key>...` or
 `error.message`. `max_file_mb` is an integer from 1 to 1024 (a boolean or a float is refused).
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
-upstream or records anything, for an unknown table or key, a table that is not a table, a
-value of the wrong type or outside its range, a `command` that is empty or that `--stdio`
-would refuse, a `keep` entry that `Allowlist.parse` refuses, invalid TOML, bytes that are not
-UTF-8, a file over 64 KiB, a path that is not a regular file (a FIFO is refused without being
-opened for reading), and a file that cannot be read. A `keep` entry with white space at either
-end or a control character is refused too, since it could never match. A symlink to a regular
-file is read. A missing file is not an error. The proxy never writes the file and never
-changes its mode.
+upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
+unknown table or key, a table that is not a table, a value of the wrong type or outside its
+range, a `keep` entry that `Allowlist.parse` refuses, invalid TOML, bytes that are not UTF-8,
+a file over 64 KiB, a path that is not a regular file (a FIFO is refused without being opened
+for reading), and a file that cannot be read. A `keep` entry with white space at either end or
+a control character is refused too, since it could never match. A symlink to a regular file is
+read. A missing file is not an error. The proxy never writes the file and never changes its
+mode.
 
-Precedence. `--stdio` on the command line wins over `[upstream] command`, and a file the
-proxy cannot honour is refused even when `--stdio` is given. With neither, the proxy refuses.
-
-The file is trusted: whoever can write `<dir>/config.toml` chooses the upstream when `--stdio`
-is absent, and chooses which values are kept in the recording. `<dir>` defaults to `.vetlayer`
-in the working directory, so a proxy started in a folder someone else prepared reads their file.
+Whoever can write `<dir>/config.toml` chooses the keep list, which decides which values are
+kept in the local recording, and the size cap. `<dir>` defaults to `.vetlayer` in the working
+directory, so a proxy started in a folder someone else prepared reads their file; it never
+runs a command from it.
 
 There is no key that turns redaction off: what is not in `keep` is never written.
 
-A credential belongs in the environment of the client that starts the proxy, not in `command`:
-the upstream inherits that environment, and the command line shows up in process listings and
-logs.
-
 Refusals are the fixed sentences of `CONFIG_ERRORS`. They may name the tables and keys of
-this format, the words `config.toml`, and the position of a `keep` entry counted from 0. They
-never repeat a value from the file, the file's path, a word of the command line, or the text
-of an exception, because a TOML error quotes the file.
+this format, the `[upstream]` table and `--stdio`, the words `config.toml`, and the position of
+a `keep` entry counted from 0. They never repeat a value from the file, the file's path, a word
+of the command line, or the text of an exception, because a TOML error quotes the file.
 """
 
 import errno
@@ -55,7 +50,6 @@ from pathlib import Path
 from typing import Final
 
 from vetlayer.record import Allowlist
-from vetlayer.surface import SurfaceError, parse_command
 
 __all__ = [
     "CONFIG_ERRORS",
@@ -86,17 +80,13 @@ CONFIG_ERRORS: Final = {
     "not_utf8": _PREFIX + "config.toml is not valid UTF-8.",
     "bad_toml": _PREFIX + "config.toml is not valid TOML.",
     "unknown_table": _PREFIX
-    + "config.toml has a table that is not known; the tables are [upstream] and [record].",
-    "upstream_not_table": _PREFIX + "config.toml: upstream must be a table.",
+    + "config.toml has a table that is not known; the only table is [record].",
+    "upstream_table": _PREFIX
+    + "config.toml: the upstream command is given with --stdio; [upstream] is not a table of "
+    "this file.",
     "record_not_table": _PREFIX + "config.toml: record must be a table.",
-    "unknown_upstream_key": _PREFIX
-    + "config.toml: [upstream] has a key that is not known; the only key is command.",
     "unknown_record_key": _PREFIX
     + "config.toml: [record] has a key that is not known; the keys are keep and max_file_mb.",
-    "command_type": _PREFIX + "config.toml: [upstream] command must be a non-empty string.",
-    "command_refused": _PREFIX
-    + "config.toml: [upstream] command is not one the proxy accepts; it must start with a "
-    "program, and not be a URL, an assignment or an option.",
     "keep_type": _PREFIX + "config.toml: [record] keep must be an array of strings.",
     "keep_many": _PREFIX + f"config.toml: [record] keep holds more than {MAX_KEEP} entries.",
     "keep_entry": _PREFIX + "config.toml: [record] keep entry {0} " + _KEEP_FORM,
@@ -116,9 +106,8 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Config:
-    """What the proxy reads at start-up: the upstream argv (or None), the allowlist, the cap."""
+    """What the proxy reads at start-up: the allowlist and the cap."""
 
-    upstream: tuple[str, ...] | None = None
     allowlist: Allowlist = Allowlist.empty()
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
 
@@ -176,36 +165,24 @@ def _build(text: str) -> Config:
         document = tomllib.loads(text)
     except Exception:
         raise ConfigError("bad_toml") from None
-    if not set(document) <= {"upstream", "record"}:
+    if "upstream" in document:
+        raise ConfigError("upstream_table")
+    if not set(document) <= {"record"}:
         raise ConfigError("unknown_table")
-    upstream = _table(document, "upstream", {"command"}, "unknown_upstream_key")
-    record = _table(document, "record", {"keep", "max_file_mb"}, "unknown_record_key")
+    record = _record(document)
     return Config(
-        upstream=_command(upstream),
         allowlist=_keep(record),
         max_file_bytes=_max_file_bytes(record),
     )
 
 
-def _table(document: dict, name: str, keys: set[str], unknown: str) -> dict:
-    table = document.get(name, {})
+def _record(document: dict) -> dict:
+    table = document.get("record", {})
     if type(table) is not dict:
-        raise ConfigError(f"{name}_not_table")
-    if not set(table) <= keys:
-        raise ConfigError(unknown)
+        raise ConfigError("record_not_table")
+    if not set(table) <= {"keep", "max_file_mb"}:
+        raise ConfigError("unknown_record_key")
     return table
-
-
-def _command(upstream: dict) -> tuple[str, ...] | None:
-    if "command" not in upstream:
-        return None
-    command = upstream["command"]
-    if type(command) is not str or not command:
-        raise ConfigError("command_type")
-    try:
-        return tuple(parse_command(command))
-    except SurfaceError:
-        raise ConfigError("command_refused") from None
 
 
 def _keep(record: dict) -> Allowlist:

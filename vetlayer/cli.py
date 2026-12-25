@@ -470,12 +470,19 @@ def proxy(
         typer.Option(
             "--stdio",
             metavar="COMMAND",
-            help="The command that starts the MCP server; split shell-style, no shell runs.",
+            help=(
+                "The command that starts the MCP server; split shell-style, no shell runs. "
+                "The only place the upstream command comes from."
+            ),
         ),
     ] = None,
     directory: Annotated[
         list[str] | None,
-        typer.Option("--dir", metavar="PATH", help="Where sessions are recorded."),
+        typer.Option(
+            "--dir",
+            metavar="PATH",
+            help="Where sessions are recorded; PATH/config.toml sets what is kept and the cap.",
+        ),
     ] = None,
 ) -> None:
     """Relay an MCP stdio session between the client and COMMAND, recording it."""
@@ -494,16 +501,13 @@ def proxy(
         except ConfigError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(2) from None
-        if not stdio and config.upstream is None:
+        if not stdio:
             raise _refuse("usage")
-        if stdio:
-            try:
-                argv = parse_command(stdio[0])
-            except SurfaceError as exc:
-                typer.echo(f"vetlayer proxy: {exc}", err=True)
-                raise typer.Exit(2) from None
-        else:
-            argv = list(config.upstream or ())
+        try:
+            argv = parse_command(stdio[0])
+        except SurfaceError as exc:
+            typer.echo(f"vetlayer proxy: {exc}", err=True)
+            raise typer.Exit(2) from None
         if not (_open(0) and _open(1)):
             raise _refuse("streams_closed")
         outcome = proxy_stdio.relay_stdio(
