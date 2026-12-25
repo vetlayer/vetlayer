@@ -1,13 +1,14 @@
 """The stdio proxy: relays a client's MCP stream to a child process and records it.
 
-The relay moves bytes. It reads whatever is available from the client and writes it to the
-child at once, and does the same from the child to the client; it never splits, decodes,
-parses or re-encodes, and it has no size limit. The client's descriptors may be blocking or
-not. The proxy itself never writes anything of its own to the client. The child's stderr is
-the proxy's stderr, and the child inherits the environment and the working directory. The
-child is started in a session of its own, so it leads a process group; "the child" below
-means that group, and a descendant that moved itself into a session of its own is outside
-what the proxy can end.
+Without a guard the relay moves bytes. It reads whatever is available from the client and
+writes it to the child at once, and does the same from the child to the client; it never
+splits, decodes, parses or re-encodes, it has no size limit, and it never writes anything of
+its own to the client or to the child. With a guard the relay works in lines and writes lines
+of its own: see "With the guard on" below. Everything else here holds for both. The client's
+descriptors may be blocking or not. The child's stderr is the proxy's stderr, and the child
+inherits the environment and the working directory. The child is started in a session of its
+own, so it leads a process group; "the child" below means that group, and a descendant that
+moved itself into a session of its own is outside what the proxy can end.
 
 Recording is beside the relay. Before a chunk is written, a reference to it goes to a bounded
 queue, so a response can never be recorded ahead of its request; a full queue drops the event
@@ -69,6 +70,69 @@ its own descriptor `client_in`, so the client gets the same broken pipe it would
 direct connection; the child's output is still relayed and the session ends by the rules
 above. This is the one case in which `relay_stdio` closes `client_in`; the thread that polls
 it closes it, and client EOF cannot be observed afterwards.
+
+With the guard on (`relay_stdio` given a `GuardConfig`), one `vetlayer.guard.Guard` is made
+for the session and both directions are relayed in lines, cut on `\\n` only. A `tools/call`
+for a guarded tool reaches the child only when this session was given a proposal for that
+tool with those arguments and the call carries that proposal's token, unused and not expired;
+when the proxy cannot tell, it does not forward. Which relay runs is chosen once, when the
+session starts.
+
+- Client to child. Nothing of a client line is written to the child before the line is
+  complete and the guard has decided it: `Guard.decide_line` for the line without its newline.
+  An unfinished last line at the client's EOF is a line and is decided too. A `forward` gives
+  the child exactly the bytes the client sent for the line, with the newline when the client
+  sent one (a trailing `\\r` stays, and no newline is added to a last line that had none). A
+  `rewrite` gives the child a line of the proxy's own and nothing of the client's bytes. An
+  `answer` gives the client a line of the proxy's own and the child nothing. A `drop` gives
+  nobody anything. Whatever is not one of these, an exception included, is handled as a drop:
+  the line is counted in `GuardCounts.dropped` and the session goes on. These are the only
+  writes to the child.
+- The limit. This direction has a line limit, `MAX_LINE`: a longer line is dropped, never
+  relayed.
+- The lines the proxy writes itself are of three kinds: to the child, a confirmed call (the
+  client's call without its token); to the client, the guard's answer to a call it holds
+  (the proposal and its token) or refuses; to the client, a tool list the guard extended.
+  Each is what `serialise` gives for the message: `json.dumps(message, ensure_ascii=True,
+  separators=(",", ":"), allow_nan=False).encode("ascii") + b"\\n"`. So the keys stand in the
+  order of the parsed message, there is no white space between tokens, a number is written
+  from its parsed value and not as the sender spelled it, every character outside ASCII is a
+  `\\uXXXX` escape, and the line can be longer than the one it stands for and longer than
+  `MAX_LINE`. A message that cannot be written this way is not written: the call is dropped,
+  the tool list is relayed as the server sent it.
+- Child to client. A line of the server is written to the client when it is complete, as the
+  bytes the server sent, and the lines one read completes go out in one write; an unfinished
+  last line at the server's EOF is relayed as it is. One lock orders the two writers to the
+  client, the thread that relays the server and the thread that answers for the guard, and
+  each writes whole lines under it, so an answer of the proxy stands between two lines of the
+  server, never inside one, and does not wait for a server that is slow inside a line. Waiting
+  for that lock and writing under it end when the session is stopped; waiting for it to answer
+  also ends when nobody can read the client's output. The lock and the one that is held for
+  every call into the guard are never held together.
+- A server line over `MAX_LINE` cannot be kept whole. From the byte that passes the cap, what
+  was kept and what follows up to the line's newline are relayed as they arrive, unchanged,
+  with the writers' lock held throughout: an answer of the proxy waits for the end of that
+  line, and the client is not read while it waits. Such a line is never parsed or changed.
+- The tool list. When a forwarded line is a request whose `method` is exactly `tools/list`,
+  with an id that pairing accepts, its id is remembered by kind and value before the line is
+  written; `MAX_LISTS` are remembered, the oldest forgotten first. While none is remembered no
+  server line is parsed. While one is, each whole server line is parsed, and a message with a
+  remembered id is that request's answer, whatever it holds; the id is forgotten.
+  `Guard.tool_list_answer` then adds the token parameter and one fixed sentence to the entry
+  of each guarded tool whose schema it can extend safely. A changed answer is made of the same
+  parsed values, in dicts and a list the guard made, written by `serialise`; an answer in
+  which no entry
+  changed, one that cannot be read and one over `MAX_LINE` are relayed as the server's own
+  bytes. None of this is needed for the rule above: a call of a tool on the list is held
+  whatever its schema says and whatever the server answered.
+- The recorder is given what it is given without a guard: the client's chunks as they are
+  read, before any decision, and the server's chunks as they are read; a chunk is queued
+  before anything it causes is written. So a call that was held or refused is in the
+  recording as the request the client sent, the server's own tool list is what is recorded,
+  and the proxy's own lines are not handed to the recorder.
+- `Outcome.guard` holds the session's `GuardCounts`. The first line that is dropped writes the
+  `guard_dropped` sentence to stderr; later ones are only counted. A session whose guard
+  cannot be made starts nothing: the `internal` sentence, exit code 1.
 
 Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text from the client,
 the upstream, the command line or an exception. No exception reaches the thread excepthook.
