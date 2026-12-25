@@ -870,10 +870,11 @@ class _GuardedRelay(_Relay):
         """Where one client line leads: `("upstream", bytes)`, `("client", bytes)` or
         `("nowhere", b"")`. `line` is the line without its newline, or `OVERSIZE`.
 
-        It never raises and never writes. The upstream is named only for a `forward`, with the
-        bytes the client sent. Whatever the guard did not decide that way goes nowhere and is
-        counted as dropped: a `drop`, a `rewrite`, a decision that is not one, an answer that
-        cannot be written, a `forward` for a line whose bytes were not kept, an exception.
+        It never raises and never writes. The upstream is named for a `forward`, with the bytes
+        the client sent, and for a `rewrite`, with the proxy's own line for it. Whatever the
+        guard did not decide in one of the three ways goes nowhere and is counted as dropped:
+        a `drop`, a decision that is not one, a line of the proxy's own that cannot be written,
+        a `forward` for a line whose bytes were not kept, an exception.
         """
         try:
             with self.deciding:
@@ -885,6 +886,10 @@ class _GuardedRelay(_Relay):
                 raise TypeError("the guard gave no decision")
             if decision.kind == "forward" and type(line) is bytes:
                 return "upstream", line + end
+            if decision.kind == "rewrite":
+                data = _own_line(decision)
+                self.confirmed += 1
+                return "upstream", data
             if decision.kind == "answer":
                 data = _own_line(decision)
                 if decision.guard == "held":

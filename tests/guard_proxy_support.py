@@ -240,6 +240,13 @@ class Session:
         self.shown.append(answer)
         assert self.read_line() == answer
 
+    def passes_rewritten(self, data: bytes, rewritten: bytes, answer: bytes) -> None:
+        """A confirming call: the upstream gets `rewritten` in its place and answers it."""
+        self.send(data)
+        self.forwarded.append(rewritten)
+        self.shown.append(answer)
+        assert self.read_line() == answer
+
     def works(self, request_id: object) -> None:
         """A ping goes through and its answer comes back: the relay is alive in both
         directions, and everything sent before has been decided."""

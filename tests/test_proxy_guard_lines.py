@@ -1,0 +1,265 @@
+"""The guarded relay: the bytes each side gets, and where the proxy's own lines stand."""
+
+import hashlib
+import os
+
+import pytest
+from guard_proxy_support import (
+    Session,
+    call,
+    config,
+    held_token,
+    line,
+    ping,
+    refusal_line,
+    stub_line,
+)
+from test_guard import Clock
+
+from vetlayer.config import DEFAULT_MAX_FILE_BYTES
+from vetlayer.guard import serialise
+from vetlayer.proxy import stdio
+from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Timings
+
+ARGS = {"ticket_id": 7}
+
+
+def read_until(session: Session, last: bytes) -> list[bytes]:
+    """The client's lines up to and with `last`."""
+    lines = [session.read_line()]
+    while lines[-1] != last:
+        lines.append(session.read_line())
+    return lines
+
+
+# A forward is the client's bytes
+
+FORWARDED_AS_SENT = {
+    "a plain request": b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
+    "odd white space": b' \t{ "jsonrpc" :\t"2.0" , "id":2,"method" : "ping" } \t\n',
+    "a carriage return before the newline": b'{"jsonrpc":"2.0","id":3,"method":"ping"}\r\n',
+    "several carriage returns": b'{"jsonrpc":"2.0","id":4,"method":"ping"}\r\r\r\n',
+    "keys in another order": b'{"params":{},"method":"ping","id":5,"jsonrpc":"2.0"}\n',
+    "escapes": (
+        b'{"jsonrpc":"2.0","id":6,"method":"p\\u0069ng",'
+        b'"params":{"t":"caf\\u00e9 \\ud83d\\udeb2 \\/ \\"q\\" \\n"}}\n'
+    ),
+    "characters outside ASCII as they are": (
+        '{"jsonrpc":"2.0","id":7,"method":"ping","params":{"t":"caf\u00e9 \U0001f6b2 \u4e2d"}}\n'
+    ).encode(),
+    "numbers as the client wrote them": (
+        b'{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_tickets",'
+        b'"arguments":{"a":1.10,"b":1e2,"c":-0,"d":1E+2,"e":100000000000000000000000000000,'
+        b'"f":0.1000}}}\n'
+    ),
+    "a call of an unguarded tool with a name close to nothing guarded": (
+        b'{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_ticket_by_id",'
+        b'"arguments":{"ticket_id":7}}}\n'
+    ),
+    "an empty line": b"\n",
+    "a line of a carriage return": b"\r\n",
+    "a line of white space": b" \t \n",
+    "a bare number": b"7\n",
+    "a bare string": b'"tools/call"\n',
+    "null": b"null\n",
+    "a batch without a call": b'[{"jsonrpc":"2.0","id":10,"method":"ping"}, 7, []]\n',
+    "a response of the client": b'{"jsonrpc":"2.0","id":11,"result":{"roots":[]}}\n',
+    "a notification": b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n',
+    "an object that is no message": b'{"name":"delete_ticket","arguments":{}}\n',
+    "a long line": b'{"jsonrpc":"2.0","id":12,"method":"ping","params":{"pad":"'
+    + b"p" * 1_000_000
+    + b'"}}\n',
+}
+
+
+@pytest.mark.parametrize("what", FORWARDED_AS_SENT)
+def test_a_line_the_guard_lets_through_arrives_byte_for_byte(tmp_path, what):
+    data = FORWARDED_AS_SENT[what]
+    with Session(tmp_path, config()) as session:
+        session.send(data + line(ping(999)))
+        session.forwarded += [data, line(ping(999))]
+        session.shown += read_until(session, stub_line(999, "ping"))
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+def test_all_of_them_in_one_stream_arrive_byte_for_byte(tmp_path):
+    data = b"".join(FORWARDED_AS_SENT.values())
+    with Session(tmp_path, config()) as session:
+        session.send(data + line(ping(999)))
+        session.forwarded += [data, line(ping(999))]
+        session.shown += read_until(session, stub_line(999, "ping"))
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+def test_a_last_line_without_a_newline_is_forwarded_without_one(tmp_path):
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        session.send(line(ping(1))[:-1])
+        session.forwarded.append(line(ping(1))[:-1])
+        outcome = session.finish()
+    assert session.upstream.endswith(b'"ping"}')
+    assert outcome.guard == GuardCounts()
+
+
+def test_a_line_of_exactly_the_cap_is_forwarded(tmp_path, monkeypatch):
+    monkeypatch.setattr(stdio, "MAX_LINE", 4096)
+    exact = line(ping(3))[:-2] + b',"pad":""}'
+    exact = exact.replace(b'"pad":""', b'"pad":"' + b"p" * (4096 - len(exact)) + b'"')
+    assert len(exact) == 4096
+    with Session(tmp_path, config()) as session:
+        session.passes(exact + b"\n", stub_line(3, "ping"))
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts()
+
+
+# The one line the proxy writes to the upstream: a confirmed call, without its token
+
+FIRST = (
+    b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_ticket",'
+    b'"arguments":{"ticket_id":7,"ratio":1.10,"note":"caf\xc3\xa9 \xf0\x9f\x9a\xb2"}}}\n'
+)
+
+
+def second(token: str, end: bytes = b"\r\n") -> bytes:
+    """The same call again with its token, written as another client would write it."""
+    return (
+        b' { "id" : "c-2", "params" : { "_meta" : { "progressToken" : 5 }, "arguments" : '
+        b'{ "note" : "caf\\u00e9 \\ud83d\\udeb2", "confirm_token" : "'
+        + token.encode()
+        + b'", "ratio" : 1.1000, "ticket_id" : 7 }, "name" : "delete_ticket" }, '
+        b'"method" : "tools/call", "jsonrpc" : "2.0" }' + end
+    )
+
+
+REWRITTEN = (
+    b'{"id":"c-2","params":{"_meta":{"progressToken":5},"arguments":{"note":"caf\\u00e9 '
+    b'\\ud83d\\udeb2","ratio":1.1,"ticket_id":7},"name":"delete_ticket"},'
+    b'"method":"tools/call","jsonrpc":"2.0"}\n'
+)
+
+
+def test_the_rewritten_line_is_what_serialise_gives():
+    assert REWRITTEN == serialise(
+        {
+            "id": "c-2",
+            "params": {
+                "_meta": {"progressToken": 5},
+                "arguments": {"note": "caf\u00e9 \U0001f6b2", "ratio": 1.1, "ticket_id": 7},
+                "name": "delete_ticket",
+            },
+            "method": "tools/call",
+            "jsonrpc": "2.0",
+        }
+    )
+
+
+def test_used_a_token_that_confirmed_a_call_confirms_no_second_one(tmp_path):
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        token = session.held(FIRST, 1)
+        session.passes_rewritten(second(token), REWRITTEN, stub_line("c-2", "tools/call"))
+        session.refused(second(token), "c-2", "used")
+        session.refused(second(token), "c-2", "used")
+        session.works(101)
+        outcome = session.finish()
+    assert token.encode() not in session.upstream
+    assert outcome.guard == GuardCounts(held=1, confirmed=1, refused=2)
+
+
+def test_a_confirmed_call_arrives_once_as_the_serialised_message_without_its_token(tmp_path):
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        token = session.held(FIRST, 1)
+        session.passes_rewritten(second(token), REWRITTEN, stub_line("c-2", "tools/call"))
+        session.works(101)
+        outcome = session.finish()
+    assert session.upstream.count(b"delete_ticket") == 1
+    assert token.encode() not in session.upstream
+    assert outcome.guard == GuardCounts(held=1, confirmed=1)
+
+
+def test_a_confirmed_call_that_is_the_last_line_without_a_newline_arrives_with_one(tmp_path):
+    with Session(tmp_path, config()) as session:
+        session.works(100)
+        token = session.held(FIRST, 1)
+        session.send(second(token, end=b""))
+        session.forwarded.append(REWRITTEN)
+        session.close()
+        session.shown.append(stub_line("c-2", "tools/call"))
+        assert session.read_line() == stub_line("c-2", "tools/call")
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, confirmed=1)
+
+
+def test_the_idempotency_parameter_is_filled_from_the_token_when_configured(tmp_path):
+    guard = config(idempotency={"post_tickets": "idempotency_key"})
+    arguments = {"problem": "Flat front tire", "priority": "high"}
+    with Session(tmp_path, guard) as session:
+        token = session.held(line(call("post_tickets", arguments, 1)), 1)
+        key = hashlib.sha256(token.encode()).hexdigest()[:32]
+        expected = serialise(call("post_tickets", {**arguments, "idempotency_key": key}, 2))
+        confirm = line(call("post_tickets", {"confirm_token": token, **arguments}, 2))
+        session.passes_rewritten(confirm, expected, stub_line(2, "tools/call"))
+        # A tool without the setting gets no such argument.
+        other = session.held(line(call("delete_ticket", ARGS, 3)), 3)
+        session.passes_rewritten(
+            line(call("delete_ticket", {**ARGS, "confirm_token": other}, 4)),
+            serialise(call("delete_ticket", ARGS, 4)),
+            stub_line(4, "tools/call"),
+        )
+        outcome = session.finish()
+    assert session.upstream.count(b"idempotency_key") == 1
+    assert outcome.guard == GuardCounts(held=2, confirmed=2)
+
+
+def test_a_rewritten_line_may_be_longer_than_the_clients_and_than_the_cap(tmp_path, monkeypatch):
+    arguments = {"comment": "\u00e9" * 300, "ticket_id": 1}
+    first = line(call("post_ticket_comments", arguments, 1)).replace(b"\\u00e9", b"\xc3\xa9")
+    raw = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"post_ticket_comments",'
+    raw += '"arguments":{"comment":"' + "\u00e9" * 300 + '","ticket_id":1,"confirm_token":"%s"}}}'
+    expected = serialise(call("post_ticket_comments", arguments, 2))
+    cap = len((raw % ("t" * 43)).encode())  # a token of the default factory has 43 characters
+    monkeypatch.setattr(stdio, "MAX_LINE", cap)
+    with Session(tmp_path, config()) as session:
+        token = session.held(first, 1)
+        confirm = (raw % token).encode()
+        assert len(expected) - 1 > cap == len(confirm) > len(first)
+        session.passes_rewritten(confirm + b"\n", expected, stub_line(2, "tools/call"))
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, confirmed=1)
+
+
+def test_a_token_whose_confirmed_call_could_not_be_written_stays_spent(tmp_path):
+    """The upstream has closed its stdin: the write fails as it does without the guard, the
+    client's input is closed, and the token is gone all the same."""
+    in_r, in_w = os.pipe()
+    out_r, out_w = os.pipe()
+    sink_r, sink_w = os.pipe()
+    os.close(sink_r)
+    relay = stdio._GuardedRelay(
+        ["unused"],
+        in_r,
+        out_w,
+        tmp_path,
+        Timings(),
+        NO_KEEP,
+        DEFAULT_MAX_FILE_BYTES,
+        config(),
+        Clock(),
+    )
+    try:
+        target, held = relay._decided(line(call("delete_ticket", ARGS, 1))[:-1], b"\n", 65536)
+        assert target == "client"
+        token = held_token(held, 1)
+        confirm = line(call("delete_ticket", {**ARGS, "confirm_token": token}, 2))[:-1]
+        assert relay._client_lines(sink_w, [confirm], b"\n", 65536) is False
+        assert relay.in_closed.is_set()
+        with pytest.raises(OSError):
+            os.fstat(in_r)
+        assert relay._decided(confirm, b"\n", 65536) == ("client", refusal_line(2, "used"))
+        assert relay.counts() == GuardCounts(held=1, confirmed=1, refused=1)
+    finally:
+        for descriptor in (in_w, out_r, out_w, sink_w, relay.wake_r, relay.wake_w):
+            os.close(descriptor)
