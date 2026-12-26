@@ -647,8 +647,9 @@ REQUIRE_GUARD = "--require-guard"
 
 def _swallowed(words: list[str]) -> bool:
     """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of the
-    value of another option, where it would require nothing."""
-    return any(word.partition("=")[0] == REQUIRE_GUARD for word in words)
+    value of another option, where it would require nothing. White space at either end of a word
+    is left out: `shlex` keeps some, such as a no-break space."""
+    return any(word.strip().partition("=")[0] == REQUIRE_GUARD for word in words)
 
 
 def _command_words(command: str) -> list[str]:

@@ -336,6 +336,17 @@ INSIDE = [
     rf"{SERVER} --require-\guard",
     f'{SERVER} --require-"guard"',
     f"{SERVER} '{OPTION}={SECRET} b'",
+    # White space that the splitter leaves at an end of the word: quoted, not known to it, or a
+    # newline after a backslash, as in a command of several lines inside single quotes.
+    f"{SERVER} ' {OPTION}'",
+    f"{SERVER} '{OPTION} '",
+    f"{SERVER} \u00a0{OPTION}",
+    f"{SERVER} {OPTION}\u00a0",
+    f"{SERVER} \f{OPTION}",
+    f"{SERVER} \\\n{OPTION}",
+    f"{SERVER} \\\n{OPTION}=true",
+    # `#` starts no comment for the splitter, so what follows it would go to the server.
+    f"{SERVER} # {OPTION}",
     # The first word is one that no command may have.
     f"TOKEN={SECRET} server {OPTION}",
     f"https://{SECRET}.example/mcp {OPTION}",
@@ -348,8 +359,7 @@ NOT_THE_OPTION = [
     f"{SERVER} ./{OPTION}",
     f"{SERVER} --x={OPTION}",
     f"{SERVER} 'a {OPTION}'",
-    f"{SERVER} ' {OPTION}'",
-    f"sh -c 'exec {SERVER} {OPTION}'",
+    f"sh -c 'exec \"$@\" {OPTION}' sh {SERVER}",
 ]
 USAGE_REFUSED = [
     # Two options in one word.
