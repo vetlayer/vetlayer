@@ -641,6 +641,15 @@ def _refuse(key: str) -> typer.Exit:
     return typer.Exit(2)
 
 
+REQUIRE_GUARD = "--require-guard"
+
+
+def _swallowed(words: list[str]) -> bool:
+    """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of
+    another option's value: the parser took it as that value, and the option itself is lost."""
+    return any(word.partition("=")[0] == REQUIRE_GUARD for word in words)
+
+
 def _open(descriptor: int) -> bool:
     try:
         os.fstat(descriptor)
@@ -673,6 +682,16 @@ def proxy(
             help="Where sessions are recorded; PATH/config.toml sets what is kept and the cap.",
         ),
     ] = None,
+    # Hidden, so the help does not name it. It has no negative form, and giving it twice is
+    # giving it once.
+    require_guard: Annotated[
+        bool,
+        typer.Option(
+            REQUIRE_GUARD,
+            hidden=True,
+            help="Refuse to start unless PATH/config.toml lists a guarded tool.",
+        ),
+    ] = False,
 ) -> None:
     """Relay an MCP stdio session between the client and COMMAND, recording it."""
     # No refusal below repeats a word of the command line: any word may carry a credential,
@@ -682,12 +701,16 @@ def proxy(
             raise _refuse("not_posix")
         if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
+        # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`. The command of
+        # `--stdio` may hold the word for the server it starts, but not as its first word.
+        if _swallowed((directory or [""])[0].split()) or _swallowed((stdio or [""])[0].split()[:1]):
+            raise _refuse("usage")
         where = Path(directory[0]) if directory else Path(".vetlayer")
         # The config is read before the upstream is started and before anything is recorded,
         # and a config the proxy cannot honour stops it even when --stdio is given. A file with
         # a [guard] table gives `config.guard`, and the relay below then guards the session.
         try:
-            config = load_config(where)
+            config = load_config(where, require_guard=require_guard)
         except ConfigError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(2) from None
