@@ -152,6 +152,8 @@ NEEDS_RECORDED = {
     "R12": "a recorded session",
     "R14": "a recorded answer with a size",
 }
+# What R14 needs when the guard held or refused calls: the answers to those are the proxy's own.
+NEEDS_PASSED_ON = "an answer with a size to a tool call that was passed on to the server"
 
 
 def _positive_count(value: int | None) -> int | None:
@@ -209,12 +211,17 @@ def _recordings_note(
     )
 
 
-def _not_run_rules(rules_run: list[str]) -> tuple[NotRun, ...]:
+def _not_run_rules(recordings: RecordingsNote) -> tuple[NotRun, ...]:
     """Every rule of the fourteen that did not run, in rule order, with what it needs."""
+    needs = dict(NEEDS_RECORDED)
+    if r14.NO_ANSWERS_PASSED_ON in recordings.notes:
+        needs["R14"] = NEEDS_PASSED_ON
     known = {rule.id: NotRun(rule.id, rule.title, NEEDS_TOOL_LIST) for rule in RULES}
     for rule in NOT_RUN:
-        known[rule.id] = NotRun(rule.id, rule.title, NEEDS_RECORDED.get(rule.id, rule.needs))
-    return tuple(known[key] for key in sorted(known, key=rule_number) if key not in rules_run)
+        known[rule.id] = NotRun(rule.id, rule.title, needs.get(rule.id, rule.needs))
+    return tuple(
+        known[key] for key in sorted(known, key=rule_number) if key not in recordings.rules_run
+    )
 
 
 def _finding_line(found: Finding) -> str:
@@ -304,7 +311,7 @@ def text_report(
         if recordings is None:
             lines.extend(_not_run_block())
         else:
-            lines.extend(_not_run_block(_not_run_rules(recordings.rules_run), "did not run"))
+            lines.extend(_not_run_block(_not_run_rules(recordings), "did not run"))
     ran = len(RULES) if recordings is None else len(recordings.rules_run)
     lines.append(_summary_line(findings, fail_on, verbose, ran))
     return "\n".join(lines) + "\n"

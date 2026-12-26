@@ -135,6 +135,26 @@ def test_a_recording_of_nothing_but_held_and_refused_calls_has_no_answer_to_meas
         assert r8.NO_ERRORS_PASSED_ON in text and r8.NO_ERRORS not in text
 
 
+def test_verbose_says_what_r14_needs_when_only_the_proxy_answered(tmp_path):
+    errors_of(tmp_path, "held", "refused")
+    needs = "  R14  Bound every result: needs "
+    lines = lint(tmp_path, "--verbose")[1].splitlines()
+    assert [line for line in lines if line.startswith(needs)] == [
+        needs + "an answer with a size to a tool call that was passed on to the server"
+    ]
+
+
+@pytest.mark.parametrize("words", [(), (None,)])
+def test_verbose_says_the_usual_of_r14_when_the_guard_held_and_refused_nothing(tmp_path, words):
+    session = Session(tmp_path, token_param="confirm_token")
+    session.list_tools(SHOP_TOOLS)
+    for _ in words:
+        session.call("delete_ticket", {"ticket_id": 1})  # a call with no answer
+    session.close()
+    out = lint(tmp_path, "--verbose")[1]
+    assert "  R14  Bound every result: needs a recorded answer with a size\n" in out
+
+
 def test_the_sentences_about_the_calls_that_were_passed_on_are_pinned():
     assert r14.NO_ANSWERS_PASSED_ON == (
         "R14 was not checked: no tool call that was passed on to the server has an answer with a "
