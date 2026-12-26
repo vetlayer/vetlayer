@@ -90,7 +90,7 @@
     },
     {
       "name": "cancel_ticket",
-      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved cancelling it and no work has started yet.",
+      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved canceling it and no work has started yet.",
       "inputSchema": {
         "type": "object",
         "properties": {

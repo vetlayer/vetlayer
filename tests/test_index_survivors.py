@@ -1,4 +1,4 @@
-"""Behaviours a mutation review showed were not pinned; each test names what it guards."""
+"""Behaviors a mutation review showed were not pinned; each test names what it guards."""
 
 import os
 import secrets

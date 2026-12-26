@@ -67,7 +67,7 @@
     },
     {
       "name": "delete_part",
-      "description": "Removes a spare part from the catalogue and returns the parts left on its shelf. Use this when a person approved dropping a part the shop no longer stocks.",
+      "description": "Removes a spare part from the catalog and returns the parts left on its shelf. Use this when a person approved dropping a part the shop no longer stocks.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -147,7 +147,7 @@
     },
     {
       "name": "cancel_ticket",
-      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved cancelling it and no work has started yet.",
+      "description": "Cancels a repair ticket that was opened by mistake and returns its final status. Use this when a person approved canceling it and no work has started yet.",
       "inputSchema": {
         "type": "object",
         "properties": {

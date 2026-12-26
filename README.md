@@ -70,7 +70,7 @@ The fourteen rules are explained in the post at https://vetlayer.dev/posts/desig
 
 ## Three real reports
 
-`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#the-keys). These are the reports as the tool printed them, with two changes made afterwards: the wording of some findings was changed in the saved files, and Linear's report was recomputed from its saved tool list under newer rules, which took out three R11 warnings (see [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#how-they-were-made)). The servers were not contacted again.
+`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#the-keys). These are the reports as the tool printed them, with two changes made afterward: the wording of some findings was changed in the saved files, and Linear's report was recomputed from its saved tool list under newer rules, which took out three R11 warnings (see [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#how-they-were-made)). The servers were not contacted again.
 
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |

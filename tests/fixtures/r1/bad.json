@@ -122,7 +122,7 @@
     },
     {
       "name": "delete_part",
-      "description": "Removes a spare part from the catalogue and returns the parts left on its shelf. Use this when a person approved dropping a part the shop no longer stocks.",
+      "description": "Removes a spare part from the catalog and returns the parts left on its shelf. Use this when a person approved dropping a part the shop no longer stocks.",
       "inputSchema": {
         "type": "object",
         "properties": {

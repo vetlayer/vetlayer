@@ -69,7 +69,7 @@ def invoke_styled(monkeypatch):
 
     Typer reads FORCE_COLOR once, when it is imported, so setting the variable for an in-process
     call changes nothing. This turns on what that read would have turned on. The terminal type
-    is a colour-capable one: rich emits no escape sequences for `dumb`, forced or not.
+    is a color-capable one: rich emits no escape sequences for `dumb`, forced or not.
 
     An exception the command does not handle fails the test instead of becoming exit code 1.
     """

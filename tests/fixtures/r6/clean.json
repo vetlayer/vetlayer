@@ -117,7 +117,7 @@
     },
     {
       "name": "typed_map",
-      "description": "Takes a map of label names to label values, every value a string, to describe a bike for the workshop board. Use this when you need to tag a bike with free labels. Example: typed_map(labels={\"colour\": \"green\"}).",
+      "description": "Takes a map of label names to label values, every value a string, to describe a bike for the workshop board. Use this when you need to tag a bike with free labels. Example: typed_map(labels={\"color\": \"green\"}).",
       "inputSchema": {
         "type": "object",
         "properties": {
