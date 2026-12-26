@@ -338,7 +338,9 @@ class Counted(NamedTuple):
 def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
     """How many sessions among `calls` have `tools` as a subsequence of their calls (other calls
     may come between, a repeated name needs a call for each repeat), and how many sessions the
-    calls come from.
+    calls come from. A call that the proxy's guard held or refused never reached the server and is
+    no step; its session counts. So a held call and the call that confirms it are one step, where
+    it was confirmed.
 
     `calls` is ordered by session and then by position in the session, as the index gives it.
     One pass; memory for one session. An entry that is not a name the recorder could have
@@ -355,6 +357,8 @@ def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
                 following += matched == len(tools)
             session, matched = call.session, 0
             total += 1
+        if not call.passed_on:
+            continue
         if possible and matched < len(tools) and call.tool == tools[matched]:
             matched += 1
     if session is not None:
