@@ -105,6 +105,15 @@ _R12_STEP_ONE = (
     "{k} recorded session made more than {limit} {calls}, of the {n} read. "
     "The most in one session is {r}."
 )
+# R12 for a recording in which the guard held or refused calls.
+_R12_STEP_PASSED_ON = (
+    "{k} recorded sessions had more than {limit} {calls} passed on to the server, of the {n} read. "
+    "The most in one session is {r}."
+)
+_R12_STEP_PASSED_ON_ONE = (
+    "{k} recorded session had more than {limit} {calls} passed on to the server, of the {n} read. "
+    "The most in one session is {r}."
+)
 _R14_STEP = "{k} tools return answers larger than {limit} {bytes}."
 _R14_STEP_ONE = "{k} tool returns answers larger than {limit} {bytes}."
 
@@ -269,6 +278,16 @@ WORDING: dict[str, Wording] = {
     ),
 }
 
+R12_PASSED_ON = replace(
+    WORDING["R12"],
+    sentence=_R12_STEP_PASSED_ON,
+    sentence_one=_R12_STEP_PASSED_ON_ONE,
+    section=_R12_STEP_PASSED_ON,
+    section_one=_R12_STEP_PASSED_ON_ONE,
+    lead="{k} recorded sessions had more than {limit} {calls} passed on to the server.",
+    lead_one="{k} recorded session had more than {limit} {calls} passed on to the server.",
+)
+
 # The pieces of the sentence inside R5's part of the report.
 R5_UNDER = "{k} descriptions are under {words} words"
 R5_UNDER_ONE = "{k} description is under {words} words"
@@ -337,7 +356,7 @@ NOT_FOUND_TOOLS_ONE = "{c} tool has no findings."
 def _collect_wording() -> tuple[str, ...]:
     """Every string of our own wording, for the test that none needs escaping."""
     found: list[str] = []
-    for row in WORDING.values():
+    for row in (*WORDING.values(), R12_PASSED_ON):
         found.extend(getattr(row, f.name) for f in fields(row))
     found.extend(
         [
@@ -610,7 +629,7 @@ _R8_NOTE = re.compile(
     r"([0-9]{1,9}) of ([0-9]{1,9}) kept error messages?; fewer than ([0-9]{1,9}) words"
 )
 _R12_NOTE = re.compile(
-    r"([0-9]{1,9}) of ([0-9]{1,9}) sessions; the most calls in one: ([0-9]{1,9}); "
+    r"([0-9]{1,9}) of ([0-9]{1,9}) sessions; the most calls( passed on)? in one: ([0-9]{1,9}); "
     r"the limit: ([0-9]{1,9})"
 )
 _R14_NOTE = re.compile(
@@ -900,6 +919,7 @@ class _Facts:
     silent: bool = False
     empty: int = 0
     heading: str = ""  # a heading the evidence chose, over the table's
+    passed_on: bool = False  # R12 counted the calls that were passed on to the server
 
 
 def _pairs_named(found: tuple[Finding, ...]) -> bool:
@@ -1028,8 +1048,9 @@ def _recorded_values(rule_id: str, facts: _Facts, found: tuple[Finding, ...]) ->
     if match is None:
         return {"ok": False}
     if rule_id == "R12":
-        over, total, most, limit = (int(match[n]) for n in (1, 2, 3, 4))
-        return {"k": over, "n": total, "r": most, "limit": limit, "ok": True}
+        over, total, most, limit = (int(match[n]) for n in (1, 2, 4, 5))
+        numbers = {"k": over, "n": total, "r": most, "limit": limit}
+        return {**numbers, "passed_on": match[3] is not None, "ok": True}
     if rule_id == "R14":
         return {"limit": int(match[4]), "ok": True}
     return {"k": facts.ki, "limit": int(match[3]), "ok": True}
@@ -1094,11 +1115,15 @@ def _all_empty(facts: _Facts) -> bool:
     return facts.rule_id == "R5" and facts.k > 0 and facts.empty == facts.k
 
 
+def _row(facts: _Facts) -> Wording:
+    return R12_PASSED_ON if facts.passed_on else WORDING[facts.rule_id]
+
+
 def _step_sentence(facts: _Facts, args: dict[str, str]) -> tuple[str, bool]:
     """The step sentence of a rule and whether it holds cleaned server text."""
     if not facts.ok:
         return _first_seen(facts), True
-    row = WORDING[facts.rule_id]
+    row = _row(facts)
     if _all_empty(facts):
         # an empty description says nothing at all, so the sentence on when to use it is not added
         return (R5_ALL_EMPTY_ONE if facts.k == 1 else R5_ALL_EMPTY).format(**args) + ".", False
@@ -1118,7 +1143,7 @@ def _make_step(facts: _Facts, tools: int, server: str | None) -> Step:
         known = facts.rule_id in TITLES
         lead = (FALLBACK_LEAD if known else UNKNOWN_LEAD).format(id=facts.rule_id, title=heading)
     else:
-        row = WORDING[facts.rule_id]
+        row = _row(facts)
         heading = facts.heading or (row.heading_one if _single(facts) else row.heading)
         heading = heading.format(**args)
         if _all_empty(facts):
@@ -1142,7 +1167,7 @@ def _section_sentence(facts: _Facts) -> tuple[str, bool]:
     rule_id = facts.rule_id
     if rule_id == "R4" and len(facts.findings) == 1:
         return R4_ONE_PAIR, False
-    row = WORDING[rule_id]
+    row = _row(facts)
     args = _format_args(facts, "", "")
     if rule_id == "R5":
         return _r5_section(facts), False

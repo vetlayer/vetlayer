@@ -17,11 +17,12 @@ and is not read. A finding is info, its evidence is counts and the tool name, an
 of a message leaves the counting.
 
 With no kept message in the recording the rule has nothing to read: it finds nothing and is
-reported as not checked, with `NO_ERRORS` when no recorded tool call returned an error and
-`NOT_KEPT` when some did and none had a message kept. When the index counts more calls that
-returned an error than the session files that could be read hold, the rule says so: `NOT_READ`
-in place of the other two when no kept message was read (the rule is not checked), `DID_NOT_SEE`
-beside `LENGTH_ONLY` when some were (the rule ran on part of the errors).
+reported as not checked, with `NO_ERRORS` when no recorded tool call returned an error
+(`NO_ERRORS_PASSED_ON` when the guard held or refused calls) and `NOT_KEPT` when some did and none
+had a message kept. When the index counts more calls that returned an error than the session files
+that could be read hold, the rule says so: `NOT_READ` in place of the other two when no kept
+message was read (the rule is not checked), `DID_NOT_SEE` beside `LENGTH_ONLY` when some were (the
+rule ran on part of the errors).
 """
 
 from vetlayer.rules.evidence import counted, recording_evidence
@@ -38,6 +39,9 @@ LENGTH_ONLY = (
     "parameter."
 )
 NO_ERRORS = "R8 was not checked: no recorded tool call returned an error."
+NO_ERRORS_PASSED_ON = (
+    "R8 was not checked: no tool call that was passed on to the server returned an error."
+)
 NOT_READ = (
     "R8 was not checked: the index counts more calls that returned an error than the session "
     "files that could be read hold."
@@ -94,7 +98,8 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     ]
     short_read = indexed is not None and seen < indexed
     if not kept:
-        reason = NOT_READ if short_read else NOT_KEPT if seen else NO_ERRORS
+        none = NO_ERRORS_PASSED_ON if recorded.left_out else NO_ERRORS
+        reason = NOT_READ if short_read else NOT_KEPT if seen else none
         return Checked(False, [], (reason,))
     notes = (LENGTH_ONLY, DID_NOT_SEE) if short_read else (LENGTH_ONLY,)
     return Checked(True, findings, notes)

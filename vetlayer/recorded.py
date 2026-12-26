@@ -105,16 +105,21 @@ def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
         raise ReportError(UNUSABLE) from None
 
 
+_LEFT_OUT = (
+    "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
+    f"WHERE NOT {PASSED_ON} AND {_WINDOW}"
+)
 _ERROR_CALLS = (
     "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
     f"WHERE c.ok = 0 AND {KNOWN_PASSED_ON} AND {_WINDOW}"
 )
 
 
-def _indexed_errors(source: Source) -> int:
-    """How many calls the index records as passed on and answered with an error."""
+def _calls(source: Source, sql: str) -> int:
+    """The number of calls that `sql` counts: `_LEFT_OUT`, those the guard held or refused, or
+    `_ERROR_CALLS`, those passed on and answered with an error."""
     try:
-        (count,) = source.connection.execute(_ERROR_CALLS, source.scope).fetchone()
+        (count,) = source.connection.execute(sql, source.scope).fetchone()
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     return count if type(count) is int and count >= 0 else 0
@@ -158,8 +163,9 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
             sessions=_unusable(source.rows("sessions", _SESSIONS, _session)),
             answers=_unusable(source.rows("answers", _ANSWERS, _answer)),
             errors=_errors(directory),
+            left_out=_calls(source, _LEFT_OUT),
         )
-        yield Loaded(recorded, lambda: source.skipped, files, lambda: _indexed_errors(source))
+        yield Loaded(recorded, lambda: source.skipped, files, lambda: _calls(source, _ERROR_CALLS))
     finally:
         connection.close()
 
