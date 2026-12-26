@@ -17,7 +17,14 @@ from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
-from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
+from vetlayer.playbook import (
+    Counted,
+    PlaybookError,
+    check,
+    count_followed,
+    load_playbook,
+    standing_text,
+)
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
 from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
@@ -810,13 +817,14 @@ def _playbook_summary(findings: list[Finding], fail_on: str) -> str:
     return f"{head} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
 
 
-def _sessions_sentence(following: int, total: int) -> str:
+def _sessions_sentence(following: int, total: int, left_out: int) -> str:
     if total == 0:
         return "No recorded sessions were found."
     noun = "session" if total == 1 else "sessions"
+    rest = "; calls that the guard held or refused are not counted" if left_out else ""
     return (
         f"{following} of {total} recorded {noun} called the listed tools in the listed order "
-        "(other calls may come between)."
+        f"(other calls may come between{rest})."
     )
 
 
@@ -829,7 +837,7 @@ def _playbook_text(
     listed: int,
     found: int,
     findings: list[Finding],
-    sessions: tuple[int, int] | None,
+    sessions: Counted | None,
     fail_on: str,
 ) -> str:
     lines = [f"{name}: {listed} {_tools_noun(listed)} listed, {found} found on the server", ""]
@@ -839,7 +847,9 @@ def _playbook_text(
         lines.extend(_finding_line(found_one) for found_one in findings)
         lines.append("")
     if sessions is not None:
-        lines.extend([_sessions_sentence(*sessions), ""])
+        lines.extend(
+            [_sessions_sentence(sessions.following, sessions.total, sessions.left_out), ""]
+        )
     lines.append(_playbook_summary(findings, fail_on))
     return "\n".join(lines) + "\n"
 
@@ -849,12 +859,15 @@ def _playbook_json(
     listed: int,
     found: int,
     findings: list[Finding],
-    sessions: tuple[int, int] | None,
+    sessions: Counted | None,
 ) -> str:
+    followed = None
+    if sessions is not None:
+        followed = {"following": sessions.following, "total": sessions.total}
     data = {
         "playbook": {"name": name, "tools_listed": listed, "tools_found": found},
         "findings": [item.model_dump(mode="json") for item in findings],
-        "sessions": None if sessions is None else {"following": sessions[0], "total": sessions[1]},
+        "sessions": followed,
     }
     return json.dumps(data, indent=2) + "\n"
 
@@ -932,7 +945,8 @@ def playbook_test(
             "--dir",
             metavar="PATH",
             readable=False,
-            help="A recording directory: count the sessions that called the listed tools in order.",
+            help="A recording directory: count the sessions that called the listed tools in order. "
+            "Calls the guard held or refused are not counted.",
         ),
     ] = None,
 ) -> None:
@@ -962,15 +976,14 @@ def playbook_test(
     on_server = {tool.name for tool in surface.tools}
     distinct = set(book.tools)
     listed, found = len(distinct), len(distinct & on_server)
-    sessions: tuple[int, int] | None = None
+    sessions: Counted | None = None
     if directory is not None:
         try:
-            counted = count_followed(directory, book.tools)
+            sessions = count_followed(directory, book.tools)
         except ReportError as exc:
             raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
-        sessions = (counted.following, counted.total)
-        if counted.skipped:
-            typer.echo(left_out_line(counted.skipped), err=True)
+        if sessions.skipped:
+            typer.echo(left_out_line(sessions.skipped), err=True)
     shown_name = standing_text(book.name)
     if as_json:
         report = _playbook_json(shown_name, listed, found, findings, sessions)
