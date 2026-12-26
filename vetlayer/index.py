@@ -174,6 +174,11 @@ CAUSES = frozenset(
     {"parse", "keys", "shape", "id", "kind", "limit", "batch", "lookalike", "lost"}
 )  # why the recorder stopped pairing a side, as its module docstring lists them
 UNPAIRED = frozenset({"gap", "ambiguous", "unknown"})  # the values of a response's `unpaired`
+# What the guard decided about a call that the server never got (see `passed_on`), and the same
+# as a condition on a row `c` of `calls`. A value that is none of the recorder's words passes the
+# condition: a reader that checks the row leaves it out.
+NOT_PASSED_ON = ("held", "refused")
+PASSED_ON = f"(c.guard IS NULL OR c.guard NOT IN {NOT_PASSED_ON})"
 OTHER = "other"  # stored for a pairing cause that is not one of CAUSES, or a malformed value
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
@@ -310,6 +315,13 @@ def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high:
         return value
     return None
+
+
+def passed_on(guard: str | None) -> bool:
+    """Whether a call was passed on to the server, by what the guard decided about it (None
+    when it decided nothing). The answer to any other call, when it has one, is the proxy's
+    own. With `PASSED_ON` this is the one definition for whatever counts such calls."""
+    return guard not in NOT_PASSED_ON
 
 
 def _guard_word(event: dict[str, Any]) -> str | None:
@@ -1025,9 +1037,9 @@ def _has_expected_schema(connection: sqlite3.Connection) -> bool:
 
 
 def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
-    """For each call that was answered with an error, in the order of the session files and of
-    the calls in each, the tool and the number of words of its error message; None when the
-    recorder kept no message (it wrote a marker).
+    """For each call that was passed on to the server and answered with an error, in the order of
+    the session files and of the calls in each, the tool and the number of words of its error
+    message; None when the recorder kept no message (it wrote a marker).
 
     The session files are read as `reindex` reads them (the same files, the same checks, one
     session in memory at a time) and nothing is written. Only a tool name the index accepts and
@@ -1041,5 +1053,5 @@ def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
         if session is None:
             continue
         for call in session.calls:
-            if call.ok == 0:
+            if call.ok == 0 and passed_on(call.guard):
                 yield call.tool, call.words

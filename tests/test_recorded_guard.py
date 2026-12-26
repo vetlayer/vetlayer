@@ -1,0 +1,156 @@
+"""`lint --from-recording` over sessions recorded with the guard on: R8, R12 and R14 are about
+the calls that were passed on to the server. A call the guard held or refused is not one of
+them, and the answer to it is the proxy's own; a confirmed call is one, by the server's answer."""
+
+import json
+import shutil
+import sqlite3
+from pathlib import Path
+
+import pytest
+from recording import Session
+from report_sessions import SHOP_TOOLS, shop_sessions
+from test_cli import invoke
+from test_report_guard import ask, guard_sessions
+
+from vetlayer.index import NOT_PASSED_ON, passed_on
+from vetlayer.record import GUARD_WORDS, Allowlist
+from vetlayer.recorded import read_recordings
+from vetlayer.report import make_report
+from vetlayer.rules import r8, r14
+from vetlayer.rules.recorded import Answer, ErrorFact
+
+COMMITTED = Path(__file__).resolve().parent / "fixtures" / "sessions" / "bikeshop_guard"
+SHORT = "no such ticket"
+
+
+@pytest.fixture
+def shop(tmp_path):
+    """The three committed bike-shop sessions with the guard on, in a copy."""
+    shutil.copytree(COMMITTED, tmp_path / "rec")
+    return tmp_path / "rec"
+
+
+def read(directory):
+    with read_recordings(directory) as loaded:
+        recorded = loaded.recorded
+        streams = list(recorded.sessions), list(recorded.answers), list(recorded.errors)
+        return *streams, loaded.indexed_errors(), loaded.skipped()
+
+
+def lint(directory, *args):
+    result = invoke("lint", "--from-recording", str(directory), *args)
+    return result.exit_code, result.stdout
+
+
+def test_a_call_is_passed_on_unless_the_guard_held_or_refused_it():
+    assert set(NOT_PASSED_ON) < set(GUARD_WORDS)
+    assert [word for word in (None, *GUARD_WORDS) if passed_on(word)] == [None, "confirmed"]
+
+
+def test_the_calls_of_a_session_are_those_that_were_passed_on(shop):
+    sessions, _, _, _, skipped = read(shop)
+    assert sessions == [2, 1, 2] and skipped == 0
+    assert sum(sessions) == make_report(shop).data["totals"]["tool_calls"]
+
+
+def test_the_answers_are_those_of_the_server(shop):
+    _, answers, _, _, _ = read(shop)
+    assert answers == [
+        Answer("get_ticket_by_id", 627),
+        Answer("delete_ticket", 121),
+        Answer("get_tickets", 1171),
+        Answer("delete_ticket", 121),
+        Answer("post_ticket_comments", 709),
+    ]
+
+
+def test_an_answer_of_the_proxy_is_no_error_of_the_server(shop):
+    _, _, errors, indexed, _ = read(shop)
+    assert errors == [] and indexed == 0
+
+
+def test_the_numbers_are_those_of_the_report(tmp_path):
+    guard_sessions(tmp_path)
+    sessions, answers, errors, indexed, _ = read(tmp_path)
+    head = make_report(tmp_path).data["totals"]
+    assert sum(sessions) == len(answers) == head["tool_calls"] == 7
+    assert len(errors) == indexed == head["errors"] == 0
+
+
+def test_a_long_proposal_is_no_large_answer_and_a_held_call_no_call_of_the_session(shop):
+    code, text = lint(shop, "--max-calls", "1", "--max-result-bytes", "200")
+    assert code == 0
+    assert "2 of 3 recorded sessions made more than 1 tool call (the most in one session: 2)" in (
+        " ".join(text.split())
+    )
+    data = json.loads(lint(shop, "--max-result-bytes", "200", "--format", "json")[1])
+    found = {row["tool"]: row["message"] for row in data["findings"] if row["rule"] == "R14"}
+    assert sorted(found) == ["get_ticket_by_id", "get_tickets", "post_ticket_comments"]
+    assert r8.NO_ERRORS in text and r8.NOT_KEPT not in text and r8.NOT_READ not in text
+
+
+def errors_of(directory, *words):
+    """A session whose kept messages would all be read: one call for each of `words`, answered
+    by the proxy when the guard answered it, else by the server with a short error."""
+    session = Session(
+        directory, allowlist=Allowlist.parse(["*:error.message"]), token_param="confirm_token"
+    )
+    session.list_tools(SHOP_TOOLS)
+    for number, word in enumerate(words):
+        request_id = next(session.ids)
+        params = {"name": "delete_ticket", "arguments": {"ticket_id": number}}
+        message = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": params}
+        cause = "used" if word == "refused" else None
+        decided = {} if word is None else {"guard": word, "cause": cause}
+        session.recorder.message("client", message, **decided)
+        sender = "proxy" if word in ("held", "refused") else "server"
+        error = {"code": -32000, "message": SHORT}
+        session.recorder.message(sender, {"jsonrpc": "2.0", "id": request_id, "error": error})
+    session.close()
+
+
+def test_the_error_of_a_confirmed_call_counts_once_and_every_error_of_the_index_is_read(tmp_path):
+    errors_of(tmp_path, None, "held", "confirmed", "refused")
+    sessions, _, errors, indexed, _ = read(tmp_path)
+    assert sessions == [2] and indexed == 2
+    assert errors == [ErrorFact("delete_ticket", 3)] * 2
+    _, text = lint(tmp_path)
+    assert "2 of 2 kept error messages have fewer than 15 words" in " ".join(text.split())
+    assert r8.DID_NOT_SEE not in text
+
+
+def test_a_recording_of_nothing_but_held_and_refused_calls_has_no_answer_to_measure(tmp_path):
+    errors_of(tmp_path, "held", "refused")
+    assert read(tmp_path) == ([0], [], [], 0, 0)
+    assert r14.NO_ANSWERS in lint(tmp_path)[1]
+
+
+@pytest.mark.parametrize("word", ["'Held'", "''", "7", "X'68656C64'"])
+def test_a_guard_value_that_is_not_one_of_the_words_is_a_left_out_row(tmp_path, word):
+    """As in the report: what became of the call is not known."""
+    guard_sessions(tmp_path)
+    before = read(tmp_path)
+    database = sqlite3.connect(tmp_path / "index.db")
+    database.execute(
+        f"UPDATE calls SET guard = {word} WHERE rowid = (SELECT MIN(rowid) FROM calls)"
+    )
+    database.commit()
+    database.close()
+    after = read(tmp_path)
+    assert after[4] == 1 and len(after[1]) == len(before[1]) - 1
+
+
+def test_the_answers_of_a_recording_without_a_guard_are_all_there(tmp_path):
+    shop_sessions(tmp_path)
+    session = Session(tmp_path)
+    session.list_tools(SHOP_TOOLS)
+    ask(session, "delete_ticket", {"ticket_id": 1})
+    session.close()
+    sessions, answers, _, _, skipped = read(tmp_path)
+    database = sqlite3.connect(tmp_path / "index.db")
+    rows = database.execute("SELECT tool, bytes FROM calls ORDER BY session, seq").fetchall()
+    assert answers == rows and skipped == 0
+    assert sessions == [
+        n for (n,) in database.execute("SELECT tool_calls FROM sessions ORDER BY id")
+    ]

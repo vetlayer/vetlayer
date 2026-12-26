@@ -2,7 +2,8 @@
 
 `Recorded` holds three streams, each read once by the rule that needs it: the number of tool
 calls of each session, the size of the answer to each tool call, and for each call answered with
-an error the number of words of its kept message. A tool name is one the index validated.
+an error the number of words of its kept message. A call that the proxy's guard held or refused
+never reached the server and is in none of the three. A tool name is one the index validated.
 """
 
 from collections.abc import Iterable

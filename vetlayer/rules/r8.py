@@ -12,7 +12,8 @@ parameter. This checks the first part only, on the messages that were kept: per 
 have fewer than `MIN_WORDS` words. Whether a message names a tool or a parameter is not checked,
 and `LENGTH_ONLY` says so whenever a kept message was read, with findings or without.
 Words are counted by white space, so a message in a language written without spaces between words
-counts as short. A finding is info, its evidence is counts and the tool name, and no character
+counts as short. The answer to a call that the proxy's guard held or refused is the proxy's own
+and is not read. A finding is info, its evidence is counts and the tool name, and no character
 of a message leaves the counting.
 
 With no kept message in the recording the rule has nothing to read: it finds nothing and is

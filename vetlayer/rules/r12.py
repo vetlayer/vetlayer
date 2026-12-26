@@ -2,7 +2,8 @@
 
 Reads recorded sessions, not a tool list. A session is over the limit when it made more than
 `DEFAULT_LIMIT` `tools/call` requests (the limit is provisional and can be given); a session at
-the limit is not. One finding for the whole recording says how many sessions are over, of how
+the limit is not. A call that the proxy's guard held or refused is not counted: it was not
+passed on. One finding for the whole recording says how many sessions are over, of how
 many, and the most tool calls in one. The evidence is those three numbers and the limit, and
 names no text of a recording. With no session in the recording the rule has nothing to count
 and is not checked.

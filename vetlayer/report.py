@@ -57,6 +57,7 @@ from vetlayer.index import (
     IndexUnavailable,
     ReindexError,
     open_index,
+    passed_on,
     reindex,
 )
 from vetlayer.record import GUARD_CAUSES, GUARD_WORDS, is_plain_identity
@@ -240,6 +241,11 @@ class Call(NamedTuple):
     guard: str | None = None  # what the guard decided about the call, if it decided anything
     cause: str | None = None  # why it refused the call: one of the fixed causes, else `other`
     guard_on: bool = False  # the call's session was recorded with the guard on
+
+    @property
+    def passed_on(self) -> bool:
+        """Whether the call was passed on to the server: the guard did not hold or refuse it."""
+        return passed_on(self.guard)
 
 
 def _guard_cause(word: str) -> str:
@@ -452,7 +458,9 @@ def _scan(source: Source) -> Scan:
             seen.clear()
             wrote.clear()
             repeated.clear()
-        if call.guard is not None and _guarded(scan, call, waiting):
+        if call.guard is not None:
+            _guarded(scan, call, waiting)
+        if not call.passed_on:
             continue
         sent = True
         if call.guard is None and call.is_write == 1:
@@ -497,16 +505,15 @@ def _scan(source: Source) -> Scan:
     return scan
 
 
-def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> bool:
-    """Count a call the guard decided; True when it was held or refused, so that it was not
-    passed on to the server and is no call of the other sections."""
+def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> None:
+    """Count a call the guard decided. One that was not passed on is no call of the other
+    sections."""
     counts = scan.guarded.setdefault(call.tool, [0, 0, 0])
     counts[GUARD_WORDS.index(call.guard)] += 1  # type: ignore[arg-type]
     if call.guard == "confirmed":
         if call.args_hash is not None:
             waiting.pop((call.tool, call.args_hash), None)
-        return False
-    if call.guard == "refused":
+    elif call.guard == "refused":
         cause = call.cause or OTHER
         scan.refused_causes[cause] = scan.refused_causes.get(cause, 0) + 1
     elif call.args_hash is None:
@@ -515,7 +522,6 @@ def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> boo
     else:
         key = (call.tool, call.args_hash)
         waiting[key] = waiting.get(key, 0) + 1
-    return True
 
 
 # Sections
