@@ -644,10 +644,10 @@ def _refuse(key: str) -> typer.Exit:
 REQUIRE_GUARD = "--require-guard"
 
 
-def _swallowed(words: list[str]) -> bool:
-    """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of
-    another option's value: the parser took it as that value, and the option itself is lost."""
-    return any(word.partition("=")[0] == REQUIRE_GUARD for word in words)
+def _swallowed(directory: str) -> bool:
+    """True when `--require-guard`, alone or with `=` and a value, is a word of the value of
+    `--dir`: the parser took it as that value, and the option itself is lost."""
+    return any(word.partition("=")[0] == REQUIRE_GUARD for word in directory.split())
 
 
 def _open(descriptor: int) -> bool:
@@ -701,10 +701,9 @@ def proxy(
             raise _refuse("not_posix")
         if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
-        # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`. The command of
-        # `--stdio` may hold the word for the server it starts, but not as its first word.
-        if _swallowed((directory or [""])[0].split()) or _swallowed((stdio or [""])[0].split()[:1]):
-            raise _refuse("usage")
+        # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`.
+        if directory and _swallowed(directory[0]):
+            raise _refuse("require_guard_in_dir")
         where = Path(directory[0]) if directory else Path(".vetlayer")
         # The config is read before the upstream is started and before anything is recorded,
         # and a config the proxy cannot honour stops it even when --stdio is given. A file with

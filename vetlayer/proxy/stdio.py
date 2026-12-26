@@ -269,6 +269,10 @@ DIAGNOSTICS: Final = {
         "vetlayer proxy: give the upstream command with --stdio, once, as one word; "
         "--dir may be given once; nothing else is accepted."
     ),
+    "require_guard_in_dir": (
+        "vetlayer proxy: --require-guard was read as part of the value of --dir; give --dir a "
+        "folder, and --require-guard as a word of its own."
+    ),
     "streams_closed": "vetlayer proxy: standard input and standard output must be open.",
     "not_posix": "vetlayer proxy: this command needs a POSIX system.",
     "guard_dropped": (

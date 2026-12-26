@@ -1,5 +1,5 @@
-"""`vetlayer proxy --require-guard`: without a guarded tool in the config file nothing starts, and
-no way to give the option ends in a session without a guard."""
+"""`vetlayer proxy --require-guard`: the option starts nothing when the config file guards no tool,
+and changes nothing when it guards one; and what comes of the option in the places listed here."""
 
 import subprocess
 import sys
@@ -42,6 +42,14 @@ REQUIRED = {
     "require_guard_no_table": GIVEN + "config.toml has no [guard] table.",
     "require_guard_no_tools": GIVEN + "[guard] in config.toml lists no tools.",
 }
+IN_DIR = (
+    PREFIX + "--require-guard was read as part of the value of --dir; give --dir a folder, and "
+    "--require-guard as a word of its own.\n"
+)
+NOT_A_PROGRAM = (
+    PREFIX + "The server command must start with the program to run, not an assignment or an "
+    "option; set variables in your environment first, then pass only the command.\n"
+)
 
 NO_TABLE = [
     "",
@@ -170,6 +178,47 @@ def test_the_default_folder_without_a_config_file_starts_nothing(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+# The tests above look for a trace that the server leaves once it runs. These look at the call that
+# starts it, in this process, so a server that is stopped before it leaves a trace is seen too.
+
+
+@pytest.fixture
+def starts(monkeypatch) -> list[list[str]]:
+    """The command of every process that is started, none of which runs: each is not found."""
+    seen: list[list[str]] = []
+
+    def popen(argv, *args, **options):
+        seen.append(argv)
+        raise FileNotFoundError
+
+    monkeypatch.setattr("vetlayer.proxy.stdio.subprocess.Popen", popen)
+    return seen
+
+
+def invoke(tmp_path, text: str | None, *args: str):
+    directory = tmp_path / "absent" if text is None else put(tmp_path, text)
+    words = ["proxy", "--dir", str(directory), "--stdio", "server word", *args]
+    return CliRunner().invoke(app, words)
+
+
+@pytest.mark.parametrize(("text", "key"), UNGUARDED)
+def test_without_a_guarded_tool_no_process_is_started(tmp_path, starts, text, key):
+    result = invoke(tmp_path, text, OPTION)
+    assert starts == []
+    assert (result.exit_code, result.stdout) == (2, "")
+    assert result.stderr == REQUIRED[key] + "\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "args"), [(BIKE_SHOP, [OPTION]), *((text, []) for text, _ in UNGUARDED)]
+)
+def test_with_a_guarded_tool_or_without_the_option_the_server_is_started(
+    tmp_path, starts, text, args
+):
+    invoke(tmp_path, text, *args)
+    assert starts == [["server", "word"]]
+
+
 # The order of the refusals
 
 
@@ -192,6 +241,20 @@ def test_with_a_guard_a_missing_stdio_is_the_usage_refusal(tmp_path):
     assert_refused(run(tmp_path, BIKE_SHOP, OPTION), USAGE.rstrip("\n"))
 
 
+def test_the_option_in_the_value_of_dir_is_refused_after_usage_and_before_the_config(tmp_path):
+    folder = tmp_path / f"d {OPTION}"
+    folder.mkdir()
+    (folder / "config.toml").write_text(f"{SECRET} = 1\n")
+    for args, expected in (
+        (["--stdio", "a", "--stdio", "b"], USAGE),
+        (["--stdio", "a", "extra"], USAGE),
+        (["--stdio", "a"], IN_DIR),
+        ([], IN_DIR),
+    ):
+        done, _ = run_here(tmp_path, "--dir", f"d {OPTION}", *args)
+        assert (done.returncode, done.stdout, done.stderr.decode()) == (2, b"", expected)
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [(None, REQUIRED["require_guard_no_file"] + "\n"), (BIKE_SHOP, CLOSED)],
@@ -207,8 +270,10 @@ def test_a_guard_that_is_missing_is_refused_before_the_streams_are_checked(
     assert done.stderr.decode() == expected
 
 
-# The option is never lost without a word: each way to give it requires the guard, or starts
-# nothing. `SERVER` stands for a command that leaves a trace when it is started.
+# What comes of the option in each of the command lines listed here: the guard is required, or
+# nothing starts. Later in the `--stdio` command than its first word the option is the server's, and
+# a session without a guard starts, as a test below shows. `SERVER` stands for a command that leaves
+# a trace when it is started.
 
 SERVER = "{server}"
 STDIO = ["--stdio", SERVER]
@@ -221,24 +286,30 @@ REQUIRES = [
     # `--` is the folder here, so what follows is still read as an option.
     ["--dir", "--", OPTION, *STDIO],
 ]
-USAGE_REFUSED = [
-    # The option as the value of another, as when a variable between the two is unset.
+# The parser gives the option to `--dir`, as when a variable between the two is unset, or it is in
+# one word with the folder, as when both are quoted together.
+DIR_REFUSED = [
     ["--dir", OPTION, *STDIO],
     [*STDIO, "--dir", OPTION],
     [f"--dir={OPTION}", *STDIO],
     ["--dir", f"{OPTION}=true", *STDIO],
     ["--dir", f"{OPTION}=false", *STDIO],
-    ["--stdio", OPTION],
-    ["--stdio", OPTION, "--dir", "d"],
-    ["--stdio", f"{OPTION}=true"],
-    # The option and another in one word, as when several are quoted together.
     ["--dir", f"d {OPTION}", *STDIO],
     [f"--dir=d {OPTION}", *STDIO],
     ["--dir", f"{OPTION} ", *STDIO],
     ["--dir", f" {OPTION}", *STDIO],
     ["--dir", f"{OPTION} --stdio x", *STDIO],
     ["--dir", f"d\t{OPTION}=true", *STDIO],
+]
+# The option is the first word of the server command.
+STDIO_REFUSED = [
+    ["--stdio", OPTION],
+    ["--stdio", f"{OPTION}=true"],
+    ["--stdio", f"{OPTION} x"],
     [f"--stdio={OPTION} {SERVER}"],
+]
+USAGE_REFUSED = [
+    # Two options in one word.
     [f"--dir d {OPTION}", *STDIO],
     [f"{OPTION} {STDIO[0]}", SERVER],
     # Misspelled, negated, or with a value in the next word.
@@ -287,12 +358,36 @@ def test_wherever_the_option_stands_the_guard_is_required(tmp_path, args):
 
 
 @pytest.mark.parametrize("args", USAGE_REFUSED)
-def test_an_option_that_would_be_lost_is_the_usage_refusal(tmp_path, args):
+def test_an_option_the_proxy_does_not_know_there_is_the_usage_refusal(tmp_path, args):
     done, started = give(tmp_path, args)
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
     assert done.stderr.decode() == USAGE
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("args", DIR_REFUSED)
+def test_the_option_in_the_value_of_dir_is_refused_with_a_sentence_that_says_so(tmp_path, args):
+    done, started = give(tmp_path, args)
+    assert not started
+    assert (done.returncode, done.stdout) == (2, b"")
+    assert done.stderr.decode() == IN_DIR
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", [None, BIKE_SHOP])
+@pytest.mark.parametrize("args", STDIO_REFUSED)
+def test_the_option_as_the_first_word_of_the_server_command_starts_nothing(tmp_path, args, text):
+    folder = tmp_path / ".vetlayer"
+    if text is not None:
+        folder.mkdir()
+        (folder / "config.toml").write_text(text)
+    done, started = give(tmp_path, args)
+    assert not started
+    assert (done.returncode, done.stdout) == (2, b"")
+    assert done.stderr.decode() == NOT_A_PROGRAM
+    left = [] if text is None else [folder, folder / "config.toml"]
+    assert sorted(tmp_path.rglob("*")) == left
 
 
 @pytest.mark.parametrize("args", PARSER_REFUSED)

@@ -66,9 +66,10 @@ it starts the upstream or records anything, when there is no file, when the file
 `[guard]` table, and when `[guard]` lists no tools, whatever else it sets. A file that is refused
 for what it holds is refused with the sentence for that. With a tool in the list the option
 changes nothing. It requires that some tool is guarded, not which one. Where the option stands
-as a word of the value of `--dir`, or as the first word of `--stdio`, the proxy stops too, since
-the option would be lost there. After the first word of the `--stdio` command it is a word of
-the upstream's own command line and requires nothing of this proxy.
+as a word of the value of `--dir`, the proxy stops too, since the option would be lost there.
+Inside the `--stdio` command it is a word of the upstream's own command line and requires
+nothing of this proxy; a command that starts with it is refused, as one that starts with any
+option is.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
