@@ -505,7 +505,8 @@ def test_a_value_of_this_machine_planted_in_a_session_line_is_found():
 
 def test_only_the_bike_shop_is_recorded_here(server):
     assert {p.name for p in SESSIONS.iterdir() if p.is_dir() and p.name != "__pycache__"} == {
-        "bikeshop"
+        "bikeshop",
+        "bikeshop_guard",
     }
     loose = {p.name for p in SESSIONS.iterdir() if p.is_file()}
     assert loose == {".gitignore", "record_bikeshop.py"}

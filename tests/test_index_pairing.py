@@ -272,10 +272,6 @@ def old_index(path):
     connection.close()
 
 
-def test_the_version_is_two():
-    assert SCHEMA_VERSION == 2
-
-
 def test_an_index_of_version_one_is_refused_by_open_index(tmp_path):
     old_index(tmp_path / "index.db")
     with pytest.raises(IndexUnavailable) as caught:
@@ -289,13 +285,13 @@ def test_reindex_replaces_an_index_of_version_one(tmp_path):
     reindex(tmp_path)
     connection = open_index(tmp_path / "index.db")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         assert connection.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
     finally:
         connection.close()
 
 
-def test_the_new_columns_are_the_last_four_of_sessions(tmp_path):
+def test_the_pairing_columns_stand_together_before_the_guard_columns_of_sessions(tmp_path):
     main_session(tmp_path)
     reindex(tmp_path)
     connection = connect(tmp_path / "index.db")
@@ -306,11 +302,13 @@ def test_the_new_columns_are_the_last_four_of_sessions(tmp_path):
         }
     finally:
         connection.close()
-    assert names[-4:] == [
+    assert names[-6:] == [
         "pairing_stopped_client",
         "pairing_stopped_server",
         "responses",
         "unpaired",
+        "guard",
+        "tool_lists",
     ]
     assert kinds["responses"] == ("INTEGER", 1) and kinds["unpaired"] == ("INTEGER", 1)
     assert kinds["pairing_stopped_client"] == ("TEXT", 0)

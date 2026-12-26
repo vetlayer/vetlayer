@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from recording import Session
+from report_sessions import SHOP_TOOLS
 from test_cli import BIKESHOP_FILE, SERVER, invoke, plain_env, run, script
+from test_report_guard import ask
 
 import vetlayer.cli as cli_module
 from vetlayer.index import CANNOT_READ
@@ -66,6 +69,32 @@ def test_the_example_is_clean_and_two_of_four_sessions_follow_it(shop):
         "\n"
         "No findings. Exit code 0: no finding is critical.\n"
     )
+
+
+def test_the_line_says_so_when_calls_were_left_out_because_the_guard_answered_them(tmp_path):
+    shutil.copytree(RECORDINGS.parent / "bikeshop_guard", tmp_path / "rec")
+    done = check_file(playbook(tmp_path, CLEAN), "--dir", str(tmp_path / "rec"))
+    assert (
+        "1 of 3 recorded sessions called the listed tools in the listed order (other calls may "
+        "come between; calls that the guard held or refused are not counted).\n"
+    ) in done.stdout
+
+
+def test_the_line_is_the_usual_one_when_the_guard_held_and_refused_nothing(tmp_path):
+    session = Session(tmp_path / "rec", token_param="confirm_token")
+    session.list_tools(SHOP_TOOLS)
+    ask(session, "delete_ticket", {"ticket_id": 1}, "confirmed")
+    session.close()
+    done = check_file(playbook(tmp_path, CLEAN), "--dir", str(tmp_path / "rec"))
+    assert (
+        "0 of 1 recorded session called the listed tools in the listed order (other calls may "
+        "come between).\n"
+    ) in done.stdout
+
+
+def test_the_help_of_dir_says_which_calls_are_not_counted():
+    out = invoke("playbook", "test", "--help").stdout.replace("\u2502", " ")
+    assert "Calls the guard held or refused are not counted." in " ".join(out.split())
 
 
 def test_the_example_as_json(shop):

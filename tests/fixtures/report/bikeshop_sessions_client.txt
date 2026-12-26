@@ -91,3 +91,6 @@ Sessions recorded for the client bikeshop-script: 4. Sessions with no recorded c
   Responses recorded as unpaired: 0
 
   No session records a stop of pairing.
+
+9. The guard
+  No session in scope was recorded with the guard on.

@@ -17,7 +17,14 @@ from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
-from vetlayer.playbook import PlaybookError, check, count_followed, load_playbook, standing_text
+from vetlayer.playbook import (
+    Counted,
+    PlaybookError,
+    check,
+    count_followed,
+    load_playbook,
+    standing_text,
+)
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
 from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
@@ -145,6 +152,8 @@ NEEDS_RECORDED = {
     "R12": "a recorded session",
     "R14": "a recorded answer with a size",
 }
+# What R14 needs when the guard held or refused calls: the answers to those are the proxy's own.
+NEEDS_PASSED_ON = "an answer with a size to a tool call that was passed on to the server"
 
 
 def _positive_count(value: int | None) -> int | None:
@@ -202,12 +211,17 @@ def _recordings_note(
     )
 
 
-def _not_run_rules(rules_run: list[str]) -> tuple[NotRun, ...]:
+def _not_run_rules(recordings: RecordingsNote) -> tuple[NotRun, ...]:
     """Every rule of the fourteen that did not run, in rule order, with what it needs."""
+    needs = dict(NEEDS_RECORDED)
+    if r14.NO_ANSWERS_PASSED_ON in recordings.notes:
+        needs["R14"] = NEEDS_PASSED_ON
     known = {rule.id: NotRun(rule.id, rule.title, NEEDS_TOOL_LIST) for rule in RULES}
     for rule in NOT_RUN:
-        known[rule.id] = NotRun(rule.id, rule.title, NEEDS_RECORDED.get(rule.id, rule.needs))
-    return tuple(known[key] for key in sorted(known, key=rule_number) if key not in rules_run)
+        known[rule.id] = NotRun(rule.id, rule.title, needs.get(rule.id, rule.needs))
+    return tuple(
+        known[key] for key in sorted(known, key=rule_number) if key not in recordings.rules_run
+    )
 
 
 def _finding_line(found: Finding) -> str:
@@ -297,7 +311,7 @@ def text_report(
         if recordings is None:
             lines.extend(_not_run_block())
         else:
-            lines.extend(_not_run_block(_not_run_rules(recordings.rules_run), "did not run"))
+            lines.extend(_not_run_block(_not_run_rules(recordings), "did not run"))
     ran = len(RULES) if recordings is None else len(recordings.rules_run)
     lines.append(_summary_line(findings, fail_on, verbose, ran))
     return "\n".join(lines) + "\n"
@@ -768,11 +782,12 @@ def report(
     totals, calls per tool, the most frequent pairs and triples of calls, sessions whose last
     recorded tool call returned an error, calls to write tools with no earlier read, tools
     listed and never called, repeated identical calls, and the pairing of responses with
-    requests (the sessions in which it stopped and the responses recorded as unpaired). A
-    session is in the window when its last recorded event is at or after --since, and is then
-    counted whole. When the folder holds more session files than the index reads, one line on
-    stderr gives both counts. Exits 0 when the report was made and 2 when the directory or the
-    index cannot be used or --since is not accepted.
+    requests (the sessions in which it stopped and the responses recorded as unpaired), and
+    what the guard held, confirmed and refused in the sessions recorded with it on. A session
+    is in the window when its last recorded event is at or after --since, and is then counted
+    whole. When the folder holds more session files than the index reads, one line on stderr
+    gives both counts. Exits 0 when the report was made and 2 when the directory or the index
+    cannot be used or --since is not accepted.
     """
     if client is not None and len(client) > 1:
         typer.echo("vetlayer: --client may be given once.", err=True)
@@ -809,13 +824,14 @@ def _playbook_summary(findings: list[Finding], fail_on: str) -> str:
     return f"{head} Exit code {code}: {EXIT_REASONS[(fail_on, code)]}."
 
 
-def _sessions_sentence(following: int, total: int) -> str:
+def _sessions_sentence(following: int, total: int, left_out: int) -> str:
     if total == 0:
         return "No recorded sessions were found."
     noun = "session" if total == 1 else "sessions"
+    rest = "; calls that the guard held or refused are not counted" if left_out else ""
     return (
         f"{following} of {total} recorded {noun} called the listed tools in the listed order "
-        "(other calls may come between)."
+        f"(other calls may come between{rest})."
     )
 
 
@@ -828,7 +844,7 @@ def _playbook_text(
     listed: int,
     found: int,
     findings: list[Finding],
-    sessions: tuple[int, int] | None,
+    sessions: Counted | None,
     fail_on: str,
 ) -> str:
     lines = [f"{name}: {listed} {_tools_noun(listed)} listed, {found} found on the server", ""]
@@ -838,7 +854,9 @@ def _playbook_text(
         lines.extend(_finding_line(found_one) for found_one in findings)
         lines.append("")
     if sessions is not None:
-        lines.extend([_sessions_sentence(*sessions), ""])
+        lines.extend(
+            [_sessions_sentence(sessions.following, sessions.total, sessions.left_out), ""]
+        )
     lines.append(_playbook_summary(findings, fail_on))
     return "\n".join(lines) + "\n"
 
@@ -848,12 +866,15 @@ def _playbook_json(
     listed: int,
     found: int,
     findings: list[Finding],
-    sessions: tuple[int, int] | None,
+    sessions: Counted | None,
 ) -> str:
+    followed = None
+    if sessions is not None:
+        followed = {"following": sessions.following, "total": sessions.total}
     data = {
         "playbook": {"name": name, "tools_listed": listed, "tools_found": found},
         "findings": [item.model_dump(mode="json") for item in findings],
-        "sessions": None if sessions is None else {"following": sessions[0], "total": sessions[1]},
+        "sessions": followed,
     }
     return json.dumps(data, indent=2) + "\n"
 
@@ -931,7 +952,8 @@ def playbook_test(
             "--dir",
             metavar="PATH",
             readable=False,
-            help="A recording directory: count the sessions that called the listed tools in order.",
+            help="A recording directory: count the sessions that called the listed tools in order. "
+            "Calls the guard held or refused are not counted.",
         ),
     ] = None,
 ) -> None:
@@ -961,15 +983,14 @@ def playbook_test(
     on_server = {tool.name for tool in surface.tools}
     distinct = set(book.tools)
     listed, found = len(distinct), len(distinct & on_server)
-    sessions: tuple[int, int] | None = None
+    sessions: Counted | None = None
     if directory is not None:
         try:
-            counted = count_followed(directory, book.tools)
+            sessions = count_followed(directory, book.tools)
         except ReportError as exc:
             raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
-        sessions = (counted.following, counted.total)
-        if counted.skipped:
-            typer.echo(left_out_line(counted.skipped), err=True)
+        if sessions.skipped:
+            typer.echo(left_out_line(sessions.skipped), err=True)
     shown_name = standing_text(book.name)
     if as_json:
         report = _playbook_json(shown_name, listed, found, findings, sessions)

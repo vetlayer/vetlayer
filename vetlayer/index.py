@@ -11,11 +11,12 @@ whole and counted (so is one whose name cannot be encoded). The recorder writes 
 recorder writes after a torn write, is not counted.
 A value is stored only when it has the expected JSON type; anything else is stored as NULL. A
 string is stored only when it has at most 200 characters (the recorder's own name cap) and can
-be encoded; a tool name must also be printable, and a call without a usable tool name or `seq`
-is skipped. Nothing read from a file is ever printed.
+be encoded; a tool name must also be printable, except in `guarded_tools`, and a call without a
+usable tool name or `seq` is skipped. Nothing read from a file is ever printed.
 
 Each session is written as soon as its file has been read, so memory holds one session and
-the totals per tool, not the whole record.
+the totals per tool, not the whole record. A file is read once, or once more when it has a name
+of a guarded tool after a tool list, where the recorder writes none.
 
 The database is `<dir>/index.db`. `reindex` writes a new file beside it, in one transaction,
 and replaces the old index atomically only when the build succeeded. The files are read in
@@ -46,14 +47,44 @@ Tables (a `NULL` is an unknown):
   of `CAUSES`; and the fixed word `other` for anything else (a `pairing_stopped` that is not an
   object, a side that is missing or that is neither null nor an object, a cause that is not a
   string in `CAUSES`). No text of a file reaches these columns except through those fixed sets.
+  `guard` is 1 when the `session_start` event's `guard` is exactly `true`, which the recorder
+  writes for a session of a proxy whose guard is on, else 0. `tool_lists` is the number of
+  accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
+  size marker names no tool and is not counted.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
   `is_write` is 1 or 0 from the `class` of the call's own request event (`write` 1, `read` 0),
-  NULL when that is null, missing or anything else. `guarded` and `confirmed` are always NULL
-  (the guard is not built).
+  NULL when that is null, missing or anything else.
+  `guard` is the request event's `guard` when it is one of the recorder's three words (`held`,
+  `confirmed`, `refused`), else NULL. `guard_cause` is the event's `cause` when `guard` is
+  `refused` and the cause is one of the recorder's `GUARD_CAUSES`, the fixed word `other` for
+  any other value there, and NULL without one or beside another word. `guarded` is 1 when
+  `guard` is not NULL, else 0; `confirmed` is 1 for `confirmed`, 0 for `held` and `refused`,
+  and NULL when `guarded` is 0. A response whose `from` is `proxy`, the proxy's own answer to
+  a call it held or refused, is attached to its call as a server's is, so `ok`, `ms` and
+  `bytes` of such a call are those of the proxy's answer, and it counts in
+  `sessions.responses`.
   Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
   `t` (the request's timestamp).
+- `guard_other`: beyond the design document, one row `(session, cause, n)` per session and
+  cause: how many accepted events of the session that are no row of `calls`, whatever their
+  kind, carry `guard` `refused`: an `other` event, a request that is not a `tools/call`, a
+  `tools/call` without an id (a notification), or the first event of a refused batch that
+  holds no call. The cause is one of `GUARD_CAUSES`, or `other` for any other value and for
+  none. An event the index skips is not counted here either.
+- `guarded_tools`: beyond the design document, one row `(session, name, listed)` for each name
+  in the `guard` events of the session, the tools whose calls the guard of its proxy held. They
+  are the names of the user's config: a name here is in `tools_seen` or `session_tools` only
+  when a tool list or a call has it. Every string of 1 to 200 characters that can be encoded is
+  a name here, whatever its characters, so a reader that prints one must make it safe; any other
+  value is left out. `listed` is 1 when an entry of an accepted `tools` event of the session has
+  exactly this `name`, else 0. It is decided from the entries as they stand in the file, every
+  one of them, wherever the `guard` event stands: a name that `session_tools` leaves out, for
+  its characters or for a cap, is listed here all the same. A session has at most
+  `MAX_SESSION_GUARDED` (1000, as many as the config takes) distinct names, and a `guard` line
+  that has a name past the cap is counted once as a skipped line, as is one whose `tools` is not
+  a list.
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
@@ -66,8 +97,9 @@ Tables (a `NULL` is an unknown):
   that some `tools` event of the session listed by name (the names `tools_seen` validates; a
   `tools` event that shrank to a size marker lists none). A session lists at most
   `MAX_SESSION_TOOLS` (2000) distinct names; a `tools` line that has a name past the cap is
-  counted once as a skipped line and the name is dropped everywhere. `tools_seen.listed` is 1
-  exactly for the names that some `session_tools` row holds.
+  counted once as a skipped line and the name is dropped everywhere but in
+  `guarded_tools.listed`. `tools_seen.listed` is 1 exactly for the names that some
+  `session_tools` row holds.
 
 A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
 only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
@@ -98,6 +130,8 @@ from typing import Any
 
 from vetlayer.record import (
     FORMAT_VERSION,
+    GUARD_CAUSES,
+    GUARD_WORDS,
     MAX_ERROR_CODE,
     MAX_KEPT_STRING,
     MAX_NAME,
@@ -118,42 +152,65 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
 MAX_CALLS_PER_SESSION = 500_000
 MAX_SESSION_TOOLS = 2000
+MAX_SESSION_GUARDED = 1000  # `vetlayer.config.MAX_GUARD_TOOLS`; a test holds the two equal
 MAX_COUNT = 2**53
 MAX_QUERY_STEPS = 1_000_000_000
-TABLE_NAMES = ("sessions", "calls", "tools_seen", "session_tools")
+TABLE_NAMES = (
+    "sessions",
+    "calls",
+    "tools_seen",
+    "session_tools",
+    "guard_other",
+    "guarded_tools",
+)
 END_REASONS = ("close", "timeout", "error")
 CAUSES = frozenset(
     {"parse", "keys", "shape", "id", "kind", "limit", "batch", "lookalike", "lost"}
 )  # why the recorder stopped pairing a side, as its module docstring lists them
 UNPAIRED = frozenset({"gap", "ambiguous", "unknown"})  # the values of a response's `unpaired`
+# What the guard decided about a call that the server never got (see `passed_on`), and the same
+# as a condition on a row `c` of `calls`, whatever collation the column is declared with. A value
+# that is none of the recorder's words passes `PASSED_ON`, so a reader that checks each row leaves
+# it out and counts it; `KNOWN_PASSED_ON` is for a reader that only counts, and leaves it out.
+NOT_PASSED_ON = ("held", "refused")
+PASSED_ON = f"(c.guard IS NULL OR c.guard COLLATE BINARY NOT IN {NOT_PASSED_ON})"
+KNOWN_PASSED_ON = "(c.guard IS NULL OR c.guard COLLATE BINARY = 'confirmed')"
 OTHER = "other"  # stored for a pairing cause that is not one of CAUSES, or a malformed value
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}
-    | {"truncated", "note"}
+    | {"truncated", "note", "guard"}
 )
 SCHEMA = (
     "CREATE TABLE sessions (id TEXT PRIMARY KEY, started TEXT, ended TEXT, client TEXT,"
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
     " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
-    " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL)",
+    " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
+    " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
-    " guarded INTEGER, confirmed INTEGER, args_hash TEXT, t TEXT, PRIMARY KEY (session, seq))",
+    " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
+    " PRIMARY KEY (session, seq))",
     "CREATE TABLE tools_seen (name TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT,"
     " calls INTEGER NOT NULL, errors INTEGER NOT NULL, listed INTEGER NOT NULL,"
     " is_write INTEGER)",
     "CREATE TABLE session_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
     " PRIMARY KEY (session, name))",
+    "CREATE TABLE guard_other (session TEXT NOT NULL, cause TEXT NOT NULL, n INTEGER NOT NULL,"
+    " PRIMARY KEY (session, cause))",
+    "CREATE TABLE guarded_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
+    " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-_INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
+_INSERT_GUARDED_TOOL = "INSERT INTO guarded_tools VALUES (?, ?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
@@ -161,7 +218,8 @@ _TRUSTED_SCHEMA_OFF = "PRAGMA trusted_schema = OFF"
 _SCHEMA_ROWS = "SELECT type, name, sql FROM sqlite_master"
 _PRIVATE_FILE = 0o600
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
-_SIDES = {"client": "server", "server": "client"}
+# Whose request a response answers, by the response's `from`: the proxy answers the client.
+_ANSWERS = {"client": "server", "server": "client", "proxy": "client"}
 
 CANNOT_READ = "the directory does not exist or cannot be read"
 CANNOT_WRITE = "the index cannot be written there"
@@ -261,6 +319,28 @@ def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
     return None
 
 
+def passed_on(guard: str | None) -> bool:
+    """Whether a call was passed on to the server, by what the guard decided about it (None
+    when it decided nothing). The answer to any other call, when it has one, is the proxy's
+    own. With `PASSED_ON` this is the one definition for whatever counts such calls."""
+    return guard not in NOT_PASSED_ON
+
+
+def _guard_word(event: dict[str, Any]) -> str | None:
+    """The `guard` of an event when it is one of the recorder's three words, else None."""
+    word = event.get("guard")
+    return word if isinstance(word, str) and word in GUARD_WORDS else None
+
+
+def _guard_cause(event: dict[str, Any]) -> str | None:
+    """The cause of a refused event: one of the recorder's causes, `other` for any other
+    value, None without one."""
+    cause = event.get("cause")
+    if cause is None:
+        return None
+    return cause if isinstance(cause, str) and cause in GUARD_CAUSES else OTHER
+
+
 def _write_flag(kind: object) -> int | None:
     return {"write": 1, "read": 0}.get(kind) if isinstance(kind, str) else None
 
@@ -317,6 +397,8 @@ class _Call:
     t: str | None
     args_hash: str | None
     is_write: int | None
+    guard: str | None = None
+    guard_cause: str | None = None
     ok: int | None = None
     ms: int | None = None
     bytes: int | None = None
@@ -332,7 +414,11 @@ class _Open:
 
 @dataclass
 class _Session:
-    """What one session file adds up to."""
+    """What one session file adds up to.
+
+    `guarded` holds each name of a guarded tool and whether a tool list read so far names it.
+    `late` is True when a name was added after a tool list, which was then not compared with it.
+    """
 
     id: str
     started: str | None = None
@@ -343,6 +429,11 @@ class _Session:
     stopped_server: str | None = None
     responses: int = 0
     unpaired: int = 0
+    guard: int = 0
+    tool_lists: int = 0
+    guard_other: dict[str, int] = field(default_factory=dict)
+    guarded: dict[str, int] = field(default_factory=dict)
+    late: bool = False
     client: str | None = None
     client_version: str | None = None
     offered: str | None = None
@@ -374,7 +465,16 @@ class _Session:
             self.last_event = moment
 
     def take(self, event: dict[str, Any]) -> bool:
-        """Add one event of a known kind; False when it lacks what its kind needs."""
+        """Add one event of a known kind; False when it lacks what its kind needs. An accepted
+        event that is no row of `calls` and carries `refused` is counted in `guard_other`."""
+        calls = len(self.calls)
+        accepted = self._take(event)
+        if accepted and len(self.calls) == calls and _guard_word(event) == "refused":
+            cause = _guard_cause(event) or OTHER
+            self.guard_other[cause] = self.guard_other.get(cause, 0) + 1
+        return accepted
+
+    def _take(self, event: dict[str, Any]) -> bool:
         kind = event["kind"]
         if self._ended:
             return False
@@ -385,6 +485,8 @@ class _Session:
             return self._response(event)
         if kind == "tools":
             return self._tools(event, moment)
+        if kind == "guard":
+            return self._guarded(event.get("tools"))
         if kind == "note":
             what = event.get("what")
             return isinstance(what, str) and what in NOTES
@@ -444,6 +546,9 @@ class _Session:
         call = _Call(
             seq, tool, moment, _text(event.get("args_hash")), _write_flag(event.get("class"))
         )
+        call.guard = _guard_word(event)
+        if call.guard == "refused":
+            call.guard_cause = _guard_cause(event)
         self.calls.append(call)
         stat_ = self.tool(tool)
         if stat_ is not None:
@@ -465,7 +570,7 @@ class _Session:
         if isinstance(word, str) and word in UNPAIRED:
             self.unpaired += 1
         side = event.get("from")
-        requester = _SIDES.get(side) if isinstance(side, str) else None
+        requester = _ANSWERS.get(side) if isinstance(side, str) else None
         entry = self._open.get((requester, pair_id[0])) if pair_id[1] else None
         if entry is None or "unpaired" in event or event.get("method") != entry.method:
             return True
@@ -499,6 +604,8 @@ class _Session:
         listed = event["tools"]
         if not isinstance(listed, list):
             return True
+        self.tool_lists += 1
+        self._mark_listed(listed)
         seq = _count(event.get("seq"), -1) or 0
         key = (moment or "", self.id, seq)
         dropped = False
@@ -518,6 +625,30 @@ class _Session:
             found.touch(moment)
             if found.listing is None or key > found.listing:
                 found.listing, found.write = key, write
+        return not dropped
+
+    def _mark_listed(self, entries: list[Any]) -> None:
+        """Mark the guarded tools that `entries` name: every entry, by its exact `name`."""
+        if not self.guarded:
+            return
+        for entry in entries:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            if isinstance(name, str) and name in self.guarded:
+                self.guarded[name] = 1
+
+    def _guarded(self, names: object) -> bool:
+        if not isinstance(names, list):
+            return False
+        dropped = False
+        for value in names:
+            name = _text(value)
+            if not name or name in self.guarded:
+                continue
+            if len(self.guarded) >= MAX_SESSION_GUARDED:
+                dropped = True
+            else:
+                self.guarded[name] = 0
+                self.late = self.late or self.tool_lists > 0
         return not dropped
 
 
@@ -552,7 +683,22 @@ def _pair_id(value: object) -> tuple[object, bool] | None:
 
 
 def _read(handle: Any, name: str) -> _Session | None:
-    """The session in an open file; None when the file is not an acceptable session file."""
+    """The session in an open file; None when the file is not an acceptable session file.
+
+    A file with a name of a guarded tool after a tool list is read again with every such name
+    known from the start, so that each list is compared with all of them. It ends: a name is
+    added by each reading that asks for another, and a session has a bounded number of them.
+    """
+    session = _read_once(handle, name, ())
+    while session is not None and session.late:
+        known = tuple(session.guarded)
+        handle.seek(0)
+        session = _read_once(handle, name, known)
+    return session
+
+
+def _read_once(handle: Any, name: str, known: tuple[str, ...]) -> _Session | None:
+    """One reading of the file from where `handle` stands, with `known` names of guarded tools."""
     session: _Session | None = None
     skipped = 0
     for line in _lines(handle):
@@ -576,6 +722,8 @@ def _read(handle: Any, name: str) -> _Session | None:
             if not acceptable:
                 return None
             session = _Session(name, started=_stamp(event.get("t")))
+            session.guarded = dict.fromkeys(known, 0)
+            session.guard = 1 if event.get("guard") is True else 0
             session.see(event)
             continue
         kind = event.get("kind")
@@ -682,10 +830,20 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.stopped_server,
             session.responses,
             session.unpaired,
+            session.guard,
+            session.tool_lists,
         ),
     )
     connection.executemany(
+        _INSERT_GUARD_OTHER,
+        ((session.id, cause, n) for cause, n in sorted(session.guard_other.items())),
+    )
+    connection.executemany(
         _INSERT_SESSION_TOOL, ((session.id, name) for name in sorted(session.listed))
+    )
+    connection.executemany(
+        _INSERT_GUARDED_TOOL,
+        ((session.id, name, listed) for name, listed in sorted(session.guarded.items())),
     )
     connection.executemany(
         _INSERT_CALL,
@@ -699,8 +857,10 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
                 call.bytes,
                 call.error_code,
                 call.is_write,
-                None,
-                None,
+                0 if call.guard is None else 1,
+                None if call.guard is None else int(call.guard == "confirmed"),
+                call.guard,
+                call.guard_cause,
                 call.args_hash,
                 call.t,
             )
@@ -807,12 +967,12 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
 
     Nothing is opened that could block or be created: the path must be a regular file by
     `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
-    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen` and
-    `session_tools` as ordinary tables, and hold no view and no trigger at all; it may hold
-    other tables, and the columns of the tables are the reader's concern. The returned
-    connection cannot load extensions and aborts any statement once the connection has run
-    `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as `sqlite3.OperationalError`
-    ("interrupted") from the query that crossed the limit.
+    The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen`,
+    `session_tools`, `guard_other` and `guarded_tools` as ordinary tables, and hold no view and
+    no trigger at all; it may hold other tables, and the columns of the tables are the reader's
+    concern. The returned connection cannot load extensions and aborts any statement once the
+    connection has run `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as
+    `sqlite3.OperationalError` ("interrupted") from the query that crossed the limit.
     """
     connection = None
     try:
@@ -879,9 +1039,9 @@ def _has_expected_schema(connection: sqlite3.Connection) -> bool:
 
 
 def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
-    """For each call that was answered with an error, in the order of the session files and of
-    the calls in each, the tool and the number of words of its error message; None when the
-    recorder kept no message (it wrote a marker).
+    """For each call that was passed on to the server and answered with an error, in the order of
+    the session files and of the calls in each, the tool and the number of words of its error
+    message; None when the recorder kept no message (it wrote a marker).
 
     The session files are read as `reindex` reads them (the same files, the same checks, one
     session in memory at a time) and nothing is written. Only a tool name the index accepts and
@@ -895,5 +1055,5 @@ def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
         if session is None:
             continue
         for call in session.calls:
-            if call.ok == 0:
+            if call.ok == 0 and passed_on(call.guard):
                 yield call.tool, call.words

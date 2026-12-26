@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "since": null,
+  "directory": "<directory>",
+  "totals": {
+    "sessions": 3,
+    "tool_calls": 5,
+    "errors": 0,
+    "no_response": 0,
+    "calls_answered_by_guard": 7,
+    "pairing_stopped": 0,
+    "unpaired": 0,
+    "first_session_start": "2026-12-25T17:26:26.450Z",
+    "last_session_start": "2026-12-25T17:26:29.362Z"
+  },
+  "tools": [
+    {
+      "tool": "delete_ticket",
+      "calls": 2,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "get_ticket_by_id",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "get_tickets",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    },
+    {
+      "tool": "post_ticket_comments",
+      "calls": 1,
+      "errors": 0,
+      "no_response": 0,
+      "error_rate_percent": 0.0
+    }
+  ],
+  "pairs": [
+    {
+      "tools": [
+        "delete_ticket",
+        "post_ticket_comments"
+      ],
+      "count": 1
+    },
+    {
+      "tools": [
+        "get_ticket_by_id",
+        "delete_ticket"
+      ],
+      "count": 1
+    }
+  ],
+  "triples": [],
+  "sequence_limit_reached": false,
+  "sessions_ending_in_error": {
+    "sessions_with_calls": 3,
+    "ending_in_error": 0,
+    "tools": []
+  },
+  "writes_without_prior_read": [
+    {
+      "tool": "delete_ticket",
+      "calls": 1,
+      "sessions": 1
+    },
+    {
+      "tool": "post_ticket_comments",
+      "calls": 1,
+      "sessions": 1
+    }
+  ],
+  "never_called": {
+    "listed": 9,
+    "tools": [
+      "get_customer_by_id",
+      "get_customers",
+      "list_tickets",
+      "put_ticket_by_id"
+    ]
+  },
+  "repeated_calls": [],
+  "pairing": {
+    "sessions": 3,
+    "sessions_stopped": 0,
+    "responses": 18,
+    "unpaired": 0,
+    "causes": [],
+    "stopped": []
+  },
+  "guard": {
+    "sessions": 3,
+    "held": 4,
+    "confirmed": 2,
+    "refused": 3,
+    "tools": [
+      {
+        "tool": "delete_ticket",
+        "held": 3,
+        "confirmed": 2,
+        "refused": 3
+      },
+      {
+        "tool": "post_tickets",
+        "held": 1,
+        "confirmed": 0,
+        "refused": 0
+      }
+    ],
+    "refused_by_cause": [
+      {
+        "cause": "other_arguments",
+        "calls": 1
+      },
+      {
+        "cause": "unknown_token",
+        "calls": 1
+      },
+      {
+        "cause": "used",
+        "calls": 1
+      }
+    ],
+    "refused_outside_calls": [],
+    "never_confirmed": {
+      "held": 4,
+      "never_confirmed": 2,
+      "without_hash": 0,
+      "tools": [
+        {
+          "tool": "delete_ticket",
+          "held": 3,
+          "never_confirmed": 1
+        },
+        {
+          "tool": "post_tickets",
+          "held": 1,
+          "never_confirmed": 1
+        }
+      ]
+    },
+    "writes_not_guarded": {
+      "guard_on": [
+        {
+          "tool": "post_ticket_comments",
+          "calls": 1
+        }
+      ],
+      "guard_off": []
+    },
+    "guarded_not_listed": {
+      "sessions": 3,
+      "sessions_without_tool_list": 0,
+      "tools": [],
+      "more_tools": 0
+    }
+  }
+}

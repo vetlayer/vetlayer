@@ -112,9 +112,11 @@ The doors:
 6. Identity and protocol: client name, client version, server name and server version are
    written when they have at most 64 characters of `[A-Za-z0-9 ._/+()-]` starting with a
    letter or digit, else as a marker. Each can therefore carry up to 64 characters of that
-   alphabet chosen by the peer. A protocol version is written when it is `YYYY-MM-DD` or a
-   dotted number of at most three parts of at most four digits, else `"other"`. Capability
-   names are written only from the SDK's fixed set.
+   alphabet chosen by the peer. In a session with the guard on, one that holds something in the
+   shape of a confirmation token is a marker too (see "The token parameter"). A protocol
+   version is written when it is `YYYY-MM-DD` or a dotted number of at most three parts of at
+   most four digits, else `"other"`. Capability names are written only from the SDK's fixed
+   set.
 
    Each side's identity is written once per session, on the event of the first message that
    carries it, in the fields `client` and `protocol` of a request event and `server` of a
@@ -157,7 +159,8 @@ The doors:
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
 8. `args_hash`: the first 16 hex characters of an HMAC-SHA256 over the canonical JSON of the
-   full arguments (sorted keys, compact, ASCII), keyed with the local salt. The salt is never
+   full arguments (sorted keys, compact, ASCII; less the token parameter when the recorder has
+   one, see "The token parameter"), keyed with the local salt. The salt is never
    written to a session file. An existing salt file is used only under the rule of `load_salt`
    (the user's own private 32-byte regular file), which also says what that rule does not stop.
 
@@ -173,6 +176,67 @@ these fixed strings are written there.
 A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
 `what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
 no door.
+
+The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
+about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message
+produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when
+it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes). The two fields
+stand last in the event, `guard` before `cause`, on whatever event the message produces: the
+`request` event of a call or of another request, or the `other` event of a line that is not
+plain. The guard decides a line as a whole, and a batch is one line with several events. In a
+batch that holds `tools/call` requests, the event of each of them carries the two fields and no
+other event of the batch does, so no `request` event of a call in a refused batch reads as one
+that was let through; in a batch without one (a `tools/call` without an id is a notification),
+the first event of the batch carries them and no other. A line is therefore in the file with the
+guard's word once for each call it holds, or once. Both are fixed words chosen by the proxy, so
+they carry nothing from either peer and have no door. They are written only for a message of the
+client; a word or a cause outside the sets, a cause beside a word that is not `refused`, and
+either of them on a message that is not the client's are not written, the event is written
+without them, and the message is counted once in `dropped`.
+
+The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
+answer to a call the guard holds, or to a call or another request it refuses. It is paired
+against the client's requests and read through the same doors as a server's response, with the
+same `unpaired` words, and its event has `from` `proxy`. Only the client's request stream
+decides whether it is paired; a gap in the server's does not. It never gives identity, never
+registers a tool and never writes a `tools` event. A message of the proxy that is not a plain
+response is written as an `other` event with `from` `proxy` and stops nobody's pairing. The text
+of such an answer, the proposal and the token in it, has no door: the event holds the types and
+lengths of its content blocks and nothing else of it, and the allowlist does not apply to it, so
+a value of its `structuredContent` or of an error object is a marker whatever the allowlist
+names.
+
+The token parameter. A recorder that is given `token_param`, the name of the argument a
+confirming call carries its token in, applies one more rule to every `tools/call` of the
+client, whatever the tool: a top-level key of the arguments that is the token parameter or
+looks like it (`fold`; a key of more than MAX_FOLDED characters is not folded and is taken for
+a look-alike, as the guard takes it) is never written as a key. It is counted under
+`<redacted:key>` even when the tool declared it, so its value is never looked into and nothing
+under it passes the allowlist, whatever the allowlist holds. `args_hash` is computed over the
+arguments without those keys, so it does not come from the value of the token parameter, and a
+call and the call that confirms it have the same hash.
+
+The value of the token parameter of a call is therefore never written from its arguments. A
+token that a client puts anywhere else goes through the doors as any other text: in another
+argument it is written when the allowlist has an entry for that path, and so is one that a
+server repeats in a result or an error message. Some text needs no such entry. The names of the
+tools a server lists and of their properties are written when they are clean (doors 3 and 4),
+whatever they hold, so a token that a server repeats there is written. For a client's and a
+server's name and version there is one more rule: with `token_param`, a value that holds 43 or
+more characters of `A-Z`, `a-z`, `0-9`, `-` and `_` in a row (`TOKEN_SHAPE`, which every token
+of the guard has) is written as a marker. Without `token_param` there are no such rules.
+
+`session_start` carries `"guard": true` when the recorder was given a `token_param`, which the
+proxy gives exactly when its guard is on, and has no `guard` key otherwise. In a session that
+has it, a client's `tools/call` request without a `guard` field is one the guard looked at and
+let through.
+
+A `guard` event (its `kind` is `guard`) holds the names of the tools the guard holds calls to, as
+the list `tools`: the recorder is given them as `guarded_tools` and writes them right after
+`session_start`, in name order, in as many events as the line limit asks for. They are the
+user's own words, from the config, which bounds and checks them, so they have no door; a name
+there need not be one that a tool list of the session names. No names give no event, and
+neither do names without a `token_param`. Nothing else of the guard's config is written.
 
 There is no door for headers, tokens, environment variables or the upstream command line: the
 event model has no field for them and the public API has no parameter that accepts them.
@@ -205,6 +269,8 @@ from vetlayer.surface import Tool, one_line
 __all__ = [
     "AMBIGUOUS",
     "BLANK",
+    "GUARD_CAUSES",
+    "GUARD_WORDS",
     "NOTES",
     "KNOWN_CAPABILITIES",
     "KNOWN_METHODS",
@@ -229,6 +295,20 @@ MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
 NOTES = frozenset({"upstream_stdin_closed"})
+GUARD_WORDS = ("held", "confirmed", "refused")
+# The causes of `vetlayer.guard.CAUSES`, which imports this module; a test holds the two equal.
+GUARD_CAUSES = (
+    "expired",
+    "used",
+    "unknown_token",
+    "other_tool",
+    "other_arguments",
+    "lookalike",
+    "unreadable",
+    "cap",
+    "token_param_taken",
+    "internal",
+)
 MAX_ID_TEXT = 128
 _MESSAGE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
 MAX_ID_NUMBERS = 100_000
@@ -237,6 +317,7 @@ MAX_NODES = 200
 MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
+MAX_FOLDED = 256  # a longer argument key is not folded when it is compared with the token parameter
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
@@ -256,10 +337,13 @@ _RESULT = "result"
 _ERROR = "error"
 _PATH_ROOTS = (_ARGS, _RESULT)
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# What a confirmation token of `vetlayer.guard` looks like; a test holds the two together.
+TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
 _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
 _CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
 _SIDES = {"client": "server", "server": "client"}
+_PROXY = "proxy"  # the sender of a response the proxy wrote to the client in the server's place
 _REASONS = ("close", "timeout", "error")
 
 
@@ -624,11 +708,20 @@ def is_plain_identity(value: object) -> bool:
     )
 
 
-def _identity(value: object) -> object:
-    """A client or server name or version: kept only when short and plain."""
-    if is_plain_identity(value):
+def _identity(value: object, guarded: bool = False) -> object:
+    """A client or server name or version: kept only when short and plain and, in a session
+    with the guard on, without anything in the shape of a token."""
+    if is_plain_identity(value) and not (guarded and TOKEN_SHAPE.search(value)):
         return value
     return _marker(value)
+
+
+def _who(info: dict[Any, Any], guarded: bool) -> dict[str, object]:
+    """The name and the version of a client or a server, through the identity door."""
+    return {
+        "name": _identity(info.get("name"), guarded),
+        "version": _identity(info.get("version"), guarded),
+    }
 
 
 def _protocol(value: object) -> str:
@@ -717,6 +810,20 @@ def _fit_tools(
         if len(json.dumps(fields, ensure_ascii=True, separators=(",", ":"))) <= budget:
             return fields
     return candidates[-1]
+
+
+def _name_lists(names: Iterable[object]) -> list[list[str]]:
+    """The strings among `names` in name order, split into lists that each fit one line."""
+    lists: list[list[str]] = []
+    room = 0
+    for name in sorted({name for name in names if type(name) is str}):
+        size = len(json.dumps(name, ensure_ascii=True)) + 1
+        if not lists or size > room:
+            lists.append([])
+            room = MAX_LINE_BYTES - HEADER_ALLOWANCE
+        lists[-1].append(name)
+        room -= size
+    return lists
 
 
 def _ulid(milliseconds: int) -> str:
@@ -904,7 +1011,11 @@ _AMBIGUOUS: Any = object()
 
 
 def _meta_identity(
-    container: dict[Any, Any], info_key: str, info_field: str, protocol_key: str | None
+    container: dict[Any, Any],
+    info_key: str,
+    info_field: str,
+    protocol_key: str | None,
+    guarded: bool,
 ) -> dict[str, object] | None:
     """The identity fields that `container["_meta"]` carries, through the identity and
     protocol doors; None when it is not a carrier; `_AMBIGUOUS` when nothing can be read from it.
@@ -930,10 +1041,7 @@ def _meta_identity(
         info = meta[info_key]
         if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS):
             return _AMBIGUOUS
-        fields[info_field] = {
-            "name": _identity(info.get("name")),
-            "version": _identity(info.get("version")),
-        }
+        fields[info_field] = _who(info, guarded)
     if protocol_key is not None and protocol_key in meta:
         fields["protocol"] = _protocol(meta[protocol_key])
     return fields or None
@@ -963,6 +1071,10 @@ def id_kind(raw: object) -> str | None:
     return None
 
 
+# What `_classify` says of a message: its shape and "", or None and why it is not plain.
+_Shape = tuple[str | None, str]
+
+
 @dataclass
 class _Pending:
     method: str
@@ -982,10 +1094,14 @@ class Recorder:
     `\\ud800`-style escape: it neither crashes the writer nor is replaced, and it round-trips.
 
     The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes,
-    or a `transport` other than "stdio" and "http". An unusable directory of any kind never
-    raises; the recorder then only counts dropped events. After a failed write the next line
-    starts on a new line, so a torn line stands alone (a blank line is possible). There is no
-    parameter for headers, URLs, environment variables or a command line.
+    a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
+    string that is not empty. With `token_param`, the argument of that name is never written,
+    nor a name or version in a token's shape (see "The token parameter" in the module
+    docstring), and the names in `guarded_tools` are written as the tools the guard holds calls
+    to; without it they are not. An unusable directory of any kind never raises; the recorder
+    then only counts dropped events. After a failed write the next line starts on a new line,
+    so a torn line stands alone (a blank line is possible). There is no parameter for headers,
+    URLs, environment variables or a command line.
     """
 
     def __init__(
@@ -998,11 +1114,17 @@ class Recorder:
         monotonic: Callable[[], float] = time.monotonic,
         max_file_bytes: int = 64 * 1024 * 1024,
         transport: Literal["stdio", "http"] = "stdio",
+        token_param: str | None = None,
+        guarded_tools: Iterable[str] = (),
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
         if not isinstance(transport, str) or transport not in TRANSPORTS:
             raise ValueError("the transport must be 'stdio' or 'http'")
+        if token_param is not None and (type(token_param) is not str or not token_param):
+            raise ValueError("the token parameter must be None or a string that is not empty")
+        self._token_param = token_param
+        self._token_fold = None if token_param is None else fold(token_param)
         self._salt = salt
         self._allowlist = allowlist
         self._clock = clock
@@ -1027,6 +1149,8 @@ class Recorder:
         self._failed = False
         self._truncated = False
         self._torn = False
+        self._guard_fields: dict[str, object] = {}
+        self._guard_calls = False  # the fields go on the events of `tools/call` requests only
         self._file: Any = None
         directory = Path(directory)
         self.session_id = "s_" + _ulid(self._milliseconds())
@@ -1035,10 +1159,17 @@ class Recorder:
             self._open(directory)
         except (OSError, ValueError):
             self._failed = True
-        self._write(
-            "session_start",
-            {"v": FORMAT_VERSION, "vetlayer": __version__, "transport": transport},
-        )
+        start: dict[str, object] = {
+            "v": FORMAT_VERSION,
+            "vetlayer": __version__,
+            "transport": transport,
+        }
+        if token_param is not None:
+            start["guard"] = True
+        self._write("session_start", start)
+        if token_param is not None:
+            for names in _name_lists(guarded_tools):
+                self._write("guard", {"tools": names})
 
     @property
     def dropped(self) -> int:
@@ -1123,6 +1254,11 @@ class Recorder:
         After the first failed write, or once the file is full, events are only counted. The
         closing event (`final`) is always tried once.
         """
+        if self._guard_fields:
+            if not self._guard_calls:
+                fields, self._guard_fields = {**fields, **self._guard_fields}, {}
+            elif kind == "request" and fields.get("method") == "tools/call":
+                fields = {**fields, **self._guard_fields}
         if not final and (self._failed or self._truncated):
             self._dropped += 1
             return
@@ -1144,10 +1280,19 @@ class Recorder:
 
     # Entry points
 
-    def message(self, sender: Literal["client", "server"], message: object) -> None:
+    def message(
+        self,
+        sender: Literal["client", "server", "proxy"],
+        message: object,
+        *,
+        guard: str | None = None,
+        cause: str | None = None,
+    ) -> None:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
 
-        `message` may be `AMBIGUOUS` (see `parse_message`).
+        `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
+        proxy's guard decided about a client's line, and the sender `"proxy"` is for a response
+        the proxy wrote to the client itself; see "The guard" in the module docstring.
         """
         try:
             if self._closed:
@@ -1159,15 +1304,26 @@ class Recorder:
             side = sender if sender in _SIDES else "other"
             if message is BLANK:
                 return
+            self._guard_fields = self._guard_door(sender, guard, cause)
+            if sender == _PROXY:
+                self._own(message)
+                return
             if message is AMBIGUOUS:
                 self._stop_pairing(side, "parse")
                 self._write("other", {"from": side})
                 return
             batch = type(message) is list and bool(message)
             items = message if batch else [message]
-            for item in items[:MAX_BATCH]:
+            shapes: list[_Shape | None] = [None] * len(items[:MAX_BATCH])
+            if batch and self._guard_fields:
+                shapes = self._batch_shapes(side, items[:MAX_BATCH])  # type: ignore[assignment]
+                self._guard_calls = any(
+                    shape[0] == "request" and item["method"] == "tools/call"
+                    for shape, item in zip(shapes, items, strict=False)  # type: ignore[index]
+                )
+            for item, shape in zip(items, shapes, strict=False):
                 try:
-                    self._handle(side, item, batch)
+                    self._handle(side, item, batch, shape)
                 except Exception:
                     self._stop_pairing(side, "shape")
                     self._dropped += 1
@@ -1176,6 +1332,60 @@ class Recorder:
                 self._dropped += len(items) - MAX_BATCH
         except Exception:
             self._dropped += 1
+        finally:
+            self._guard_fields = {}
+            self._guard_calls = False
+
+    def _batch_shapes(self, side: str, items: list[Any]) -> list[_Shape]:
+        """The shape of each item of a batch, decided before any of them is written.
+
+        The guard's fields go on the calls of a batch, so which items are calls must be known
+        before the first event is written, and `_handle` writes each item in the shape decided
+        here. The items are read in order, as they are without the guard: the kind of the first
+        tracked id is the kind every later id must have, an item that is not plain stops the
+        tracking, and nothing new is tracked at the pending limit. The limit is looked at once,
+        for the whole batch.
+        """
+        kind = self._id_kind.get(side)
+        tracking = self._tracks(side)
+        shapes = []
+        for item in items:
+            shape = self._classify(side, item, True, kind)
+            shapes.append(shape)
+            if shape[0] is None:
+                tracking = False
+            elif shape[0] == "request" and tracking and kind is None:
+                kind = id_kind(item["id"])
+        return shapes
+
+    def _guard_door(self, sender: str, guard: object, cause: object) -> dict[str, object]:
+        """The `guard` and `cause` fields for a message: a word of
+        `GUARD_WORDS` on a client's message and, beside `refused`, a cause of `GUARD_CAUSES`.
+        Anything else that was given is left out, and the message is counted once in
+        `dropped`."""
+        fields: dict[str, object] = {}
+        left_out = False
+        if sender == "client" and type(guard) is str and guard in GUARD_WORDS:
+            fields["guard"] = guard
+        elif guard is not None:
+            left_out = True
+        if cause is not None:
+            if fields.get("guard") == "refused" and type(cause) is str and cause in GUARD_CAUSES:
+                fields["cause"] = cause
+            else:
+                left_out = True
+        if left_out:
+            self._dropped += 1
+        return fields
+
+    def _own(self, message: object) -> None:
+        """Record a message the proxy wrote to the client itself. A plain response is paired
+        against the client's requests, as a server's is; anything else is an `other` event,
+        and it stops nobody's pairing."""
+        if self._classify(_PROXY, message, False, None)[0] == "response":
+            self._response(_PROXY, message)  # type: ignore[arg-type]
+        else:
+            self._write("other", {"from": _PROXY})
 
     def lost(self, side: str) -> None:
         """Say that something `side` sent could not be handed over whole. Never raises.
@@ -1245,8 +1455,10 @@ class Recorder:
 
     # Classifying a message
 
-    def _handle(self, side: str, message: object, batch: bool) -> None:
-        shape, cause = self._classify(side, message, batch)
+    def _handle(self, side: str, message: object, batch: bool, decided: _Shape | None) -> None:
+        """Write one message, in the shape `decided` for it or, with None, in the one it has
+        now."""
+        shape, cause = decided or self._classify(side, message, batch, self._id_kind.get(side))
         if shape is None:
             self._stop_pairing(side, cause)
             self._write("other", {"from": side})
@@ -1265,8 +1477,9 @@ class Recorder:
         if side in _SIDES and self._gap[side] is None:
             self._gap[side] = {"seq": self._seq, "cause": cause}
 
-    def _classify(self, side: str, message: object, batch: bool) -> tuple[str | None, str]:
-        """The shape of a plain message, else `(None, cause)`.
+    def _classify(self, side: str, message: object, batch: bool, kind: str | None) -> _Shape:
+        """The shape of a plain message, else `(None, cause)`. `kind` is the kind of the ids of
+        `side`, None while it is open.
 
         A plain message gives `"request"`, `"notification"` or `"response"` and an empty cause.
 
@@ -1293,10 +1506,10 @@ class Recorder:
                 return None, "shape"
             if "id" not in message:
                 return "notification", ""
-            kind = id_kind(message["id"])
-            if kind is None:
+            this = id_kind(message["id"])
+            if this is None:
                 return None, "id"
-            if self._id_kind.get(side) not in (None, kind):
+            if kind not in (None, this):
                 return None, "kind"
             if side == "client" and not _request_params_plain(message):
                 return None, "lookalike" if type(message.get("params")) is dict else "shape"
@@ -1344,6 +1557,13 @@ class Recorder:
             number = self._id_numbers[digest] = len(self._id_numbers)
         return f"#{number}"
 
+    def _token_key(self, key: object) -> bool:
+        """True when a top-level argument key is the token parameter or looks like it. A key
+        that is not exactly a str, or is too long to fold, is taken for a look-alike."""
+        if type(key) is not str or len(key) > MAX_FOLDED:
+            return True
+        return key == self._token_param or fold(key) == self._token_fold
+
     def _args_hash(self, arguments: object) -> str | None:
         try:
             canonical = json.dumps(
@@ -1371,8 +1591,13 @@ class Recorder:
             if listed is not None:
                 event["class"] = listed.kind
             declared = listed.declared if listed is not None else frozenset()
+            hashed = arguments
+            if self._token_param is not None:
+                declared = frozenset(name for name in declared if not self._token_key(name))
+                if type(arguments) is dict:
+                    hashed = {k: v for k, v in arguments.items() if not self._token_key(k)}
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
-            digest = self._args_hash(arguments)
+            digest = self._args_hash(hashed)
             if digest is not None:
                 event["args_hash"] = digest
             pending.call = True
@@ -1382,10 +1607,7 @@ class Recorder:
                 self._identified["client"] = True
                 info = params.get("clientInfo")
                 info = info if type(info) is dict else {}
-                event["client"] = {
-                    "name": _identity(info.get("name")),
-                    "version": _identity(info.get("version")),
-                }
+                event["client"] = _who(info, self._token_param is not None)
                 event["protocol"] = _protocol(params.get("protocolVersion"))
             capabilities = params.get("capabilities")
             names = list(capabilities) if type(capabilities) is dict else []
@@ -1415,26 +1637,35 @@ class Recorder:
         The first container that is a carrier, or is ambiguous, settles the side's identity for
         the session; an ambiguous one gives no fields.
         """
-        found = _meta_identity(container, info_key, info_field, protocol_key)
+        guarded = self._token_param is not None
+        found = _meta_identity(container, info_key, info_field, protocol_key, guarded)
         if found is None:
             return {}
         self._identified[side] = True
         return {} if found is _AMBIGUOUS else found
 
+    def _tracks(self, side: str) -> bool:
+        """True when a request of `side` with an id that is not outstanding will be tracked."""
+        return side in _SIDES and self._gap[side] is None and len(self._pending) < MAX_PENDING
+
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
         """Remember an outstanding request so its response can be paired.
 
-        The id is canonical for `side` (`_classify` saw to that). A request beyond MAX_PENDING is
-        a gap. Once a side has a gap nothing more is tracked for it.
+        The id is canonical for `side` when its shape was decided. A request beyond MAX_PENDING
+        is a gap, and so is one of another kind than the ids of `side`: an earlier item of a
+        batch whose shapes were decided at the pending limit can fix the kind after that. Once a
+        side has a gap nothing more is tracked for it.
         """
         if side not in _SIDES or self._gap[side] is not None:
             return
         kind = id_kind(raw_id)
         entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
-        if entry is not None:
+        if self._id_kind[side] not in (None, kind):
+            self._stop_pairing(side, "kind")
+        elif entry is not None:
             entry.outstanding += 1
             entry.ambiguous = True
-        elif len(self._pending) >= MAX_PENDING:
+        elif not self._tracks(side):
             self._stop_pairing(side, "limit")
         else:
             self._id_kind[side] = kind
@@ -1466,7 +1697,7 @@ class Recorder:
     def _response(self, side: str, message: dict[Any, Any]) -> None:
         self._responses += 1
         response_id = self._door_id(message["id"])
-        requester = _SIDES.get(side)
+        requester = "client" if side == _PROXY else _SIDES.get(side)
         pending, why = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")
@@ -1492,7 +1723,9 @@ class Recorder:
         elapsed = self._elapsed_ms(pending)
         if elapsed is not None:
             event["ms"] = elapsed
-        walk = _Walk(self._view(tool) if pending is not None else _NO_VIEW)
+        # Nothing of a line the proxy wrote itself passes the allowlist: it can hold a token.
+        kept = pending is not None and side != _PROXY
+        walk = _Walk(self._view(tool) if kept else _NO_VIEW)
         if not ok:
             event["error"] = self._error_event(walk, error)
         if call and type(result) is dict:
@@ -1508,10 +1741,7 @@ class Recorder:
                     self._identified["server"] = True
                     info = result.get("serverInfo")
                     info = info if type(info) is dict else {}
-                    event["server"] = {
-                        "name": _identity(info.get("name")),
-                        "version": _identity(info.get("version")),
-                    }
+                    event["server"] = _who(info, self._token_param is not None)
                     event["protocol"] = _protocol(result.get("protocolVersion"))
             elif type(result) is dict:
                 event.update(self._carried("server", result, SERVER_INFO_META, "server", None))

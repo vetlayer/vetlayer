@@ -255,7 +255,8 @@ def test_a_session_ends_the_same_whether_an_answer_could_not_be_written_for_long
     tmp_path, monkeypatch, why, size
 ):
     """The server ends its line only after the write of the answer has failed. Nothing more is
-    written to the client or decided, no lock stays held, and nothing is a failure."""
+    written to the client or decided, no lock stays held, and nothing is a failure. The line
+    after the call was read with it and not decided: it is counted, and told as lost, once."""
     monkeypatch.setattr(stdio, "MAX_LINE", CAP)
     release, decided = decisions_wait(monkeypatch)
     release.set()
@@ -277,9 +278,10 @@ def test_a_session_ends_the_same_whether_an_answer_could_not_be_written_for_long
         (session.gates / "go-0").touch()
         outcome = session.finish()
     assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
-    not_recorded = 1 if size == "over the cap" else 0
-    assert outcome == Outcome(0, dropped=not_recorded, guard=GuardCounts(held=1))
-    assert events(session.directory)[-1]["reason"] == "close"
+    over = 1 if size == "over the cap" else 0  # the server's line, when it is not recorded
+    assert outcome == Outcome(0, dropped=1 + over, guard=GuardCounts(held=1))
+    end = events(session.directory)[-1]
+    assert end["reason"] == "close" and end["lost"] == {"client": 1, "server": over}
 
 
 @pytest.mark.parametrize("why", ["nobody reads", "an error that passes"])
@@ -287,7 +289,8 @@ def test_a_session_ends_the_same_whether_a_server_line_could_not_be_written_for_
     tmp_path, monkeypatch, why
 ):
     """The guard gives its decision about a guarded call only once the write of a server line
-    has failed. Nothing more is written to the client or decided, and nothing is a failure."""
+    has failed. Nothing more is written to the client or decided, and nothing is a failure. The
+    line after the call was read with it and not decided: it is counted, and told as lost, once."""
     release, decided = decisions_wait(monkeypatch)
     with Session(tmp_path, config(), answers={"5": "a line of the server"}) as session:
         session.works(100)
@@ -304,8 +307,9 @@ def test_a_session_ends_the_same_whether_a_server_line_could_not_be_written_for_
         release.set()
         outcome = session.finish()
     assert decided == [line(ping(100))[:-1], lines[0][:-1], lines[1][:-1]]
-    assert outcome == Outcome(0, guard=GuardCounts(held=1))
-    assert events(session.directory)[-1]["reason"] == "close"
+    assert outcome == Outcome(0, dropped=1, guard=GuardCounts(held=1))
+    end = events(session.directory)[-1]
+    assert end["reason"] == "close" and end["lost"] == {"client": 1, "server": 0}
 
 
 WRITES = {
@@ -563,6 +567,41 @@ def test_the_upstream_closing_its_stdin_is_noted_once_in_order(tmp_path, monkeyp
         ("notification", "server", None),
     ]
     assert driven.outcome.guard == GuardCounts()
+
+
+@pytest.mark.parametrize("tail", [b"", b"\n \r\n", b" ", b'{"unfinished'])
+def test_what_was_read_after_the_upstream_closed_its_stdin_is_lost_and_counted(tmp_path, tail):
+    """Three lines and `tail` arrive in one read. The first is recorded, as a line whose write
+    fails is; the others were read and not decided. They are told as one loss, an unfinished
+    line as another, and blank lines are none."""
+    driven = drive_guarded(
+        "nostdin",
+        [b"", line(ping(1)) + line(ping(2)) + line(ping(3)) + tail],
+        tmp_path / "d",
+        gate_after=b"ready",
+    )
+    assert driven.outcome.guard == GuardCounts() and driven.outcome.failures == 0
+    unfinished = b"unfinished" in tail
+    assert driven.outcome.dropped == 2 + unfinished
+    found = events(tmp_path / "d")
+    of_client = [e for e in found if e.get("from") == "client" or e["kind"] == "note"]
+    assert [(e["kind"], e.get("id"), e.get("reason")) for e in of_client] == [
+        ("request", 1, None),
+        ("note", None, None),
+        ("other", None, "lost"),
+    ]
+    assert found[-1]["lost"] == {"client": 1 + unfinished, "server": 0}
+    assert found[-1]["pairing_stopped"]["client"]["cause"] == "lost"
+
+
+def test_an_unfinished_line_read_after_the_upstream_closed_its_stdin_is_lost_and_counted(
+    tmp_path,
+):
+    driven = drive_guarded(
+        "nostdin", [b"", line(ping(1)) + b'{"unfinished'], tmp_path / "d", gate_after=b"ready"
+    )
+    assert driven.outcome.dropped == 1
+    assert events(tmp_path / "d")[-1]["lost"] == {"client": 1, "server": 0}
 
 
 # The endings of `test_proxy_ending.py`, with the guard on. Not run again are the cases that
