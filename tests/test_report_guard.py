@@ -457,6 +457,78 @@ def test_a_held_call_without_a_hash_is_never_confirmed_and_counted_apart(tmp_pat
     assert "1 of them has no recorded argument hash" in " ".join(render_text(data).split())
 
 
+def together(tmp_path, *steps) -> tuple[dict, str]:
+    """The report's data and its section 9, over one session with no tool list whose calls are
+    `steps`, `(tool, what the guard decided)`, all with the same arguments."""
+    session = recording.Session(tmp_path, token_param="confirm_token")
+    for name, word in steps:
+        ask(session, name, {"id": 1}, word)
+    session.close()
+    data = data_of(tmp_path)
+    text = flat(render_text(data))
+    return data, text[text.index("9. The guard") :]
+
+
+def test_held_tools_the_recording_does_not_name_are_said_to_be_counted_together(tmp_path):
+    """remove_bike was held and never confirmed, and the recording cannot tell it from the
+    tool that was: both are `<unlisted>`, with the same arguments."""
+    steps = [("remove_tire", "held"), ("remove_bike", "held"), ("remove_tire", "confirmed")]
+    data, section = together(tmp_path, *steps)
+    assert data["guard"]["never_confirmed"] == {
+        "held": 2,
+        "never_confirmed": 0,
+        "without_hash": 0,
+        "tools": [],
+        "held_unlisted": 2,
+    }
+    assert (
+        "Held calls never confirmed: 0 of 2 Tools the recording does not name are counted "
+        "together as <unlisted>, so a confirmed call of one also counts for another with the "
+        "same arguments."
+    ) in section
+    assert SENTENCES["guard_never_none"] not in section
+
+
+def test_the_sentence_stands_beside_the_tools_that_were_never_confirmed(tmp_path):
+    data, section = together(tmp_path, ("remove_tire", "held"))
+    assert data["guard"]["never_confirmed"]["held_unlisted"] == 1
+    assert data["guard"]["never_confirmed"]["tools"] == [
+        {"tool": "<unlisted>", "held": 1, "never_confirmed": 1}
+    ]
+    assert SENTENCES["guard_never_unlisted"] in section
+    assert "Tool Never confirmed Held <unlisted> 1 1" in section
+
+
+def test_without_a_held_call_of_an_unnamed_tool_nothing_is_said_of_them(tmp_path):
+    """Neither when all held tools are named nor when such a tool was only refused."""
+    session = guarded(tmp_path, 1)
+    ask(session, "delete_ticket", {"ticket_id": 1}, "held")
+    ask(session, "delete_ticket", {"ticket_id": 1}, "confirmed")
+    ask(session, "remove_bike", {"id": 1}, "refused", "unreadable")
+    session.close()
+    data = data_of(tmp_path)
+    assert "held_unlisted" not in data["guard"]["never_confirmed"]
+    text = flat(render_text(data))
+    assert SENTENCES["guard_never_none"] in text
+    assert SENTENCES["guard_never_unlisted"] not in text
+
+
+def test_long_names_that_differ_only_at_their_end_are_two_tools(tmp_path):
+    """The recorder writes a whole name or the marker, and the report cuts a name only where it
+    prints it, so no other pair of tools shares a name here."""
+    first, second = "remove_" + "x" * 193, "remove_" + "x" * 192 + "y"
+    session = recording.Session(tmp_path, token_param="confirm_token")
+    session.list_tools([recording.tool(name, ["id"]) for name in (first, second)])
+    ask(session, first, {"id": 1}, "held")
+    ask(session, second, {"id": 1}, "held")
+    ask(session, first, {"id": 1}, "confirmed")
+    session.close()
+    data = data_of(tmp_path)
+    assert data["guard"]["never_confirmed"]["tools"] == [
+        {"tool": second, "held": 1, "never_confirmed": 1}
+    ]
+
+
 def test_write_calls_that_are_not_guarded_are_split_by_whether_the_guard_was_on(shop):
     assert data_of(shop)["guard"]["writes_not_guarded"] == {
         "guard_on": [
@@ -498,6 +570,19 @@ def test_every_cause_has_a_phrase_and_no_phrase_is_without_a_cause():
     assert set(GUARD_CAUSE_MEANINGS) == set(guard_module.CAUSES) | {OTHER}
     for phrase in GUARD_CAUSE_MEANINGS.values():
         assert phrase and phrase.isascii() and not phrase.endswith(".")
+
+
+def test_the_phrases_of_the_two_causes_about_names_hold_for_every_name_they_are_given_for():
+    """`lookalike` is given for a key at the top or in `params`, the method, a tool name and an
+    argument name; `token_param_taken` also for a parameter that is only like the token's."""
+    assert GUARD_CAUSE_MEANINGS["lookalike"] == (
+        "a key, the method or a name looked like another one without being it, or could not be "
+        "compared safely (too long, or with a character that may be read in more than one way)"
+    )
+    assert GUARD_CAUSE_MEANINGS["token_param_taken"] == (
+        "the tool has a parameter of its own that the guard cannot tell from the confirmation "
+        "token parameter"
+    )
 
 
 def test_the_causes_shown_are_explained_and_the_others_are_not(shop):

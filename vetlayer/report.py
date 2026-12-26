@@ -60,7 +60,7 @@ from vetlayer.index import (
     passed_on,
     reindex,
 )
-from vetlayer.record import GUARD_CAUSES, GUARD_WORDS, is_plain_identity
+from vetlayer.record import GUARD_CAUSES, GUARD_WORDS, UNLISTED, is_plain_identity
 
 __all__ = [
     "LOCKED",
@@ -735,7 +735,9 @@ def guard(source: Source) -> dict[str, Any]:
     calls the guard held, confirmed and refused, in total and per tool; the refused calls and
     the refused lines that are no calls, per cause; the held calls with no later confirmed
     call of the same tool and argument hash in their session, per tool, and how many held
-    calls have no hash (each is counted as never confirmed); and, per tool, the calls to a
+    calls have no hash (each is counted as never confirmed); how many held calls are of tools
+    the recording does not name (`held_unlisted`, only when there are any), which share the name
+    `<unlisted>` and so are matched by their arguments alone; and, per tool, the calls to a
     tool the index classes as a write that the guard decided nothing about, for the sessions
     with the guard on and for those without, the TOP tools of each. A cause outside the
     guard's fixed set, or none, is `other`. When a session in scope ran with the guard on,
@@ -775,6 +777,8 @@ def guard(source: Source) -> dict[str, Any]:
                 "guard_off": _most(scan.open_writes[False], "tool", "calls", TOP),
             },
         }
+        if unlisted := scan.guarded.get(UNLISTED, [0])[0]:
+            source._guard["never_confirmed"]["held_unlisted"] = unlisted
         if on:
             source._guard["guarded_not_listed"] = _guarded_not_listed(source, on)
     return source._guard
@@ -1129,6 +1133,10 @@ SENTENCES = {
         "same tool with the same arguments, was confirmed. This is counted from the recording, "
         "by tool and argument hash; the value of a call's token parameter is not recorded."
     ),
+    "guard_never_unlisted": (
+        "Tools the recording does not name are counted together as <unlisted>, so a confirmed "
+        "call of one also counts for another with the same arguments."
+    ),
     "guard_never_none": "No held call is without a later confirmed call.",
     "guard_writes_on": (
         "In sessions recorded with the guard on: calls to a tool VetLayer classes as a write "
@@ -1237,13 +1245,14 @@ GUARD_CAUSE_MEANINGS = {
     "other_tool": "the call carried a confirmation token that was given for another tool",
     "other_arguments": "the call was not the one its confirmation token was given for",
     "lookalike": (
-        "a key, the method or the tool name looked like another one without being it, or the tool "
-        "name had a character outside printable ASCII"
+        "a key, the method or a name looked like another one without being it, or could not be "
+        "compared safely (too long, or with a character that may be read in more than one way)"
     ),
     "unreadable": "the line could not be read as one tool call",
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
-        "the tool has a parameter of its own with the name of the confirmation token parameter"
+        "the tool has a parameter of its own that the guard cannot tell from the confirmation "
+        "token parameter"
     ),
     "internal": "the guard could not check the line because of a fault of its own",
     OTHER: "a cause this version does not know, or no recorded cause",
@@ -1460,6 +1469,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
                 f"{never['without_hash']} of them {verb} no recorded argument hash, so no "
                 "later call could be matched with them."
             )
+        if "held_unlisted" in never:
+            body += ["", *_paragraph(SENTENCES["guard_never_unlisted"])]
         if never["tools"]:
             show = _namer([row["tool"] for row in never["tools"]])
             rows = [
@@ -1467,7 +1478,7 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
                 for row in never["tools"]
             ]
             body += ["", *_table(["Tool", "Never confirmed", "Held"], rows)]
-        else:
+        elif "held_unlisted" not in never:
             body += ["", *_paragraph(SENTENCES["guard_never_none"])]
     for key in ("guard_on", "guard_off"):
         rows_ = found["writes_not_guarded"][key]

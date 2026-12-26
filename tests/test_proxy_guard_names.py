@@ -172,4 +172,4 @@ def test_a_call_refused_for_its_name_is_recorded_and_reported_without_the_name(t
     text = report()
     section = " ".join(text[text.index("9. The guard") :].split())
     assert "Calls refused: 2" in section
-    assert "or the tool name had a character outside printable ASCII" in section
+    assert "or with a character that may be read in more than one way" in section
