@@ -1,6 +1,7 @@
 """`vetlayer proxy --require-guard`: the option starts nothing when the config file guards no tool,
 and changes nothing when it guards one; and what comes of the option in the places listed here."""
 
+import shlex
 import subprocess
 import sys
 
@@ -46,9 +47,12 @@ IN_DIR = (
     PREFIX + "--require-guard was read as part of the value of --dir; give --dir a folder, and "
     "--require-guard as a word of its own.\n"
 )
-NOT_A_PROGRAM = (
-    PREFIX + "The server command must start with the program to run, not an assignment or an "
-    "option; set variables in your environment first, then pass only the command.\n"
+IN_STDIO = (
+    PREFIX + "--require-guard is inside the --stdio command, where it would go to the server; put "
+    "it outside the quotes.\n"
+)
+UNBALANCED = (
+    PREFIX + "Could not parse the server command (unbalanced quotes); check it and try again.\n"
 )
 
 NO_TABLE = [
@@ -195,9 +199,9 @@ def starts(monkeypatch) -> list[list[str]]:
     return seen
 
 
-def invoke(tmp_path, text: str | None, *args: str):
+def invoke(tmp_path, text: str | None, *args: str, command: str = "server word"):
     directory = tmp_path / "absent" if text is None else put(tmp_path, text)
-    words = ["proxy", "--dir", str(directory), "--stdio", "server word", *args]
+    words = ["proxy", "--dir", str(directory), "--stdio", command, *args]
     return CliRunner().invoke(app, words)
 
 
@@ -255,6 +259,17 @@ def test_the_option_in_the_value_of_dir_is_refused_after_usage_and_before_the_co
         assert (done.returncode, done.stdout, done.stderr.decode()) == (2, b"", expected)
 
 
+def test_the_option_in_the_server_command_is_refused_after_usage_and_before_the_config(tmp_path):
+    inside = f"a {OPTION}"
+    for args, expected in (
+        (["--stdio", inside, "--stdio", "b"], USAGE),
+        (["--stdio", inside, "extra"], USAGE),
+        (["--stdio", inside], IN_STDIO),
+        (["--stdio", inside, OPTION], IN_STDIO),
+    ):
+        assert_refused(run(tmp_path, f"{SECRET} = 1\n", *args), expected.rstrip("\n"))
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [(None, REQUIRED["require_guard_no_file"] + "\n"), (BIKE_SHOP, CLOSED)],
@@ -271,9 +286,9 @@ def test_a_guard_that_is_missing_is_refused_before_the_streams_are_checked(
 
 
 # What comes of the option in each of the command lines listed here: the guard is required, or
-# nothing starts. Later in the `--stdio` command than its first word the option is the server's, and
-# a session without a guard starts, as a test below shows. `SERVER` stands for a command that leaves
-# a trace when it is started.
+# nothing starts. A word of the server command that only holds the text of the option is the
+# server's: it is started, without a guard, as the tests of `NOT_THE_OPTION` show. `SERVER` stands
+# for a command that leaves a trace when it is started.
 
 SERVER = "{server}"
 STDIO = ["--stdio", SERVER]
@@ -301,12 +316,40 @@ DIR_REFUSED = [
     ["--dir", f"{OPTION} --stdio x", *STDIO],
     ["--dir", f"d\t{OPTION}=true", *STDIO],
 ]
-# The option is the first word of the server command.
-STDIO_REFUSED = [
-    ["--stdio", OPTION],
-    ["--stdio", f"{OPTION}=true"],
-    ["--stdio", f"{OPTION} x"],
-    [f"--stdio={OPTION} {SERVER}"],
+# Server commands of which one word, as the shell quoting splits them, is the option.
+INSIDE = [
+    OPTION,
+    f"{OPTION}=true",
+    f"{OPTION} x",
+    f"{OPTION} {SERVER}",
+    f"{SERVER} {OPTION}",
+    f"{SERVER} {OPTION} x",
+    f"{SERVER} {OPTION} {OPTION}",
+    f"{SERVER} -- {OPTION}",
+    f"{SERVER} {OPTION}=",
+    f"{SERVER} {OPTION}=false",
+    f"{SERVER} {OPTION}={SECRET}",
+    f"{SERVER}\t{OPTION}\n",
+    # Quoted.
+    f"{SERVER} '{OPTION}'",
+    f'{SERVER} "{OPTION}"',
+    rf"{SERVER} --require-\guard",
+    f'{SERVER} --require-"guard"',
+    f"{SERVER} '{OPTION}={SECRET} b'",
+    # The first word is one that no command may have.
+    f"TOKEN={SECRET} server {OPTION}",
+    f"https://{SECRET}.example/mcp {OPTION}",
+    f"'' {OPTION}",
+]
+# Server commands of which no word is the option, though one holds its text.
+NOT_THE_OPTION = [
+    f"{SERVER} {OPTION}-x",
+    f"{SERVER} x{OPTION}",
+    f"{SERVER} ./{OPTION}",
+    f"{SERVER} --x={OPTION}",
+    f"{SERVER} 'a {OPTION}'",
+    f"{SERVER} ' {OPTION}'",
+    f"sh -c 'exec {SERVER} {OPTION}'",
 ]
 USAGE_REFUSED = [
     # Two options in one word.
@@ -376,18 +419,55 @@ def test_the_option_in_the_value_of_dir_is_refused_with_a_sentence_that_says_so(
 
 
 @pytest.mark.parametrize("text", [None, BIKE_SHOP])
-@pytest.mark.parametrize("args", STDIO_REFUSED)
-def test_the_option_as_the_first_word_of_the_server_command_starts_nothing(tmp_path, args, text):
+@pytest.mark.parametrize("command", INSIDE)
+def test_the_option_inside_the_server_command_starts_nothing(tmp_path, command, text):
     folder = tmp_path / ".vetlayer"
     if text is not None:
         folder.mkdir()
         (folder / "config.toml").write_text(text)
-    done, started = give(tmp_path, args)
+    done, started = give(tmp_path, ["--stdio", command])
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
-    assert done.stderr.decode() == NOT_A_PROGRAM
+    assert done.stderr.decode() == IN_STDIO
     left = [] if text is None else [folder, folder / "config.toml"]
     assert sorted(tmp_path.rglob("*")) == left
+
+
+@pytest.mark.parametrize("args", [[], [OPTION]])
+@pytest.mark.parametrize("text", [None, BIKE_SHOP])
+@pytest.mark.parametrize("command", INSIDE)
+def test_the_option_inside_the_server_command_starts_no_process(
+    tmp_path, starts, command, text, args
+):
+    result = invoke(tmp_path, text, *args, command=command.replace(SERVER, "server word"))
+    assert starts == []
+    assert (result.exit_code, result.stdout, result.stderr) == (2, "", IN_STDIO)
+    assert not list(tmp_path.rglob("sessions")) and not list(tmp_path.rglob("salt"))
+
+
+@pytest.mark.parametrize("command", NOT_THE_OPTION)
+def test_a_word_that_only_holds_the_text_of_the_option_goes_to_the_server(tmp_path, command):
+    done, started = give(tmp_path, ["--stdio", command])
+    assert started and (done.returncode, done.stdout, done.stderr) == (0, LINE, b"")
+
+
+@pytest.mark.parametrize("command", NOT_THE_OPTION)
+def test_a_command_without_the_option_is_started_word_for_word(tmp_path, starts, command):
+    command = command.replace(SERVER, "server word")
+    invoke(tmp_path, BIKE_SHOP, OPTION, command=command)
+    assert starts == [shlex.split(command)]
+
+
+def test_a_command_that_cannot_be_split_keeps_its_refusal(tmp_path, starts):
+    command = f"server {OPTION} {SECRET} 'x"
+    for text, args, expected in (
+        (None, [], UNBALANCED),
+        (None, [OPTION], REQUIRED["require_guard_no_file"] + "\n"),
+        (BIKE_SHOP, [OPTION], UNBALANCED),
+    ):
+        result = invoke(tmp_path, text, *args, command=command)
+        assert (result.exit_code, result.stdout, result.stderr) == (2, "", expected)
+    assert starts == []
 
 
 @pytest.mark.parametrize("args", PARSER_REFUSED)
@@ -415,16 +495,6 @@ def test_a_folder_whose_path_only_holds_the_name_of_the_option_is_a_folder(tmp_p
     done, started = give(tmp_path, ["--dir", folder, *STDIO])
     assert started and (done.returncode, done.stdout, done.stderr) == (0, LINE, b"")
     done, _ = give(tmp_path, ["--dir", folder, OPTION, *STDIO])
-    assert done.stderr.decode() == REQUIRED["require_guard_no_file"] + "\n"
-
-
-def test_inside_the_server_command_the_word_belongs_to_the_server(tmp_path):
-    server = command_for("echo", OPTION)
-    done, started = give(tmp_path, ["--stdio", server])
-    assert started and (done.returncode, done.stdout, done.stderr) == (0, LINE, b"")
-    (tmp_path / "upstream.pid").unlink()
-    done, started = give(tmp_path, ["--dir", "d", OPTION, "--stdio", server])
-    assert not started
     assert done.stderr.decode() == REQUIRED["require_guard_no_file"] + "\n"
 
 

@@ -67,9 +67,10 @@ it starts the upstream or records anything, when there is no file, when the file
 for what it holds is refused with the sentence for that. With a tool in the list the option
 changes nothing. It requires that some tool is guarded, not which one. Where the option stands
 as a word of the value of `--dir`, the proxy stops too, since the option would be lost there.
-Inside the `--stdio` command it is a word of the upstream's own command line and requires
-nothing of this proxy; a command that starts with it is refused, as one that starts with any
-option is.
+It stops as well where the option is a word of the `--stdio` command, split as the proxy splits
+it, since it would go to the upstream: `--stdio "server --require-guard"` never starts. Only whole
+words are looked at: in `sh -c 'server --require-guard'` the quoted argument is one word, so that
+command starts, and the option in it requires nothing of this proxy.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an

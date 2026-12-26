@@ -71,6 +71,7 @@ from vetlayer.surface import (
     one_line,
     parse_command,
     parse_header,
+    split_command,
     surface_json,
 )
 
@@ -644,10 +645,19 @@ def _refuse(key: str) -> typer.Exit:
 REQUIRE_GUARD = "--require-guard"
 
 
-def _swallowed(directory: str) -> bool:
-    """True when `--require-guard`, alone or with `=` and a value, is a word of the value of
-    `--dir`: the parser took it as that value, and the option itself is lost."""
-    return any(word.partition("=")[0] == REQUIRE_GUARD for word in directory.split())
+def _swallowed(words: list[str]) -> bool:
+    """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of the
+    value of another option, where it would require nothing."""
+    return any(word.partition("=")[0] == REQUIRE_GUARD for word in words)
+
+
+def _command_words(command: str) -> list[str]:
+    """The words of a `--stdio` command; none for one that cannot be split, which
+    `parse_command` refuses."""
+    try:
+        return split_command(command)
+    except SurfaceError:
+        return []
 
 
 def _open(descriptor: int) -> bool:
@@ -702,8 +712,11 @@ def proxy(
         if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
         # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`.
-        if directory and _swallowed(directory[0]):
+        if directory and _swallowed(directory[0].split()):
             raise _refuse("require_guard_in_dir")
+        # `--stdio "server --require-guard"` gives the option to the server.
+        if stdio and _swallowed(_command_words(stdio[0])):
+            raise _refuse("require_guard_in_stdio")
         where = Path(directory[0]) if directory else Path(".vetlayer")
         # The config is read before the upstream is started and before anything is recorded,
         # and a config the proxy cannot honour stops it even when --stdio is given. A file with

@@ -273,6 +273,10 @@ DIAGNOSTICS: Final = {
         "vetlayer proxy: --require-guard was read as part of the value of --dir; give --dir a "
         "folder, and --require-guard as a word of its own."
     ),
+    "require_guard_in_stdio": (
+        "vetlayer proxy: --require-guard is inside the --stdio command, where it would go to the "
+        "server; put it outside the quotes."
+    ),
     "streams_closed": "vetlayer proxy: standard input and standard output must be open.",
     "not_posix": "vetlayer proxy: this command needs a POSIX system.",
     "guard_dropped": (

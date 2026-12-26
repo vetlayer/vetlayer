@@ -93,6 +93,17 @@ def one_line(text: str, limit: int = 200) -> str:
     return "".join(ch for ch in first if ch.isprintable()).strip()[:limit]
 
 
+def split_command(command: str) -> list[str]:
+    """The words of a `--stdio` command, split shell-style; unbalanced quotes are refused with a
+    `SurfaceError`."""
+    try:
+        return shlex.split(command)
+    except ValueError as exc:
+        raise SurfaceError(
+            "Could not parse the server command (unbalanced quotes); check it and try again."
+        ) from exc
+
+
 def parse_command(command: str) -> list[str]:
     """Split a `--stdio` command shell-style (no shell runs) into program and arguments.
 
@@ -100,12 +111,7 @@ def parse_command(command: str) -> list[str]:
     refused with a `SurfaceError`. Rejected words are deliberately not echoed: they may carry
     a credential.
     """
-    try:
-        argv = shlex.split(command)
-    except ValueError as exc:
-        raise SurfaceError(
-            "Could not parse the server command (unbalanced quotes); check it and try again."
-        ) from exc
+    argv = split_command(command)
     if not argv:
         raise SurfaceError("The server command is empty; pass the command that starts the server.")
     if "://" in argv[0]:
