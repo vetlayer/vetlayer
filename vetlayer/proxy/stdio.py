@@ -267,7 +267,7 @@ DIAGNOSTICS: Final = {
     "internal": "vetlayer proxy: the relay stopped because of an internal error.",
     "usage": (
         "vetlayer proxy: give the upstream command with --stdio, once, as one word; "
-        "--dir may be given once; nothing else is accepted."
+        "--dir may be given once; --require-guard may be added; nothing else is accepted."
     ),
     "require_guard_in_dir": (
         "vetlayer proxy: --require-guard was read as part of the value of --dir; give --dir a "
