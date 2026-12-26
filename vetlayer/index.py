@@ -175,10 +175,12 @@ CAUSES = frozenset(
 )  # why the recorder stopped pairing a side, as its module docstring lists them
 UNPAIRED = frozenset({"gap", "ambiguous", "unknown"})  # the values of a response's `unpaired`
 # What the guard decided about a call that the server never got (see `passed_on`), and the same
-# as a condition on a row `c` of `calls`. A value that is none of the recorder's words passes the
-# condition: a reader that checks the row leaves it out.
+# as a condition on a row `c` of `calls`, whatever collation the column is declared with. A value
+# that is none of the recorder's words passes `PASSED_ON`, so a reader that checks each row leaves
+# it out and counts it; `KNOWN_PASSED_ON` is for a reader that only counts, and leaves it out.
 NOT_PASSED_ON = ("held", "refused")
-PASSED_ON = f"(c.guard IS NULL OR c.guard NOT IN {NOT_PASSED_ON})"
+PASSED_ON = f"(c.guard IS NULL OR c.guard COLLATE BINARY NOT IN {NOT_PASSED_ON})"
+KNOWN_PASSED_ON = "(c.guard IS NULL OR c.guard COLLATE BINARY = 'confirmed')"
 OTHER = "other"  # stored for a pairing cause that is not one of CAUSES, or a malformed value
 KINDS = frozenset(
     {"session_start", "request", "response", "notification", "tools", "session_end", "other"}

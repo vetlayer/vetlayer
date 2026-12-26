@@ -138,7 +138,72 @@ def test_a_guard_value_that_is_not_one_of_the_words_is_a_left_out_row(tmp_path, 
     database.commit()
     database.close()
     after = read(tmp_path)
-    assert after[4] == 1 and len(after[1]) == len(before[1]) - 1
+    assert len(after[1]) == len(before[1]) - 1
+    assert after[0] == [before[0][0] - 1, *before[0][1:]]
+    assert after[4] == 1  # one row, however many of the streams leave it out
+    assert (
+        "left out because a value cannot be used: 1."
+        in invoke("lint", "--from-recording", str(tmp_path)).stderr
+    )
+
+
+def changed(directory, *statements):
+    """The index of `directory` after `statements`; it stays newer than the sessions, so it is
+    read and not rebuilt."""
+    database = sqlite3.connect(directory / "index.db")
+    database.execute("PRAGMA foreign_keys = OFF")
+    for statement in statements:
+        database.execute(statement)
+    database.commit()
+    database.close()
+
+
+def test_the_errors_of_the_index_leave_out_a_row_with_an_unknown_guard_value(tmp_path):
+    """Nothing is known of such a call, so it is no error the session files fail to hold."""
+    errors_of(tmp_path, None, "held")
+    assert read(tmp_path)[3] == 1
+    changed(tmp_path, "UPDATE calls SET guard = 'Held' WHERE guard = 'held'")
+    assert read(tmp_path)[3] == 1
+    assert r8.DID_NOT_SEE not in lint(tmp_path)[1]
+
+
+@pytest.mark.parametrize("collation", ["NOCASE", "RTRIM"])
+@pytest.mark.parametrize(
+    ("word", "damaged"),
+    [("held", "Held"), ("refused", "refused "), ("confirmed", "CONFIRMED"), ("held", "held  ")],
+)
+def test_the_declaration_of_the_guard_column_does_not_change_which_calls_were_passed_on(
+    tmp_path, collation, word, damaged
+):
+    """A word is one of the recorder's or it is not, whatever collation a damaged index gives
+    the column: the answer is that of the same rows under the recorder's own declaration."""
+    guard_sessions(tmp_path)
+    first = f"SELECT MIN(rowid) FROM calls WHERE guard = '{word}'"
+    read(tmp_path)
+    changed(tmp_path, f"UPDATE calls SET guard = '{damaged}' WHERE rowid = ({first})")
+    expected = read(tmp_path), make_report(tmp_path).data
+    assert expected[0][4] == 1
+    database = sqlite3.connect(tmp_path / "index.db")
+    ((sql,),) = database.execute("SELECT sql FROM sqlite_master WHERE name = 'calls'")
+    database.close()
+    declared = sql.replace(" guard TEXT", f" guard TEXT COLLATE {collation}", 1)
+    assert declared != sql
+    changed(
+        tmp_path,
+        "ALTER TABLE calls RENAME TO old_calls",
+        declared,
+        "INSERT INTO calls SELECT * FROM old_calls",
+        "DROP TABLE old_calls",
+    )
+    assert (read(tmp_path), make_report(tmp_path).data) == expected
+
+
+def test_a_session_with_fewer_calls_than_were_held_is_a_left_out_row(tmp_path):
+    errors_of(tmp_path, "held", "refused", None)
+    assert read(tmp_path)[0] == [1]
+    changed(tmp_path, "UPDATE sessions SET tool_calls = 1")
+    sessions, _, _, _, skipped = read(tmp_path)
+    assert sessions == [] and skipped == 1
 
 
 def test_the_answers_of_a_recording_without_a_guard_are_all_there(tmp_path):

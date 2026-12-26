@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 
 from vetlayer.index import (
     CANNOT_READ,
+    KNOWN_PASSED_ON,
     MAX_COUNT,
     MAX_FILES,
     PASSED_ON,
@@ -57,10 +58,12 @@ _WINDOW = (
     "(? IS NULL OR s.last_event >= ?) AND "
     "(? IS NULL OR (typeof(s.client) = 'text' AND s.client = ? COLLATE BINARY))"
 )
-# The calls of a session, and how many of them were not passed on to the server.
+# The calls of a session, and how many of them are not known to have been passed on to the server.
+# A guard value that is none of the recorder's words is among them, and `_ANSWERS` counts that row
+# as one that cannot be used.
 _SESSIONS = (
     "SELECT s.tool_calls, "
-    f"(SELECT COUNT(*) FROM calls AS c WHERE c.session = s.id AND NOT {PASSED_ON}) "
+    f"(SELECT COUNT(*) FROM calls AS c WHERE c.session = s.id AND NOT {KNOWN_PASSED_ON}) "
     f"FROM sessions AS s WHERE {_WINDOW} ORDER BY s.id"
 )
 # `calls` is the outer loop so that its primary key (session, seq) gives the order.
@@ -78,8 +81,8 @@ def _count(value: object) -> int | None:
 
 
 def _session(row: tuple[Any, ...]) -> int | None:
-    calls, not_passed_on = _count(row[0]), row[1]
-    return None if calls is None else _count(calls - not_passed_on)
+    calls, left_out = _count(row[0]), row[1]
+    return None if calls is None else _count(calls - left_out)
 
 
 def _answer(row: tuple[Any, ...]) -> Answer | None:
@@ -104,7 +107,7 @@ def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
 
 _ERROR_CALLS = (
     "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
-    f"WHERE c.ok = 0 AND {PASSED_ON} AND {_WINDOW}"
+    f"WHERE c.ok = 0 AND {KNOWN_PASSED_ON} AND {_WINDOW}"
 )
 
 
