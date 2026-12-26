@@ -484,7 +484,8 @@ def test_held_tools_the_recording_does_not_name_are_said_to_be_counted_together(
     assert (
         "Held calls never confirmed: 0 of 2 Tools the recording does not name are counted "
         "together as <unlisted>, so a confirmed call of one also counts for another with the "
-        "same arguments."
+        "same arguments, and a call held before the recording named its tool and confirmed after "
+        "that counts as never confirmed."
     ) in section
     assert SENTENCES["guard_never_none"] not in section
 
@@ -497,6 +498,41 @@ def test_the_sentence_stands_beside_the_tools_that_were_never_confirmed(tmp_path
     ]
     assert SENTENCES["guard_never_unlisted"] in section
     assert "Tool Never confirmed Held <unlisted> 1 1" in section
+
+
+def test_a_call_held_before_its_tool_was_named_and_confirmed_after_that_is_told(tmp_path):
+    session = recording.Session(tmp_path, token_param="confirm_token")
+    ask(session, "delete_ticket", {"ticket_id": 1}, "held")
+    session.list_tools(SHOP_TOOLS)
+    ask(session, "delete_ticket", {"ticket_id": 1}, "confirmed")
+    session.close()
+    data = data_of(tmp_path)
+    assert [(row["tool"], row["confirmed"]) for row in data["guard"]["tools"]] == [
+        ("<unlisted>", 0),
+        ("delete_ticket", 1),
+    ]
+    text = flat(render_text(data))
+    assert "Held calls never confirmed: 1 of 1" in text
+    assert (
+        "a call held before the recording named its tool and confirmed after that counts as "
+        "never confirmed."
+    ) in text
+
+
+def test_a_tool_that_leaves_a_later_list_keeps_its_name(tmp_path):
+    """So no call is held under a name and confirmed as `<unlisted>`: the recorder forgets no
+    tool in a session."""
+    session = guarded(tmp_path, 1)
+    ask(session, "delete_ticket", {"ticket_id": 1}, "held")
+    session.list_tools([recording.tool("get_tickets", ["status"])])
+    session.list_tools([])
+    ask(session, "delete_ticket", {"ticket_id": 1}, "confirmed")
+    session.close()
+    found = data_of(tmp_path)["guard"]
+    assert [(row["tool"], row["held"], row["confirmed"]) for row in found["tools"]] == [
+        ("delete_ticket", 1, 1)
+    ]
+    assert found["never_confirmed"]["never_confirmed"] == 0
 
 
 def test_without_a_held_call_of_an_unnamed_tool_nothing_is_said_of_them(tmp_path):

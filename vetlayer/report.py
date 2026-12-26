@@ -1135,7 +1135,8 @@ SENTENCES = {
     ),
     "guard_never_unlisted": (
         "Tools the recording does not name are counted together as <unlisted>, so a confirmed "
-        "call of one also counts for another with the same arguments."
+        "call of one also counts for another with the same arguments, and a call held before the "
+        "recording named its tool and confirmed after that counts as never confirmed."
     ),
     "guard_never_none": "No held call is without a later confirmed call.",
     "guard_writes_on": (
