@@ -1236,7 +1236,10 @@ GUARD_CAUSE_MEANINGS = {
     "unknown_token": "the call carried a confirmation token the guard had no proposal for",
     "other_tool": "the call carried a confirmation token that was given for another tool",
     "other_arguments": "the call was not the one its confirmation token was given for",
-    "lookalike": "a key, the method or the tool name looked like another one without being it",
+    "lookalike": (
+        "a key, the method or the tool name looked like another one without being it, or the tool "
+        "name had a character outside printable ASCII"
+    ),
     "unreadable": "the line could not be read as one tool call",
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (

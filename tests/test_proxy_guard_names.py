@@ -2,11 +2,13 @@
 upstream receives, byte for byte, when `vetlayer proxy` reads a `[guard]` table.
 
 The upstream writes down every byte it is sent and answers each request. The same calls without a
-table are in `test_proxy_stdio.py`."""
+table are in `test_proxy_stdio.py`. What the recording and the report say of a refused one is
+read here too, through the commands."""
 
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -114,3 +116,60 @@ def test_a_call_of_an_unguarded_tool_with_an_argument_name_in_japanese_is_relaye
         assert ask(data) == stub_line(1, "tools/call")
 
     assert through_the_command(tmp_path, ["delete_ticket"], script) == data
+
+
+def test_a_call_refused_for_its_name_is_recorded_and_reported_without_the_name(tmp_path):
+    """The recording has each such call as refused, cause `lookalike`, under the marker of a tool
+    it does not name, also when the server lists the tool: the recorder writes no name outside
+    printable ASCII. Section 9 of the report counts them and says what the cause means."""
+    directory, received = tmp_path / "d", tmp_path / "received"
+    directory.mkdir()
+    (directory / "config.toml").write_text('[guard]\ntools = ["delete_ticket"]\n')
+    names = ["get_tickets", DELETE]
+    tools = [{"name": name, "inputSchema": {"type": "object"}} for name in names]
+    answers = tmp_path / "answers.json"
+    listed = json.dumps({"jsonrpc": "2.0", "id": 9, "result": {"tools": tools}})
+    answers.write_text(json.dumps({"9": listed}))
+    argv = [sys.executable, str(SHOP_UPSTREAM), str(received), str(answers)]
+    unlisted = "get_tickets\u0436"
+    listing = line({"jsonrpc": "2.0", "id": 9, "method": "tools/list"})
+    with running_proxy(shlex.join(argv), directory, tmp_path / "pid") as proc:
+        os.write(proc.stdin.fileno(), listing)
+        assert json.loads(read_line(proc.stdout))["id"] == 9
+        for request_id, name in ((1, DELETE), (2, unlisted)):
+            os.write(proc.stdin.fileno(), spelled(call(name, ARGS, request_id), False))
+            assert read_line(proc.stdout) == refusal_line(request_id, "lookalike")
+        proc.stdin.close()
+        assert proc.wait(timeout=WAIT) == 0
+        assert proc.stdout.read() == b"" and proc.stderr.read() == b""
+    assert received.read_bytes() == listing
+
+    (path,) = (directory / "sessions").glob("*.jsonl")
+    events = [json.loads(text) for text in path.read_text().splitlines()]
+    calls = [event for event in events if event.get("method") == "tools/call"]
+    assert [(event["kind"], event["from"], event["id"], event["tool"]) for event in calls] == [
+        ("request", "client", 1, "<unlisted>"),
+        ("response", "proxy", 1, "<unlisted>"),
+        ("request", "client", 2, "<unlisted>"),
+        ("response", "proxy", 2, "<unlisted>"),
+    ]
+    decided = [(event["guard"], event["cause"]) for event in calls if event["kind"] == "request"]
+    assert decided == [("refused", "lookalike")] * 2
+    for name in (DELETE, unlisted):
+        for spelling in (name.encode(), json.dumps(name)[1:-1].encode()):
+            assert spelling not in path.read_bytes()
+
+    def report(*options: str) -> str:
+        argv = [sys.executable, "-m", "vetlayer", "report", "--dir", str(directory), *options]
+        done = subprocess.run(argv, capture_output=True, timeout=WAIT, check=True)
+        assert done.stderr == b""
+        return done.stdout.decode()
+
+    found = json.loads(report("--json"))["guard"]
+    assert (found["held"], found["confirmed"], found["refused"]) == (0, 0, 2)
+    assert found["tools"] == [{"tool": "<unlisted>", "held": 0, "confirmed": 0, "refused": 2}]
+    assert found["refused_by_cause"] == [{"cause": "lookalike", "calls": 2}]
+    text = report()
+    section = " ".join(text[text.index("9. The guard") :].split())
+    assert "Calls refused: 2" in section
+    assert "or the tool name had a character outside printable ASCII" in section
