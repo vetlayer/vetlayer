@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import re
+import signal
 import time
 import unicodedata
 
@@ -3527,6 +3528,24 @@ def nested(depth: int, inner: object) -> object:
     return value
 
 
+@pytest.fixture
+def ends():
+    """Fails the test after five seconds of CPU time, however slow the machine is. A guard that
+    follows a container that holds itself would never end, and would fill the memory."""
+
+    def stop(number: int, frame: object) -> None:
+        pytest.fail("the guard follows a container that holds itself")  # no `Exception`
+
+    before = signal.signal(signal.SIGPROF, stop)
+    signal.setitimer(signal.ITIMER_PROF, 5)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        signal.signal(signal.SIGPROF, before)
+
+
+@pytest.mark.usefixtures("ends")
 def test_a_list_that_holds_itself_is_dropped_and_does_not_hang_the_guard():
     made = make()
     loop: list[object] = [{"jsonrpc": "2.0", "id": 1, "method": "ping"}]
@@ -3544,6 +3563,7 @@ def test_a_very_deep_batch_is_read_without_recursion():
     assert_dropped(made.decide(nested(200_000, call("get_tickets"))), "unreadable")
 
 
+@pytest.mark.usefixtures("ends")
 def test_arguments_that_hold_themselves_are_unreadable_and_too_deep_ones_the_internal_refusal():
     tokens = Tokens()
     made = make(tokens=tokens)
