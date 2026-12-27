@@ -395,3 +395,22 @@ def test_the_events_the_recorder_writes_for_itself_never_carry_the_fields(tmp_pa
     plain.recorder.note("upstream_stdin_closed")
     plain.close()
     assert ["guard" in event for event in plain.events()] == [False, True, False, False, False]
+
+
+def test_the_fields_of_a_refused_batch_with_a_call_end_with_the_batch(session):
+    """They stand on every call of the batch, so no event of it takes them away."""
+    before = len(session.events())
+    session.recorder.message("client", [CALL], guard="refused", cause="unreadable")
+    session.recorder.lost("client")
+    session.recorder.note("upstream_stdin_closed")
+    session.close()
+    events = session.events()[before:]
+    assert [event["kind"] for event in events] == ["request", "other", "note", "session_end"]
+    assert decided(events) == [REFUSED, NOTHING, NOTHING, NOTHING]
+
+
+def test_a_line_after_a_refused_batch_with_a_call_carries_its_own_fields(session):
+    session.recorder.message("client", [CALL], guard="refused", cause="unreadable")
+    session.recorder.message("client", 7, guard="refused", cause="cap")
+    event = session.last()
+    assert (event["kind"], event["guard"], event["cause"]) == ("other", "refused", "cap")
