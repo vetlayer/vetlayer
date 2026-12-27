@@ -45,7 +45,9 @@ characters of other categories that show as nothing or as a blank, such as the H
 the variation selectors and the blank Braille pattern. A letter of another script that looks like
 a Latin one is not refused: `d<U+0435>lete_ticket`, with a Cyrillic letter for the first `e`, guards
 the tool of exactly that name, and `delete_ticket`, the tool a person reads there, passes unguarded
-and without a refusal. No message says so; a search of the file for characters outside ASCII finds
+and without a refusal. Only `vetlayer report` shows a sign of it, for a session with a recorded
+tool list: its section 9 counts the name among those no list names, with `?` for the letter
+(`\\u0435` in JSON); a search of the file for characters outside ASCII finds
 the letter, unless it is written as an escape, which a person sees. A space inside a name is part of
 the name. The list has no wildcard: an entry that is `*`, which in `keep` stands for every tool, is
 refused. `expires_s` is an integer from 30 to 3600 and `max_calls` an integer from 1 to

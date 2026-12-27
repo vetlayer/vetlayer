@@ -682,6 +682,11 @@ def test_a_limit_a_guarded_name_with_a_letter_of_another_script_guards_only_that
         assert (decision.kind, decision.guard) == (kind, said)
     text = " ".join(config_module.__doc__.split())
     assert "`d<U+0435>lete_ticket`" in text and "passes unguarded and without a refusal" in text
+    assert (
+        "Only `vetlayer report` shows a sign of it, for a session with a recorded tool list: its "
+        "section 9 counts the name among those no list names, with `?` for the letter "
+        "(`\\u0435` in JSON);"
+    ) in text
 
 
 def test_the_format_says_that_a_tool_outside_ascii_must_be_guarded_by_its_exact_name():
