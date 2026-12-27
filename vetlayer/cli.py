@@ -653,15 +653,16 @@ def _swallowed(words: list[str]) -> bool:
     """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of the
     value of another option, where it would require nothing. What counts as a word is in
     "Requiring the guard" in `vetlayer.config`."""
-    shown = ("".join(char for char in word if not cannot_be_shown(char)) for word in words)
+    read = words + [part for word in words for part in _OTHER_SPACE.split(word)]
+    shown = ("".join(char for char in word if not cannot_be_shown(char)) for word in read)
     return any(word.strip().partition("=")[0] == REQUIRE_GUARD for word in shown)
 
 
 def _command_words(command: str) -> list[str]:
-    """The words of a `--stdio` command, split again at `_OTHER_SPACE`; none for a command that
-    cannot be split, which `parse_command` refuses."""
+    """The words of a `--stdio` command; none for one that cannot be split, which
+    `parse_command` refuses."""
     try:
-        return [part for word in split_command(command) for part in _OTHER_SPACE.split(word)]
+        return split_command(command)
     except SurfaceError:
         return []
 
@@ -718,7 +719,7 @@ def proxy(
         if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
         # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`.
-        if directory and _swallowed(directory[0].split()):
+        if directory and _swallowed(re.split(r"[ \t]+", directory[0])):
             raise _refuse("require_guard_in_dir")
         # `--stdio "server --require-guard"` gives the option to the server.
         if stdio and _swallowed(_command_words(stdio[0])):

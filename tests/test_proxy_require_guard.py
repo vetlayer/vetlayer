@@ -323,8 +323,11 @@ DIR_REFUSED = [
     ["--dir", f"\ufeff{OPTION}", *STDIO],
     ["--dir", f"\u200b{OPTION}\u200b=true", *STDIO],
     ["--dir", f"d \u200b{OPTION}", *STDIO],
+    ["--dir", f"d\u2028{OPTION}", *STDIO],
+    ["--dir", "--require\u2028-guard", *STDIO],
+    ["--dir", "d --require\n-guard=true", *STDIO],
 ]
-# Server commands of which one word, as the shell quoting splits them, is the option.
+# Server commands that hold the option as a word of its own, for the splitter or for a reader.
 INSIDE = [
     OPTION,
     f"{OPTION}=true",
@@ -359,12 +362,19 @@ INSIDE = [
     f"{SERVER} x\u202f{OPTION}",
     f"{SERVER} x\u3000{OPTION}",
     f"{SERVER} x\f{OPTION}",
+    f"{SERVER} x\u2028{OPTION}",
     f"{SERVER} {OPTION}\u00a0x",
     f"{SERVER} x\u00a0\u200b{OPTION}",
     # A line end that a backslash or quotes keep inside the word.
     f"{SERVER} x\\\n{OPTION}",
     f"{SERVER} x\\\r{OPTION}=true",
     f"{SERVER} 'x\n{OPTION}\ny'",
+    # White space that cannot be shown, inside the option.
+    f"{SERVER} --require\\\n-guard",
+    f"{SERVER} --require-\\\nguard",
+    f"{SERVER} '--require\n-guard'",
+    f"{SERVER} --require\u2028-guard",
+    f"{SERVER} --require\u0085-guard=true",
     # With a character that cannot be seen, alone and next to white space.
     f"{SERVER} \u200b{OPTION}",
     f"{SERVER} {OPTION}\u200b",

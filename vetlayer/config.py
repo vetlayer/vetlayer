@@ -75,9 +75,9 @@ changes nothing. It requires that some tool is guarded, not which one.
 
 The proxy stops too where the option is a word of the value of `--dir` or of the `--stdio`
 command, since it would require nothing there: `--stdio "server --require-guard"` never starts.
-White space separates words, a no-break space as well as an ordinary one, and a word is read
-without the characters that cannot be shown. The option is not seen, and requires nothing, in a
-longer word that is kept together by one of these:
+A space or a tab separates words. A word with other white space in it, such as a no-break space or
+a line end, is read whole and in its parts, each without the characters that cannot be shown. The
+option is not seen, and requires nothing, in a longer word that is kept together by, for example:
 
 - Quotes or a backslash in the `--stdio` command, which keep a space or a tab inside the word, as
   in `sh -c 'server --require-guard'`.
