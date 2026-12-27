@@ -209,12 +209,13 @@ and never repeats anything the client sent.
 Tokens
 ======
 
-A token comes from `secrets.token_urlsafe(32)` unless the caller passes its own factory. It
-lives in memory only, in the held answer and in the guard, and is never in a repr, an exception
-or a refusal. A presented value is compared with every outstanding token with
-`hmac.compare_digest`. The memory of spent tokens holds their SHA-256 digests, never the
-tokens, at most 256, oldest out; a token that left it, was pushed out while outstanding, or
-was never issued is `unknown_token`.
+A token comes from `secrets.token_urlsafe(32)` unless the caller passes its own factory. The guard
+keeps it in memory only and gives it out in the held answer alone, never in a repr, an exception or
+a refusal. A client can repeat it anywhere in a message, where it is text like any other to the
+recorder; `vetlayer.record` says which text is written. A presented value is compared with every
+outstanding token with `hmac.compare_digest`. The memory of spent tokens holds their SHA-256
+digests, never the tokens, at most 256, oldest out; a token that left it, was pushed out while
+outstanding, or was never issued is `unknown_token`.
 
 A token works once. It is spent by the first message that presents it (row 4), not by the
 call it confirms, so no message that the guard decided without a fault of its own leaves a
