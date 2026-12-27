@@ -668,6 +668,22 @@ def test_what_the_refusal_of_a_lookalike_says_of_the_list_of_guarded_tools_is_so
             assert made.decide(message).guard == "held"
 
 
+def test_a_limit_a_guarded_name_with_a_letter_of_another_script_guards_only_that_name(tmp_path):
+    """U+0435 looks like the first `e` of `delete_ticket`. The file is accepted, and the tool a
+    person reads in it passes without a proposal and without a refusal."""
+    written = "d\u0435lete_ticket"
+    settings = loaded(tmp_path, guard(f"tools = [{q(written)}]"))
+    assert settings.tools == {written}
+    made = Guard(settings, lambda: 0.0)
+    for name, kind, said in (("delete_ticket", "forward", None), (written, "answer", "held")):
+        params = {"name": name, "arguments": {"ticket_id": 7}}
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+        decision = made.decide(message)
+        assert (decision.kind, decision.guard) == (kind, said)
+    text = " ".join(config_module.__doc__.split())
+    assert "`d<U+0435>lete_ticket`" in text and "passes unguarded and without a refusal" in text
+
+
 def test_the_format_says_that_a_tool_outside_ascii_must_be_guarded_by_its_exact_name():
     text = " ".join(config_module.__doc__.split())
     assert (
