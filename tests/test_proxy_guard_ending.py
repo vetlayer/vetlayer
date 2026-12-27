@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -333,6 +334,54 @@ def test_a_write_to_the_client_that_raises_says_that_the_client_is_gone(
             WRITES[what](relay)
         assert relay.client_gone.is_set()
         assert len(os.read(client_out, 100)) == 7
+
+
+def test_nothing_is_written_behind_a_later_piece_of_a_line_over_the_cap_whose_write_failed(
+    tmp_path, monkeypatch
+):
+    """The write of the second piece fails once, with an error that passes. The rest of the line,
+    another line and an answer of the proxy are due after it."""
+    monkeypatch.setattr(stdio, "MAX_LINE", 5)
+    failed = threading.Event()
+    results = []
+    real_write, real_chunk = os.write, stdio._GuardedRelay._server_chunk
+
+    def write(target, data):
+        if target == relay.client_out and bytes(data) == b"of the " and not failed.is_set():
+            failed.set()
+            raise OSError(errno.ENOSPC, "no space")
+        return real_write(target, data)
+
+    def server_chunk(relay, data, unfinished, cap):
+        results.append(real_chunk(relay, data, unfinished, cap))
+        return results[-1]
+
+    monkeypatch.setattr(os, "write", write)
+    monkeypatch.setattr(stdio._GuardedRelay, "_server_chunk", server_chunk)
+    from_server, server = os.pipe()
+    with (
+        guarded_relay(tmp_path, ["unused"], endings.FAST) as (relay, _, client_out),
+        os.fdopen(from_server, "rb", buffering=0) as stdout,
+    ):
+        relay.child = SimpleNamespace(stdout=stdout)
+        pump = threading.Thread(target=relay._pump_out, daemon=True)
+        pump.start()
+        try:
+            os.write(server, b"a line ")
+            assert select.select([client_out], [], [], WAIT)[0]
+            assert os.read(client_out, 100) == b"a line "
+            os.write(server, b"of the ")
+            assert failed.wait(WAIT)
+            with contextlib.suppress(BrokenPipeError):  # the relay reads the server no more
+                os.write(server, b"server\nanother line\n")
+        finally:
+            os.close(server)
+            pump.join(WAIT)
+        assert not pump.is_alive()
+        assert relay._own_to_client(b"an answer\n") == "stopped"
+        assert not select.select([client_out], [], [], 0)[0]
+        assert results == ["ok", "gone"]
+        assert relay.client_gone.is_set()
 
 
 @pytest.mark.parametrize(

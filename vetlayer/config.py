@@ -90,7 +90,10 @@ or the file, turns the guard off. `<dir>` defaults to `.vetlayer` in the working
 a proxy started in another folder reads another file, and one started in a folder someone else
 prepared reads their file; it never runs a command from it.
 
-There is no key that turns redaction off: what is not in `keep` is never written.
+There is no key that turns redaction off. An argument value, a structured result value and an error
+message are written only where `keep` names them. Some other text is written without a `keep` entry,
+such as tool names, declared property names and the names and versions of the client and the server;
+the doors in `vetlayer.record` list all of it.
 
 Refusals are the fixed sentences of `CONFIG_ERRORS` and, for the `[guard]` table, of
 `GUARD_CONFIG_ERRORS`. They may name the tables and keys of this format, the `[upstream]` table
