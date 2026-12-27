@@ -306,6 +306,12 @@ What the guard does not do
   `method` and `params`; a confirmation may differ from the held call in those.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
+- It does not know how a server reads numbers. A proposal shows a whole number with the digits the
+  client sent, and the confirmed call carries the same digits. A server that reads numbers as
+  doubles, as any in JavaScript does by default, may act on a neighbor of a whole number beyond
+  2**53 - 1: it reads 9007199254740993 as 9007199254740992. A number with a fraction or an exponent
+  is a double to the guard already: the proposal and the confirmed call both have that double, the
+  same digits in both, which need not be those the client sent.
 - It does not reorder text for display. A strong right-to-left letter in a value is kept, and a
   display that orders text by direction can show the digits and punctuation beside it in
   another order than the value has.
