@@ -242,8 +242,8 @@ user's own words, from the config, which bounds and checks them, so they have no
 there need not be one that a tool list of the session names. No names give no event, and
 neither do names without a `token_param`. Nothing else of the guard's config is written.
 
-There is no door for headers, tokens, environment variables or the upstream command line: the
-event model has no field for them and the public API has no parameter that accepts them.
+There is no door for headers, access tokens, environment variables or the upstream command line:
+the event model has no field for them and the public API has no parameter that accepts them.
 Descriptions of tools are never written.
 """
 
