@@ -109,9 +109,9 @@ reads another file, and one started in a folder someone else prepared reads thei
 runs a command from it.
 
 There is no key that turns redaction off. An argument value, a structured result value and an error
-message are written only where `keep` names them. Some other text is written without a `keep` entry,
-such as tool names, declared property names and the names and versions of the client and the server;
-the doors in `vetlayer.record` list all of it.
+message are written only where `keep` names them. Some other text of the client, the server or this
+file is written without a `keep` entry, such as tool names, declared property names and the names
+and versions of the client and the server; the docstring of `vetlayer.record` lists all of it.
 
 Refusals are the fixed sentences of `CONFIG_ERRORS`, for the `[guard]` table of
 `GUARD_CONFIG_ERRORS`, and for a guard that is required and missing of `REQUIRE_GUARD_ERRORS`.
