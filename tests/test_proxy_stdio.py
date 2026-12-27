@@ -132,6 +132,44 @@ def test_b_all_cases_in_one_stream(tmp_path):
     assert run_proxy(upstream_command("echo"), tmp_path, data).stdout == data
 
 
+@pytest.mark.parametrize("settings", [None, "[record]\nkeep = []\n"], ids=["no file", "no table"])
+def test_b_without_a_guard_a_call_of_any_tool_name_is_relayed_as_it_is(settings, tmp_path):
+    """A `[guard]` table is what makes a tool name outside printable ASCII a refusal. Without
+    one the upstream gets the bytes of the client and the client those of the upstream, whether
+    the name is written as itself or as escapes."""
+    directory = tmp_path / "proxy"
+    directory.mkdir(mode=0o700)
+    if settings is not None:
+        (directory / "config.toml").write_text(settings)
+    calls, answers = b"", b""
+    number = 0
+    for name in ("\u524a\u9664", "delete_ticket\u0436", "delete_ticket\u0000"):
+        for as_escapes in (False, True):
+            for separators in ((", ", ": "), (",", ":")):
+                number += 1
+                params = {"name": name, "arguments": {"ticket_id": number}}
+                call = {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params}
+                shown = {"content": [{"type": "text", "text": "done"}], "tool": {"name": name}}
+                answer = {"jsonrpc": "2.0", "id": number, "result": shown}
+                written = [
+                    json.dumps(message, ensure_ascii=as_escapes, separators=separators)
+                    for message in (call, answer)
+                ]
+                calls += written[0].encode() + b"\n"
+                answers += written[1].encode() + b"\n"
+    assert number == 12
+    assert "\u524a".encode() in calls and b"\\u524a" in calls and b"\\u0000" in calls
+    (tmp_path / "answers").write_bytes(answers)
+    env = {
+        "PROXY_ANSWERS": str(tmp_path / "answers"),
+        "PROXY_RECEIVED": str(tmp_path / "received"),
+    }
+    proxied = run_proxy(upstream_command("records"), directory, calls, env=env)
+    assert (tmp_path / "received").read_bytes() == calls
+    assert proxied.stdout == answers
+    assert proxied.stderr == b"" and proxied.returncode == 0
+
+
 def test_c_upstream_stderr_passes_through_and_nothing_is_added(tmp_path):
     proxied = run_proxy(upstream_command("stderr"), tmp_path, b"x\n")
     assert proxied.stderr == b"upstream stderr marker 7f3a\n"
