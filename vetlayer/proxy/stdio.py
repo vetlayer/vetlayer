@@ -47,12 +47,17 @@ on that while the client can still read: a client that reads slowly gets every b
   the proxy, which ends the child's group. With the guard on, the end of the client's input is
   seen only when no answer of the proxy waits to be written: see "With the guard on".
 - The child stops reading its stdin but keeps it open. Once the bytes relayed to it fill the
-  pipe, the thread that reads the client waits inside its write to the child, and while it
-  waits it does not see the end of the client's input. If the client then leaves, nothing ends
-  the session until the child reads, writes, closes its stdout or exits, or the proxy is
-  signaled; until then the proxy and the child stay. This holds with the guard on and off. When
-  the child writes, the relay of what it wrote finds that the client is gone, and the session
-  ends as below.
+  pipe, the thread that reads the client waits inside its write to the child and reads the
+  client no further. While it waits it looks whether the client has left: hung up on its stdin,
+  which is found without reading what still waits there, with nobody to read the proxy's
+  stdout. The child then has `Timings.grace` seconds, counted from the later of the client's
+  leaving and the last byte the child took. After that the session ends as in the next bullet,
+  with the same signals and the reason `timeout`. A child that reads on, however slowly, is not
+  ended: it gets every byte the client sent, and then the end of its input. A client that has
+  closed only one of its two streams has not left, and the session waits for the child. A pipe,
+  a socket and a terminal hang up. A regular file has no other end that could: when the client's
+  stdin is one, that the client has left is seen only once the end of the file has been read. A
+  write to the child that has begun is not cut by another ending while the child can read it.
 - The client is gone on both streams: its stdin is at EOF (or has been closed by the proxy,
   see below) and nobody reads the proxy's stdout, which is found without writing, by polling
   `client_out` for hang-up. The child then has `Timings.grace` seconds to exit; after that
@@ -140,10 +145,10 @@ when the session starts.
   line, and the client is not read while it waits. So the end of the client's input is not
   seen then, and the child's stdin stays open, until the line or the server's stream ends, the
   client stops reading or the session is signaled. The same holds while an answer waits for a
-  client that is slow to read. The end of the client's input is not seen either while a write to
-  a child that does not read its stdin waits: see "How a session ends". A line over the cap is
-  never parsed or changed; while a `tools/list` is remembered it may be the answer, so it is
-  counted in `GuardCounts.lists_as_sent`, and the request stays remembered.
+  client that is slow to read. While a write to a child that does not read its stdin waits, the
+  client is not read either, but that it has left is seen: see "How a session ends". A line over
+  the cap is never parsed or changed; while a `tools/list` is remembered it may be the answer,
+  so it is counted in `GuardCounts.lists_as_sent`, and the request stays remembered.
 - The tool list. When a forwarded line is a request whose `method` is exactly `tools/list`,
   with an id that pairing accepts, its id is remembered by kind and value before the line is
   written; at most `MAX_LISTS` are remembered, the oldest forgotten first. While none is
@@ -455,6 +460,19 @@ def _write_all(descriptor: int, data: bytes, stop: threading.Event) -> Written:
     return "ok"
 
 
+def _pipe_holds(descriptor: int) -> int:
+    """How many bytes wait in the pipe whose write end this is, or 0 when that cannot be told.
+    Linux says it to FIONREAD, macOS as the size in `fstat`; the other of the two gives 0."""
+    import fcntl
+    import termios
+
+    try:
+        found = fcntl.ioctl(descriptor, termios.FIONREAD, bytes(4))
+        return max(int.from_bytes(found, sys.byteorder), os.fstat(descriptor).st_size)
+    except OSError:
+        return 0
+
+
 def _parse_line(line: bytes) -> object:
     """What the recorder makes of a raw line: a parsed value, `AMBIGUOUS` or `BLANK`."""
     return parse_message(line)
@@ -516,6 +534,9 @@ class _Relay:
         self.client_eof = threading.Event()
         self.in_closed = threading.Event()
         self.client_gone = threading.Event()
+        # Set by the thread that reads the client, inside a write to the child: the client has
+        # left, and the child has taken nothing for `Timings.grace` since.
+        self.stuck = threading.Event()
         self.out_done = threading.Event()
         self.stop_in = threading.Event()
         self.stop_out = threading.Event()
@@ -600,6 +621,8 @@ class _Relay:
                 signal.signal(number, handler)
 
     def _start(self) -> None:
+        assert self.child.stdin is not None
+        os.set_blocking(self.child.stdin.fileno(), False)  # the proxy's end only: see _to_child
         if self.recorder is not None:
             self.worker = threading.Thread(
                 target=self._work, name="vetlayer-proxy-recorder", daemon=True
@@ -634,7 +657,7 @@ class _Relay:
                     self.client_eof.set()
                     break
                 self._record("client", data)
-                result = _write_all(sink, data, self.stop_in)
+                result = self._to_child(sink, data)
                 if result == "stopped":
                     break
                 if result == "gone":
@@ -653,6 +676,55 @@ class _Relay:
             except OSError:
                 pass
             self.wake.set()
+
+    def _to_child(self, sink: int, data: bytes) -> Written:
+        """Write every byte to the child: "gone" when it has closed its stdin, and "stopped",
+        with nothing written, when the client is not to be read any more.
+
+        A write that has begun goes on after that, for as long as a process of the child's group
+        can read it; "stopped" is then given only once that group has been ended and a process
+        outside it keeps the pipe open and full. While the pipe is full this looks, a few times
+        a second, whether the client has left, and sets `stuck` when it has and the child has
+        taken nothing for `Timings.grace` since. A byte taken at any time counts, also when it
+        does not make room for a write.
+        """
+        if self.stop_in.is_set():
+            return "stopped"
+        view = memoryview(data)
+        held = 0  # bytes in the pipe when it was looked at last
+        since: float | None = None  # the client has been gone, and the pipe untouched, since then
+        while view:
+            try:
+                view = view[os.write(sink, view) :]
+                since = None
+                continue
+            except (BlockingIOError, InterruptedError):
+                pass
+            except OSError:
+                return "gone"
+            if self.stop_out.is_set():
+                return "stopped"
+            before, held = held, _pipe_holds(sink)
+            now = time.monotonic()
+            if held < before or not self._client_left():
+                since = None
+            elif since is None:
+                since = now
+            elif now - since >= self.timings.grace:
+                self.stuck.set()
+                self.wake.set()
+            _wait_writable(sink, 0.1)
+        return "ok"
+
+    def _client_left(self) -> bool:
+        """True when the client has hung up on its stdin, whether or not all it sent has been
+        read, and nobody can read its stdout. Only the thread that reads the client asks, because
+        it is the one that may close `client_in`. A regular file never hangs up."""
+        hung_up = select.POLLHUP | select.POLLERR | getattr(select, "POLLRDHUP", 0)
+        poller = select.poll()
+        # macOS tells of a hang-up only when it is asked for input too.
+        poller.register(self.client_in, select.POLLIN | getattr(select, "POLLRDHUP", 0))
+        return any(events & hung_up for _, events in poller.poll(0)) and self._reader_gone()
 
     def _note_upstream_stdin_closed(self) -> None:
         """Queue the note that the upstream closed its stdin, in order with the lines."""
@@ -864,14 +936,17 @@ class _Relay:
             ended = self.client_eof.is_set() or self.in_closed.is_set()
             if ended and self._reader_gone():
                 return self._conclude(stop_reading=False)
+            if self.stuck.is_set():
+                return self._conclude(stop_reading=False, grace=0.0)
             self.wake.wait(POLL)
             self.wake.clear()
 
-    def _conclude(self, *, stop_reading: bool) -> int:
-        """The client is gone or the child's output has ended: give the child its grace."""
+    def _conclude(self, *, stop_reading: bool, grace: float | None = None) -> int:
+        """The client is gone or the child's output has ended: give the child its grace, or
+        what is left of it."""
         if stop_reading:
             self._stop_input()
-        deadline = time.monotonic() + self.timings.grace
+        deadline = time.monotonic() + (self.timings.grace if grace is None else grace)
         while self.child.poll() is None:
             if self.signals:
                 return self._signalled()
@@ -1145,7 +1220,7 @@ class _GuardedRelay(_Relay):
             self._hand_over(line, target, data)
             self.counted = self.drops["client"] != drops
             if target == "upstream":
-                result = _write_all(sink, data, self.stop_in)
+                result = self._to_child(sink, data)
                 if result == "gone":
                     self._note_upstream_stdin_closed()
                     self.in_closed.set()

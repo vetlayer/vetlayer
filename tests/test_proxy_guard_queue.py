@@ -209,6 +209,9 @@ def test_a_line_is_queued_before_anything_it_causes_is_written(relay, monkeypatc
         return "ok"
 
     monkeypatch.setattr(stdio, "_write_all", write_all)
+    monkeypatch.setattr(
+        stdio._Relay, "_to_child", lambda _, sink, data: write_all(sink, data, None)
+    )
     server, client = -1, relay.client_out
 
     def send(message: dict) -> None:
