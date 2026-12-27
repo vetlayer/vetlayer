@@ -16,7 +16,7 @@ from test_report_hostile import LOOSE
 
 from vetlayer import guard as guard_module
 from vetlayer import report as report_module
-from vetlayer.index import OTHER, SCHEMA_VERSION, open_index, reindex
+from vetlayer.index import MAX_COUNT, OTHER, SCHEMA_VERSION, open_index, reindex
 from vetlayer.report import (
     GUARD_CAUSE_MEANINGS,
     SENTENCES,
@@ -185,6 +185,20 @@ def test_a_count_of_guard_other_that_is_no_plain_count_leaves_the_row_out(tmp_pa
     path = loose(tmp_path / "index.db", sessions=[("s1", 1)], others=[("s1", "used", count)])
     data, skipped = of(path)
     assert skipped == 1 and data["guard"]["refused_outside_calls"] == []
+
+
+def test_the_sum_of_the_counts_of_a_cause_stays_a_plain_count(tmp_path):
+    path = loose(
+        tmp_path / "index.db",
+        sessions=[("s1", 1), ("s2", 1)],
+        others=[("s1", "used", MAX_COUNT), ("s2", "used", MAX_COUNT), ("s2", "cap", 1)],
+    )
+    data, skipped = of(path)
+    assert skipped == 0
+    assert data["guard"]["refused_outside_calls"] == [
+        {"cause": "used", "count": MAX_COUNT},
+        {"cause": "cap", "count": 1},
+    ]
 
 
 def test_a_row_of_guard_other_without_a_session_row_is_a_left_out_row(tmp_path):
