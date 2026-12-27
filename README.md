@@ -2,27 +2,40 @@
 
 The vetting layer for MCP servers.
 
-- `vetlayer lint` grades your server's tool definitions against a published set of design rules.
-- `vetlayer proxy` records every agent session as a replayable trajectory; `vetlayer report` shows per-tool usage, error rates and outcomes.
-- `vetlayer guard` holds write operations until a person confirms them.
+VetLayer reads the list of tools an MCP server offers (names, descriptions, parameters), checks it against a published set of design rules, and says what to change. It checks one server or a whole list of them, and it never calls a tool.
 
-Everything runs on your machine. Nothing leaves it. The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, VetLayer configures none, and nothing is sent.
+Everything runs on your machine. VetLayer sends no telemetry. It connects only to the servers you name, with one exception: a scan in which 20 servers in a row cannot be reached may also connect to two public hosts, to check this machine's own connection (see [Scanning many servers](https://github.com/vetlayer/vetlayer/blob/main/README.md#scanning-many-servers)). The `mcp` SDK depends on `opentelemetry-api`, which is the API package only; no SDK or exporter is installed, and VetLayer configures none.
+
+## What 0.1.0 has
+
+- `vetlayer lint` grades one server's tool definitions against the design rules. It runs nine of the fourteen rules, the ones that need only a tool list.
+- `vetlayer scan` lints every server in a file and keeps a summary of the results.
+
+Not released yet:
+
+- recording an agent's sessions through a proxy
+- a report over the recordings
+- holding writes until a person confirms them
+
+The code for these is in the package behind hidden commands; it is unfinished and unsupported, and will change.
 
 ## Install
 
-VetLayer is not on PyPI yet. It needs Python 3.12 or later. There are two ways to get it from the public repository.
+VetLayer needs Python 3.12 or later. There are two ways to get it.
 
-The first runs it with uv, without installing it:
-
-```
-uvx --from git+https://github.com/vetlayer/vetlayer vetlayer --version
-```
-
-The second installs the `vetlayer` command into the current environment:
+The first installs the `vetlayer` command into the current environment:
 
 ```
-pip install git+https://github.com/vetlayer/vetlayer
+pip install vetlayer
 ```
+
+The second runs it with uv, without installing it:
+
+```
+uvx vetlayer --version
+```
+
+With uv, put `uvx` in front of each command below.
 
 ## Lint a server
 
@@ -40,9 +53,9 @@ vetlayer lint --url https://your-server.example/mcp --header "Authorization: Bea
 vetlayer lint --file tools-list.json
 ```
 
-The exit code is 1 when a finding is critical and otherwise 0; `--fail-on warning` makes a warning count too. The exit code is 2 when the server or file cannot be read, when the command line is wrong (an unknown option, two sources, or `--verbose` with another format), when the `--output` file cannot be written, and when a `--url` server's reply repeats a `--header` value (nothing is printed or written then). The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
+The exit code is 1 when a finding is critical and otherwise 0; `--fail-on warning` makes a warning count too. The exit code is 2 when the server or file cannot be read, when the command line is wrong (an unknown option, two sources, or `--verbose` with another format), when the `--output` file cannot be written, and when a `--url` server's reply repeats a checked `--header` value (one under a name such as `Authorization`, or one of 12 characters or more); nothing is printed or written in that last case. The default output is text. `--format json`, `markdown` or `html` prints that format instead, and `--output` writes the report to a file. `--verbose` adds the rules that were not run and what each needs; it applies to the text format only.
 
-The text output has one group per rule that found something, in rule order, and a closing line with the totals and the exit code. This is a shortened sample from the bike shop in `examples/bikeshop/` (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
+The text output has one group per rule that found something, in rule order, and a closing line with the totals and the exit code. This is a shortened sample from the invented bike shop in the repository's [`examples/bikeshop/`](https://github.com/vetlayer/vetlayer/tree/main/examples/bikeshop) (`vetlayer lint --stdio "python examples/bikeshop/server.py"` from a clone); the `...` lines stand for lines left out:
 
 ```
 bikeshop: 9 tools
@@ -57,13 +70,13 @@ The fourteen rules are explained in the post at https://vetlayer.dev/posts/desig
 
 ## Three real reports
 
-`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](docs/examples/README.md#the-keys). These are the reports as the tool printed them, with two changes made afterwards: the wording of some findings was changed in the saved files, and Linear's report was recomputed from its saved tool list under newer rules, which took out three R11 warnings (see [docs/examples/README.md](docs/examples/README.md#how-they-were-made)). The servers were not contacted again.
+`vetlayer lint` was run against three public MCP servers on 2026-12-23. Each run used a key with the narrowest scope the vendor's dashboard offered. A lint run connects, asks for the tool list and disconnects. It never calls a tool. The exact request sequence is in [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#the-keys). These are the reports as the tool printed them, with two changes made afterwards: the wording of some findings was changed in the saved files, and Linear's report was recomputed from its saved tool list under newer rules, which took out three R11 warnings (see [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md#how-they-were-made)). The servers were not contacted again.
 
 | Server | Tools | Critical | Warning | Report |
 | --- | --- | --- | --- | --- |
-| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 18 | 47 | [Markdown](docs/examples/api.githubcopilot.com/report.md), [JSON](docs/examples/api.githubcopilot.com/report.json) |
-| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 172 | [Markdown](docs/examples/mcp.linear.app/report.md), [JSON](docs/examples/mcp.linear.app/report.json) |
-| Stripe, `https://mcp.stripe.com` | 11 | 1 | 8 | [Markdown](docs/examples/mcp.stripe.com/report.md), [JSON](docs/examples/mcp.stripe.com/report.json) |
+| GitHub, `https://api.githubcopilot.com/mcp/` | 47 | 18 | 47 | [Markdown](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/api.githubcopilot.com/report.md), [JSON](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/api.githubcopilot.com/report.json) |
+| Linear, `https://mcp.linear.app/mcp` | 139 | 94 | 172 | [Markdown](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.linear.app/report.md), [JSON](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.linear.app/report.json) |
+| Stripe, `https://mcp.stripe.com` | 11 | 1 | 8 | [Markdown](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.stripe.com/report.md), [JSON](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/mcp.stripe.com/report.json) |
 
 Every finding below is about the tool definitions a server lists (names, descriptions, parameters), not about what happens when a tool is called.
 
@@ -73,7 +86,7 @@ Every finding below is about the tool definitions a server lists (names, descrip
 
 **Stripe.** The server lists 11 tools, inside the budget of 25, and this is the shortest report of the three. `stripe_api_write` has a confirmation parameter, so the single critical finding is `send_stripe_feedback`, whose definition has none and no propose/confirm tool. The 8 warnings include 2 tools that take a free-form `parameters` object, `stripe_api_read` and `stripe_api_write`, and 2 descriptions under 20 words.
 
-How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](docs/examples/README.md).
+How the reports were made, how to reproduce them, and what a lint report cannot see are in [docs/examples/README.md](https://github.com/vetlayer/vetlayer/blob/main/docs/examples/README.md).
 
 ## Scanning many servers
 
@@ -130,8 +143,6 @@ If 20 results in a row never reached their server (`unreachable`, whether no con
 
 Every 500 results of a run, and once more at the end, one line goes to stderr, for example `500 of 53444 done in this run: 280 ok, 170 auth_required, 30 unreachable, 1 compressed, 19 error; 0:02:15 elapsed`. The last line on stdout counts every row of `summary.csv`, earlier runs included, and says how many this run added: `3000 servers: 1694 ok, 998 auth_required, 91 unreachable, 2 compressed, 215 error (1200 in this run)`.
 
-`servers.yaml` in this repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry.
-
-Status: pre-release. The design rules are published first; the tools follow. Watch this repository or check back in early 2027. `vetlayer lint` and `vetlayer scan` work today; `vetlayer proxy`, `vetlayer report` and `vetlayer guard` are not built yet.
+[`servers.yaml`](https://github.com/vetlayer/vetlayer/blob/main/servers.yaml) in the repository is a starting list. Its comments also explain how to scan the servers in the public MCP registry; that uses a script from the repository, so it needs a clone.
 
 License: Apache 2.0.

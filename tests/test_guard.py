@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import re
+import signal
 import time
 import unicodedata
 
@@ -1508,6 +1509,37 @@ def test_what_the_module_says_the_guard_does_not_follow_is_so():
     assert_forwarded(accent.decide(call("caf_run", ARGS)))
     assert_forwarded(accent.decide(call("caf?_run", ARGS)))
     assert_refused(accent.decide(call("cafe_run", ARGS)), "lookalike")
+
+
+@pytest.mark.parametrize(
+    ("sent", "shown"),
+    [
+        ("9007199254740993", "9007199254740993"),
+        ("-123456789012345678901234567890", "-123456789012345678901234567890"),
+        ("9007199254740993.0", "9007199254740992.0"),
+        ("0.1000000000000000055511151231257827", "0.1"),
+        ("1e3", "1000.0"),
+    ],
+)
+def test_a_number_is_shown_as_the_confirmed_call_carries_it(sent, shown):
+    """A whole number digit for digit, and one with a fraction or an exponent as the double it
+    is read as. What a server makes of a whole number no double holds is a limit the module
+    names."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+
+    def line(token: str) -> bytes:
+        head = '{"jsonrpc":"2.0","id":1,"method":"tools/call",'
+        params = '"params":{"name":"delete_ticket","arguments":{"ticket_id":'
+        return (head + params + sent + token + "}}}\n").encode()
+
+    answer = made.decide_line(line(""), 65536)
+    assert answer.guard == "held"
+    text = answer.message["result"]["content"][0]["text"]
+    assert '"ticket_id": ' + shown + "\n" in text
+    confirmed = made.decide_line(line(',"confirm_token":"' + tokens.token(0) + '"'), 65536)
+    assert confirmed.guard == "confirmed"
+    assert confirmed.line.endswith(('"arguments":{"ticket_id":' + shown + "}}}\n").encode())
 
 
 def test_what_the_refusal_says_of_an_argument_name_is_so():
@@ -3417,6 +3449,7 @@ def test_the_specification_states_its_limits():
         "An argument name, or a name in printable ASCII, of nothing but characters that fold away",
         "a message of any method, a response included, with a top-level key outside printable",
         "decodes percent signs or paths",
+        "may act on a neighbor of a whole number beyond 2**53 - 1",
         "on one event loop holds up all of them",
         "A tool name is compared more widely than a key",
         "a server may match names loosely",
@@ -3527,6 +3560,24 @@ def nested(depth: int, inner: object) -> object:
     return value
 
 
+@pytest.fixture
+def ends():
+    """Fails the test after five seconds of CPU time, however slow the machine is. A guard that
+    follows a container that holds itself would never end, and would fill the memory."""
+
+    def stop(number: int, frame: object) -> None:
+        pytest.fail("the guard follows a container that holds itself")  # no `Exception`
+
+    before = signal.signal(signal.SIGPROF, stop)
+    signal.setitimer(signal.ITIMER_PROF, 5)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        signal.signal(signal.SIGPROF, before)
+
+
+@pytest.mark.usefixtures("ends")
 def test_a_list_that_holds_itself_is_dropped_and_does_not_hang_the_guard():
     made = make()
     loop: list[object] = [{"jsonrpc": "2.0", "id": 1, "method": "ping"}]
@@ -3544,6 +3595,7 @@ def test_a_very_deep_batch_is_read_without_recursion():
     assert_dropped(made.decide(nested(200_000, call("get_tickets"))), "unreadable")
 
 
+@pytest.mark.usefixtures("ends")
 def test_arguments_that_hold_themselves_are_unreadable_and_too_deep_ones_the_internal_refusal():
     tokens = Tokens()
     made = make(tokens=tokens)

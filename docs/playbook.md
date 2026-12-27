@@ -1,6 +1,8 @@
 # Playbooks
 
-A playbook is a Markdown file that tells an agent how to do one job with a server's tools. `vetlayer playbook test` checks one against the server's tool list and, if you have recordings, against what agents did. It is a hidden command and may change. It never calls a tool.
+`vetlayer playbook test` is not released yet and may change.
+
+A playbook is a Markdown file that tells an agent how to do one job with a server's tools. `vetlayer playbook test` checks one against the server's tool list and, if you have recordings, against what agents did. It is a hidden command. It never calls a tool.
 
 ## The file
 
