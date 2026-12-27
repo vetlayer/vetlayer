@@ -152,7 +152,7 @@ class Held:
 
     # The end
 
-    def ends(self) -> Outcome:
+    def ends(self, failures: int = 0) -> Outcome:
         """Wait for the end of the session, and check that nothing of it is left."""
         self.runner.join(BOUND)
         assert not self.runner.is_alive(), "the session did not end"
@@ -164,7 +164,7 @@ class Held:
             BOUND,
             "the proxy's threads to end",
         )
-        assert self.outcome is not None and self.outcome.failures == 0
+        assert self.outcome is not None and self.outcome.failures == failures
         return self.outcome
 
     @property
@@ -377,3 +377,36 @@ def test_a_server_that_closes_its_stdin_ends_a_write_that_waits(held):
     assert session.ends().code == 0
     with pytest.raises(BrokenPipeError):
         os.write(session.open["in_w"], b"x")
+
+
+# The thread that reads the client fails
+
+
+class Interrupt(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("fault", [RuntimeError, Interrupt])
+def test_a_fault_in_the_thread_that_reads_the_client_does_not_keep_the_session(
+    held, monkeypatch, fault
+):
+    """Nothing reads the client after it. The server does not end at the end of its input."""
+
+    def fails(*_):
+        raise fault
+
+    seen = []
+    with monkeypatch.context() as patched:
+        patched.setattr(threading, "excepthook", lambda args: seen.append(args.exc_type))
+        session = held("wait:go", "read", "stay")
+        patched.setattr(stdio._Relay, "_to_child", fails)
+        os.write(session.open["in_w"], line(ping(1)))
+        reader, _ = session.relay.threads
+        wait_until(lambda: not reader.is_alive(), BOUND, "the thread to end")
+        session.let("go")
+        session.leave()
+        outcome = session.ends(failures=1 if fault is RuntimeError else 0)
+    assert outcome.code == 128 + signal.SIGTERM
+    assert session.reason == "timeout"
+    assert session.received == b""
+    assert seen == ([Interrupt] if fault is Interrupt else [])
