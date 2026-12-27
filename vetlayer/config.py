@@ -71,13 +71,17 @@ Requiring the guard. With `--require-guard`, the proxy also stops, with exit cod
 it starts the upstream or records anything, when there is no file, when the file has no
 `[guard]` table, and when `[guard]` lists no tools, whatever else it sets. A file that is refused
 for what it holds is refused with the sentence for that. With a tool in the list the option
-changes nothing. It requires that some tool is guarded, not which one. Where the option stands
-as a word of the value of `--dir`, the proxy stops too, since the option would be lost there.
-It stops as well where the option is a word of the `--stdio` command, split as the proxy splits
-it, since it would go to the upstream: `--stdio "server --require-guard"` never starts. Only whole
-words are looked at, without characters that cannot be shown and without white space at either end:
-in `sh -c 'server --require-guard'` the quoted argument is one word, so that command starts, and
-the option in it requires nothing of this proxy.
+changes nothing. It requires that some tool is guarded, not which one.
+
+The proxy stops too where the option is a word of the value of `--dir` or of the `--stdio`
+command, since it would require nothing there: `--stdio "server --require-guard"` never starts.
+White space separates words, a no-break space as well as an ordinary one, and a word is read
+without the characters that cannot be shown. The option is not seen, and requires nothing, in a
+longer word that is kept together by one of these:
+
+- Quotes or a backslash in the `--stdio` command, which keep a space, a tab or a line end inside
+  the word, as in `sh -c 'server --require-guard'`.
+- A character that shows as a blank and is not white space, such as U+3164.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an

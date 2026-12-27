@@ -353,6 +353,14 @@ INSIDE = [
     f"{SERVER} \f{OPTION}",
     f"{SERVER} \\\n{OPTION}",
     f"{SERVER} \\\n{OPTION}=true",
+    # White space that the splitter does not know, as the only thing between two words.
+    f"{SERVER} x\u00a0{OPTION}",
+    f"{SERVER} x\u00a0{OPTION}=true",
+    f"{SERVER} x\u202f{OPTION}",
+    f"{SERVER} x\u3000{OPTION}",
+    f"{SERVER} x\f{OPTION}",
+    f"{SERVER} {OPTION}\u00a0x",
+    f"{SERVER} x\u00a0\u200b{OPTION}",
     # With a character that cannot be seen, alone and next to white space.
     f"{SERVER} \u200b{OPTION}",
     f"{SERVER} {OPTION}\u200b",
@@ -367,7 +375,7 @@ INSIDE = [
     f"https://{SECRET}.example/mcp {OPTION}",
     f"'' {OPTION}",
 ]
-# Server commands of which no word is the option, though one holds its text.
+# Server commands of which no word is the option, though one holds its text or white space.
 NOT_THE_OPTION = [
     f"{SERVER} {OPTION}-x",
     f"{SERVER} x{OPTION}",
@@ -375,6 +383,7 @@ NOT_THE_OPTION = [
     f"{SERVER} ./\u200b{OPTION}",
     f"{SERVER} --x={OPTION}",
     f"{SERVER} 'a {OPTION}'",
+    f"{SERVER} x\u00a0y\u3000z",
     f"sh -c 'exec \"$@\" {OPTION}' sh {SERVER}",
 ]
 USAGE_REFUSED = [
@@ -482,6 +491,12 @@ def test_a_command_without_the_option_is_started_word_for_word(tmp_path, starts,
     command = command.replace(SERVER, "server word")
     invoke(tmp_path, BIKE_SHOP, OPTION, command=command)
     assert starts == [shlex.split(command)]
+
+
+def test_limit_a_blank_that_is_not_white_space_hides_the_option(tmp_path):
+    # U+3164 shows as a blank and is a letter to Unicode: it does not stand between two words.
+    done, started = give(tmp_path, ["--stdio", f"{SERVER} x\u3164{OPTION}"])
+    assert started and (done.returncode, done.stdout, done.stderr) == (0, LINE, b"")
 
 
 def test_a_command_that_cannot_be_split_keeps_its_refusal(tmp_path, starts):

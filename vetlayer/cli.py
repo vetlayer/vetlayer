@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 from collections import Counter
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -644,22 +645,23 @@ def _refuse(key: str) -> typer.Exit:
 
 
 REQUIRE_GUARD = "--require-guard"
+# White space that `shlex` does not split at, such as a no-break space.
+_OTHER_SPACE = re.compile(r"[^\S \t\r\n]+")
 
 
 def _swallowed(words: list[str]) -> bool:
     """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of the
-    value of another option, where it would require nothing. Characters that `cannot_be_shown`,
-    then white space at either end of a word, are left out: a paste may bring the first, and
-    `shlex` keeps some of the second, such as a no-break space."""
+    value of another option, where it would require nothing. What counts as a word is in
+    "Requiring the guard" in `vetlayer.config`."""
     shown = ("".join(char for char in word if not cannot_be_shown(char)) for word in words)
     return any(word.strip().partition("=")[0] == REQUIRE_GUARD for word in shown)
 
 
 def _command_words(command: str) -> list[str]:
-    """The words of a `--stdio` command; none for one that cannot be split, which
-    `parse_command` refuses."""
+    """The words of a `--stdio` command, split again at `_OTHER_SPACE`; none for a command that
+    cannot be split, which `parse_command` refuses."""
     try:
-        return split_command(command)
+        return [part for word in split_command(command) for part in _OTHER_SPACE.split(word)]
     except SurfaceError:
         return []
 
