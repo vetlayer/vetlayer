@@ -1,13 +1,14 @@
 """`vetlayer proxy --require-guard`: the option starts nothing when the config file guards no tool,
 and changes nothing when it guards one; and what comes of the option in the places listed here."""
 
+import os
 import shlex
 import subprocess
 import sys
 
 import pytest
 from guard_proxy_support import held_token
-from proxy_support import WAIT
+from proxy_support import WAIT, kill_pid_file
 from test_cli import plain_env
 from test_config import PREFIX, REFUSED, SECRET, put
 from test_config_guard import ALL_SENTENCES, BIKE_SHOP, GUARD_REFUSED, guard, marked
@@ -315,6 +316,13 @@ DIR_REFUSED = [
     ["--dir", f" {OPTION}", *STDIO],
     ["--dir", f"{OPTION} --stdio x", *STDIO],
     ["--dir", f"d\t{OPTION}=true", *STDIO],
+    # With a character that cannot be seen, as a paste from a page may leave it.
+    ["--dir", f"\u200b{OPTION}", *STDIO],
+    ["--dir", f"{OPTION}\u200b", *STDIO],
+    ["--dir", "--require\u200b-guard", *STDIO],
+    ["--dir", f"\ufeff{OPTION}", *STDIO],
+    ["--dir", f"\u200b{OPTION}\u200b=true", *STDIO],
+    ["--dir", f"d \u200b{OPTION}", *STDIO],
 ]
 # Server commands of which one word, as the shell quoting splits them, is the option.
 INSIDE = [
@@ -345,6 +353,13 @@ INSIDE = [
     f"{SERVER} \f{OPTION}",
     f"{SERVER} \\\n{OPTION}",
     f"{SERVER} \\\n{OPTION}=true",
+    # With a character that cannot be seen, alone and next to white space.
+    f"{SERVER} \u200b{OPTION}",
+    f"{SERVER} {OPTION}\u200b",
+    f"{SERVER} --require\u200b-guard",
+    f"{SERVER} \ufeff{OPTION}",
+    f"{SERVER} \u200b{OPTION}\u200b=true",
+    f"{SERVER} \u200b\u00a0{OPTION}",
     # `#` starts no comment for the splitter, so what follows it would go to the server.
     f"{SERVER} # {OPTION}",
     # The first word is one that no command may have.
@@ -357,6 +372,7 @@ NOT_THE_OPTION = [
     f"{SERVER} {OPTION}-x",
     f"{SERVER} x{OPTION}",
     f"{SERVER} ./{OPTION}",
+    f"{SERVER} ./\u200b{OPTION}",
     f"{SERVER} --x={OPTION}",
     f"{SERVER} 'a {OPTION}'",
     f"sh -c 'exec \"$@\" {OPTION}' sh {SERVER}",
@@ -490,18 +506,24 @@ def test_an_option_the_parser_refuses_starts_nothing_and_repeats_no_value(tmp_pa
 
 
 def test_the_option_before_the_command_name_starts_nothing(tmp_path):
-    done = subprocess.run(
-        [sys.executable, "-m", "vetlayer", OPTION, "proxy", "--stdio", command_for("echo")],
-        input=LINE,
-        capture_output=True,
-        timeout=WAIT,
-    )
+    pid = tmp_path / "upstream.pid"
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "vetlayer", OPTION, "proxy", "--stdio", command_for("echo")],
+            input=LINE,
+            capture_output=True,
+            env={**os.environ, "PROXY_PID_FILE": str(pid)},
+            timeout=WAIT,
+        )
+    finally:
+        kill_pid_file(pid)
+    assert not pid.exists(), "the server was started"
     assert (done.returncode, done.stdout) == (2, b"")
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_folder_whose_path_only_holds_the_name_of_the_option_is_a_folder(tmp_path):
-    folder = f"./{OPTION}"
+@pytest.mark.parametrize("folder", [f"./{OPTION}", f"./\u200b{OPTION}"])
+def test_a_folder_whose_path_only_holds_the_name_of_the_option_is_a_folder(tmp_path, folder):
     done, started = give(tmp_path, ["--dir", folder, *STDIO])
     assert started and (done.returncode, done.stdout, done.stderr) == (0, LINE, b"")
     done, _ = give(tmp_path, ["--dir", folder, OPTION, *STDIO])

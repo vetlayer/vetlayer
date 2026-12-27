@@ -15,6 +15,7 @@ import typer
 from vetlayer import __version__
 from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
+from vetlayer.guard import cannot_be_shown
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
 from vetlayer.playbook import (
@@ -647,9 +648,11 @@ REQUIRE_GUARD = "--require-guard"
 
 def _swallowed(words: list[str]) -> bool:
     """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of the
-    value of another option, where it would require nothing. White space at either end of a word
-    is left out: `shlex` keeps some, such as a no-break space."""
-    return any(word.strip().partition("=")[0] == REQUIRE_GUARD for word in words)
+    value of another option, where it would require nothing. Characters that `cannot_be_shown`,
+    then white space at either end of a word, are left out: a paste may bring the first, and
+    `shlex` keeps some of the second, such as a no-break space."""
+    shown = ("".join(char for char in word if not cannot_be_shown(char)) for word in words)
+    return any(word.strip().partition("=")[0] == REQUIRE_GUARD for word in shown)
 
 
 def _command_words(command: str) -> list[str]:
