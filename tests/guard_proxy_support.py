@@ -123,6 +123,7 @@ class Spy:
         self.writes: list[tuple[bytes, int]] = []
         self.client_out: int | None = None
         real_write, real_record = stdio._write_all, stdio._Relay._record
+        real_seen = stdio._GuardedRelay._seen
         real_decide = Guard.decide_line
         spy = self
 
@@ -131,10 +132,12 @@ class Spy:
                 spy.writes.append((bytes(data), spy.read))
             return real_write(descriptor, data, stop)
 
+        def seen(relay, data):
+            spy.read += len(data)
+            return real_seen(relay, data)
+
         def record(relay, sender, data):
-            if sender == "client":
-                spy.read += len(data)
-            else:
+            if sender == "server":
                 spy.served += len(data)
             return real_record(relay, sender, data)
 
@@ -146,6 +149,7 @@ class Spy:
 
         monkeypatch.setattr(stdio, "_write_all", write_all)
         monkeypatch.setattr(stdio._Relay, "_record", record)
+        monkeypatch.setattr(stdio._GuardedRelay, "_seen", seen)
         monkeypatch.setattr(Guard, "decide_line", decide_line)
 
     def has_read(self, count: int) -> bool:
@@ -402,3 +406,16 @@ class Session:
         if compare_out:
             assert self.out == b"".join(self.shown)
         return self.outcome
+
+
+def recorded(session: Session) -> list[dict]:
+    """The events of a finished session, without the `guard` event. It is checked here: a
+    session with guarded tools has one, right after `session_start` and with their names, and
+    any other session has none."""
+    (path,) = (session.directory / "sessions").glob("*.jsonl")
+    events = [json.loads(text) for text in path.read_text().splitlines() if text]
+    guard = session.options["guard"]
+    names = [] if guard is None else sorted(guard.tools)  # type: ignore[attr-defined]
+    found = [(place, event) for place, event in enumerate(events) if event["kind"] == "guard"]
+    assert [(place, event["tools"]) for place, event in found] == ([(1, names)] if names else [])
+    return [event for event in events if event["kind"] != "guard"]

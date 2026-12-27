@@ -40,6 +40,43 @@ def test_a_prefix_is_not_enough():
     assert followed(("a", "b", "c"), calls(s1=["a", "b"])) == (0, 1)
 
 
+def decided(*steps):
+    """The calls of one session, each `(tool, what the guard decided)`."""
+    for seq, (tool, word) in enumerate(steps):
+        yield Call("s1", seq, tool, 1, None, None, word, None, True)
+
+
+def test_a_held_call_and_the_call_that_confirms_it_are_one_step():
+    steps = [("a", "held"), ("a", "confirmed"), ("b", None)]
+    assert followed(("a", "b"), decided(*steps)) == (1, 1)
+    assert followed(("a", "a", "b"), decided(*steps)) == (0, 1)
+
+
+def test_the_step_is_where_the_call_was_confirmed():
+    steps = [("a", "held"), ("b", None), ("a", "confirmed")]
+    assert followed(("a", "b"), decided(*steps)) == (0, 1)
+    assert followed(("b", "a"), decided(*steps)) == (1, 1)
+
+
+@pytest.mark.parametrize("word", ["held", "refused"])
+def test_a_call_that_was_not_passed_on_is_no_step_and_its_session_counts(word):
+    assert followed(("a", "b"), decided(("a", word), ("b", None))) == (0, 1)
+    assert followed(("a",), decided(("a", word))) == (0, 1)
+
+
+def test_the_guarded_sessions_of_the_shop_are_counted_by_the_calls_that_were_passed_on(tmp_path):
+    shutil.copytree(SESSIONS.parent / "bikeshop_guard", tmp_path / "rec")
+
+    def count(*tools):
+        return count_followed(tmp_path / "rec", tools)[:2]
+
+    assert count("get_ticket_by_id", "delete_ticket") == (1, 3)
+    assert count("delete_ticket") == (2, 3)
+    assert count("delete_ticket", "delete_ticket") == (0, 3)
+    assert count("post_tickets") == (0, 3)
+    assert count("delete_ticket", "post_ticket_comments") == (1, 3)
+
+
 def test_no_calls_is_no_sessions():
     assert followed(("a",), iter(())) == (0, 0)
 

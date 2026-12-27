@@ -57,6 +57,8 @@ def test_the_session_row(tmp_path):
         "pairing_stopped_server": None,
         "responses": len(session.of_kind("response")),
         "unpaired": 0,
+        "guard": 0,
+        "tool_lists": 2,
     }
 
 
@@ -88,7 +90,7 @@ def test_the_calls_rows(tmp_path):
         assert row["seq"] == request["seq"]
         assert row["t"] == request["t"]
         assert row["args_hash"] == request.get("args_hash")
-        assert row["guarded"] is None and row["confirmed"] is None
+        assert row["guarded"] == 0 and row["confirmed"] is None
     assert (read["ok"], read["ms"], read["error_code"], read["is_write"]) == (1, 123, None, 0)
     assert read["bytes"] == event_of(session, "response", "search_tickets")["bytes"]
     assert (write["ok"], write["ms"], write["error_code"], write["is_write"]) == (0, 50, -32000, 1)
@@ -284,6 +286,8 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "pairing_stopped_server",
             "responses",
             "unpaired",
+            "guard",
+            "tool_lists",
         ],
         "calls": [
             "session",
@@ -296,6 +300,8 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "is_write",
             "guarded",
             "confirmed",
+            "guard",
+            "guard_cause",
             "args_hash",
             "t",
         ],

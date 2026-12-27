@@ -45,7 +45,9 @@ characters of other categories that show as nothing or as a blank, such as the H
 the variation selectors and the blank Braille pattern. A letter of another script that looks like
 a Latin one is not refused: `d<U+0435>lete_ticket`, with a Cyrillic letter for the first `e`, guards
 the tool of exactly that name, and `delete_ticket`, the tool a person reads there, passes unguarded
-and without a refusal. No message says so; a search of the file for characters outside ASCII finds
+and without a refusal. Only `vetlayer report` shows a sign of it, for a session with a recorded
+tool list: its section 9 counts the name among those no list names, with `?` for the letter
+(`\\u0435` in JSON); a search of the file for characters outside ASCII finds
 the letter, unless it is written as an escape, which a person sees. A space inside a name is part of
 the name. The list has no wildcard: an entry that is `*`, which in `keep` stands for every tool, is
 refused. `expires_s` is an integer from 30 to 3600 and `max_calls` an integer from 1 to
@@ -89,9 +91,9 @@ a proxy started in another folder reads another file, and one started in a folde
 prepared reads their file; it never runs a command from it.
 
 There is no key that turns redaction off. An argument value, a structured result value and an error
-message are written only where `keep` names them. Some other text is written without a `keep` entry,
-such as tool names, declared property names and the names and versions of the client and the server;
-the doors in `vetlayer.record` list all of it.
+message are written only where `keep` names them. Some other text of the client, the server or this
+file is written without a `keep` entry, such as tool names, declared property names and the names
+and versions of the client and the server; the docstring of `vetlayer.record` lists all of it.
 
 Refusals are the fixed sentences of `CONFIG_ERRORS` and, for the `[guard]` table, of
 `GUARD_CONFIG_ERRORS`. They may name the tables and keys of this format, the `[upstream]` table

@@ -562,9 +562,26 @@ def redeclared(path, declaration):
         connection.close()
 
 
+def guard_rows(path, sids):
+    """The guard on in each session of `sids`, with a tool list, one line refused outside the
+    calls and one guarded tool that is not listed, both told apart by the session."""
+    connection = sqlite3.connect(path)
+    try:
+        for sid, cause, name in zip(sids, ("used", "cap", "expired"), "xyz", strict=True):
+            connection.execute("UPDATE sessions SET guard = 1, tool_lists = 1 WHERE id = ?", (sid,))
+            connection.execute("INSERT INTO guard_other VALUES (?, ?, 1)", (sid, cause))
+            connection.execute(
+                "INSERT INTO guarded_tools VALUES (?, ?, 0)", (sid, f"{name}_retired")
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def declared_source(tmp_path, kind, clients, client):
     path = hand_index(tmp_path / f"declared-{kind}.db", **tables())
     set_clients(path, clients)
+    guard_rows(path, (A1, A2, B))
     redeclared(path, DECLARATIONS[kind])
     connection = sqlite3.connect(path)
     OPENED.append(connection)
@@ -591,6 +608,38 @@ def test_the_declaration_of_the_column_cannot_widen_the_match(tmp_path, kind, ot
     assert {row["tool"] for row in data["tools"]} == {"a_put", "a_get"}
     assert data["totals"]["tool_calls"] == 9
     assert data["never_called"]["tools"] == ["a_other", "a_unused"]
+    guard = data["guard"]
+    assert guard["sessions"] == 2
+    assert [row["cause"] for row in guard["refused_outside_calls"]] == ["cap", "used"]
+    named = [row["tool"] for row in guard["guarded_not_listed"]["tools"]]
+    assert named == ["x_retired", "y_retired"]
+
+
+def test_a_client_of_another_type_is_not_matched_beside_a_session_that_is(tmp_path):
+    """A schema written over the file can say INTEGER over a stored text: SQLite then finds the
+    number 7 and the text "7" equal to the client "7", and only the text is a recorded name."""
+    path = hand_index(tmp_path / "mixed.db", **tables())
+    guard_rows(path, (A1, A2, B))
+    redeclared(path, "client")
+    set_clients(path, {A1: 7, A2: "7", B: "beta"})
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA writable_schema = ON")
+    connection.execute(
+        "UPDATE sqlite_master SET sql = replace(sql, ' client,', ' client INTEGER,')"
+        " WHERE name = 'sessions'"
+    )
+    connection.commit()
+    connection.close()
+    connection = sqlite3.connect(path)
+    OPENED.append(connection)
+    stored = connection.execute(
+        "SELECT id, typeof(client) FROM sessions WHERE client = '7' ORDER BY id"
+    )
+    assert stored.fetchall() == [(A1, "integer"), (A2, "text")]
+    data = build_data(Source(connection, None, "7"), "/x")
+    assert data["totals"]["sessions"] == data["guard"]["sessions"] == 1
+    assert data["guard"]["refused_outside_calls"] == [{"cause": "cap", "count": 1}]
+    assert data["guard"]["guarded_not_listed"]["tools"] == [{"tool": "y_retired", "sessions": 1}]
 
 
 def test_an_integer_client_is_left_out_by_the_count_and_never_matched(tmp_path):

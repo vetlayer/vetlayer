@@ -12,7 +12,7 @@ import re
 import sqlite3
 import stat
 from bisect import bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -328,17 +328,21 @@ def _listable(name: str) -> bool:
 
 
 class Counted(NamedTuple):
-    """`following` of `total` sessions, and `skipped` index rows that could not be used."""
+    """`following` of `total` sessions, `skipped` index rows that could not be used, and
+    `left_out` calls that the guard held or refused, which are no step."""
 
     following: int
     total: int
     skipped: int
+    left_out: int = 0
 
 
 def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
     """How many sessions among `calls` have `tools` as a subsequence of their calls (other calls
     may come between, a repeated name needs a call for each repeat), and how many sessions the
-    calls come from.
+    calls come from. A call that the proxy's guard held or refused never reached the server and is
+    no step; its session counts. So a held call and the call that confirms it are one step, where
+    it was confirmed.
 
     `calls` is ordered by session and then by position in the session, as the index gives it.
     One pass; memory for one session. An entry that is not a name the recorder could have
@@ -355,6 +359,8 @@ def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
                 following += matched == len(tools)
             session, matched = call.session, 0
             total += 1
+        if not call.passed_on:
+            continue
         if possible and matched < len(tools) and call.tool == tools[matched]:
             matched += 1
     if session is not None:
@@ -365,8 +371,9 @@ def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
 def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
     """`followed` over the recordings in `directory`, as the report reads them: the index is
     rebuilt when it is stale and is otherwise opened read-only. `total` counts every session of
-    the index, those with no tool call too, and `skipped` the rows that could not be used. A
-    directory with no recordings gives zeros and nothing is written.
+    the index, those with no tool call too, `skipped` the rows that could not be used, and
+    `left_out` the calls the guard held or refused. A directory with no recordings gives zeros and
+    nothing is written.
 
     Raises `ReportError` with the report's fixed sentences when the directory or the index
     cannot be used.
@@ -374,9 +381,17 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
     connection = open_recordings(Path(directory))
     if connection is None:
         return Counted(0, 0, 0)
+    left_out = 0
+
+    def read() -> Iterator[Call]:
+        nonlocal left_out
+        for call in source.calls():
+            left_out += not call.passed_on
+            yield call
+
     try:
         source = Source(connection)
-        following, _ = followed(tools, source.calls())
+        following, _ = followed(tools, read())
         total = session_count(source)
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
@@ -384,4 +399,4 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
         connection.close()
     if type(total) is not int:
         total = 0
-    return Counted(following, total, source.skipped)
+    return Counted(following, total, source.skipped, left_out)

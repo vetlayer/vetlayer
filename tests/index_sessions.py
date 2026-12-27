@@ -12,6 +12,8 @@ TABLES = {
     "calls": "session, seq",
     "tools_seen": "name",
     "session_tools": "session, name",
+    "guard_other": "session, cause",
+    "guarded_tools": "session, name",
 }
 
 

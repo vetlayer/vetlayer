@@ -7,6 +7,7 @@
     "tool_calls": 32,
     "errors": 2,
     "no_response": 4,
+    "calls_answered_by_guard": 0,
     "pairing_stopped": 3,
     "unpaired": 4,
     "first_session_start": "2026-03-01T09:30:00.001Z",
@@ -334,5 +335,41 @@
         "unpaired": 1
       }
     ]
+  },
+  "guard": {
+    "sessions": 0,
+    "held": 0,
+    "confirmed": 0,
+    "refused": 0,
+    "tools": [],
+    "refused_by_cause": [],
+    "refused_outside_calls": [],
+    "never_confirmed": {
+      "held": 0,
+      "never_confirmed": 0,
+      "without_hash": 0,
+      "tools": []
+    },
+    "writes_not_guarded": {
+      "guard_on": [],
+      "guard_off": [
+        {
+          "tool": "delete_ticket",
+          "calls": 4
+        },
+        {
+          "tool": "post_tickets",
+          "calls": 2
+        },
+        {
+          "tool": "put_ticket_by_id",
+          "calls": 2
+        },
+        {
+          "tool": "post_ticket_comments",
+          "calls": 1
+        }
+      ]
+    }
   }
 }

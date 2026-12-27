@@ -4,6 +4,10 @@ The recordings are opened as `vetlayer report` opens them: the index is rebuilt 
 stale, and a directory or index that cannot be used raises `ReportError` with one of the fixed
 sentences of the index. A directory with no sessions gives empty streams.
 
+With the guard on, a call the proxy held or refused never reached the server and its answer is the
+proxy's own, so all three rules are given the calls that were passed on and nothing of the others,
+by the definition the report uses (`vetlayer.index.passed_on`).
+
 Only counts and tool names leave this module. The per-session and per-call numbers are rows of
 the index, each checked for its type; a row with a value of the wrong type is left out and
 counted in `Loaded.skipped`. The words of a kept error message come from `error_words`, which
@@ -17,8 +21,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from vetlayer.index import CANNOT_READ, MAX_COUNT, MAX_FILES, UNUSABLE, error_words
-from vetlayer.record import MAX_NAME
+from vetlayer.index import (
+    CANNOT_READ,
+    KNOWN_PASSED_ON,
+    MAX_COUNT,
+    MAX_FILES,
+    PASSED_ON,
+    UNUSABLE,
+    error_words,
+)
+from vetlayer.record import GUARD_WORDS, MAX_NAME
 from vetlayer.report import ReportError, Source, open_recordings_counted
 from vetlayer.rules import r8, r12, r14, sort_findings
 from vetlayer.rules.finding import Finding
@@ -46,11 +58,19 @@ _WINDOW = (
     "(? IS NULL OR s.last_event >= ?) AND "
     "(? IS NULL OR (typeof(s.client) = 'text' AND s.client = ? COLLATE BINARY))"
 )
-_SESSIONS = f"SELECT s.tool_calls FROM sessions AS s WHERE {_WINDOW} ORDER BY s.id"
+# The calls of a session, and how many of them are not known to have been passed on to the server.
+# A guard value that is none of the recorder's words is among them, and `_ANSWERS` counts that row
+# as one that cannot be used.
+_SESSIONS = (
+    "SELECT s.tool_calls, "
+    f"(SELECT COUNT(*) FROM calls AS c WHERE c.session = s.id AND NOT {KNOWN_PASSED_ON}) "
+    f"FROM sessions AS s WHERE {_WINDOW} ORDER BY s.id"
+)
 # `calls` is the outer loop so that its primary key (session, seq) gives the order.
 _ANSWERS = (
-    "SELECT c.tool, c.bytes FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
-    f"WHERE {_WINDOW} ORDER BY c.session, c.seq"
+    "SELECT c.tool, c.bytes, c.guard FROM calls AS c "
+    "CROSS JOIN sessions AS s ON s.id = c.session "
+    f"WHERE {PASSED_ON} AND {_WINDOW} ORDER BY c.session, c.seq"
 )
 
 
@@ -61,12 +81,15 @@ def _count(value: object) -> int | None:
 
 
 def _session(row: tuple[Any, ...]) -> int | None:
-    return _count(row[0])
+    calls, left_out = _count(row[0]), row[1]
+    return None if calls is None else _count(calls - left_out)
 
 
 def _answer(row: tuple[Any, ...]) -> Answer | None:
-    tool, size = row
+    tool, size, guard = row
     if not (isinstance(tool, str) and 0 < len(tool) <= MAX_NAME and tool.isprintable()):
+        return None
+    if guard is not None and not (isinstance(guard, str) and guard in GUARD_WORDS):
         return None
     if size is None:
         return Answer(tool, None)
@@ -82,16 +105,21 @@ def _unusable[T](rows: Iterator[T]) -> Iterator[T]:
         raise ReportError(UNUSABLE) from None
 
 
+_LEFT_OUT = (
+    "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
+    f"WHERE NOT {PASSED_ON} AND {_WINDOW}"
+)
 _ERROR_CALLS = (
     "SELECT COUNT(*) FROM calls AS c CROSS JOIN sessions AS s ON s.id = c.session "
-    f"WHERE c.ok = 0 AND {_WINDOW}"
+    f"WHERE c.ok = 0 AND {KNOWN_PASSED_ON} AND {_WINDOW}"
 )
 
 
-def _indexed_errors(source: Source) -> int:
-    """How many calls the index records as answered with an error."""
+def _calls(source: Source, sql: str) -> int:
+    """The number of calls that `sql` counts: `_LEFT_OUT`, those the guard held or refused, or
+    `_ERROR_CALLS`, those passed on and answered with an error."""
     try:
-        (count,) = source.connection.execute(_ERROR_CALLS, source.scope).fetchone()
+        (count,) = source.connection.execute(sql, source.scope).fetchone()
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     return count if type(count) is int and count >= 0 else 0
@@ -113,7 +141,7 @@ class Loaded:
     recorded: Recorded
     skipped: Callable[[], int]
     files: int = 0  # how many session files the folder holds; the index reads at most MAX_FILES
-    # how many calls the index says were answered with an error
+    # how many calls the index says were passed on and answered with an error
     indexed_errors: Callable[[], int] = lambda: 0
 
 
@@ -135,8 +163,9 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
             sessions=_unusable(source.rows("sessions", _SESSIONS, _session)),
             answers=_unusable(source.rows("answers", _ANSWERS, _answer)),
             errors=_errors(directory),
+            left_out=_calls(source, _LEFT_OUT),
         )
-        yield Loaded(recorded, lambda: source.skipped, files, lambda: _indexed_errors(source))
+        yield Loaded(recorded, lambda: source.skipped, files, lambda: _calls(source, _ERROR_CALLS))
     finally:
         connection.close()
 
