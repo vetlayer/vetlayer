@@ -645,8 +645,8 @@ def _refuse(key: str) -> typer.Exit:
 
 
 REQUIRE_GUARD = "--require-guard"
-# White space that `shlex` does not split at, such as a no-break space.
-_OTHER_SPACE = re.compile(r"[^\S \t\r\n]+")
+# White space other than a space and a tab, such as a line end or a no-break space.
+_OTHER_SPACE = re.compile(r"[^\S \t]+")
 
 
 def _swallowed(words: list[str]) -> bool:

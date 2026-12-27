@@ -361,6 +361,10 @@ INSIDE = [
     f"{SERVER} x\f{OPTION}",
     f"{SERVER} {OPTION}\u00a0x",
     f"{SERVER} x\u00a0\u200b{OPTION}",
+    # A line end that a backslash or quotes keep inside the word.
+    f"{SERVER} x\\\n{OPTION}",
+    f"{SERVER} x\\\r{OPTION}=true",
+    f"{SERVER} 'x\n{OPTION}\ny'",
     # With a character that cannot be seen, alone and next to white space.
     f"{SERVER} \u200b{OPTION}",
     f"{SERVER} {OPTION}\u200b",
@@ -383,6 +387,8 @@ NOT_THE_OPTION = [
     f"{SERVER} ./\u200b{OPTION}",
     f"{SERVER} --x={OPTION}",
     f"{SERVER} 'a {OPTION}'",
+    f"{SERVER} 'a\t{OPTION}'",
+    f"{SERVER} 'a\nb {OPTION}'",
     f"{SERVER} x\u00a0y\u3000z",
     f"sh -c 'exec \"$@\" {OPTION}' sh {SERVER}",
 ]

@@ -79,8 +79,8 @@ White space separates words, a no-break space as well as an ordinary one, and a 
 without the characters that cannot be shown. The option is not seen, and requires nothing, in a
 longer word that is kept together by one of these:
 
-- Quotes or a backslash in the `--stdio` command, which keep a space, a tab or a line end inside
-  the word, as in `sh -c 'server --require-guard'`.
+- Quotes or a backslash in the `--stdio` command, which keep a space or a tab inside the word, as
+  in `sh -c 'server --require-guard'`.
 - A character that shows as a blank and is not white space, such as U+3164.
 
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
