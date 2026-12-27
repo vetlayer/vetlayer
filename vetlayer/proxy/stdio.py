@@ -46,6 +46,13 @@ on that while the client can still read: a client that reads slowly gets every b
   that does not stop at EOF is then the client's job, as it is without the proxy: it signals
   the proxy, which ends the child's group. With the guard on, the end of the client's input is
   seen only when no answer of the proxy waits to be written: see "With the guard on".
+- The child stops reading its stdin but keeps it open. Once the bytes relayed to it fill the
+  pipe, the thread that reads the client waits inside its write to the child, and while it
+  waits it does not see the end of the client's input. If the client then leaves, nothing ends
+  the session until the child reads, writes, closes its stdout or exits, or the proxy is
+  signaled; until then the proxy and the child stay. This holds with the guard on and off. When
+  the child writes, the relay of what it wrote finds that the client is gone, and the session
+  ends as below.
 - The client is gone on both streams: its stdin is at EOF (or has been closed by the proxy,
   see below) and nobody reads the proxy's stdout, which is found without writing, by polling
   `client_out` for hang-up. The child then has `Timings.grace` seconds to exit; after that
@@ -133,9 +140,10 @@ when the session starts.
   line, and the client is not read while it waits. So the end of the client's input is not
   seen then, and the child's stdin stays open, until the line or the server's stream ends, the
   client stops reading or the session is signaled. The same holds while an answer waits for a
-  client that is slow to read. A line over the cap is never parsed or changed; while a
-  `tools/list` is remembered it may be the answer, so it is counted in
-  `GuardCounts.lists_as_sent`, and the request stays remembered.
+  client that is slow to read. The end of the client's input is not seen either while a write to
+  a child that does not read its stdin waits: see "How a session ends". A line over the cap is
+  never parsed or changed; while a `tools/list` is remembered it may be the answer, so it is
+  counted in `GuardCounts.lists_as_sent`, and the request stays remembered.
 - The tool list. When a forwarded line is a request whose `method` is exactly `tools/list`,
   with an id that pairing accepts, its id is remembered by kind and value before the line is
   written; at most `MAX_LISTS` are remembered, the oldest forgotten first. While none is
@@ -262,14 +270,16 @@ class GuardCounts:
     Every line of the client that the guard decided is let through as it came or is in exactly
     one of the first four counts; a line that was not decided before the session ended is in
     none of them. `held` and `confirmed` count calls: answered with a proposal, forwarded
-    rewritten. `refused` counts requests answered with a refusal: a tool result for a
-    `tools/call`, a JSON-RPC error (-32600) for a request of another method. `dropped` counts
-    lines that were neither forwarded nor answered. `lists_extended` counts `tools/list` answers
-    the client got extended, `tools_left` the entries of guarded tools that were not extended,
-    and `lists_as_sent` the answers relayed as the server sent them because they could not be
-    read or were over the line cap. An answer that no strict reader reads, such as an object
-    with a repeated key, has no id to match a request by: it is relayed as sent and is in none
-    of the counts.
+    rewritten. `confirmed` is counted before the write to the child, so a confirmed call whose
+    write failed is counted although it was not forwarded. `refused` counts requests answered
+    with a refusal: a tool result for a `tools/call`, a JSON-RPC error (-32600) for a request of
+    another method. `dropped` counts lines that were neither forwarded nor answered.
+    `lists_extended` counts `tools/list` answers the guard extended; it is counted before the
+    line is written, so an answer the client did not get is counted too. `tools_left` counts the
+    entries of guarded tools that were not extended, and `lists_as_sent` the answers relayed as
+    the server sent them because they could not be read or were over the line cap. An answer
+    that no strict reader reads, such as an object with a repeated key, has no id to match a
+    request by: it is relayed as sent and is in none of the counts.
     """
 
     held: int = 0
