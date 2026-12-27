@@ -42,12 +42,18 @@ invisible character, is refused. Those characters are the ones a proposal shows 
 category starts with `C` (controls, format characters such as zero-width characters and
 directional overrides, private use, unassigned), the line and paragraph separators, and the
 characters of other categories that show as nothing or as a blank, such as the Hangul fillers,
-the variation selectors and the blank Braille pattern. A space inside a name is part of the
-name. The list has no wildcard: an entry that is `*`, which in `keep` stands for every tool, is
-refused. `expires_s` is an integer from 30 to 3600
-and `max_calls` an integer from 1 to 1,000,000,000 (a boolean or a float is refused for
-both). `token_param` is 1 to 64 of `A-Z`, `a-z`, `0-9` and `_`. A key of `[guard.proposal]`
-and of `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and
+the variation selectors and the blank Braille pattern. A letter of another script that looks like
+a Latin one is not refused: `d<U+0435>lete_ticket`, with a Cyrillic letter for the first `e`, guards
+the tool of exactly that name, and `delete_ticket`, the tool a person reads there, passes unguarded
+and without a refusal. Only `vetlayer report` shows a sign of it, for a session with a recorded
+tool list: its section 9 counts the name among those no list names, with `?` for the letter
+(`\\u0435` in JSON); a search of the file for characters outside ASCII finds
+the letter, unless it is written as an escape, which a person sees. A space inside a name is part of
+the name. The list has no wildcard: an entry that is `*`, which in `keep` stands for every tool, is
+refused. `expires_s` is an integer from 30 to 3600 and `max_calls` an integer from 1 to
+1,000,000,000 (a boolean or a float is refused for both). `token_param` is 1 to 64 of `A-Z`,
+`a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of `[guard.idempotency]` is one of `tools`.
+A template is at most 2,000 characters of text and
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
 `{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
 a name of 1 to 200 characters without a control or invisible character and without white space

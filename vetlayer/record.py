@@ -224,7 +224,11 @@ tools a server lists and of their properties are written when they are clean (do
 whatever they hold, so a token that a server repeats there is written. For a client's and a
 server's name and version there is one more rule: with `token_param`, a value that holds 43 or
 more characters of `A-Z`, `a-z`, `0-9`, `-` and `_` in a row (`TOKEN_SHAPE`, which every token
-of the guard has) is written as a marker. Without `token_param` there are no such rules.
+of the guard has) is written as a marker. That stops an unbroken token in one value and no more:
+a client that splits its token between the name and the version, or writes it in another form,
+such as with a space inside, has the pieces written. They are worth little: only the guard of the
+session that gave the token takes it, for the one call it was given for, once and before it
+expires. Without `token_param` there are no such rules.
 
 `session_start` carries `"guard": true` when the recorder was given a `token_param`, which the
 proxy gives exactly when its guard is on, and has no `guard` key otherwise. In a session that

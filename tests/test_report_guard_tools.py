@@ -278,3 +278,18 @@ def test_the_json_has_the_same_numbers(tmp_path):
     data = data_of(tmp_path)
     assert json.loads(render_json(data))["guard"][KEY] == data["guard"][KEY]
     assert list(data["guard"])[-1] == KEY
+
+
+def test_a_guarded_name_with_a_letter_of_another_script_is_one_that_no_list_names(tmp_path):
+    """What `vetlayer.config` says of `d<U+0435>lete_ticket`: only section 9 shows a sign of it,
+    and only of a session with a recorded tool list."""
+    name = "d\u0435lete_ticket"
+    session(tmp_path / "listed", 1, {name}, SHOP_TOOLS)
+    data = data_of(tmp_path / "listed")
+    assert data["guard"][KEY]["tools"] == rows((name, 1))
+    assert "  Tool           Sessions\n  d?lete_ticket         1\n" in render_text(data)
+    assert '"tool": "d\\u0435lete_ticket"' in render_json(data)
+    session(tmp_path / "unlisted", 1, {name})
+    data = data_of(tmp_path / "unlisted")
+    assert data["guard"][KEY]["tools"] == []
+    assert "lete_ticket" not in render_text(data) + render_json(data)

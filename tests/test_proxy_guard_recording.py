@@ -464,6 +464,36 @@ def test_no_piece_of_a_token_is_in_a_file_when_the_client_says_it_is_its_name(tm
             assert not any(piece in path.read_bytes() for piece in pieces(token)), path.name
 
 
+@pytest.mark.parametrize("form", ["split between the two", "with a space inside"])
+def test_a_limit_a_token_the_client_splits_or_rewrites_is_written_as_its_name(tmp_path, form):
+    """The rule on names and versions knows a token by 43 characters in a row. Pieces of one are
+    written, and what they are good for ends with the call and the session they were made in."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    with Session(tmp_path / "a", config()) as session:
+        token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
+        halves = "a" + token[:20], "a" + token[20:]  # a name starts with a letter or a digit
+        spaced = "a" + token[:20] + " " + token[20:], "1.0"
+        name, version = halves if form == "split between the two" else spaced
+        meta = {"io.modelcontextprotocol/clientInfo": {"name": name, "version": version}}
+        session.passes(line({**ping(2), "params": {"_meta": meta}}), stub_line(2, "ping"))
+        session.passes_rewritten(
+            confirming("delete_ticket", ARGS, token, 3),
+            line(call("delete_ticket", ARGS, 3)),
+            stub_line(3, "tools/call"),
+        )
+        session.refused(confirming("delete_ticket", ARGS, token, 4), 4, "used")
+        session.finish()
+    (who,) = [event["client"] for event in recorded(session) if "client" in event]
+    written = who["name"] == name and who["version"] == version
+    assert written  # a comparison of the two would show the token when it fails
+    with Session(tmp_path / "b", config()) as other:
+        other.refused(confirming("delete_ticket", ARGS, token, 1), 1, "unknown_token")
+        other.finish()
+    text = " ".join(record.__doc__.split())
+    assert "a client that splits its token between the name and the version" in text
+
+
 def test_the_names_of_the_guarded_tools_are_written_before_anything_of_the_session(tmp_path):
     """The names and nothing else of the config, though no tool list has been recorded."""
     guard = config(
