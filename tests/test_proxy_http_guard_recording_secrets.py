@@ -165,3 +165,37 @@ def test_no_hash_of_a_caller_is_written(tmp_path, who):
     assert not LONG_RUN.findall(
         b"".join(files_of(tmp_path)[name] for name in files_of(tmp_path) if name.endswith(".jsonl"))
     )
+
+
+PLACE = Allowlist.parse(["delete_ticket:args.ticket_id"])
+
+
+def _text_of(directory: Path) -> bytes:
+    files = files_of(directory)
+    return b"".join(files[name] for name in files if name.endswith(".jsonl"))
+
+
+def test_a_token_that_the_client_puts_elsewhere_is_text_like_any_other_and_an_entry_writes_it(
+    tmp_path,
+):
+    """Only the value of the token parameter is never written. Where else a client puts a token
+    is a place like any other: an entry of the allowlist for it writes what is there."""
+    with rig(tmp_path, trail={"allowlist": PLACE}) as shop:
+        shop.send(rpc("tools/list"))
+        token = shop.hold(call({"ticket_id": 7}))
+        shop.send(call({"ticket_id": token}))
+        shop.send(with_token(call({"ticket_id": 7}), token))  # in the parameter: never written
+    assert _text_of(tmp_path).count(token.encode()) == 1
+
+
+def test_a_state_that_the_client_puts_elsewhere_is_text_like_any_other_and_an_entry_writes_it(
+    tmp_path,
+):
+    """The `requestState` in `params` is never written. A state in another place is text."""
+    with rig(tmp_path, trail={"allowlist": PLACE}) as shop:
+        shop.send(rpc("tools/list"))
+        form = call({"ticket_id": 7}, _meta=FORMS)
+        state = shop.ask(form)
+        shop.send(call({"ticket_id": state}))
+        shop.send(with_answer(form, state, YES))  # in `params`: never written
+    assert _text_of(tmp_path).count(state.encode()) == 1
