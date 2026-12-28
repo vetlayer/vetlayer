@@ -4,6 +4,7 @@ the client, as without the layer. And the answers the layer makes itself."""
 import gzip
 import json
 import logging
+import re
 
 import pytest
 from http_proxy_support import (
@@ -188,7 +189,10 @@ def running(tmp_path_factory):
     with server(always(OK)) as upstream, command(upstream.url, directory) as proxy:
         yield upstream, proxy.port
         proxy.stop()
-        assert proxy.quiet, "the command printed something about a request"
+        # Under pytest-xdist a worker runs some of the tests, so there can be any number of 401s.
+        counted = rb"vetlayer proxy: \d+ requests? that [^\n]* not recorded\.\n"
+        told = re.sub(counted, b"", proxy.err)
+        assert told.count(b"\n") == 1 and not proxy.out, "it printed something about a request"
 
 
 def expected_request(direct: Seen) -> tuple[str, str, Headers, bytes]:
