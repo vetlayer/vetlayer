@@ -43,8 +43,8 @@ def lists_of(directory) -> list[int]:
 
 
 def test_the_table_is_one_of_this_version():
-    assert SCHEMA_VERSION == 3
-    assert TABLE_NAMES[-1] == "guarded_tools"
+    assert SCHEMA_VERSION == 4
+    assert TABLE_NAMES[-2:] == ("guarded_tools", "built_from")
 
 
 # What a file cannot make the table hold

@@ -100,6 +100,13 @@ Tables (a `NULL` is an unknown):
   counted once as a skipped line and the name is dropped everywhere but in
   `guarded_tools.listed`. `tools_seen.listed` is 1 exactly for the names that some
   `session_tools` row holds.
+- `built_from`: one row `(files, digest)` that says which files the index was built from, as
+  `built_from` gives it when `reindex` lists the folder: `files` is the number of session files
+  in the sessions folder (those past MAX_FILES too), `digest` the SHA-256, in lowercase hex, of
+  the names of the MAX_FILES session files that are read, in sorted order, each with its size.
+  A size comes from `lstat` (a symlink is not followed) and a file that cannot be stat'ed has a
+  fixed marker instead. No time and nothing inside a file enters the row. A reader compares it
+  with the folder to find files that the index has not read, whatever their times.
 
 A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
 only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
@@ -111,11 +118,15 @@ build's temporary file is created, and its modification time read, before the se
 directory is listed. Of the MAX_FILES session files with the smallest names (the others are
 not read), one modified before that time is in the index; one modified at or after it is not
 guaranteed to be. Both times come from the file system's clock, so a reader
-that compares them never misses a line that was appended while the build ran.
+that compares them never misses a line that was appended while the build ran. The `built_from`
+row is taken when the folder is listed, before a file is read, so a file that grows while the
+build runs no longer matches its size there, and a reader that compares the row with the folder
+rebuilds the index and reads it.
 
 `PRAGMA user_version` holds `SCHEMA_VERSION`; `open_index` refuses any other.
 """
 
+import hashlib
 import heapq
 import json
 import os
@@ -123,7 +134,7 @@ import re
 import secrets
 import sqlite3
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -148,12 +159,14 @@ __all__ = [
     "IndexUnavailable",
     "ReindexError",
     "ReindexResult",
+    "built_from",
     "error_facts",
+    "is_session_file",
     "open_index",
     "reindex",
 ]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
@@ -169,6 +182,7 @@ TABLE_NAMES = (
     "session_tools",
     "guard_other",
     "guarded_tools",
+    "built_from",
 )
 END_REASONS = ("close", "timeout", "error")
 CAUSES = frozenset(
@@ -206,6 +220,7 @@ SCHEMA = (
     " PRIMARY KEY (session, cause))",
     "CREATE TABLE guarded_tools (session TEXT NOT NULL, name TEXT NOT NULL,"
     " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
+    "CREATE TABLE built_from (files INTEGER NOT NULL, digest TEXT NOT NULL)",
 )
 _INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -213,6 +228,7 @@ _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
 _INSERT_GUARDED_TOOL = "INSERT INTO guarded_tools VALUES (?, ?, ?)"
 _INSERT_TOOL = "INSERT INTO tools_seen VALUES (?, ?, ?, ?, ?, ?, ?)"
+_INSERT_BUILT_FROM = "INSERT INTO built_from VALUES (?, ?)"
 _SET_VERSION = f"PRAGMA user_version = {SCHEMA_VERSION}"
 _GET_VERSION = "PRAGMA user_version"
 _TRUSTED_SCHEMA_OFF = "PRAGMA trusted_schema = OFF"
@@ -780,6 +796,11 @@ def _open_regular(path: Path) -> Any:
         raise
 
 
+def is_session_file(name: str) -> bool:
+    """Whether an entry of the sessions folder is a session file, by its name alone."""
+    return name.endswith(".jsonl") and len(name) > len(".jsonl")
+
+
 def _session_files(directory: Path) -> tuple[list[str], int]:
     """The first MAX_FILES session file names in sorted order, and how many came after."""
     total = 0
@@ -791,12 +812,46 @@ def _session_files(directory: Path) -> tuple[list[str], int]:
         nonlocal total
         with os.scandir(sessions) as entries:
             for entry in entries:
-                if entry.name.endswith(".jsonl") and len(entry.name) > len(".jsonl"):
+                if is_session_file(entry.name):
                     total += 1
                     yield entry.name
 
     chosen = heapq.nsmallest(MAX_FILES, names())
     return chosen, total - len(chosen)
+
+
+def _digest(entries: Iterable[tuple[str, int | None]]) -> str:
+    """The SHA-256, in hex, of names and sizes in the order given. A name is its bytes from
+    `os.fsencode` after their length; a size is a flag byte and eight bytes, or the flag alone
+    for the marker (None), so no two lists give the same bytes."""
+    digest = hashlib.sha256()
+    for name, size in entries:
+        encoded = os.fsencode(name)
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        digest.update(b"\x00" if size is None else b"\x01" + size.to_bytes(8, "big"))
+    return digest.hexdigest()
+
+
+def _size(path: Path) -> int | None:
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return None
+
+
+def _built_from(directory: Path, names: list[str], over: int) -> tuple[int, str]:
+    sessions = directory / "sessions"
+    return len(names) + over, _digest((name, _size(sessions / name)) for name in names)
+
+
+def built_from(directory: Path) -> tuple[int, str]:
+    """The row of the table `built_from` for the sessions folder of `directory` as it is now:
+    how many session files it holds and the digest of the names and sizes of those the index
+    reads. No sessions folder is a folder with no file. Raises `OSError` when the folder cannot
+    be listed."""
+    directory = Path(directory)
+    return _built_from(directory, *_session_files(directory))
 
 
 def _load(directory: Path, file_name: str) -> _Session | None:
@@ -906,7 +961,13 @@ def _insert_tools(connection: sqlite3.Connection, tools: dict[str, _Tool]) -> No
     )
 
 
-def _build(path: Path, directory: Path, names: list[str], result: ReindexResult) -> None:
+def _build(
+    path: Path,
+    directory: Path,
+    names: list[str],
+    listed: tuple[int, str],
+    result: ReindexResult,
+) -> None:
     """Write the index to `path` in one transaction, one session at a time.
 
     A session's rows are inserted right after its file is read and the session is then
@@ -930,6 +991,7 @@ def _build(path: Path, directory: Path, names: list[str], result: ReindexResult)
             result.calls += len(session.calls)
             result.lines_skipped += session.lines_skipped
         _insert_tools(connection, merged)
+        connection.execute(_INSERT_BUILT_FROM, listed)
         result.tools = len(merged)
         connection.execute(_SET_VERSION)
         connection.execute("COMMIT")
@@ -945,7 +1007,8 @@ def reindex(directory: Path) -> ReindexResult:
     index is then untouched and no temporary file of this build is left.
 
     The temporary file is created before the session files are listed, and its modification
-    time, read from the file system, is the one the finished index carries.
+    time, read from the file system, is the one the finished index carries. The `built_from` row
+    is taken when the files are listed, before any is read.
     """
     directory = Path(directory)
     try:
@@ -965,10 +1028,11 @@ def reindex(directory: Path) -> ReindexResult:
             os.close(descriptor)
         try:
             names, over = _session_files(directory)
+            listed = _built_from(directory, names, over)
         except OSError:
             raise ReindexError(CANNOT_READ) from None
         result = ReindexResult(files_skipped=over, over_cap=over)
-        _build(temporary, directory, names, result)
+        _build(temporary, directory, names, listed, result)
         os.utime(temporary, ns=(begun, begun))
         os.replace(temporary, directory / "index.db")
     except ReindexError:
@@ -990,7 +1054,8 @@ def open_index(path: Path | str, *, busy_wait_s: float = 1.0) -> sqlite3.Connect
     Nothing is opened that could block or be created: the path must be a regular file by
     `os.lstat` (a symlink, directory, pipe or socket is refused) and is opened with `mode=ro`.
     The database must carry `SCHEMA_VERSION`, hold `sessions`, `calls`, `tools_seen`,
-    `session_tools`, `guard_other` and `guarded_tools` as ordinary tables, and hold no view and
+    `session_tools`, `guard_other`, `guarded_tools` and `built_from` as ordinary tables, and hold
+    no view and
     no trigger at all; it may hold other tables, and the columns of the tables are the reader's
     concern. The returned connection cannot load extensions and aborts any statement once the
     connection has run `MAX_QUERY_STEPS` virtual-machine steps: the abort surfaces as
