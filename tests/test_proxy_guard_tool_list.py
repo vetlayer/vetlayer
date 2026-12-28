@@ -88,6 +88,9 @@ def asks(session: Session, request: dict, expected: bytes) -> None:
         "no type",
         "properties null",
         "required has the token parameter",
+        "properties, and required has the token parameter",
+        "properties, and dependencies has a look-alike of it as a key",
+        "the key const",
         "no inputSchema",
         "description null",
     ],
@@ -459,6 +462,24 @@ def test_a_tool_without_properties_is_called_held_and_confirmed_with_the_paramet
         if guard is not None:
             assert outcome.guard == GuardCounts(held=1, confirmed=1, lists_extended=1)
     assert recordings[0] == recordings[1]
+
+
+def test_a_tool_left_for_a_name_beside_its_properties_is_held_confirmed_and_forwarded_without_it(
+    tmp_path,
+):
+    message = answer([READ, LEFT["properties, and required has the token parameter"]])
+    with Session(tmp_path, config(), answers={"1": as_server(message)}) as session:
+        asks(session, listing(1), as_sent(message))
+        token = session.held(line(call("delete_ticket", ARGS, 2)), 2)
+        session.passes_rewritten(
+            line(call("delete_ticket", {**ARGS, "confirm_token": token}, 3)),
+            line(call("delete_ticket", ARGS, 3)),
+            stub_line(3, "tools/call"),
+        )
+        outcome = session.finish()
+    (tools,) = [event for event in recorded(session) if event["kind"] == "tools"]
+    assert outcome.guard == GuardCounts(held=1, confirmed=1, tools_left=1)
+    assert len(tools["tools"]) == 2
 
 
 def test_two_pages_are_each_extended(tmp_path):
