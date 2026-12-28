@@ -72,6 +72,8 @@ that say how a body is read.
 - A new recording knows no tools: when the client does not list them again, its calls are written
   as `<unlisted>`.
 - A client with a new token is a new caller.
+- A server that refuses callers with a 200 and an error inside looks to the relay like one that
+  accepted them, so such callers can cause recordings.
 - Requests that run at the same time stand in the order in which their answers began. An event has
   the time its request came or its answer was sent, but never one before that of the event above.
 
@@ -907,14 +909,13 @@ class Trail:
     # The room
 
     def _recount(self) -> None:
-        """Read the size of the folder; one that cannot be read is as large as it was."""
+        """Read the size of the folder; one that cannot be read is as large as it was. What this
+        run wrote is in the files by now, those that are open too."""
         self._recounted = self._monotonic()
         try:
             self._total = self._size(self._directory)
         except Exception:
-            return
-        for group in self._groups.values():
-            group.counted = group.recorder.written
+            pass
 
     def _count(self, group: _Group) -> None:
         """Add what was written since the last time."""
@@ -955,7 +956,6 @@ class Trail:
         this is a try that failed, and says something only when the reason is another one."""
         if self._abandoned:
             return
-        before = self._at
         try:
             self._at = self.now()
         except Exception:
@@ -973,7 +973,6 @@ class Trail:
                 self.failures += 1
             self._close(group, "error" if group.recorder.failed else None)
             stop.closed[group.key] = group
-        self._at = before
         wait = self.limits.look if cause == "disk_low" else self.limits.retry
         stop.retry = self._monotonic() + wait
         if not told:

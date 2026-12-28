@@ -2,6 +2,7 @@
 that, and when it starts again. What the disk has is what each test says, never the real disk."""
 
 import os
+import threading
 from datetime import timedelta
 
 import pytest
@@ -168,6 +169,39 @@ def test_who_does_not_come_back_until_after_the_next_stop_is_told_of_both(tmp_pa
         first, second, late = (notes(events)[0] for events in at.files()[2:])
         assert (first["missed"], second["missed"], late["missed"]) == (2, 3, 5)
         assert late["stopped"] == first["stopped"] < second["stopped"]
+
+
+def test_who_is_the_first_after_the_second_stop_is_told_of_both_too(tmp_path):
+    """Also when a try for that one failed before."""
+    for tries in (0, 1):
+        with desk(tmp_path / f"{tries}") as at:
+            ask(at, 1, caller="a")
+            ask(at, 1, caller="b")
+            stop(at, "disk_low")
+            ask(at, 2, caller="b")
+            mend(at)
+            at.mono.value += 5
+            ask(at, 3, caller="b")
+            stop(at, "disk_low")
+            ask(at, 4, caller="b")
+            mend(at)
+            sessions, aside = at.directory / "sessions", at.directory / "aside"
+            if tries:
+                sessions.rename(aside)
+                sessions.write_text("a file")
+                at.mono.value += 5
+                ask(at, 5, caller="a")
+                sessions.unlink()
+                aside.rename(sessions)
+                at.mono.value += 60
+                ask(at, 6, caller="b")
+            else:
+                at.mono.value += 5
+            ask(at, 7, caller="a")
+            files = at.files()
+            (first,), (last,) = notes(files[2])[:1], notes(files[-1])
+            assert first["missed"] == 1 and last["missed"] == 2 + tries
+            assert last["stopped"] == first["stopped"]
 
 
 def test_only_what_would_have_been_recorded_is_missed(tmp_path):
@@ -508,6 +542,60 @@ def test_a_try_that_fails_at_its_first_message_is_the_same_stop(tmp_path, monkey
         assert notes(at.files()[-1])[0]["missed"] == 4
 
 
+def test_a_write_that_fails_once_leaves_a_last_line_that_says_error(tmp_path):
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        ask(at, 1, caller="b")
+        recorder = at.trail._groups[at.key("caller", "a")].recorder
+        whole = recorder._file
+
+        class Once(NoRoom):
+            def write(self, data) -> int:
+                recorder._file = whole
+                raise OSError(5, "Input/output error")
+
+        recorder._file = Once()
+        ask(at, 2, caller="a")
+        assert ends(at) == ["error", "close"] and at.told == ["write_failed"]
+
+
+def test_a_loss_that_waits_for_a_recording_waits_for_one_that_can_be_written(tmp_path):
+    with desk(tmp_path) as at:
+        wait_until(lambda: (tmp_path / "salt").exists(), what="the salt")
+        at.trail._untold[at.key("caller", "a")] = {"client"}
+        (tmp_path / "sessions").write_text("a file")
+        ask(at, 1, caller="a")
+        assert at.told == ["write_failed"]
+        (tmp_path / "sessions").unlink()
+        at.mono.value += 60
+        ask(at, 2, caller="a")
+        assert at.said() == [[NOTE, ("other", "client", "lost"), ping(2), pong(2)]]
+
+
+def test_a_worker_that_was_left_behind_writes_no_note(tmp_path, monkeypatch):
+    gate, entered = threading.Event(), threading.Event()
+
+    class Slow(Recorder):
+        def message(self, side, message, **options) -> None:
+            if message.get("id") == 2:
+                entered.set()
+                assert gate.wait(60)
+                self._failed = True
+            super().message(side, message, **options)
+
+    monkeypatch.setattr(http_trail, "Recorder", Slow)
+    with desk(tmp_path, finish=0.05) as at:
+        ask(at, 1, caller="a")
+        ask(at, 1, caller="b")
+        before = at.files()
+        at.ask(message(2), answer(2), caller="a")
+        assert entered.wait(60)
+        at.trail.close()
+        gate.set()
+        at.trail._worker.join(60)
+        assert at.files() == before and at.told == []
+
+
 # Two reasons
 
 
@@ -576,11 +664,15 @@ def test_the_whole_folder_can_be_removed_too(tmp_path):
 
 
 def test_the_time_of_a_stop_is_the_time_it_happened(tmp_path):
+    """And not the time at which the request that met it had come."""
     with desk(tmp_path) as at:
         ask(at, 1, caller="a")
+        late = at.begin(message(2), caller="a")
         at.clock.now = START + timedelta(hours=1)
         stop(at, "disk_low")
-        ask(at, 2, caller="a")
+        late.answered(200, "json")
+        late.ended(whole=False)
+        at.settle()
         at.clock.now = START + timedelta(hours=2)
         mend(at)
         at.mono.value += 5

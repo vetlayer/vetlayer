@@ -322,6 +322,14 @@ def test_the_sentence_is_right_for_one_too(tmp_path, times, told):
         assert at.told == told
 
 
+def test_a_refusal_with_a_200_looks_like_an_answer_and_opens_a_recording(tmp_path):
+    """A limit: the relay does not look into an answer to find out whether it is a refusal."""
+    with desk(tmp_path) as at:
+        at.ask(message(1), refusal(1), status=200, caller="nobody the server knows")
+        assert at.said() == [[ping(1), pong(1)]]
+        assert at.told == []
+
+
 # What is read
 
 
