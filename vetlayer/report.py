@@ -553,8 +553,6 @@ def files_left_out(connection: sqlite3.Connection, files: int) -> tuple[int, int
         (rows,) = connection.execute(_ALL_SESSIONS).fetchone()
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
-    if type(rows) is not int:
-        return 0, read
     return max(0, read - rows), read
 
 

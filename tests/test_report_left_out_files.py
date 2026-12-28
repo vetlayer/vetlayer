@@ -5,6 +5,7 @@ when it could not see every session file."""
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from test_cli import invoke
 import vetlayer.report as report_module
 from vetlayer.index import reindex
 from vetlayer.record import Allowlist
-from vetlayer.report import files_left_out_line, over_cap_line
+from vetlayer.report import files_left_out_line, left_out_line, over_cap_line
 from vetlayer.rules import r8
 from vetlayer.rules.recorded import ErrorFact, Recorded
 
@@ -194,6 +195,17 @@ def test_without_a_sessions_folder_nothing_is_said(tmp_path, command):
         path.unlink()
     (directory / "sessions").rmdir()
     assert command(directory).stderr == ""
+
+
+def test_lint_says_it_when_no_session_row_can_be_used_either(one_unreadable):
+    lint(one_unreadable)
+    database = sqlite3.connect(one_unreadable / "index.db")
+    database.execute("UPDATE sessions SET tool_calls = 'many'")
+    database.commit()
+    database.close()
+    result = lint(one_unreadable)
+    assert "No recorded session was read, so R8, R12 and R14 were not checked." in result.stdout
+    assert result.stderr == f"{files_left_out_line(1, 2)}\n{left_out_line(1)}\n"
 
 
 def test_the_help_of_report_says_the_line():
