@@ -63,6 +63,7 @@ Everything said here is one of `SENTENCES` or of the guard's own.
 import asyncio
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import threading
@@ -99,9 +100,11 @@ from vetlayer.guard import (
     Guard,
     GuardConfig,
     _beside,
+    _known,
     _new_token,
     _readable_id,
     _result,
+    fold_shown,
     names_token_param,
     proposal,
     serialize,
@@ -134,6 +137,8 @@ SENTENCES: Final = {
     "keys": _NOTHING + "This message has a key that some servers do not read as a name but as a "
     "change to the object it is in: __proto__, <<, json_class, or constructor with a prototype in "
     "it. Send it without that key.",
+    "lines": _NOTHING + "This message has line breaks, and a server that reads line by line could "
+    "take one of its lines for a message. Send it on one line.",
     "values": _NOTHING + "This message has too many values: a list or an object in it may hold "
     "many, but together they may be about 200000.",
     "headers": _NOTHING + "A header that repeats a part of the message does not fit it: "
@@ -384,6 +389,42 @@ def _changes_objects(message: object) -> bool:
                 return True
             stack.extend(item.values())
     return False
+
+
+def _reads_as(name: str, folds: frozenset[str]) -> bool:
+    """`name` is one of the names with these folds or looks like it. This is `looks_like` of the
+    guard but for a long name, which is folded too: here it is not taken for a look-alike."""
+    return fold_shown(name) in folds or not _known(name)
+
+
+_LINE_WITH_JSON = re.compile(r"(?:\A|[\r\n])[ \t]*([\[{][^\r\n]*)")
+_METHOD_FOLDED = frozenset({fold_shown("method")})
+
+
+def _has_a_message_on_a_line(body: bytes, most: int) -> bool:
+    """A server behind a bridge that writes the body to a process reads line by line. Whether it
+    could take one line for a message: the line begins with an object or a list, and there is a
+    key like `method` in it. What follows on the line does not count, since many parsers stop
+    after the first value. Comparing takes time, so more than `most` characters outside ASCII in
+    different names count as such a key."""
+    text = body.decode().strip(" \t\r\n")
+    if "\n" not in text and "\r" not in text:
+        return False
+    here: list[str] = []
+    decoder = json.JSONDecoder(object_pairs_hook=lambda items: here.extend(k for k, _ in items))
+    names: set[str] = set()
+    for line in _LINE_WITH_JSON.finditer(text):
+        here.clear()
+        try:
+            decoder.raw_decode(line[1])
+        except ValueError:
+            continue  # it goes on in the next line
+        except RecursionError:
+            return True
+        names.update(here)
+    return sum(len(name) for name in names if not name.isascii()) > most or any(
+        _reads_as(name, _METHOD_FOLDED) for name in names
+    )
 
 
 def _is_message(item: object) -> bool:
@@ -863,6 +904,9 @@ class HttpGuard:
             return _error(None, INVALID_REQUEST, SENTENCES["names"])
         if _changes_objects(message):
             return self._unclear(message, caller, "keys")
+        # A body that is no message is for the guard to refuse.
+        if type(message) in (dict, list) and _has_a_message_on_a_line(body, self.limits.names):
+            return self._unclear(message, caller, "lines")
         if not _routing_fits(headers, message):
             return self._mismatch(message, caller)
         tool = _guarded_tool(self.config, message)

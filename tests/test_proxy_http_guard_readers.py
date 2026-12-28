@@ -3,6 +3,7 @@ is a reader here: a function that reads a request as that server does. What it r
 requests that were forwarded is what the server would have run."""
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -270,3 +271,120 @@ def test_a_token_beside_such_a_key_is_spent():
         result = json.loads(shop.send(confirmed).body)["result"]
         assert result["content"][0]["text"] == REFUSALS["used"]
         assert shop.shop.ran == []
+
+
+# A message on a line of a message
+
+
+def in_lines(seen: Seen) -> list[Any]:
+    """A server behind a bridge that writes each body to a process, which reads a message from
+    each line. Its parser takes the first value of a line and does not look at the rest."""
+    found = []
+    for line in re.split(r"[\r\n]+", seen.body.decode()):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(line.strip())
+        except ValueError:
+            continue
+        found += value if type(value) is list else [value]
+    return found
+
+
+INSIDE = json.dumps(call())
+
+
+def with_lines(lines: str) -> bytes:
+    """A message with these lines in a list of its own."""
+    before = '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":['
+    return f"{before}\n{lines}\n]}}}}".encode()
+
+
+@pytest.mark.parametrize("end", ["\n", "\r", "\r\n", "\n\n \t"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":\n%s\n}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n%s,\n1]}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[1,\n  %s]}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":\n[%s]\n}}',
+        '{"jsonrpc":"2.0","id":1,"result":\n%s\n}',
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_ticket","arguments":'
+        "\n%s\n}}",
+    ],
+)
+def test_a_message_on_a_line_of_a_message_is_refused(body, end):
+    with rig() as shop:
+        sent = (body % INSIDE).replace("\n", end).encode()
+        assert_refused(shop, in_lines, shop.send(sent), "lines", 1)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"m\\u0065thod":1}',
+        '{"Method":1}',
+        '{"me-thod":1}',
+        '{"m\u00e9thod":1}',
+        '{"a":[{"b":{"method":1}}]}',
+        '[[{"method":1}]]',
+        '{"method":1}, {"a":1}',
+        '{"\u0378":1}',  # not known to this version of Unicode, so nobody can tell
+    ],
+)
+def test_what_could_be_a_method_on_a_line_is_refused(line):
+    with rig() as shop:
+        assert error_of(shop.send(with_lines(line))) == (1, -32600, SENTENCES["lines"])
+        assert shop.upstream.requests == []
+
+
+def test_a_batch_with_each_message_on_its_line_is_refused():
+    with rig() as shop:
+        body = "[\n" + ",\n".join(json.dumps(item) for item in (PING, NOTE)) + "\n]"
+        assert error_of(shop.send(body.encode())) == (None, -32600, SENTENCES["lines"])
+
+
+NESTED = call({"method": "GET", "a": [{"method": 1}, {}, []], "gr\u00f6\u00dfe": 1}, "get_ticket")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        *(
+            json.dumps(NESTED, indent=indent, ensure_ascii=False).replace("\n", end)
+            for indent in (0, 2, "\t")
+            for end in ("\n", "\r", "\r\n")
+        ),
+        "\r\n" + json.dumps(NESTED) + "\n\n",
+        json.dumps(PING | {"params": {"note": f"\n{INSIDE}\n\r{INSIDE}"}}, indent=1),
+        json.dumps(PING | {"params": {"note": f"\u2028{INSIDE}\u0085"}}, ensure_ascii=False),
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n{"a": 1},\n[{"b":"method"}]\n]}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n{"gr\u00f6\u00dfe": 1}\n]}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n{"%s": 1}\n]}}' % ("k" * 300),
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":\n{"b":\n{"method":1\n}}}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n"method", {"method":1}\n]}}',
+    ],
+    ids=lambda body: json.dumps(body)[:60],
+)
+def test_a_message_over_several_lines_goes_on(body):
+    with rig() as shop:
+        assert shop.send(body.encode()).status == 200
+        (seen,) = shop.upstream.requests
+        assert seen.body == body.encode()
+
+
+def test_a_guarded_call_over_several_lines_is_held_and_confirmed():
+    with rig() as shop:
+        token = shop.hold(json.dumps(call(), indent=2).encode())
+        assert shop.send(json.dumps(with_token(call(), token), indent=2).encode()).status == 200
+        assert shop.shop.ran == [call()]
+
+
+def test_the_names_on_the_lines_are_compared_up_to_a_limit():
+    """Each character outside ASCII costs time, once."""
+
+    def body(count: int) -> bytes:
+        names = [{chr(0x3400 + number) * 8: 1, f"k{number}": 1} for number in range(count)]
+        return with_lines(",\n".join(json.dumps(name) for name in names))
+
+    with rig() as shop:
+        assert shop.send(body(8192)).status == 200
+        assert error_of(shop.send(body(8193))) == (1, -32600, SENTENCES["lines"])
