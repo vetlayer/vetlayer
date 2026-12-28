@@ -4,9 +4,11 @@ import json
 
 import pytest
 from recorded_fixtures import FIXTURES, load
+from recording import FACTS, Session, tool
 
 from vetlayer.rules import doc_url, r8, r12, r14
 from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
+from vetlayer.summary import _R8_NOTE
 
 
 def found12(recorded, **limits):
@@ -113,36 +115,153 @@ def test_r14_takes_the_limit_as_given():
     assert "1 of 2 measured answers" in found.message
 
 
-def test_r8_counts_short_kept_messages_per_tool_as_info():
+def r8_of(*errors, indexed=None):
+    return r8.check(Recorded(sessions=[], answers=[], errors=errors), indexed)
+
+
+def fact(words, names_tool=True, names_param=True, tool="t"):
+    return ErrorFact(tool, words, names_tool, names_param)
+
+
+def test_r8_counts_the_short_and_the_nameless_messages_per_tool_as_info():
     outcome = r8.check(load("r8", "bad"))
     assert outcome.checked is True
-    assert [f.tool for f in outcome.findings] == ["delete_ticket", "get_ticket_by_id"]
-    first, second = outcome.findings
+    first, second, third = outcome.findings
+    assert [f.tool for f in outcome.findings] == [
+        "delete_ticket",
+        "get_ticket_by_id",
+        "put_ticket_by_id",
+    ]
     assert first.rule == "R8" and first.severity == "info" and first.doc == doc_url("R8")
-    assert "2 of 3 kept error messages" in first.message
-    assert "have fewer than 15 words" in first.message
-    assert "1 of 1 kept error message has fewer than 15 words" in second.message
-    assert first.message.endswith(first.fix) and first.fix
-    (item,) = first.evidence
-    assert item.field == "recording"
-    assert item.note == "2 of 3 kept error messages; fewer than 15 words"
+    assert first.message == (
+        "2 of 3 error messages have fewer than 15 words, "
+        f"2 of 3 name no tool and no parameter: {r8.FIX}"
+    )
+    assert second.message == (
+        f"1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter: "
+        f"{r8.FIX}"
+    )
+    assert third.message == f"1 of 1 error message names no tool and no parameter: {r8.FIX}"
+    assert first.fix == r8.FIX
+    assert [(f.evidence[0].field, f.evidence[0].note) for f in outcome.findings] == [
+        (
+            "recording",
+            "2 of 3 error messages have fewer than 15 words, 2 of 3 name no tool and no parameter",
+        ),
+        (
+            "recording",
+            "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter",
+        ),
+        (
+            "recording",
+            "0 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter",
+        ),
+    ]
+    assert all(len(f.evidence) == 1 for f in outcome.findings)
 
 
 @pytest.mark.parametrize(("words", "short"), [(0, 1), (4, 1), (14, 1), (15, 0), (16, 0)])
 def test_r8_fifteen_words_is_the_boundary(words, short):
-    outcome = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", words)]))
-    assert outcome.checked is True
+    outcome = r8_of(fact(words))
+    assert outcome.checked is True and outcome.notes == ()
     assert len(outcome.findings) == short
 
 
-def test_the_messages_of_the_r8_fixtures_have_the_words_the_fixtures_count():
-    for name in ("bad", "clean"):
-        errors = json.loads((FIXTURES / "r8" / f"{name}.json").read_text("utf-8"))["errors"]
-        assert any("message" in e for e in errors)
-        for error in errors:
-            if "message" in error:
-                assert len(error["message"].split()) == error["words"]
-                assert len(error["message"]) <= 256  # a longer one is not kept
+@pytest.mark.parametrize(
+    ("names_tool", "names_param", "counted", "known"),
+    [
+        (False, False, True, True),
+        (True, False, False, True),
+        (False, True, False, True),
+        (True, True, False, True),
+        (True, None, False, True),
+        (None, True, False, True),
+        (False, None, False, False),
+        (None, False, False, False),
+        (None, None, False, False),
+    ],
+)
+def test_r8_a_message_is_nameless_only_when_both_facts_are_known_and_false(
+    names_tool, names_param, counted, known
+):
+    outcome = r8_of(fact(15, names_tool, names_param))
+    assert outcome.checked is True
+    assert len(outcome.findings) == counted
+    assert outcome.notes == (() if known else (r8.NOT_IN_FULL,))
+
+
+def test_r8_says_in_the_evidence_for_how_many_messages_the_names_are_not_known():
+    (found,) = r8_of(fact(3, None, None), fact(20, False, False), fact(20)).findings
+    assert found.message == (
+        f"1 of 3 error messages has fewer than 15 words, 1 of 3 names no tool and no parameter: "
+        f"{r8.FIX}"
+    )
+    assert found.evidence[0].note == (
+        "1 of 3 error messages has fewer than 15 words, 1 of 3 names no tool and no parameter "
+        "(not known for 1 of 3)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("total", "short", "nameless", "message", "note"),
+    [
+        (1, 1, 1, "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no "
+         "parameter", None),
+        (1, 1, 0, "1 of 1 error message has fewer than 15 words",
+         "1 of 1 error message has fewer than 15 words, 0 of 1 names no tool and no parameter"),
+        (1, 0, 1, "1 of 1 error message names no tool and no parameter",
+         "0 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter"),
+        (3, 1, 2, "1 of 3 error messages has fewer than 15 words, 2 of 3 name no tool and no "
+         "parameter", None),
+        (3, 2, 1, "2 of 3 error messages have fewer than 15 words, 1 of 3 names no tool and no "
+         "parameter", None),
+        (3, 3, 0, "3 of 3 error messages have fewer than 15 words",
+         "3 of 3 error messages have fewer than 15 words, 0 of 3 name no tool and no parameter"),
+        (3, 0, 3, "3 of 3 error messages name no tool and no parameter",
+         "0 of 3 error messages have fewer than 15 words, 3 of 3 name no tool and no parameter"),
+        (2, 0, 1, "1 of 2 error messages names no tool and no parameter",
+         "0 of 2 error messages have fewer than 15 words, 1 of 2 names no tool and no parameter"),
+    ],
+)  # fmt: skip
+def test_r8_every_form_of_its_message_and_evidence_agrees_and_the_summary_reads_it(
+    total, short, nameless, message, note
+):
+    errors = [
+        fact(2 if number < short else 20, *([False] * 2 if number >= total - nameless else []))
+        for number in range(total)
+    ]
+    (found,) = r8_of(*errors).findings
+    note = message if note is None else note
+    assert found.message == f"{message}: {r8.FIX}"
+    assert found.evidence[0].note == note
+    unknown = r8_of(*errors, fact(20, None, None)).findings[0].evidence[0].note
+    for said in (note, unknown):
+        assert _R8_NOTE.fullmatch(said)[1] == "15", said
+
+
+SHOP = [
+    tool("delete_ticket", ["ticket_id"]),
+    tool("get_ticket_by_id", ["ticket_id"]),
+    tool("put_ticket_by_id", ["ticket_id", "status"]),
+    tool("get_tickets", ["status"]),
+    tool("get_customers", []),
+    tool("get_customer_by_id", ["customer_id"]),
+]
+
+
+@pytest.mark.parametrize("name", ["bad", "clean"])
+def test_the_facts_of_the_r8_fixtures_are_those_the_recorder_writes(tmp_path, name):
+    errors = json.loads((FIXTURES / "r8" / f"{name}.json").read_text("utf-8"))["errors"]
+    session = Session(tmp_path)
+    session.list_tools(SHOP)
+    messages = [error for error in errors if "message" in error]
+    assert messages
+    for error in messages:
+        result = {"isError": True, "content": [{"type": "text", "text": error["message"]}]}
+        session.result(session.call(error["tool"], {}), result)
+        written = session.last()
+        assert written["tool"] == error["tool"]
+        assert {key: written["error"][key] for key in FACTS} == {key: error[key] for key in FACTS}
 
 
 def test_the_r8_clean_fixture_holds_a_message_of_exactly_the_minimum():
@@ -150,29 +269,28 @@ def test_the_r8_clean_fixture_holds_a_message_of_exactly_the_minimum():
     assert min(e["words"] for e in errors if e["words"] is not None) == r8.MIN_WORDS == 15
 
 
-def test_r8_with_no_kept_message_is_not_checked_and_says_so():
-    errors = [ErrorFact("t", None), ErrorFact("u", None)]
-    outcome = r8.check(Recorded(sessions=[], answers=[], errors=errors))
-    assert outcome.checked is False
-    assert outcome.findings == []
+def test_r8_with_no_word_count_is_not_checked_and_says_so():
+    outcome = r8_of(ErrorFact("t", None), ErrorFact("u", None, True, True))
+    assert outcome == (False, [], (r8.NO_WORD_COUNT,))
 
 
 def test_r8_with_no_errors_at_all_is_not_checked():
-    assert r8.check(Recorded(sessions=[], answers=[], errors=[])).checked is False
+    assert r8_of() == (False, [], (r8.NO_ERRORS,))
 
 
-def test_r8_one_kept_message_among_markers_makes_it_checked():
-    errors = [ErrorFact("t", None), ErrorFact("t", 2)]
-    outcome = r8.check(Recorded(sessions=[], answers=[], errors=errors))
-    assert outcome.checked is True
-    assert "1 of 1 kept error message " in outcome.findings[0].message
+def test_r8_leaves_an_error_without_a_word_count_out_of_every_count_and_says_so():
+    outcome = r8_of(ErrorFact("t", None), ErrorFact("t", None, False, False), fact(2))
+    assert outcome.checked is True and outcome.notes == (r8.NOT_IN_FULL,)
+    assert "1 of 1 error message " in outcome.findings[0].message
 
 
-def test_r8_the_not_kept_sentence_is_pinned_and_says_what_the_recorder_does():
-    assert r8.NOT_KEPT == (
-        "R8 was not checked: no error message was kept in the recordings. A recording keeps "
-        "only the message of a protocol error, of at most 256 characters, and only with "
-        "error.message on the keep list of config.toml."
+def test_r8_the_sentences_about_errors_recorded_without_the_facts_are_pinned():
+    assert r8.NO_WORD_COUNT == (
+        "R8 was not checked: the recordings do not say how many words any error message has."
+    )
+    assert r8.NOT_IN_FULL == (
+        "R8 could not check every error in full: for some, the recordings do not say how many "
+        "words the message has, or whether it names a tool or a parameter."
     )
 
 
@@ -180,30 +298,15 @@ def test_r8_the_no_errors_sentence_is_pinned():
     assert r8.NO_ERRORS == "R8 was not checked: no recorded tool call returned an error."
 
 
-def test_r8_the_length_only_sentence_is_pinned():
-    assert r8.LENGTH_ONLY == (
-        "R8 checked only the length of the kept error messages, not whether they name a tool "
-        "or a parameter."
-    )
-
-
-@pytest.mark.parametrize("name", ["bad", "clean"])
-def test_r8_says_only_the_length_was_checked_with_findings_and_without(name):
-    assert r8.check(load("r8", name)).notes == (r8.LENGTH_ONLY,)
-
-
-def test_r8_says_why_it_was_not_checked():
-    none = r8.check(Recorded(sessions=[], answers=[], errors=[]))
-    marked = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", None)]))
-    kept = r8.check(Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)]))
-    assert (none.checked, none.notes) == (False, (r8.NO_ERRORS,))
-    assert (marked.checked, marked.notes) == (False, (r8.NOT_KEPT,))
-    assert (kept.checked, kept.notes) == (True, (r8.LENGTH_ONLY,))
+def test_r8_with_every_fact_has_nothing_to_add_with_findings_and_without():
+    assert r8_of(fact(20)) == (True, [], ())
+    short = r8_of(fact(2, False, False))
+    assert short.notes == () and len(short.findings) == 1
 
 
 def test_r8_findings_come_in_tool_name_order_whatever_the_order_read():
-    errors = [ErrorFact("b_tool", 1), ErrorFact("a_tool", 1), ErrorFact("c_tool", 1)]
-    outcome = r8.check(Recorded(sessions=[], answers=[], errors=errors))
+    errors = [fact(1, tool="b_tool"), fact(1, tool="a_tool"), fact(20, False, False, "c_tool")]
+    outcome = r8_of(*errors)
     assert [f.tool for f in outcome.findings] == ["a_tool", "b_tool", "c_tool"]
 
 

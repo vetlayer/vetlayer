@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from index_sessions import OK, initialize, make_session_rows_unusable
-from recording import Session, tool
+from recording import Session, tool, without_facts
 from test_cli import invoke
 
 from vetlayer.record import Allowlist
@@ -25,10 +25,12 @@ RAN_BESIDE = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9", "R11", "R12", "R14
 
 @pytest.fixture
 def recordings(tmp_path):
+    """The four committed bike-shop sessions, recorded without the facts about an error text."""
     directory = tmp_path / "rec"
     directory.mkdir()
     shutil.copytree(COMMITTED / "sessions", directory / "sessions")
     shutil.copy(COMMITTED / "config.toml", directory / "config.toml")
+    without_facts(directory)
     return directory
 
 
@@ -62,7 +64,7 @@ def test_the_recordings_object_is_the_last_field_and_holds_what_the_run_did(reco
         "rules_run": RAN_BESIDE,
         "max_calls": 100,
         "max_result_bytes": 50000,
-        "notes": [r8.NOT_KEPT],
+        "notes": [r8.NO_WORD_COUNT],
     }
 
 
@@ -75,7 +77,7 @@ def test_alone_the_object_names_only_the_two_rules_that_ran(recordings):
         "rules_run": ["R12", "R14"],
         "max_calls": 7,
         "max_result_bytes": 9,
-        "notes": [SENTENCES["needs_tool_list"], r8.NOT_KEPT],
+        "notes": [SENTENCES["needs_tool_list"], r8.NO_WORD_COUNT],
     }
 
 
@@ -166,11 +168,22 @@ def test_r12_markdown_sentence_counts_sessions(recordings):
     assert "more than 1 tool call," in one
 
 
-def test_r8_markdown_sentence_is_its_own(tmp_path):
-    kept(tmp_path, "denied")
+NAMELESS = "The shop is closed at this hour, so nothing was saved. Try again in the morning."
+
+
+@pytest.mark.parametrize(
+    ("message", "facts"), [("denied", True), ("denied", False), (NAMELESS, True)]
+)
+def test_r8_markdown_sentence_is_its_own(tmp_path, message, facts):
+    kept(tmp_path, message)
+    if not facts:
+        without_facts(tmp_path)
     text = lint(tmp_path, "--format", "markdown").stdout
-    assert "1 tool has kept error messages of fewer than 15 words." in text
-    assert "R8" in tiles(text) and tiles(text)["R8"] == "Info"
+    said = (
+        "1 tool has error messages of fewer than 15 words, or that name no tool and no parameter."
+    )
+    assert said in text
+    assert tiles(text)["R8"] == "Info"
 
 
 GOOD_ERROR = (
@@ -181,43 +194,59 @@ GOOD_ERROR = (
 @pytest.mark.parametrize("message", ["denied", GOOD_ERROR], ids=["short", "good"])
 @pytest.mark.parametrize("beside", [[], ["--file", str(CLEAN)]])
 @pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
-def test_when_r8_ran_every_format_says_once_that_only_the_length_was_checked(
+def test_every_format_says_once_that_errors_were_recorded_without_the_facts(
     tmp_path, fmt, beside, message
 ):
     kept(tmp_path, message)
-    out = lint(tmp_path, *beside, "--format", fmt).stdout
-    assert out.count(r8.LENGTH_ONLY) == 1
+    assert r8.NOT_IN_FULL not in lint(tmp_path, *beside, "--format", fmt).stdout
+    without_facts(tmp_path)
+    assert lint(tmp_path, *beside, "--format", fmt).stdout.count(r8.NOT_IN_FULL) == 1
 
 
 @pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
-def test_when_r8_did_not_run_no_format_says_the_length_was_checked(recordings, tmp_path, fmt):
+def test_when_r8_did_not_run_no_format_says_that_some_errors_were_checked(
+    recordings, tmp_path, fmt
+):
     unusable = tmp_path / "unusable"
     kept(unusable)
     make_session_rows_unusable(unusable)
     for directory in (recordings, unusable):
         out = lint(directory, "--format", fmt).stdout
-        assert "R8" in out and "only the length" not in out
+        assert "R8" in out and r8.NOT_IN_FULL not in out
     plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
-    assert "only the length" not in plain
+    assert r8.NOT_IN_FULL not in plain
 
 
-def test_r8_with_nothing_found_is_clean_on_length_only_not_clean(tmp_path):
+def test_r8_with_nothing_found_and_every_fact_known_is_clean(tmp_path):
     kept(tmp_path, GOOD_ERROR)
     text = lint(tmp_path, "--format", "markdown").stdout
-    assert tiles(text)["R8"] == "Clean on length only"
+    assert tiles(text)["R8"] == tiles(text)["R12"] == tiles(text)["R14"] == "Clean"
+    assert "\n3 are clean, 9 need a tool list, and 2 need more" in text
+    assert "as far as checked" not in text
+
+
+def test_r8_with_nothing_found_and_errors_it_could_not_check_in_full_does_not_say_clean(tmp_path):
+    kept(tmp_path, GOOD_ERROR)
+    without_facts(tmp_path)
+    text = lint(tmp_path, "--format", "markdown").stdout
+    assert tiles(text)["R8"] == "Clean as far as checked"
     assert tiles(text)["R12"] == tiles(text)["R14"] == "Clean"
-    assert "\n2 are clean, 1 is clean on length only, 9 need a tool list, and 2 need more" in text
+    assert (
+        "\n2 are clean, 1 is clean as far as checked, 9 need a tool list, and 2 need more" in text
+    )
     html = lint(tmp_path, "--format", "html").stdout
-    assert 'aria-label="R8, Errors are instructions: Clean on length only"' in html
-    assert "2 are clean, 1 is clean on length only, 9 need a tool list, and 2 need more" in html
+    assert 'aria-label="R8, Errors are instructions: Clean as far as checked"' in html
+    assert "2 are clean, 1 is clean as far as checked, 9 need a tool list, and 2 need more" in html
 
 
 @pytest.mark.parametrize("fmt", ["markdown", "html"])
-def test_r8_is_not_among_the_rules_that_ran_and_found_nothing(tmp_path, fmt):
+def test_r8_is_among_the_rules_that_found_nothing_only_when_it_checked_every_error(tmp_path, fmt):
     kept(tmp_path, GOOD_ERROR)
-    out = lint(tmp_path, "--file", str(BIKESHOP), "--format", fmt).stdout
-    (line,) = [part for part in out.replace("<", "\n").splitlines() if "found nothing" in part]
-    assert "R12 and R14 ran and found nothing." in line and "R8" not in line
+    for r8_is_there in (True, False):
+        out = lint(tmp_path, "--file", str(BIKESHOP), "--format", fmt).stdout
+        (line,) = [part for part in out.replace("<", "\n").splitlines() if "found nothing" in part]
+        assert "R12 and R14 ran and found nothing." in line and ("R8" in line) == r8_is_there
+        without_facts(tmp_path)
 
 
 def test_the_json_keeps_recordings_with_no_notes(tmp_path):
@@ -261,7 +290,7 @@ def test_with_no_session_read_the_three_are_not_checked_and_say_so(recordings):
     sentence = "No recorded session was read, so R8, R12 and R14 were not checked."
     assert sentence in result.stdout
     assert "0 of the 14 rules ran" in result.stdout
-    assert r8.NOT_KEPT not in result.stdout and r8.NO_ERRORS not in result.stdout
+    assert r8.NO_WORD_COUNT not in result.stdout and r8.NO_ERRORS not in result.stdout
     data = json.loads(lint(recordings, "--json").stdout)
     assert data["recordings"]["rules_run"] == []
     text = tiles(lint(recordings, "--format", "markdown").stdout)

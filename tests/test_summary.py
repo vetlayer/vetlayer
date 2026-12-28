@@ -1885,8 +1885,8 @@ def test_the_split_is_in_the_list_of_our_own_wording():
     assert summary.SOME_CRITICAL in ALL_WORDING
 
 
-@pytest.mark.parametrize("name", ["RESULT_WORD_LENGTH", "SENTENCE_LENGTH"])
-def test_the_length_only_wording_is_in_the_list_of_our_own_wording(name):
+@pytest.mark.parametrize("name", ["RESULT_WORD_AS_CHECKED", "SENTENCE_AS_CHECKED"])
+def test_the_wording_of_a_rule_that_checked_in_part_is_in_the_list_of_our_own_wording(name):
     assert getattr(summary, name) in ALL_WORDING
 
 

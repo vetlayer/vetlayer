@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from index_sessions import initialize, make_session_rows_unusable
-from recording import Session, tool
+from recording import Session, tool, without_facts
 from test_cli import invoke
 
 from vetlayer.index import UNUSABLE
@@ -31,11 +31,13 @@ FORMATS = (
 
 @pytest.fixture
 def recordings(tmp_path):
-    """The four committed bike-shop sessions in a directory of their own."""
+    """The four committed bike-shop sessions in a directory of their own, recorded without the
+    facts about an error text, so that R8 has nothing to check."""
     directory = tmp_path / "rec"
     directory.mkdir()
     shutil.copytree(COMMITTED / "sessions", directory / "sessions")
     shutil.copy(COMMITTED / "config.toml", directory / "config.toml")
+    without_facts(directory)
     return directory
 
 
@@ -146,7 +148,7 @@ ALONE_CLEAN = (
     "recordings: no tool list was read\n"
     "\n"
     "R1 to R7, R9 and R11 need a tool list, which this run did not read.\n"
-    f"{r8.NOT_KEPT}\n"
+    f"{r8.NO_WORD_COUNT}\n"
     "\n"
     "No findings. 2 of the 14 rules ran (--verbose lists the rest). "
     "Exit code 0: no finding is critical.\n"
@@ -225,7 +227,7 @@ def test_alone_with_verbose_lists_every_rule_not_run(recordings):
 def test_alone_in_json_has_the_empty_report_and_the_notes(recordings):
     data = json.loads(lint(recordings, "--format", "json").stdout)
     assert data["tools"] == [] and data["findings"] == [] and data["server"] == "recordings"
-    assert data["recordings"]["notes"] == [SENTENCES["needs_tool_list"], r8.NOT_KEPT]
+    assert data["recordings"]["notes"] == [SENTENCES["needs_tool_list"], r8.NO_WORD_COUNT]
     assert list(data)[-1] == "recordings"
 
 
@@ -250,7 +252,7 @@ def test_alone_in_json_with_findings_has_the_findings_as_the_rules_wrote_them(re
 def test_alone_in_markdown_and_html_carry_the_notes(recordings, fmt):
     text = lint(recordings, "--format", fmt).stdout
     assert SENTENCES["needs_tool_list"] in text
-    assert r8.NOT_KEPT in text
+    assert r8.NO_WORD_COUNT in text
     assert "R12" in text and "R14" in text
 
 
@@ -265,7 +267,7 @@ def test_beside_a_file_the_nine_rules_run_as_before_and_the_three_are_added(reco
     plain_lines = plain.stdout.splitlines()
     both_lines = both.stdout.splitlines()
     assert both_lines[:-3] == plain_lines[:-1]
-    assert both_lines[-3:-1] == [r8.NOT_KEPT, ""]
+    assert both_lines[-3:-1] == [r8.NO_WORD_COUNT, ""]
     assert SENTENCES["needs_tool_list"] not in both.stdout
     assert " 11 of the 14 rules ran" in both_lines[-1]
 
@@ -283,7 +285,7 @@ def test_beside_a_file_in_json_the_report_is_the_normal_one_plus_the_notes(recor
     both = json.loads(lint(recordings, "--file", str(CLEAN), "--json").stdout)
     note = both.pop("recordings")
     assert both == plain
-    assert note["tool_list_read"] is True and note["notes"] == [r8.NOT_KEPT]
+    assert note["tool_list_read"] is True and note["notes"] == [r8.NO_WORD_COUNT]
 
 
 @pytest.mark.parametrize("fmt", ["markdown", "html"])
@@ -291,7 +293,7 @@ def test_beside_a_file_the_three_rules_are_clean_not_waiting_for_a_session(recor
     text = lint(recordings, "--file", str(CLEAN), "--format", fmt).stdout
     plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
     assert plain != text
-    assert r8.NOT_KEPT in text
+    assert r8.NO_WORD_COUNT in text
     assert text.count("Needs a session") == plain.count("Needs a session") - 4
 
 
@@ -329,7 +331,7 @@ def test_fail_on_warning_makes_the_exit_code_1(recordings):
     assert lint(recordings, "--max-calls", "4", "--fail-on", "warning").exit_code == 1
 
 
-# R8 over kept messages
+# R8 over error messages
 
 
 def kept_recordings(directory, message, tool_name="delete_ticket"):
@@ -342,15 +344,30 @@ def kept_recordings(directory, message, tool_name="delete_ticket"):
     made.close()
 
 
-def test_r8_with_a_short_kept_message_is_an_info_finding_by_count(tmp_path):
+def test_r8_with_a_short_message_is_an_info_finding_by_count(tmp_path):
     kept_recordings(tmp_path, "denied")
     result = lint(tmp_path)
     assert "R8  Errors are instructions  (1 info)" in result.stdout
     assert (
-        "  info  delete_ticket  1 of 1 kept error message has fewer than 15 words: "
+        "  info  delete_ticket  1 of 1 error message has fewer than 15 words, "
+        "1 of 1 names no tool and no parameter: "
         "make the error say what went wrong and what to do next"
     ) in result.stdout
-    assert r8.NOT_KEPT not in result.stdout
+    assert r8.NO_WORD_COUNT not in result.stdout
+    assert "3 of the 14 rules ran" in result.stdout
+
+
+def test_r8_needs_no_kept_message_and_no_config(tmp_path):
+    """The four committed sessions as they are: their config keeps no message."""
+    shutil.copytree(COMMITTED / "sessions", tmp_path / "sessions")
+    result = lint(tmp_path)
+    lines = [line for line in result.stdout.splitlines() if line.startswith("  info")]
+    fix = "make the error say what went wrong and what to do next"
+    assert lines == [
+        f"  info  <unlisted>  1 of 1 error message has fewer than 15 words: {fix}",
+        f"  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words: {fix}",
+    ]
+    assert r8.NOT_IN_FULL in result.stdout  # the parameters of an unlisted tool are not known
     assert "3 of the 14 rules ran" in result.stdout
 
 
@@ -360,18 +377,18 @@ FIFTEEN_WORDS = (
 FOURTEEN_WORDS = FIFTEEN_WORDS.replace("open ", "")
 
 
-def test_r8_with_a_kept_message_of_fourteen_words_is_an_info_finding(tmp_path):
+def test_r8_with_a_message_of_fourteen_words_is_an_info_finding(tmp_path):
     assert len(FOURTEEN_WORDS.split()) == 14
     kept_recordings(tmp_path, FOURTEEN_WORDS)
-    assert "1 of 1 kept error message has fewer than 15 words" in lint(tmp_path).stdout
+    assert "1 of 1 error message has fewer than 15 words: " in lint(tmp_path).stdout
 
 
-def test_r8_with_a_kept_message_of_fifteen_words_is_clean(tmp_path):
+def test_r8_with_a_message_of_fifteen_words_is_clean(tmp_path):
     assert len(FIFTEEN_WORDS.split()) == 15
     kept_recordings(tmp_path, FIFTEEN_WORDS)
     result = lint(tmp_path)
     assert result.stdout.splitlines()[2] == SENTENCES["needs_tool_list"]
-    assert r8.NOT_KEPT not in result.stdout
+    assert r8.NO_WORD_COUNT not in result.stdout
     assert "No findings. 3 of the 14 rules ran" in result.stdout
 
 
