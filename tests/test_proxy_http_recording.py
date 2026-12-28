@@ -631,6 +631,20 @@ def test_the_cap_of_the_config_is_the_cap_of_a_file(tmp_path):
     assert len(sizes) > 1 and max(sizes) <= 1024 * 1024
 
 
+def test_a_folder_over_the_budget_of_the_config_gets_no_recording(tmp_path):
+    (tmp_path / "config.toml").write_text("[record]\nmax_total_mb = 1\n")
+    (tmp_path / "sessions").mkdir()
+    old = tmp_path / "sessions" / "old.jsonl"
+    old.write_bytes(b"\n" * 1024 * 1024)
+    with server(echo) as upstream, command(upstream.url, tmp_path) as proxy:
+        for number in range(3):
+            assert ask(proxy.port, post("/mcp", body=message(number))).body == answer(number)
+        assert proxy.stop() == 143
+        assert proxy.err.decode().splitlines()[1:] == [EXPECTED["budget_spent"]]
+    assert [path.name for path in old.parent.iterdir()] == ["old.jsonl"]
+    assert old.stat().st_size == 1024 * 1024
+
+
 # Reading the files again
 
 

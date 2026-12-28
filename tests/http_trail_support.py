@@ -22,6 +22,13 @@ def recordings(directory: Path) -> list[list[dict[str, Any]]]:
     return sorted(found, key=lambda events: events[0]["t"])
 
 
+def notes(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the notes of a recording say."""
+    common = ("t", "session", "seq", "kind")
+    found = [event for event in events if event["kind"] == "note"]
+    return [{key: value for key, value in event.items() if key not in common} for event in found]
+
+
 def said(events: list[dict[str, Any]]) -> list[tuple]:
     """What the events between the start and the end of a recording say, in short."""
     keys = ("from", "method", "id", "tool", "unpaired", "reason")
@@ -65,17 +72,41 @@ def pong(number: Any = 1) -> tuple:
 NOTED = ("notification", "server", "notifications/message")
 
 
+class Disk:
+    """What the trail is told of the disk: `free`, and `files`, the size of all that is in
+    `sessions`; None when it cannot be read. `looked` and `counted` say how often it asked."""
+
+    def __init__(self) -> None:
+        self.free: int | None = 2**40
+        self.files: int | None = 0
+        self.looked = self.counted = 0
+
+    def free_of(self, directory: Path) -> int:
+        self.looked += 1
+        if self.free is None:
+            raise OSError("zq")
+        return self.free
+
+    def size_of(self, directory: Path) -> int:
+        self.counted += 1
+        if self.files is None:
+            raise OSError("zq")
+        return self.files
+
+
 class Desk:
     """A trail with its clocks and what it printed. `ask` runs one whole exchange."""
 
     def __init__(self, directory: Path, limits: http_trail.TrailLimits, **options: Any) -> None:
         self.directory = directory
-        self.clock, self.mono = Clock(), Mono()
+        self.clock, self.mono, self.disk = Clock(), Mono(), Disk()
         self.told: list[Any] = []  # the keys of the sentences, with their numbers if they have any
         self.trail = http_trail.Trail(
             directory,
             say=lambda key, *numbers: self.told.append((key, *numbers) if numbers else key),
             limits=limits,
+            free=self.disk.free_of,
+            size=self.disk.size_of,
             **{"clock": self.clock, "monotonic": self.mono, "allowlist": Allowlist.empty()}
             | options,
         )
@@ -132,7 +163,10 @@ class Desk:
 
 @contextmanager
 def desk(directory: Path, options: dict[str, Any] | None = None, **limits: Any) -> Iterator[Desk]:
+    """A desk whose trail runs; `disk` has what the disk says from the start."""
+    disk = limits.pop("disk", {})
     made = Desk(directory, http_trail.TrailLimits(**limits), **(options or {}))
+    vars(made.disk).update(disk)
     made.trail.start()
     try:
         yield made

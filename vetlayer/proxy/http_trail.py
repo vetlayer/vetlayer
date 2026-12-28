@@ -19,17 +19,37 @@ what is written of them. An exchange that breaks off leaves its request and its 
 A header with an empty value is none.
 
 Only a request that the server answered with a 2xx opens a recording; an open one has every
-request, answered or not. The end of the run closes them. At most 100 are open: when another is
-needed, the one idle longest is closed if that is at least 60 seconds; otherwise the new one is not
-recorded, and a sentence says so. A file that is full is closed, and the next message opens
-another.
+request, answered or not, but those refused with a 401 or 403. The end of the run closes them. At
+most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
+seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. A
+file that is full is closed, and the next message opens another.
 
-**The disk.** Nothing bounds how many files a run writes. When the disk of the folder has less than
-512 MiB free, all recordings are closed and nothing is recorded until it has more; that is looked
-at for each new recording and every 5 seconds while one is written. A disk that cannot be asked
-counts as having room. A recording that cannot be written is closed, and new ones start after 60
-seconds. A sentence says each of these, and the one about too many recordings, at most once an
-hour.
+**Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
+plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
+whose last line is a `session_end` or that an earlier run left without one, can be removed from
+`sessions` at any time. One that is still open can be too, but what is written to it after that is
+gone with it and nobody is told, and the disk has its room back only when the recording ends.
+
+**When recording stops.** For one of three reasons; requests are relayed as before.
+
+- The disk of the folder has less than 512 MiB free. It starts again at 640 MiB. That is looked at
+  for each new recording, and every 5 seconds while one is written or recording is stopped for
+  it. A disk that cannot be asked counts as having room.
+- The files in `sessions` have as many bytes as `max_total_mb` of `config.toml` allows, 10 GiB
+  where it is not set: all regular files there, of earlier runs and of other proxies too, and the
+  notes and last lines that the open recordings still need. The folder is read at start, every 5
+  minutes and before a start; between that, only what this run writes is added, so with other
+  proxies there can be more for so long. It starts again when a twentieth of the budget is free,
+  and 1 MiB at least, which is looked at every 60 seconds.
+- A recording could not be written. The next one is tried after 60 seconds.
+
+It starts again with a request that is recorded, never without one.
+
+Every open recording is closed then, with the note `recording_stopped` before its last line where
+that can still be written. The first recording after it has the note `recording_started_again`,
+with the time of the stop and how many requests were not recorded, those of all callers together.
+So has the next one of each caller or session whose recording the stop had closed, for the last
+4096 of them. A sentence says each stop and each start.
 
 **What is not recorded.** The layer's own answers, and answers of another type. A request that the
 server refused with a 401 or 403 and that answer, whatever is in it: such requests are only
@@ -65,10 +85,12 @@ import hashlib
 import hmac
 import itertools
 import math
+import os
 import queue
 import re
 import secrets
 import shutil
+import stat
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -93,12 +115,15 @@ __all__ = [
 ]
 
 MAX_MESSAGE = 16 * 1024 * 1024
-MIN_FREE = 512 * 1024 * 1024
+MIB = 1024 * 1024
+MIN_FREE = 512 * MIB
+FREE_AGAIN = 640 * MIB
 RETRY = 60.0
 OVERSIZE: Final = object()
 NO_KEEP: Final = Allowlist.empty()
 TICK = 0.5  # how often the worker looks for idle recordings, in seconds
 OVERHEAD = 256  # what a job weighs beside its bytes
+ENDING = 1024  # bytes that are left under the budget for each open file, for its last two lines
 SHARED = b"shared"  # the key of the requests that nothing tells apart
 UNKNOWN = 0  # the number of an exchange of which nothing is recorded
 
@@ -107,6 +132,7 @@ _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 
 Form = Literal["json", "events"]
 _Reason = Literal["close", "error"]
+_Cause = Literal["disk_low", "budget_spent", "write_failed"]  # and the key of its sentence
 Moment = tuple[datetime, float]  # of the clock on the wall and of the one for durations
 
 
@@ -124,9 +150,34 @@ class TrailLimits:
     bytes: int = 2 * MAX_MESSAGE  # that wait for the worker, unless nothing else does
     finish: float = 3.0  # for the worker at the end
     free: int = MIN_FREE  # that the disk must have
-    look: float = 5.0  # how long what the disk has is believed while a recording is written
-    retry: float = RETRY  # without a new recording, after one could not be written
-    quiet: float = 3600.0  # before a sentence is said again
+    free_again: int = FREE_AGAIN  # that it must have before recording starts again
+    look: float = 5.0  # how long what the disk has is believed
+    recount: float = 300.0  # how long the size of the folder is believed, but for what is added
+    retry: float = RETRY  # before the next try, when recording stopped for the other two reasons
+    quiet: float = 3600.0  # before `recordings_full` is said again
+
+
+def free_space(directory: Path) -> int:
+    return shutil.disk_usage(directory).free
+
+
+def folder_size(directory: Path) -> int:
+    """The sizes of all regular files in `<directory>/sessions`, whoever wrote them. A link is not
+    followed, and a folder inside is not looked into."""
+    total = 0
+    try:
+        found = os.scandir(directory / "sessions")
+    except FileNotFoundError:
+        return 0
+    with found:
+        for entry in found:
+            try:
+                status = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # it was removed meanwhile
+            if stat.S_ISREG(status.st_mode):
+                total += status.st_size
+    return total
 
 
 class EventParser:
@@ -430,6 +481,26 @@ class _Group:
     lasts: bool  # it is a session's, and does not end by being idle
     used: float
     callers: set[bytes | None] = field(default_factory=set)  # who has the session
+    counted: int = 0  # how much of its file is in the size of the folder
+
+
+@dataclass(eq=False)
+class _Stop:
+    """Recording has stopped, and has not started again."""
+
+    cause: _Cause
+    since: datetime
+    retry: float = 0.0  # not tried again before
+    missed: int = 0  # requests that would have been recorded
+    closed: dict[bytes, _Group] = field(default_factory=dict)
+
+
+@dataclass(eq=False)
+class _Away:
+    """What the next recording for a key says, after a stop closed the last one."""
+
+    since: datetime
+    missed: int
 
 
 class _Drop(NamedTuple):
@@ -461,6 +532,8 @@ class Trail:
         limits: TrailLimits = TrailLimits(),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        free: Callable[[Path], int] = free_space,
+        size: Callable[[Path], int] = folder_size,
     ) -> None:
         self.limits = limits
         self.failures = 0
@@ -475,6 +548,8 @@ class Trail:
         self._budget = DEFAULT_MAX_TOTAL_BYTES if max_total_bytes is None else max_total_bytes
         self._clock = clock
         self._monotonic = monotonic
+        self._free = free
+        self._size = size
         self._key = secrets.token_bytes(32)
         self._jobs: queue.SimpleQueue[tuple | None] = queue.SimpleQueue()
         # What was put is counted by the loop, and what is done by the worker: no lock is needed.
@@ -493,9 +568,13 @@ class Trail:
         self._untold: dict[bytes | None, set[str]] = {}
         self._at: Moment = (datetime.now(UTC), 0.0)  # what the clocks of the recorders say
         self._held = 0
-        self._told: dict[str, float] = {}  # when each sentence was said
+        self._told_full = -math.inf  # when `recordings_full` was said
         self._looked = 0.0  # at the disk
-        self._resume = -math.inf  # no new recording before
+        self._total = 0  # the size of the folder, as far as it is known
+        self._recounted = 0.0
+        self._promised = 0  # bytes a recorder was given room for in the call that runs
+        self._stop: _Stop | None = None
+        self._away: dict[bytes, _Away] = {}
 
     def start(self) -> None:
         self._worker = threading.Thread(target=self._work, name="vetlayer-proxy-trail", daemon=True)
@@ -587,6 +666,10 @@ class Trail:
             self.off = True
             self._say("salt_unusable" if isinstance(error, SaltRefused) else "recording_off")
             return
+        try:
+            self._recount()
+        except Exception:
+            self.failures += 1
         looked = 0.0
         job: tuple | None = ()
         while job is not None and not self._abandoned:
@@ -651,13 +734,17 @@ class Trail:
 
     def _has_place(self, what: "_Exchange | _Drop") -> bool:
         """Whether a request is recorded: the server accepted it, or its recording is open and,
-        if that is a session's, its caller has the session."""
+        if that is a session's, its caller has the session. One that is closed because recording
+        stopped counts as open for that."""
         group = self._groups.get(what.key) if what.key is not None else None
+        if group is None and what.key is not None and self._stop is not None:
+            group = self._stop.closed.get(what.key)
         known = group is not None and (not group.lasts or what.caller in group.callers)
         return what.accepted or known
 
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
-        if not self._has_place(exchange):
+        has_place = self._has_place(exchange)
+        if not has_place:
             recorded = False
         elif body is None:
             recorded = self._tell(exchange, "lost", "client")
@@ -666,6 +753,8 @@ class Trail:
             recorded = message is BLANK or self._tell(exchange, "message", "client", message)
         # An answer is not recorded without its request.
         exchange.skipped = not recorded
+        if has_place and not recorded and self._stop is not None:
+            self._stop.missed += 1
 
     def _part(self, exchange: _Exchange, data: bytes, gap: bool) -> None:
         if exchange.skipped:
@@ -713,11 +802,13 @@ class Trail:
     # The recordings
 
     def _tell(self, exchange: _Exchange, method: str, *args: object) -> bool:
-        """Call the recorder of an exchange; False when it has none."""
+        """Call the recorder of an exchange; False when it has none, or could not write that."""
         if exchange.skipped or exchange.began < exchange.flight.ended:
             return False
         if self._groups and self._monotonic() - self._looked >= self.limits.look:
-            self._look_at_the_disk()
+            cause = self._no_room()
+            if cause is not None:
+                self._stop_recording(cause)
         group = self._groups.get(exchange.key)
         if group is None and exchange.accepted:
             group = self._open(exchange.key)
@@ -725,35 +816,26 @@ class Trail:
             return False
         group.used = max(group.used, self._at[1])
         self._call(group, method, *args, exchange=exchange.number)
-        return True
-
-    def _say_at_times(self, key: str) -> None:
-        now = self._monotonic()
-        if now - self._told.get(key, -math.inf) >= self.limits.quiet:
-            self._told[key] = now
-            self._say(key)
-
-    def _look_at_the_disk(self) -> bool:
-        """Whether the disk has room; when it has not, every recording is closed."""
-        self._looked = self._monotonic()
-        try:
-            room = shutil.disk_usage(self._directory).free >= self.limits.free
-        except Exception:
-            room = True
-        if not room:
-            for group in list(self._groups.values()):
-                self._close(group)
-            self._say_at_times("disk_low")
-        return room
+        written = not (group.recorder.failed or group.recorder.no_room)
+        if written and self._stop is not None:
+            self._start_again(group)
+        return written
 
     def _open(self, key: bytes) -> _Group | None:
-        if self._monotonic() < self._resume or not self._look_at_the_disk():
+        stop = self._stop
+        if stop is not None and self._monotonic() < stop.retry:
+            return None
+        cause = self._no_room(stop)
+        if cause is not None:
+            self._stop_recording(cause)
             return None
         if len(self._groups) >= self.limits.recordings:
             idle = [group for group in self._groups.values() if group.key not in self.flying]
             oldest = min(idle, key=lambda group: group.used, default=None)
             if oldest is None or self._monotonic() - oldest.used < self.limits.spare:
-                self._say_at_times("recordings_full")
+                if self._monotonic() - self._told_full >= self.limits.quiet:
+                    self._told_full = self._monotonic()
+                    self._say("recordings_full")
                 return None
             self._close(oldest)
         recorder = Recorder(
@@ -765,9 +847,15 @@ class Trail:
             max_file_bytes=self._max_file_bytes,
             transport="http",
             shared=key == SHARED,
+            room=self._gives_room,
         )
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
         self._groups[key] = group
+        self._after_a_call(group)
+        if key in self._groups:
+            self._tell_of_a_stop(group)
+        if key not in self._groups:
+            return None
         for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
             self._lose(group, side)
         return self._groups.get(key)
@@ -784,23 +872,23 @@ class Trail:
         self._call(group, "lost", side, exchange=UNKNOWN)
         self._call(group, "finish", UNKNOWN)
 
-    def _call(self, group: _Group, method: str, *args: object, **options: int) -> None:
+    def _call(self, group: _Group, method: str, *args: object, **options: object) -> None:
         if self._abandoned:
             return
         try:
             getattr(group.recorder, method)(*args, **options)
         except Exception:
             self.failures += 1
+        self._after_a_call(group)
+
+    def _after_a_call(self, group: _Group) -> None:
+        self._count(group)
         if group.recorder.failed:
-            self._give_up(group)
+            self._stop_recording("write_failed")
+        elif group.recorder.no_room:
+            self._stop_recording("budget_spent")
         elif group.recorder.full:
             self._close(group)
-
-    def _give_up(self, group: _Group) -> None:
-        """A recording cannot be written: close it, and open no other for a while."""
-        self._close(group, "error")
-        self._resume = self._monotonic() + self.limits.retry
-        self._say_at_times("write_failed")
 
     def _close(self, group: _Group, reason: _Reason | None = None) -> None:
         self._groups.pop(group.key, None)
@@ -814,3 +902,105 @@ class Trail:
             self.failures += 1
         finally:
             self._at = before
+            self._count(group)
+
+    # The room
+
+    def _recount(self) -> None:
+        """Read the size of the folder; one that cannot be read is as large as it was."""
+        self._recounted = self._monotonic()
+        try:
+            self._total = self._size(self._directory)
+        except Exception:
+            return
+        for group in self._groups.values():
+            group.counted = group.recorder.written
+
+    def _count(self, group: _Group) -> None:
+        """Add what was written since the last time."""
+        self._promised = 0
+        self._total += group.recorder.written - group.counted
+        group.counted = group.recorder.written
+
+    def _gives_room(self, size: int) -> bool:
+        """For the recorders, before each line. The one that opens is not among the groups yet."""
+        endings = ENDING * (len(self._groups) + 1)
+        if self._total + self._promised + size + endings > self._budget:
+            return False
+        self._promised += size
+        return True
+
+    def _no_room(self, stop: _Stop | None = None) -> _Cause | None:
+        """Why nothing can be recorded now, if so. What a `stop` came from must be better by a
+        margin, so that recording does not stop and start all the time."""
+        self._looked = self._monotonic()
+        was = None if stop is None else stop.cause
+        try:
+            low = self.limits.free_again if was == "disk_low" else self.limits.free
+            if self._free(self._directory) < low:
+                return "disk_low"
+        except Exception:
+            pass  # a disk that cannot be asked counts as having room
+        if stop is not None or self._looked - self._recounted >= self.limits.recount:
+            self._recount()
+        if was == "budget_spent":
+            spent = self._total > self._budget - max(self._budget // 20, MIB)
+        else:
+            spent = not self._gives_room(ENDING)
+            self._promised = 0
+        return "budget_spent" if spent else None
+
+    def _stop_recording(self, cause: _Cause) -> None:
+        """Close every recording, each with a note where that can still be written. During a stop
+        this is a try that failed, and says something only when the reason is another one."""
+        if self._abandoned:
+            return
+        before = self._at
+        try:
+            self._at = self.now()
+        except Exception:
+            self.failures += 1
+        stop = self._stop
+        told = stop is not None and stop.cause == cause
+        if stop is None:
+            stop = self._stop = _Stop(cause, self._at[0])
+        stop.cause = cause
+        for group in list(self._groups.values()):
+            try:
+                if not group.recorder.failed:
+                    group.recorder.note("recording_stopped")
+            except Exception:
+                self.failures += 1
+            self._close(group, "error" if group.recorder.failed else None)
+            stop.closed[group.key] = group
+        self._at = before
+        wait = self.limits.look if cause == "disk_low" else self.limits.retry
+        stop.retry = self._monotonic() + wait
+        if not told:
+            self._say(cause)
+
+    def _tell_of_a_stop(self, group: _Group) -> None:
+        """What a new recording says when it is the first after a stop, or its key had one that a
+        stop closed. That it was said is kept once a message is written too."""
+        stop, away = self._stop, self._away.get(group.key)
+        if stop is None and away is None:
+            return
+        since = away.since if away is not None else stop.since
+        missed = sum(what.missed for what in (stop, away) if what is not None)
+        self._call(group, "note", "recording_started_again", stopped=since, missed=missed)
+        if self._stop is None:
+            self._away.pop(group.key, None)
+
+    def _start_again(self, group: _Group) -> None:
+        """The first recording after a stop has its first message."""
+        stop, self._stop = self._stop, None
+        if stop is None:
+            return
+        for away in self._away.values():
+            away.missed += stop.missed
+        for key in stop.closed:
+            self._away.setdefault(key, _Away(stop.since, stop.missed))
+        self._away.pop(group.key, None)
+        for key in list(self._away)[: -self.limits.jobs]:
+            del self._away[key]
+        self._say("recording_on")

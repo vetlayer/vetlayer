@@ -64,8 +64,8 @@ import httpx2
 import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from vetlayer.config import DEFAULT_MAX_FILE_BYTES
-from vetlayer.proxy.http_trail import MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
+from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
+from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
 from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
 
@@ -120,11 +120,16 @@ DIAGNOSTICS: Final = {
     + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": _PREFIX
     + "1 request that the server refused with a 401 or 403 was not recorded.",
-    "disk_low": _PREFIX
-    + "nothing is recorded now: the disk of the session directory has less than "
-    f"{MIN_FREE // MIB} MiB free. Recording starts again when it has more.",
-    "write_failed": _PREFIX + "a recording ended because it could not be written; new ones start "
-    f"after {RETRY:.0f} seconds.",
+    "disk_low": _PREFIX + "recording has stopped: the disk of the session directory has less than "
+    f"{MIN_FREE // MIB} MiB free. Requests are still relayed. Nothing is recorded until "
+    f"{FREE_AGAIN // MIB} MiB are free.",
+    "budget_spent": _PREFIX + "recording has stopped: the files in the sessions folder have "
+    f"reached max_total_mb of config.toml, or {DEFAULT_MAX_TOTAL_BYTES // MIB} MiB where it is not "
+    "set. Requests are still relayed. Nothing is recorded until there is room: VetLayer deletes "
+    "no recording.",
+    "write_failed": _PREFIX + "recording has stopped: a recording could not be written. Requests "
+    f"are still relayed. Recording is tried again every {RETRY:.0f} seconds.",
+    "recording_on": _PREFIX + "recording has started again.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
 }
 

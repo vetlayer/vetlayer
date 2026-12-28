@@ -40,10 +40,14 @@ EXPECTED = {
     + "recording is off: the salt file in the session directory cannot be used.",
     "recordings_full": PREFIX + "too many recordings are open; requests that need another one are "
     "not recorded until one can be closed.",
-    "disk_low": PREFIX + "nothing is recorded now: the disk of the session directory has less than "
-    "512 MiB free. Recording starts again when it has more.",
-    "write_failed": PREFIX + "a recording ended because it could not be written; new ones start "
-    "after 60 seconds.",
+    "disk_low": PREFIX + "recording has stopped: the disk of the session directory has less than "
+    "512 MiB free. Requests are still relayed. Nothing is recorded until 640 MiB are free.",
+    "budget_spent": PREFIX + "recording has stopped: the files in the sessions folder have reached "
+    "max_total_mb of config.toml, or 10240 MiB where it is not set. Requests are still relayed. "
+    "Nothing is recorded until there is room: VetLayer deletes no recording.",
+    "write_failed": PREFIX + "recording has stopped: a recording could not be written. Requests "
+    "are still relayed. Recording is tried again every 60 seconds.",
+    "recording_on": PREFIX + "recording has started again.",
     "refused": PREFIX + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",
     "not_loopback": PREFIX

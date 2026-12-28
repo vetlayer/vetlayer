@@ -348,6 +348,7 @@ def layer(
     if directory is not None:
         bounds = {n: options.pop(n) for n in list(options) if hasattr(http_trail.TrailLimits(), n)}
         bounds = http_trail.TrailLimits(**bounds)
+        options.setdefault("free", lambda directory: 2**40)  # not what this machine has
         trail = http_trail.Trail(directory, say=http._say, limits=bounds, **options)
     settings = replace(settings, limits=replace(settings.limits, **limits))
     proxy = http.HttpProxy(settings, trail)
