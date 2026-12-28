@@ -63,12 +63,13 @@ The doors:
    definition, `fold`: NFKC, then upper-casing and case folding, then removal of every character
    that is not a letter, a digit or an underscore; two keys look alike when their folds are equal.
    A key of more than MAX_FOLDED (256) characters is not folded and looks like every key it is
-   compared with, here and in every rule below. A paired response whose `result` has a key that
-   looks like one that chooses how it is read (`tools` in a `tools/list` result; `serverInfo` with
-   its `name` and `version`, `protocolVersion` and `capabilities` in an `initialize` result;
-   `structuredContent`, `content` and `isError` in a `tools/call` result) is written as an
-   unpaired response with `"unpaired": "ambiguous"` and nothing is registered from it; it does not
-   stop pairing.
+   compared with, here and in every rule below; and when the keys of one mapping that are not
+   among those read have more than MAX_FOLDED_KEYS (65,536) characters together, one of them is
+   taken to look like those. A paired response whose `result` has a key that looks like one that
+   chooses how it is read (`tools` in a `tools/list` result; `serverInfo` with its `name` and
+   `version`, `protocolVersion` and `capabilities` in an `initialize` result; `structuredContent`,
+   `content` and `isError` in a `tools/call` result) is written as an unpaired response with
+   `"unpaired": "ambiguous"` and nothing is registered from it; it does not stop pairing.
 
    Two requests outstanding on one id make it ambiguous until both are answered. The pending
    key is the pair of the side and the raw canonical id. After a gap a side's requests are
@@ -165,17 +166,18 @@ The doors:
    `initialize` message is not read. An unpaired response never gives identity and does not
    close it.
 
-   Once a side's identity is written, no later message changes or repeats it. A `_meta`
-   carrier is ambiguous, and nothing is read from it, when `params` (or `result`) has a key
-   that is not `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta`
-   has a key that is not exactly an identity key but looks like one; or when the info under it
-   is not an exact `dict` or has a key that looks like `name` or `version` without being it. A key
-   of more than MAX_FOLDED characters in any of the three looks like all of these.
-   Ambiguity closes that side's identity for the session, so it is recorded as absent and a
-   later message cannot supply a different one. It does not stop pairing: identity is not used
-   to pair a response or to read a tool call. A `_meta` with none of the identity keys and no
-   look-alike of one is not a carrier, and a later message can be. A message that is not
-   plain, a notification and a request of the server are never carriers.
+   Once a side's identity is written, no later message changes or repeats it. A `_meta` carrier is
+   ambiguous, and nothing is read from it, when `params` (or `result`) has a key that is not
+   `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta` has a key that is
+   not exactly an identity key but looks like one; or when the info under it is not an exact
+   `dict` or has a key that looks like `name` or `version` without being it. A key of more than
+   MAX_FOLDED characters in any of the three looks like all of these, and so do keys of more than
+   MAX_FOLDED_KEYS characters together in one of them. Ambiguity closes that side's identity for
+   the session, so it is recorded as absent and a later message cannot supply a different one. It
+   does not stop pairing: identity is not used to pair a response or to read a tool call. A
+   `_meta` with none of the identity keys and no look-alike of one is not a carrier, and a later
+   message can be. A message that is not plain, a notification and a request of the server are
+   never carriers.
 
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
@@ -352,6 +354,7 @@ MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
 MAX_FOLDED = 256  # a longer key is not folded, and looks like every key it is compared with
+MAX_FOLDED_KEYS = 65_536  # characters of all keys of one mapping that are folded
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
@@ -991,12 +994,17 @@ def fold(text: str) -> str:
 def lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
     """True when a key of `mapping` is not one of `names` but folds to one of them, or is too long
     to be folded: normalizing takes time by the square of the length for some texts, and holds
-    the interpreter lock."""
+    the interpreter lock. Also when all such keys together are too long, since the time for many
+    short ones adds up."""
     folded = {fold(name) for name in names}
+    left = MAX_FOLDED_KEYS
     for key in mapping:
         if type(key) is not str:
             return True
-        if key not in names and (len(key) > MAX_FOLDED or fold(key) in folded):
+        if key in names:
+            continue
+        left -= len(key)
+        if len(key) > MAX_FOLDED or left < 0 or fold(key) in folded:
             return True
     return False
 

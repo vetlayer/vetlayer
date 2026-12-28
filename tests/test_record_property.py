@@ -164,7 +164,8 @@ KEYS = {"jsonrpc", "id", "method", "params", "result", "error"}
 
 def fold(text: str) -> str:
     """The oracle's reading of "looks like": NFKC, casefold, keep letters, numbers, underscore.
-    A key of more than 256 characters looks like all of them."""
+    A key of more than 256 characters looks like all of them, and so does one of a mapping whose
+    unknown keys have more than 65,536 characters together."""
     folded = unicodedata.normalize("NFKC", text).casefold()
     return "".join(c for c in folded if c.isalpha() or c.isnumeric() or c == "_")
 
@@ -173,7 +174,10 @@ def has_lookalike(mapping: object, names: tuple[str, ...]) -> bool:
     if not isinstance(mapping, dict):
         return False
     looks = {fold(name) for name in names}
-    return any(k not in names and (len(k) > 256 or fold(k) in looks) for k in mapping)
+    unknown = [k for k in mapping if k not in names]
+    if sum(len(k) for k in unknown) > 65_536:
+        return True
+    return any(len(k) > 256 or fold(k) in looks for k in unknown)
 
 
 REQUEST_NAMES = {
@@ -999,6 +1003,7 @@ class Builder:
             call_envelope(5, text, NAME=text),
             call_envelope(5, "get_bike", **{"na\u200bme": text}),
             call_envelope(5, "get_bike", ARGUMENTS={"x": text}),
+            call_envelope(5, "get_bike", **{f"{n:03d}" + "z" * 197: text for n in range(328)}),
             {**call_envelope(5, "get_bike"), "extra": text},
             {**call_envelope(5, "get_bike"), "Id": 6},
             {**call_envelope(5, "get_bike"), "result": {}},

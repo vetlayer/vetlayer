@@ -10,7 +10,7 @@ import pytest
 from recording import Session
 
 import vetlayer.record as record
-from vetlayer.record import MAX_FOLDED, lookalike, parse_message
+from vetlayer.record import MAX_FOLDED, MAX_FOLDED_KEYS, lookalike, parse_message
 
 FOUR_MIB = 4 * 1024 * 1024
 MARKS = FOUR_MIB // 4  # each takes two bytes, and half of them are to go before the other half
@@ -121,6 +121,34 @@ def test_a_long_key_looks_like_every_key_and_a_shorter_one_is_folded():
     assert not lookalike({key_of(256): 1, "name": 2}, ("name",))
     assert lookalike({key_of(257): 1}, ("name",))
     assert lookalike({"\u200b" * 252 + "NAME": 1}, ("name",))
+
+
+def many_keys(characters: int) -> dict[str, int]:
+    """Keys of 200 characters and a last shorter one that have so many together, and like none."""
+    count, rest = divmod(characters, 200)
+    return {f"{n:06d}".ljust(length, "z"): 1 for n, length in enumerate([200] * count + [rest])}
+
+
+def test_many_keys_together_look_like_every_key_past_so_many_characters(folded):
+    """Each is short enough to be folded, and all of them take seconds."""
+    assert MAX_FOLDED_KEYS == 65_536
+    for characters, alike in ((65_536, False), (65_537, True), (4_000_100, True)):
+        folded.clear()
+        keys = many_keys(characters)
+        assert sum(map(len, keys)) == characters
+        assert lookalike({"name": 1, "arguments": 2} | keys, ("name", "arguments")) is alike
+        assert sum(folded) <= 65_536 + len("namearguments")
+    assert not lookalike(many_keys(65_536), tuple(many_keys(1100)))  # what is read is not counted
+    assert not lookalike({name: 1 for name in many_keys(70_100)}, tuple(many_keys(70_100)))
+
+
+@pytest.mark.parametrize(("characters", "plain"), [(65_536, True), (65_537, False)])
+def test_a_request_with_many_keys_beside_its_name_is_not_plain(tmp_path, characters, plain):
+    session = Session(tmp_path)
+    session.call("get_bike", {}, 1, **many_keys(characters))
+    session.close()
+    stopped = session.last()["pairing_stopped"]["client"]
+    assert (stopped is None) == plain and (stopped or {}).get("cause") in (None, "lookalike")
 
 
 def test_a_long_key_that_is_one_the_recorder_reads_is_none():
