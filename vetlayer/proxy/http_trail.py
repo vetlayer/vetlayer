@@ -8,7 +8,10 @@ what is written of them. An exchange that breaks off leaves its request and its 
 **In which recording.**
 
 1. With a session id, the one in the server's answer or else the one in the request: one recording
-   for each. It ends when the server accepts a DELETE of the session or answers its id with a 404.
+   for each. It has its callers: up to 16 of whom the server answered a request with that id with
+   a 2xx, by their `Authorization` or without one. It ends when the server accepts a DELETE of the
+   session or answers one of these with a 404. What anybody else sends with the id and is not
+   answered with a 2xx is not recorded, and ends nothing.
 2. Without one, but with an `Authorization` header: one recording for each caller. It ends after
    30 minutes without a request while none runs; the next request starts another.
 3. With neither: one recording for all, marked `shared`, with the same 30 minutes.
@@ -23,10 +26,11 @@ another.
 
 **What is not recorded.** The layer's own answers, and answers of another type. A request answered
 with a 401 or 403, unless a JSON-RPC response with its id says so: the client sends it again after
-it has signed in. A message that is over 16 MiB, compressed or left out for want of room is told as
-`lost`. Session ids and `Authorization` values only tell callers apart, as a keyed hash: the key is
-made at start, and neither it nor a hash leaves the memory. No other header is looked at but the
-two that say how a body is read.
+it has signed in. A message that is over 16 MiB, compressed or left out for want of room is told
+as `lost`, in the next recording it belongs to when none is open; when that is so for too many
+callers at once, in every one that opens later. Session ids and `Authorization` values only tell
+callers apart, as a keyed hash: the key is made at start, and neither it nor a hash leaves the
+memory. No other header is looked at but the two that say how a body is read.
 
 **What it cannot tell.**
 
@@ -59,11 +63,11 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NamedTuple
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.record import BLANK, Allowlist, Recorder, SaltRefused, load_salt, parse_message
@@ -101,6 +105,7 @@ class TrailLimits:
     """Bounds of the recording: counts, seconds and bytes."""
 
     recordings: int = 100  # open at once
+    callers: int = 16  # of a session, that are remembered
     idle: float = 30 * 60.0  # without a request, before the recording of a caller ends
     spare: float = 60.0  # idle, before a recording is closed to make room
     message: int = MAX_MESSAGE
@@ -255,7 +260,7 @@ class _Flight:
     """The exchanges that run for one key."""
 
     running: int = 0  # the event loop's
-    over: bool = False  # the worker's: their session has ended, and they open no recording
+    ended: int = 0  # the worker's: those that began before this step are of an ended session
 
 
 def _quiet(method: Callable[..., None]) -> Callable[..., None]:
@@ -284,6 +289,7 @@ class _Exchange(Unrecorded):
         self._request: bytes | None = body if method == "POST" else None
         self._came = trail.now()
         self._session = session
+        self.caller = caller
         self._form: Form | None = None
         self._encoded = False
         self._gap = False  # a part since the last one that was handed over is missing
@@ -292,7 +298,8 @@ class _Exchange(Unrecorded):
         self.accepted = False
         self.reads_events = False
         self.signs_in = False  # the client will send the request again, unless it was answered
-        self.ends_session = False
+        self.ends_session = False  # if its caller has the session
+        self.ended_at = 0
         # The worker's
         self.reader: EventParser | _Body | None = None
         self.withheld: tuple[bytes | None, Moment] | None = None
@@ -303,15 +310,14 @@ class _Exchange(Unrecorded):
     def _take_off(self, key: bytes) -> None:
         """This exchange runs from now on, for this key."""
         self.key = key
+        self.began = self._trail.step()
         self.flight = self._trail.flying.setdefault(key, _Flight())
         self.flight.running += 1
 
     def _land(self) -> None:
-        """This exchange does not run any more, or not for this key. The exchanges of a session
-        that has ended are not those of a later one with the same id."""
+        """This exchange does not run any more, or not for this key."""
         self.flight.running -= 1
-        done = self._over and self.ends_session
-        if self._trail.flying.get(self.key) is self.flight and (done or not self.flight.running):
+        if not self.flight.running and self._trail.flying.get(self.key) is self.flight:
             del self._trail.flying[self.key]
 
     @_quiet
@@ -336,6 +342,8 @@ class _Exchange(Unrecorded):
                 self._land()
                 self._take_off(session)
         self._hand_over_request()
+        if self._method == "GET" and self.accepted:
+            self._hand_over("accepted", None)
 
     @_quiet
     def part(self, data: bytes) -> None:
@@ -344,7 +352,7 @@ class _Exchange(Unrecorded):
         if self._encoded:
             self._form = None
             if not self._hand_over("unreadable", None):
-                self._trail.drop(self.key, "server")
+                self._trail.drop(self, "server")
             return
         if self._gap and self._form == "json":
             return
@@ -352,13 +360,14 @@ class _Exchange(Unrecorded):
             self._gap = False
         else:
             self._gap = True
-            self._trail.drop(self.key, "server")
+            self._trail.drop(self, "server")
 
     @_quiet
     def ended(self, *, whole: bool) -> None:
         if self._over:
             return
         self._over = True
+        self.ended_at = self._trail.step()
         try:
             self._hand_over_request()
             if self._known or self.ends_session:
@@ -379,8 +388,8 @@ class _Exchange(Unrecorded):
         if not taken:
             # Nothing of the exchange is recorded, so both sides miss something.
             self._form = None
-            self._trail.drop(self.key, "client")
-            self._trail.drop(self.key, "server")
+            self._trail.drop(self, "client")
+            self._trail.drop(self, "server")
 
     def _hand_over(
         self,
@@ -405,6 +414,17 @@ class _Group:
     recorder: Recorder
     lasts: bool  # it is a session's, and does not end by being idle
     used: float
+    callers: set[bytes | None] = field(default_factory=set)  # who has the session
+
+
+class _Drop(NamedTuple):
+    """Something the queue did not take. If its request was `accepted`, it has a recording or
+    would have opened one. It has no key when nobody knows any more whose it was."""
+
+    key: bytes | None
+    side: str
+    accepted: bool = True
+    caller: bytes | None = None  # of what was not accepted
 
 
 class Trail:
@@ -442,8 +462,8 @@ class Trail:
         # What was put is counted by the loop, and what is done by the worker: no lock is needed.
         self._put = self._put_bytes = 0
         self._done = self._done_bytes = 0
-        # What the queue did not take, `(key, side)`, and how many jobs were put before it.
-        self._dropped: dict[tuple[bytes | None, str], int] = {}
+        self._steps = 0
+        self._dropped: dict[_Drop, int] = {}  # and how many jobs were put before each
         self._lock = threading.Lock()  # of `_dropped`, held for a moment
         self._worker: threading.Thread | None = None
         self._abandoned = False
@@ -451,6 +471,8 @@ class Trail:
         # The worker's
         self._salt = b""
         self._groups: dict[bytes, _Group] = {}
+        # The sides of which something is missing in the recording of a key that is not open.
+        self._untold: dict[bytes | None, set[str]] = {}
         self._at: Moment = (datetime.now(UTC), 0.0)  # what the clocks of the recorders say
         self._held = 0
         self._told = False
@@ -517,12 +539,20 @@ class Trail:
         self._jobs.put(job)
         return True
 
-    def drop(self, key: bytes, side: str) -> None:
-        """Remember that something `side` said is missing. When too many keys are remembered,
-        every open recording is told."""
+    def step(self) -> int:
+        """A number after which everything that begins or ends has a greater one."""
+        self._steps += 1
+        return self._steps
+
+    def drop(self, exchange: _Exchange, side: str) -> None:
+        """Remember that something `side` said is missing. When too many drops are remembered,
+        every open recording is told and, if the server accepted the request, every later one."""
+        accepted = exchange.accepted
+        what = _Drop(exchange.key, side, accepted, None if accepted else exchange.caller)
         with self._lock:
-            all_told = (key, side) not in self._dropped and len(self._dropped) >= self.limits.jobs
-            self._dropped.setdefault((None if all_told else key, side), self._put)
+            if what not in self._dropped and len(self._dropped) >= self.limits.jobs:
+                what = _Drop(None, side, accepted)
+            self._dropped.setdefault(what, self._put)
 
     # The worker
 
@@ -557,17 +587,29 @@ class Trail:
             self._close(group)
 
     def _tell_drops(self) -> None:
-        """Tell the recordings what is missing, after all that was put before it."""
+        """Tell the recordings what is missing, after all that was put before it, or keep it for
+        one that will open."""
         if not self._dropped:
             return
         with self._lock:
             due = [what for what, put in self._dropped.items() if put <= self._done]
             for what in due:
                 del self._dropped[what]
-        for key, side in due:
-            for group in list(self._groups.values()):
-                if key is None or key == group.key:
-                    self._lose(group, side)
+        for what in due:
+            if what.key is None:
+                if what.accepted:
+                    self._keep(what)
+                for group in list(self._groups.values()):
+                    self._lose(group, what.side)
+            elif what.key not in self._groups:
+                if what.accepted:
+                    self._keep(what)
+            elif self._has_place(what):
+                self._lose(self._groups[what.key], what.side)
+
+    def _keep(self, what: _Drop) -> None:
+        full = what.key not in self._untold and len(self._untold) >= self.limits.jobs
+        self._untold.setdefault(None if full else what.key, set()).add(what.side)
 
     def _do(self, kind: str, exchange: _Exchange, data: Any, gap: bool, at: Moment) -> None:
         self._at = at
@@ -581,12 +623,18 @@ class Trail:
             self._answer(exchange, [OVERSIZE])
         elif kind == "part":
             self._part(exchange, data, gap)
-        else:
+        elif kind == "end":
             self._end(exchange, data)
+        group = self._groups.get(exchange.key)
+        if exchange.accepted and group is not None and len(group.callers) < self.limits.callers:
+            group.callers.add(exchange.caller)
 
-    def _has_place(self, exchange: _Exchange) -> bool:
-        """Whether the request of an exchange is recorded."""
-        return exchange.accepted or exchange.key in self._groups
+    def _has_place(self, what: "_Exchange | _Drop") -> bool:
+        """Whether a request is recorded: the server accepted it, or its recording is open and,
+        if that is a session's, its caller has the session."""
+        group = self._groups.get(what.key) if what.key is not None else None
+        known = group is not None and (not group.lasts or what.caller in group.callers)
+        return what.accepted or known
 
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
         if not self._has_place(exchange):
@@ -657,15 +705,16 @@ class Trail:
         if group is not None:
             group.used = max(group.used, self._at[1])
             self._call(group, "finish", exchange.number)
-            if exchange.ends_session:
+        if exchange.ends_session and self._has_place(exchange):
+            exchange.flight.ended = max(exchange.flight.ended, exchange.ended_at)
+            if group is not None:
                 self._close(group)
-        exchange.flight.over = exchange.flight.over or exchange.ends_session
 
     # The recordings
 
     def _tell(self, exchange: _Exchange, method: str, *args: object) -> bool:
         """Call the recorder of an exchange; False when it has none."""
-        if exchange.skipped or exchange.flight.over:
+        if exchange.skipped or exchange.began < exchange.flight.ended:
             return False
         group = self._groups.get(exchange.key)
         if group is None and exchange.accepted:
@@ -698,6 +747,8 @@ class Trail:
         )
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
         self._groups[key] = group
+        for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
+            self._lose(group, side)
         return group
 
     def _close_idle(self) -> None:

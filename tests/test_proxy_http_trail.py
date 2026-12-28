@@ -554,7 +554,7 @@ def test_a_session_that_ended_ends_its_recording(tmp_path, method, status):
             at.ask(message(1), answer(1), gives=session, caller="a")
         listening = at.begin(method="GET", session="s")
         listening.answered(200, "events")
-        at.ask(message(2), refusal(2), method=method, status=status, session="s")
+        at.ask(message(2), refusal(2), method=method, status=status, session="s", caller="a")
         at.settle()
         ends = [ended(events) for events in at.files()]
         assert ends == [True, False]
@@ -670,6 +670,107 @@ def test_an_id_can_come_again_while_a_stream_of_the_ended_session_runs(tmp_path)
         listening.part(event(NOTICE))
         at.ask(message(3), answer(3), session="s")
         assert at.said() == [[ping(1), pong(1)], [ping(2), pong(2), ping(3), pong(3)]]
+
+
+# Who has a session
+
+
+OPEN = {"session": "s", "caller": "alice"}
+STRANGERS = [{"session": "s", "caller": "mallory"}, {"session": "s"}]
+
+
+@pytest.mark.parametrize("who", STRANGERS)
+@pytest.mark.parametrize("status", [None, 400, 401, 403, 404, 500])
+def test_what_a_stranger_is_refused_is_not_in_the_recording_of_the_session(tmp_path, who, status):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), gives="s", caller="alice")
+        for form in ("json", "events", None):
+            data = event(refusal(2)) if form == "events" else refusal(2)
+            at.ask(message(2), data, status=status, form=form, **who)
+            at.ask(b"{", data, status=status, form=form, **who)
+        at.ask(b"", method="DELETE", status=status, **who)
+        at.ask(message(3), refusal(3), status=500, **OPEN)
+        assert at.said() == [[ping(1), pong(1), ping(3), pong(3)]]
+
+
+@pytest.mark.parametrize("who", STRANGERS)
+def test_a_404_to_a_stranger_ends_nothing(tmp_path, who):
+    with desk(tmp_path, recordings=1) as at:
+        at.ask(message(1), answer(1), **OPEN)
+        running = at.begin(message(2), **OPEN)
+        running.answered(200, "events")
+        at.ask(message(7), b"no such session", status=404, form=None, **who)
+        at.settle()
+        at.mono.value += 100
+        at.ask(message(8), answer(8), caller="bob")  # the exchange still holds the one place
+        at.settle()
+        running.part(event(answer(2)))
+        running.ended(whole=True)
+        at.ask(message(3), answer(3), **OPEN)
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2), ping(3), pong(3)]]
+        assert at.files()[0][-1]["lost"] == {"client": 0, "server": 0}
+
+
+def test_a_404_to_who_has_the_session_ends_what_began_before_a_strangers_404_too(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **OPEN)
+        listening = at.begin(method="GET", **OPEN)
+        listening.answered(200, "events")
+        at.ask(message(7), status=404, form=None, **STRANGERS[0])
+        at.ask(message(2), status=404, form=None, **OPEN)
+        listening.part(event(NOTICE))
+        listening.ended(whole=True)
+        assert at.said() == [[ping(1), pong(1), ping(2)]]
+
+
+def test_a_request_the_server_accepts_makes_a_stranger_one_who_has_the_session(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **OPEN)
+        at.ask(message(2), refusal(2), status=500, **STRANGERS[0])
+        at.ask(message(3), answer(3), **STRANGERS[0])
+        at.ask(message(4), refusal(4), status=500, **STRANGERS[0])
+        at.ask(message(5), status=404, form=None, **STRANGERS[0])
+        at.settle()
+        assert ended(at.files()[0])
+        assert at.said() == [[ping(1), pong(1), ping(3), pong(3), ping(4), pong(4), ping(5)]]
+
+
+@pytest.mark.parametrize("parts", [[], [b": hello\n\n"]])
+def test_a_stream_the_server_accepts_does_so_too(tmp_path, parts):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **OPEN)
+        at.ask(b"", *parts, method="GET", form="events", **STRANGERS[0])
+        at.ask(message(2), refusal(2), status=500, **STRANGERS[0])
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+
+
+def test_a_delete_the_server_accepts_ends_the_session_whoever_sent_it(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **OPEN)
+        at.ask(b"", method="DELETE", **STRANGERS[0])
+        at.settle()
+        assert ended(at.files()[0])
+
+
+def test_sixteen_callers_of_a_session_are_remembered(tmp_path):
+    with desk(tmp_path) as at:
+        for number in range(17):
+            at.ask(message(number), answer(number), session="s", caller=f"c{number}")
+        for number in range(17):
+            other = 100 + number
+            at.ask(message(other), refusal(other), status=500, session="s", caller=f"c{number}")
+        (rows,) = at.said()
+    assert rows[34:] == [row for n in range(100, 116) for row in (ping(n), pong(n))]
+    assert http_trail.TrailLimits().callers == 16
+
+
+def test_the_recording_of_a_caller_has_no_strangers(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(2), refusal(2), status=404, caller="a")
+        at.ask(message(1), answer(1))
+        at.ask(message(2), refusal(2), status=404)
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]] * 2
 
 
 # At most so many
@@ -874,6 +975,103 @@ def test_what_a_full_queue_does_not_take_is_told_as_lost_where_it_belongs(tmp_pa
     assert second[:4] == [ping(1), pong(1), ping(2), NOTED]
     assert sorted(second[4:6]) == [LOST_REQUEST, LOST]
     assert second[6:] == [NOTED, ping(5), pong(5)]
+
+
+FIRST = [LOST_REQUEST, LOST]  # what a recording begins with after such a loss
+
+
+@pytest.mark.parametrize("who", [{"caller": "bob"}, {"session": "s"}, {"gives": "s"}, {}])
+def test_what_was_dropped_before_there_was_a_recording_is_told_when_it_opens(tmp_path, held, who):
+    later = {"session": "s"} if "gives" in who else who
+    with desk(tmp_path, jobs=2) as at:
+        at.ask(message(1), answer(1), caller="mallory")
+        assert held.entered.wait(60)
+        at.ask(message(1, "tools/list"), answer(1), **who)  # not taken: two are waiting
+        held.gate.set()
+        at.settle()
+        at.ask(message(2), answer(2), caller="somebody else")
+        at.settle()
+        for number in (3, 4):
+            at.ask(message(number), answer(number), **later)
+            at.settle()
+        others = [[ping(1), pong(1)], [ping(2), pong(2)]]
+        assert at.said() == [*others, [*FIRST, ping(3), pong(3), ping(4), pong(4)]]
+        assert at.files()[-1][-1]["lost"] == {"client": 1, "server": 1}
+
+
+def test_a_loss_is_told_in_one_recording_only(tmp_path, held):
+    with desk(tmp_path, {"max_file_bytes": 3000}, jobs=2) as at:
+        at.ask(message(1), answer(1), caller="mallory")
+        assert held.entered.wait(60)
+        at.ask(message(1), answer(1), caller="bob")
+        held.gate.set()
+        at.settle()
+        for number in range(30):
+            at.ask(message(number), answer(number), caller="bob")
+            at.settle()
+        told = [events[-1]["lost"]["client"] for events in at.files()[1:-1]]
+        assert len(told) > 1 and told == [1] + [0] * (len(told) - 1)
+
+
+@pytest.mark.parametrize("status", [None, 401, 404, 500])
+def test_a_drop_that_would_not_have_been_recorded_is_not_told(tmp_path, held, status):
+    with desk(tmp_path, jobs=2) as at:
+        at.ask(message(1), answer(1), caller="mallory")
+        assert held.entered.wait(60)
+        at.ask(message(1), refusal(1), status=status, caller="bob")
+        held.gate.set()
+        at.settle()
+        at.ask(message(2), answer(2), caller="bob")
+        assert at.said()[1] == [ping(2), pong(2)]
+
+
+def test_a_drop_of_a_stranger_is_not_told_to_the_session(tmp_path, held):
+    with desk(tmp_path, jobs=6) as at:
+        held.gate.set()
+        at.ask(message(1), answer(1), **OPEN)
+        at.settle()
+        held.gate.clear()
+        held.entered.clear()
+        at.ask(message(2), answer(2), caller="mallory")
+        assert held.entered.wait(60)
+        at.ask(message(3), answer(3), caller="mallory")
+        for who in STRANGERS:
+            at.ask(message(3), refusal(3), status=404, **who)
+        held.gate.set()
+        at.settle()
+        at.ask(message(4), answer(4), **OPEN)
+        assert at.said()[0] == [ping(1), pong(1), ping(4), pong(4)]
+
+
+def test_losses_that_wait_for_a_recording_are_bounded_and_past_that_every_new_one_is_told(
+    tmp_path, held
+):
+    with desk(tmp_path, jobs=4) as at:
+        at.ask(message(1), answer(1), caller="mallory")
+        assert held.entered.wait(60)
+        for number in range(500):
+            at.ask(message(number), answer(number), caller=f"{number}")
+        held.gate.set()
+        wait_until(lambda: at.trail._untold, what="the losses to be kept")
+        assert len(at.trail._untold) <= 5
+        for caller in ("1", "499"):
+            at.ask(message(1), answer(1), caller=caller)
+            at.settle()
+        assert at.said()[-2:] == [[*FIRST, ping(1), pong(1)]] * 2
+
+
+def test_many_refused_requests_that_were_dropped_say_nothing_of_later_recordings(tmp_path, held):
+    with desk(tmp_path, jobs=4) as at:
+        at.ask(message(1), answer(1), caller="mallory")
+        assert held.entered.wait(60)
+        at.ask(message(2), answer(2), caller="mallory")
+        for number in range(500):
+            at.ask(message(1), refusal(1), status=401, caller=f"{number}")
+        held.gate.set()
+        wait_until(lambda: not at.trail._dropped, what="the losses to be told")
+        at.ask(message(1), answer(1), caller="bob")
+        assert at.said()[1] == [ping(1), pong(1)]
+        assert at.trail._untold == {}
 
 
 def test_a_body_with_a_part_missing_is_not_put_together(tmp_path, held):
