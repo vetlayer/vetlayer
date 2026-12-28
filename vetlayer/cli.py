@@ -151,7 +151,7 @@ RECORDINGS_NAME = "recordings"
 # recording they could read; the rest are those of `NOT_RUN`.
 NEEDS_TOOL_LIST = "a tool list"
 NEEDS_RECORDED = {
-    "R8": "an error message kept in a recording (error.message on the keep list of config.toml)",
+    "R8": "a recorded error message with a word count",
     "R12": "a recorded session",
     "R14": "a recorded answer with a size",
 }

@@ -21,7 +21,7 @@ def recorded_from(data: dict) -> Recorded:
     return Recorded(
         sessions=list(data["sessions"]),
         answers=[Answer(c["tool"], c["bytes"]) for c in data["calls"]],
-        errors=[ErrorFact(e["tool"], e["words"]) for e in data["errors"]],
+        errors=[ErrorFact(*(e[field] for field in ErrorFact._fields)) for e in data["errors"]],
     )
 
 

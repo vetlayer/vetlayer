@@ -133,6 +133,7 @@ from vetlayer.record import (
     GUARD_CAUSES,
     GUARD_WORDS,
     MAX_ERROR_CODE,
+    MAX_ERROR_TEXT,
     MAX_KEPT_STRING,
     MAX_NAME,
     MAX_TOOLS,
@@ -147,7 +148,7 @@ __all__ = [
     "IndexUnavailable",
     "ReindexError",
     "ReindexResult",
-    "error_words",
+    "error_facts",
     "open_index",
     "reindex",
 ]
@@ -308,6 +309,24 @@ def _kept_words(value: object) -> int | None:
     return len(value.split())
 
 
+def _text_facts(error: dict[str, Any]) -> tuple[int | None, bool | None, bool | None]:
+    """The number of words of an error text, and whether it names a tool and a parameter, as the
+    recorder wrote them in `error`; None for what is not known.
+
+    `words` is an integer from 0 to MAX_ERROR_TEXT, as many words as the recorder can count, and
+    a fact is exactly true or false. Without such a `words`, the two facts are not read and the
+    words are those of a kept message, when there is one.
+    """
+    words = _count(error.get("words"), 0, MAX_ERROR_TEXT)
+    if words is None:
+        return _kept_words(error.get("message")), None, None
+    names_tool, names_param = (
+        value if isinstance(value, bool) else None
+        for value in (error.get("names_tool"), error.get("names_param"))
+    )
+    return words, names_tool, names_param
+
+
 def _tool_name(value: object) -> str | None:
     text = _text(value)
     return text if text and text.isprintable() else None
@@ -403,7 +422,10 @@ class _Call:
     ms: int | None = None
     bytes: int | None = None
     error_code: int | None = None
-    words: int | None = None  # words of a kept error message; the text itself is never held
+    # what is known about the text of an error (see `_text_facts`); the text itself is never held
+    words: int | None = None
+    names_tool: bool | None = None
+    names_param: bool | None = None
 
 
 @dataclass(slots=True)
@@ -591,7 +613,7 @@ class _Session:
         if isinstance(error, dict):
             call.error_code = _count(error.get("code"), -MAX_ERROR_CODE, MAX_ERROR_CODE)
             if ok is False:
-                call.words = _kept_words(error.get("message"))
+                call.words, call.names_tool, call.names_param = _text_facts(error)
         if ok is False:
             found = self.tools.get(call.tool)
             if found is not None:
@@ -1038,16 +1060,19 @@ def _has_expected_schema(connection: sqlite3.Connection) -> bool:
     return True
 
 
-def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
+def error_facts(
+    directory: Path,
+) -> Iterator[tuple[str, int | None, bool | None, bool | None]]:
     """For each call that was passed on to the server and answered with an error, in the order of
-    the session files and of the calls in each, the tool and the number of words of its error
-    message; None when the recorder kept no message (it wrote a marker).
+    the session files and of the calls in each: the tool, the number of words of the error's text,
+    and whether the text names a tool and whether it names a parameter; None for each of the
+    three that the recording does not hold.
 
     The session files are read as `reindex` reads them (the same files, the same checks, one
-    session in memory at a time) and nothing is written. Only a tool name the index accepts and
-    a count leave this function: the text of a message is counted and dropped. A folder that
-    cannot be listed raises `OSError`; a file that cannot be read is skipped, as `reindex`
-    skips it.
+    session in memory at a time) and nothing is written. Only a tool name the index accepts, a
+    count and the two facts leave this function: the text of a kept message is counted and
+    dropped. A folder that cannot be listed raises `OSError`; a file that cannot be read is
+    skipped, as `reindex` skips it.
     """
     names, _ = _session_files(directory)
     for name in names:
@@ -1056,4 +1081,4 @@ def error_words(directory: Path) -> Iterator[tuple[str, int | None]]:
             continue
         for call in session.calls:
             if call.ok == 0 and passed_on(call.guard):
-                yield call.tool, call.words
+                yield call.tool, call.words, call.names_tool, call.names_param

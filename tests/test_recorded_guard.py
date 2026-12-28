@@ -93,11 +93,11 @@ def test_a_long_proposal_is_no_large_answer_and_a_held_call_no_call_of_the_sessi
     found = {row["tool"]: row["message"] for row in data["findings"] if row["rule"] == "R14"}
     assert sorted(found) == ["get_ticket_by_id", "get_tickets", "post_ticket_comments"]
     assert r8.NO_ERRORS_PASSED_ON in text and r8.NO_ERRORS not in text
-    assert r8.NOT_KEPT not in text and r8.NOT_READ not in text
+    assert r8.NO_WORD_COUNT not in text and r8.NOT_READ not in text
 
 
 def errors_of(directory, *words):
-    """A session whose kept messages would all be read: one call for each of `words`, answered
+    """A session whose errors would all be read: one call for each of `words`, answered
     by the proxy when the guard answered it, else by the server with a short error."""
     session = Session(
         directory, allowlist=Allowlist.parse(["*:error.message"]), token_param="confirm_token"
@@ -120,9 +120,9 @@ def test_the_error_of_a_confirmed_call_counts_once_and_every_error_of_the_index_
     errors_of(tmp_path, None, "held", "confirmed", "refused")
     sessions, _, errors, indexed, _ = read(tmp_path)
     assert sessions == [2] and indexed == 2
-    assert errors == [ErrorFact("delete_ticket", 3)] * 2
+    assert errors == [ErrorFact("delete_ticket", 3, False, False)] * 2
     _, text = lint(tmp_path)
-    assert "2 of 2 kept error messages have fewer than 15 words" in " ".join(text.split())
+    assert "2 of 2 error messages have fewer than 15 words" in " ".join(text.split())
     assert r8.DID_NOT_SEE not in text
 
 

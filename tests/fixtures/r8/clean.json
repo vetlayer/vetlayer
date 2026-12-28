@@ -2,9 +2,10 @@
   "sessions": [4],
   "calls": [],
   "errors": [
-    {"tool": "delete_ticket", "message": "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one.", "words": 15},
-    {"tool": "delete_ticket", "message": "The ticket is closed, so it was not deleted. Set its status to open with put_ticket_by_id, then call delete_ticket again.", "words": 20},
-    {"tool": "get_customers", "message": "No customer has that customer_id. Call get_customers with part of the name, then retry with the id.", "words": 17},
-    {"tool": "get_customers", "words": null}
+    {"tool": "delete_ticket", "message": "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one.", "words": 15, "names_tool": true, "names_param": true},
+    {"tool": "delete_ticket", "message": "The ticket is closed, so it was not deleted. Set its status to open with put_ticket_by_id, then call delete_ticket again.", "words": 20, "names_tool": true, "names_param": false},
+    {"tool": "get_customer_by_id", "message": "No customer has that customer_id. Call get_customers with part of the name, then retry with the id.", "words": 17, "names_tool": true, "names_param": true},
+    {"tool": "get_customer_by_id", "message": "That is not a customer_id. It is the number that stands before the name in the list of customers.", "words": 19, "names_tool": false, "names_param": true},
+    {"tool": "get_customers", "words": null, "names_tool": null, "names_param": null}
   ]
 }
