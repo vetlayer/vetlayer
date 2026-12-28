@@ -111,11 +111,11 @@ Fix: Add an enum that lists the allowed values.
 
 Info, 2 tools
 
-2 tools have error messages of fewer than 15 words, or that name no tool and no parameter.
+2 tools have error messages of fewer than 15 words, or that name no other tool and no parameter.
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
-| get\_ticket\_by\_id | “Get ticket.” | 1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter. |
+| get\_ticket\_by\_id | “Get ticket.” | 1 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no parameter. |
 | \<unlisted\> | - | 1 of 1 error message has fewer than 15 words. |
 
 Fix: Make the error say what went wrong and what to do next.
@@ -181,4 +181,4 @@ R2 and R3 ran and found nothing.
 
 ## Recordings
 
-R8 could not check every error in full: for some, the recordings do not say how many words the message has, or whether it names a tool or a parameter.
+R8 could not check every error in full: for some, the recordings do not say how many words the message has, or whether it names another tool or a parameter.

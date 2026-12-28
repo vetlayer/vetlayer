@@ -222,3 +222,28 @@ def test_a_sessions_folder_that_cannot_be_listed_is_an_error_not_an_empty_answer
     (tmp_path / "sessions").write_text("a file where the folder should be")
     with pytest.raises(OSError):
         list(error_facts(tmp_path))
+
+
+@pytest.mark.parametrize("value", ["missing", None, "yes", 1, 10**30, [], {}, "PLANTED"])
+def test_the_fourth_fact_is_not_read_and_no_value_of_it_stops_a_reader(tmp_path, value):
+    """The index and R8 read three facts; the fourth, missing or of any value, changes nothing."""
+    from test_cli import invoke
+
+    from vetlayer.recorded import run_recording_rules
+
+    made = session(tmp_path, Allowlist.empty())
+    failed(made, "delete_ticket", "Error executing tool delete_ticket")
+    made.close()
+
+    def change(error):
+        if value == "missing":
+            del error["names_called_tool"]
+        else:
+            error["names_called_tool"] = value
+
+    rewrite_errors(made.recorder.path, change)
+    assert list(error_facts(tmp_path)) == [("delete_ticket", 4, False, False)]
+    run = run_recording_rules(tmp_path, 100, 50_000)
+    assert [found.tool for found in run.findings] == ["delete_ticket"]
+    result = invoke("lint", "--from-recording", str(tmp_path))
+    assert result.exit_code == 0 and "PLANTED" not in result.stdout + result.stderr

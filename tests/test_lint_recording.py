@@ -350,7 +350,7 @@ def test_r8_with_a_short_message_is_an_info_finding_by_count(tmp_path):
     assert "R8  Errors are instructions  (1 info)" in result.stdout
     assert (
         "  info  delete_ticket  1 of 1 error message has fewer than 15 words, "
-        "1 of 1 names no tool and no parameter: "
+        "1 of 1 names no other tool and no parameter: "
         "make the error say what went wrong and what to do next"
     ) in result.stdout
     assert r8.NO_WORD_COUNT not in result.stdout
@@ -366,7 +366,7 @@ def test_r8_needs_no_kept_message_and_no_config(tmp_path):
     assert lines == [
         f"  info  <unlisted>  1 of 1 error message has fewer than 15 words: {fix}",
         f"  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words, 1 of 1 names "
-        f"no tool and no parameter: {fix}",
+        f"no other tool and no parameter: {fix}",
     ]
     assert r8.NOT_IN_FULL in result.stdout  # the parameters of an unlisted tool are not known
     assert "3 of the 14 rules ran" in result.stdout

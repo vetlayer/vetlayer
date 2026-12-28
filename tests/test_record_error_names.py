@@ -154,3 +154,41 @@ def test_a_parameter_counts_wherever_it_stands_also_inside_the_called_name(tmp_p
         True,
         True,
     )
+
+
+# R8
+
+
+def lint_of(directory, *answers: tuple[str, str]) -> str:
+    """The text of `lint --from-recording` over one session of calls answered with errors."""
+    from test_cli import invoke
+
+    session = Session(directory)
+    session.list_tools(LISTED)
+    for called, text in answers:
+        session.result(session.call(called, {}), {"isError": True, "content": [
+            {"type": "text", "text": text}
+        ]})  # fmt: skip
+    session.close()
+    return invoke("lint", "--from-recording", str(directory)).stdout
+
+
+ON_ITS_OWN = SDK.format("get_bike") + ": the bike could not be found in the shop today, sorry."
+NAMES_ANOTHER = (
+    SDK.format("get_bike") + ": the bike is out on loan today, so please call get_bikes."
+)
+NAMES_A_PARAM = SDK.format("get_bike") + ": no bike has that bike_id in the shop today, so retry."
+
+
+def test_r8_a_tool_whose_every_error_names_only_itself_names_no_other_tool(tmp_path):
+    assert len(ON_ITS_OWN.split()) >= 15
+    out = lint_of(tmp_path, ("get_bike", ON_ITS_OWN), ("get_bike", ON_ITS_OWN))
+    assert ("  info  get_bike  2 of 2 error messages name no other tool and no parameter: ") in out
+    assert "could not be found" not in out
+
+
+@pytest.mark.parametrize("text", [NAMES_ANOTHER, NAMES_A_PARAM])
+def test_r8_an_error_that_names_another_tool_or_a_parameter_is_no_finding(tmp_path, text):
+    assert len(text.split()) >= 15
+    out = lint_of(tmp_path, ("get_bike", text))
+    assert "R8  Errors are instructions" not in out

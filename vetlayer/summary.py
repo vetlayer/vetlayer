@@ -96,11 +96,12 @@ R6_HEADING_OBJECTS = "Give object parameters a shape"
 R6_HEADING_BOTH = "Cut the required parameters and give objects a shape"
 _R4_STEP = "{k} tools look like the same action as another tool."
 _R8_STEP = (
-    "{k} tools have error messages of fewer than {limit} words, or that name no tool and no "
+    "{k} tools have error messages of fewer than {limit} words, or that name no other tool and no "
     "parameter."
 )
 _R8_STEP_ONE = (
-    "1 tool has error messages of fewer than {limit} words, or that name no tool and no parameter."
+    "1 tool has error messages of fewer than {limit} words, or that name no other tool and no "
+    "parameter."
 )
 _R12_STEP = (
     "{k} recorded sessions made more than {limit} {calls}, of the {n} read. "
@@ -632,7 +633,7 @@ _R2_OLD_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tool
 _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
 _R8_NOTE = re.compile(
     r"[0-9]{1,9} of [0-9]{1,9} error messages? (?:has|have) fewer than ([0-9]{1,9}) words, "
-    r"[0-9]{1,9} of [0-9]{1,9} names? no tool and no parameter"
+    r"[0-9]{1,9} of [0-9]{1,9} names? no other tool and no parameter"
     r"(?: \(not known for [0-9]{1,9} of [0-9]{1,9}\))?"
 )
 _R12_NOTE = re.compile(

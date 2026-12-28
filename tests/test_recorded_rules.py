@@ -135,26 +135,30 @@ def test_r8_counts_the_short_and_the_nameless_messages_per_tool_as_info():
     assert first.rule == "R8" and first.severity == "info" and first.doc == doc_url("R8")
     assert first.message == (
         "2 of 3 error messages have fewer than 15 words, "
-        f"2 of 3 name no tool and no parameter: {r8.FIX}"
+        f"2 of 3 name no other tool and no parameter: {r8.FIX}"
     )
     assert second.message == (
-        f"1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter: "
+        f"1 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no "
+        f"parameter: "
         f"{r8.FIX}"
     )
-    assert third.message == f"1 of 1 error message names no tool and no parameter: {r8.FIX}"
+    assert third.message == f"1 of 1 error message names no other tool and no parameter: {r8.FIX}"
     assert first.fix == r8.FIX
     assert [(f.evidence[0].field, f.evidence[0].note) for f in outcome.findings] == [
         (
             "recording",
-            "2 of 3 error messages have fewer than 15 words, 2 of 3 name no tool and no parameter",
+            "2 of 3 error messages have fewer than 15 words, 2 of 3 name no other tool and no "
+            "parameter",
         ),
         (
             "recording",
-            "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter",
+            "1 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no "
+            "parameter",
         ),
         (
             "recording",
-            "0 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter",
+            "0 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no "
+            "parameter",
         ),
     ]
     assert all(len(f.evidence) == 1 for f in outcome.findings)
@@ -193,34 +197,40 @@ def test_r8_a_message_is_nameless_only_when_both_facts_are_known_and_false(
 def test_r8_says_in_the_evidence_for_how_many_messages_the_names_are_not_known():
     (found,) = r8_of(fact(3, None, None), fact(20, False, False), fact(20)).findings
     assert found.message == (
-        f"1 of 3 error messages has fewer than 15 words, 1 of 3 names no tool and no parameter: "
+        f"1 of 3 error messages has fewer than 15 words, 1 of 3 names no other tool and no "
+        f"parameter: "
         f"{r8.FIX}"
     )
     assert found.evidence[0].note == (
-        "1 of 3 error messages has fewer than 15 words, 1 of 3 names no tool and no parameter "
-        "(not known for 1 of 3)"
+        "1 of 3 error messages has fewer than 15 words, 1 of 3 names no other tool and no "
+        "parameter (not known for 1 of 3)"
     )
 
 
 @pytest.mark.parametrize(
     ("total", "short", "nameless", "message", "note"),
     [
-        (1, 1, 1, "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no "
+        (1, 1, 1, "1 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no "
          "parameter", None),
         (1, 1, 0, "1 of 1 error message has fewer than 15 words",
-         "1 of 1 error message has fewer than 15 words, 0 of 1 names no tool and no parameter"),
-        (1, 0, 1, "1 of 1 error message names no tool and no parameter",
-         "0 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter"),
-        (3, 1, 2, "1 of 3 error messages has fewer than 15 words, 2 of 3 name no tool and no "
+         "1 of 1 error message has fewer than 15 words, 0 of 1 names no other tool and no "
+         "parameter"),
+        (1, 0, 1, "1 of 1 error message names no other tool and no parameter",
+         "0 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no "
+         "parameter"),
+        (3, 1, 2, "1 of 3 error messages has fewer than 15 words, 2 of 3 name no other tool and no "
          "parameter", None),
-        (3, 2, 1, "2 of 3 error messages have fewer than 15 words, 1 of 3 names no tool and no "
-         "parameter", None),
+        (3, 2, 1, "2 of 3 error messages have fewer than 15 words, 1 of 3 names no other tool "
+         "and no parameter", None),
         (3, 3, 0, "3 of 3 error messages have fewer than 15 words",
-         "3 of 3 error messages have fewer than 15 words, 0 of 3 name no tool and no parameter"),
-        (3, 0, 3, "3 of 3 error messages name no tool and no parameter",
-         "0 of 3 error messages have fewer than 15 words, 3 of 3 name no tool and no parameter"),
-        (2, 0, 1, "1 of 2 error messages names no tool and no parameter",
-         "0 of 2 error messages have fewer than 15 words, 1 of 2 names no tool and no parameter"),
+         "3 of 3 error messages have fewer than 15 words, 0 of 3 name no other tool and no "
+         "parameter"),
+        (3, 0, 3, "3 of 3 error messages name no other tool and no parameter",
+         "0 of 3 error messages have fewer than 15 words, 3 of 3 name no other tool and no "
+         "parameter"),
+        (2, 0, 1, "1 of 2 error messages names no other tool and no parameter",
+         "0 of 2 error messages have fewer than 15 words, 1 of 2 names no other tool and no "
+         "parameter"),
     ],
 )  # fmt: skip
 def test_r8_every_form_of_its_message_and_evidence_agrees_and_the_summary_reads_it(
@@ -291,7 +301,7 @@ def test_r8_the_sentences_about_errors_recorded_without_the_facts_are_pinned():
     )
     assert r8.NOT_IN_FULL == (
         "R8 could not check every error in full: for some, the recordings do not say how many "
-        "words the message has, or whether it names a tool or a parameter."
+        "words the message has, or whether it names another tool or a parameter."
     )
 
 
