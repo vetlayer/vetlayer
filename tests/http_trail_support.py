@@ -114,13 +114,34 @@ class Desk:
     def key(self, kind: str, *values: str) -> bytes | None:
         return self.trail.key(kind.encode(), [value.encode() for value in values])
 
-    def begin(self, body: bytes = b"", *, method: str = "POST", session="", caller=""):
+    def begin(
+        self, body: bytes = b"", *, method: str = "POST", session="", caller="", withheld=False
+    ):
         return self.trail.exchange(
             method,
             body,
             session=self.key("session", session) if session else None,
             caller=self.key("caller", caller) if caller else None,
+            withheld=withheld,
         )
+
+    def decide(
+        self,
+        body: bytes,
+        word: str | None,
+        cause: str | None = None,
+        *,
+        accepted: bool = False,
+        answer: bytes | None = None,
+        **who: str,
+    ) -> None:
+        """One whole exchange of a guarded request: the guard decided, and when the layer answers
+        itself, `answer` is what the client got."""
+        exchange = self.begin(body, withheld=True, **who)
+        exchange.decided(word, cause, accepted=accepted)
+        if answer is not None:
+            exchange.replied(answer)
+        exchange.ended(whole=True)
 
     def ask(
         self,
@@ -163,10 +184,14 @@ class Desk:
 
 @contextmanager
 def desk(directory: Path, options: dict[str, Any] | None = None, **limits: Any) -> Iterator[Desk]:
-    """A desk whose trail runs; `disk` has what the disk says from the start."""
+    """A desk whose trail runs; `disk` has what the disk says from the start, and `guard` makes
+    the recordings those of a proxy whose guard is on."""
     disk = limits.pop("disk", {})
+    guard = limits.pop("guard", False)
     made = Desk(directory, http_trail.TrailLimits(**limits), **(options or {}))
     vars(made.disk).update(disk)
+    if guard:
+        made.trail.guarded("confirm_token", frozenset({"delete_ticket", "post_ticket"}))
     made.trail.start()
     try:
         yield made

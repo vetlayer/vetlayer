@@ -97,7 +97,7 @@ import shutil
 import stat
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import wraps
@@ -105,7 +105,15 @@ from pathlib import Path
 from typing import Any, Final, Literal, NamedTuple
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
-from vetlayer.record import BLANK, Allowlist, Recorder, SaltRefused, load_salt, parse_message
+from vetlayer.record import (
+    BLANK,
+    Allowlist,
+    Recorder,
+    SaltRefused,
+    id_kind,
+    load_salt,
+    parse_message,
+)
 
 __all__ = [
     "MAX_MESSAGE",
@@ -324,6 +332,21 @@ class Unrecorded:
         """The exchange is over; `whole` when the answer came to its end. Later calls do
         nothing."""
 
+    def decided(
+        self, word: str | None, cause: str | None = None, *, accepted: bool = False
+    ) -> None:
+        """The guard decided about the request of this exchange, which was `withheld` until now:
+        `word` is `held`, `confirmed` or `refused`, with `cause` for the last, or None for a
+        request that goes on as it is. `accepted` says that the server has accepted this caller in
+        this session."""
+
+    def replied(self, answer: bytes) -> None:
+        """The layer answered the request itself, with these bytes, and the server got nothing."""
+
+    def refused_by_server(self, status: int) -> None:
+        """The server answered the guard's question with a 401, 403 or 404, and that is what the
+        client gets. The request is not recorded."""
+
 
 @dataclass(eq=False)
 class _Flight:
@@ -351,12 +374,23 @@ class _Exchange(Unrecorded):
     worker reads them after it got a job, and owns the last ones."""
 
     def __init__(
-        self, trail: "Trail", method: str, body: bytes, session: bytes | None, caller: bytes | None
+        self,
+        trail: "Trail",
+        method: str,
+        body: bytes,
+        session: bytes | None,
+        caller: bytes | None,
+        withheld: bool,
     ) -> None:
         self._trail = trail
         self.number = next(trail.numbers)
         self._method = method
-        self._request: bytes | None = body if method == "POST" else None
+        self._body: bytes | None = body if method == "POST" else None
+        # With `withheld`, the request waits for the guard, and a client that leaves leaves nothing.
+        self._request: bytes | None = None if withheld else self._body
+        self.word: str | None = None  # what the guard decided about the request
+        self.cause: str | None = None
+        self._fixed = False  # the request was handed over, and so the key may not change
         self._came = trail.now()
         self._session = session
         self.caller = caller
@@ -398,22 +432,55 @@ class _Exchange(Unrecorded):
     ) -> None:
         if status in (401, 403):
             self._request = None
-            self._trail.refused += 1
+            if self.word is None:  # a call the guard confirmed was recorded before it went on
+                self._trail.refused += 1
             return
-        self.accepted = 200 <= status <= 299
+        ok = 200 <= status <= 299
+        self.accepted = self.accepted or ok
         if self._session is not None:
-            deleted = self._method == "DELETE" and self.accepted
+            deleted = self._method == "DELETE" and ok
             self.ends_session = deleted or status == 404
-        if self._method == "POST" or (self._method == "GET" and self.accepted):
+        if self._method == "POST" or (self._method == "GET" and ok):
             self._form = form if self._method == "POST" or form == "events" else None
             self._encoded = encoded
             self.reads_events = form == "events"
-            if self.accepted and session is not None and session != self.key:
+            # What was handed over keeps its recording: the worker reads the key for each job.
+            if ok and session is not None and session != self.key and not self._fixed:
                 self._land()
                 self._take_off(session)
         self._hand_over_request()
-        if self._method == "GET" and self.accepted:
+        if self._method == "GET" and ok:
             self._hand_over("accepted", None)
+
+    @_quiet
+    def decided(
+        self, word: str | None, cause: str | None = None, *, accepted: bool = False
+    ) -> None:
+        if self._over or self._body is None:
+            return
+        self.word, self.cause = word, cause
+        self.accepted = self.accepted or accepted
+        self._request, self._body = self._body, None
+        if word is not None:
+            # Before the request goes on: its token is spent, and it may run.
+            self._hand_over_request()
+
+    @_quiet
+    def replied(self, answer: bytes) -> None:
+        if self._over or not self._fixed:
+            return
+        if not self._hand_over("own", answer, len(answer)):
+            self._trail.drop(self, "server")
+
+    @_quiet
+    def refused_by_server(self, status: int) -> None:
+        if self._over:
+            return
+        self._request = self._body = None
+        if status in (401, 403):
+            self._trail.refused += 1
+        elif status == 404 and self._session is not None:
+            self.ends_session = True
 
     @_quiet
     def part(self, data: bytes) -> None:
@@ -451,6 +518,7 @@ class _Exchange(Unrecorded):
         body, self._request = self._request, None
         if body is None:
             return
+        self._fixed = True
         if len(body) > self._trail.limits.message:
             taken = self._hand_over("request", None, at=self._came)
         else:
@@ -578,6 +646,8 @@ class Trail:
         self._worker: threading.Thread | None = None
         self._abandoned = False
         self._reason: _Reason = "close"
+        self._token_param: str | None = None  # with a guard
+        self._guarded_tools: tuple[str, ...] = ()
         # The worker's
         self._salt = b""
         self._groups: dict[bytes, _Group] = {}
@@ -592,6 +662,15 @@ class Trail:
         self._promised = 0  # bytes a recorder was given room for in the call that runs
         self._stop: _Stop | None = None
         self._away: dict[bytes, _Away] = {}
+        # The callers of the sessions whose recording the trail closed, as far as it was not their
+        # end: the next event of one of them may be a call that the server never answers.
+        self._left: dict[bytes, set[bytes | None]] = {}
+
+    def guarded(self, token_param: str, tools: Iterable[str]) -> None:
+        """The proxy has a guard: its recordings say so, and name the tools it holds calls to.
+        Called before `start`."""
+        self._token_param = token_param
+        self._guarded_tools = tuple(sorted(tools))
 
     def start(self) -> None:
         self._worker = threading.Thread(target=self._work, name="vetlayer-proxy-trail", daemon=True)
@@ -630,13 +709,21 @@ class Trail:
         return kind + digest.digest()
 
     def exchange(
-        self, method: str, body: bytes, *, session: bytes | None = None, caller: bytes | None = None
+        self,
+        method: str,
+        body: bytes,
+        *,
+        session: bytes | None = None,
+        caller: bytes | None = None,
+        withheld: bool = False,
     ) -> Unrecorded:
-        """An exchange that begins now. `session` and `caller` are keys of the request."""
+        """An exchange that begins now. `session` and `caller` are keys of the request. With
+        `withheld`, nothing of the request is handed over before `decided` or `refused_by_server`
+        is called: it is for a request that a guard decides about first."""
         if self.off or method not in ("POST", "GET", "DELETE"):
             return Unrecorded()
         try:
-            return _Exchange(self, method, body, session, caller)
+            return _Exchange(self, method, body, session, caller, withheld)
         except Exception:
             self.failures += 1
             return Unrecorded()
@@ -757,6 +844,8 @@ class Trail:
         self._at = at
         if kind == "request":
             self._request(exchange, data)
+        elif kind == "own":
+            self._own(exchange, data)
         elif kind == "unreadable":
             self._answer(exchange, [OVERSIZE])
         elif kind == "part":
@@ -769,13 +858,18 @@ class Trail:
 
     def _has_place(self, what: "_Exchange | _Drop") -> bool:
         """Whether a request is recorded: the server accepted it, or its recording is open and,
-        if that is a session's, its caller has the session. One that is closed because recording
-        stopped counts as open for that."""
+        if that is a session's, its caller has the session, or the caller had it in a recording
+        that the trail closed. One that is closed because recording stopped counts as open for
+        that."""
         group = self._groups.get(what.key) if what.key is not None else None
         if group is None and what.key is not None and self._stop is not None:
             group = self._stop.closed.get(what.key)
         known = group is not None and (not group.lasts or what.caller in group.callers)
-        return what.accepted or known
+        return what.accepted or known or self._left_by(what)
+
+    def _left_by(self, what: "_Exchange | _Drop") -> bool:
+        """Whether this is a caller of a session whose recording the trail closed."""
+        return what.key is not None and what.caller in self._left.get(what.key, ())
 
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
         has_place = self._has_place(exchange)
@@ -785,7 +879,9 @@ class Trail:
             recorded = self._tell(exchange, "lost", "client")
         else:
             message = parse_message(body, line=False)
-            recorded = message is BLANK or self._tell(exchange, "message", "client", message)
+            recorded = message is BLANK or self._tell(
+                exchange, "message", "client", message, guard=exchange.word, cause=exchange.cause
+            )
         # An answer is not recorded without its request.
         exchange.skipped = not recorded
         if has_place and not recorded and self._stop is not None:
@@ -818,6 +914,13 @@ class Trail:
             else:
                 self._tell(exchange, "message", "server", message)
 
+    def _own(self, exchange: _Exchange, data: bytes) -> None:
+        """The layer's own answer. One that answers no request, with no id, is not recorded: it
+        stands for nothing the client asked."""
+        message = parse_message(data, line=False)
+        if type(message) is dict and id_kind(message.get("id")) is not None:
+            self._tell(exchange, "message", "proxy", message)
+
     def _end(self, exchange: _Exchange, whole: bool) -> None:
         reader = exchange.reader
         if reader is not None:
@@ -833,10 +936,11 @@ class Trail:
             exchange.flight.ended = max(exchange.flight.ended, exchange.ended_at)
             if group is not None:
                 self._close(group)
+            self._left.pop(exchange.key, None)
 
     # The recordings
 
-    def _tell(self, exchange: _Exchange, method: str, *args: object) -> bool:
+    def _tell(self, exchange: _Exchange, method: str, *args: object, **options: object) -> bool:
         """Call the recorder of an exchange; False when it has none, or could not write that.
         While recording is stopped, only a request opens one."""
         if exchange.skipped or exchange.began < exchange.flight.ended:
@@ -846,12 +950,13 @@ class Trail:
             if cause is not None:
                 self._stop_recording(cause)
         group = self._groups.get(exchange.key)
-        if group is None and exchange.accepted and (self._stop is None or args[0] == "client"):
+        opens = exchange.accepted or self._left_by(exchange)
+        if group is None and opens and (self._stop is None or args[0] == "client"):
             group = self._open(exchange.key)
         if group is None:
             return False
         group.used = max(group.used, self._at[1])
-        self._call(group, method, *args, exchange=exchange.number)
+        self._call(group, method, *args, exchange=exchange.number, **options)
         written = not (group.recorder.failed or group.recorder.no_room)
         if written and self._stop is not None:
             self._start_again(group)
@@ -882,6 +987,8 @@ class Trail:
             transport="http",
             shared=key == SHARED,
             room=self._gives_room,
+            token_param=self._token_param,
+            guarded_tools=self._guarded_tools,
         )
         if recorder.out_of_files:
             # Nothing is wrong with the recordings that are open, so they go on.
@@ -890,6 +997,7 @@ class Trail:
             self._say_at_times("files_full")
             return None
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
+        group.callers |= self._left.pop(key, set())
         self._groups[key] = group
         self._after_a_call(group)
         if key in self._groups:
@@ -938,6 +1046,7 @@ class Trail:
 
     def _close(self, group: _Group, reason: _Reason | None = None) -> None:
         self._groups.pop(group.key, None)
+        self._leave(group)
         if self._abandoned:
             return
         before = self._at
@@ -949,6 +1058,16 @@ class Trail:
         finally:
             self._at = before
             self._count(group)
+
+    def _leave(self, group: _Group) -> None:
+        """Remember who had the session of a recording that is closed. A session that ends forgets
+        them: `_end` does that after this."""
+        if not group.lasts or not group.callers:
+            return
+        self._left.pop(group.key, None)
+        self._left[group.key] = set(group.callers)
+        for key in list(self._left)[: -self.limits.jobs]:
+            del self._left[key]
 
     # The room
 
