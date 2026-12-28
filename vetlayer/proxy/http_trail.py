@@ -44,7 +44,8 @@ gone with it and nobody is told, and the disk has its room back only when the re
   and 1 MiB at least, which is looked at every 60 seconds.
 - A recording could not be written. The next one is tried after 60 seconds.
 
-It starts again with a request that is recorded, never without one.
+It starts again with a request that is recorded, never without one. What the server says before
+that is not recorded, and an answer to a request that was not recorded is not either, later too.
 
 Every open recording is closed then, with the note `recording_stopped` before its last line where
 that can still be written. The first recording after it has the note `recording_started_again`,
@@ -457,8 +458,8 @@ class _Exchange(Unrecorded):
         if not taken:
             # Nothing of the exchange is recorded, so both sides miss something.
             self._form = None
-            self._trail.drop(self, "client")
-            self._trail.drop(self, "server")
+            self._trail.drop(self, "client", request=True)
+            self._trail.drop(self, "server", request=True)
 
     def _hand_over(
         self,
@@ -516,6 +517,19 @@ class _Drop(NamedTuple):
     caller: bytes | None = None  # of what was not accepted
 
 
+@dataclass(eq=False)
+class _Dropped:
+    """How often that was dropped, and since when."""
+
+    put: int  # how many jobs were put before
+    requests: int = 0  # that were dropped, with all that belongs to them
+    # Of which only a part of the answer was: that is missing if the request is recorded.
+    answers: set[_Exchange] = field(default_factory=set)
+
+    def is_lost(self) -> bool:
+        return self.requests > 0 or any(not exchange.skipped for exchange in self.answers)
+
+
 class Trail:
     """The recordings of one run of the proxy.
 
@@ -559,7 +573,7 @@ class Trail:
         self._put = self._put_bytes = 0
         self._done = self._done_bytes = 0
         self._steps = 0
-        self._dropped: dict[_Drop, int] = {}  # and how many jobs were put before each
+        self._dropped: dict[_Drop, _Dropped] = {}
         self._lock = threading.Lock()  # of `_dropped`, held for a moment
         self._worker: threading.Thread | None = None
         self._abandoned = False
@@ -650,15 +664,20 @@ class Trail:
         self._steps += 1
         return self._steps
 
-    def drop(self, exchange: _Exchange, side: str) -> None:
-        """Remember that something `side` said is missing. When too many drops are remembered,
-        every open recording is told and, if the server accepted the request, every later one."""
+    def drop(self, exchange: _Exchange, side: str, *, request: bool = False) -> None:
+        """Remember that something `side` said is missing, with the `request` or without. When
+        too many drops are remembered, every open recording is told and, if the server accepted the
+        request, every later one."""
         accepted = exchange.accepted
         what = _Drop(exchange.key, side, accepted, None if accepted else exchange.caller)
         with self._lock:
             if what not in self._dropped and len(self._dropped) >= self.limits.jobs:
                 what = _Drop(None, side, accepted)
-            self._dropped.setdefault(what, self._put)
+            dropped = self._dropped.setdefault(what, _Dropped(self._put))
+            if request:
+                dropped.requests += 1
+            else:
+                dropped.answers.add(exchange)
 
     # The worker
 
@@ -698,24 +717,36 @@ class Trail:
 
     def _tell_drops(self) -> None:
         """Tell the recordings what is missing, after all that was put before it, or keep it for
-        one that will open."""
+        one that will open. While recording is stopped nothing is lost, and the requests are
+        counted with the others that are missed."""
         if not self._dropped:
             return
         with self._lock:
-            due = [what for what, put in self._dropped.items() if put <= self._done]
-            for what in due:
+            due = [
+                (what, dropped)
+                for what, dropped in self._dropped.items()
+                if dropped.put <= self._done
+            ]
+            for what, _ in due:
                 del self._dropped[what]
-        for what in due:
-            if what.key is None:
-                if what.accepted:
-                    self._keep(what)
-                for group in list(self._groups.values()):
-                    self._lose(group, what.side)
-            elif what.key not in self._groups:
-                if what.accepted:
-                    self._keep(what)
-            elif self._has_place(what):
-                self._lose(self._groups[what.key], what.side)
+        for what, dropped in due:
+            if self._stop is None and dropped.is_lost():
+                self._tell_a_drop(what)
+            # Also when recording stopped because that could not be written.
+            if self._stop is not None and what.side == "client" and self._has_place(what):
+                self._stop.missed += dropped.requests
+
+    def _tell_a_drop(self, what: _Drop) -> None:
+        if what.key is None:
+            if what.accepted:
+                self._keep(what)
+            for group in list(self._groups.values()):
+                self._lose(group, what.side)
+        elif what.key not in self._groups:
+            if what.accepted:
+                self._keep(what)
+        elif self._has_place(what):
+            self._lose(self._groups[what.key], what.side)
 
     def _keep(self, what: _Drop) -> None:
         full = what.key not in self._untold and len(self._untold) >= self.limits.jobs
@@ -805,7 +836,8 @@ class Trail:
     # The recordings
 
     def _tell(self, exchange: _Exchange, method: str, *args: object) -> bool:
-        """Call the recorder of an exchange; False when it has none, or could not write that."""
+        """Call the recorder of an exchange; False when it has none, or could not write that.
+        While recording is stopped, only a request opens one."""
         if exchange.skipped or exchange.began < exchange.flight.ended:
             return False
         if self._groups and self._monotonic() - self._looked >= self.limits.look:
@@ -813,7 +845,7 @@ class Trail:
             if cause is not None:
                 self._stop_recording(cause)
         group = self._groups.get(exchange.key)
-        if group is None and exchange.accepted:
+        if group is None and exchange.accepted and (self._stop is None or args[0] == "client"):
             group = self._open(exchange.key)
         if group is None:
             return False

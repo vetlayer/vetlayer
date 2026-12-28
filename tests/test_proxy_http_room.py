@@ -225,6 +225,183 @@ def test_only_what_would_have_been_recorded_is_missed(tmp_path):
         assert notes(at.files()[1])[0]["missed"] == 4
 
 
+class Hanging:
+    """The free space of a disk that does not answer while `gate` is closed."""
+
+    def __init__(self, at) -> None:
+        self.gate, self.asked = threading.Event(), threading.Event()
+        self.gate.set()
+        self.real, at.trail._free = at.trail._free, self.free
+
+    def free(self, directory) -> int:
+        self.asked.set()
+        assert self.gate.wait(60)
+        return self.real(directory)
+
+
+def counted(at) -> tuple[int, list[dict]]:
+    """How many requests the files have, and what those say that were not closed by a stop."""
+    files = at.files()
+    return sum(events[-1]["requests"] for events in files), [events[-1]["lost"] for events in files]
+
+
+@pytest.mark.parametrize("jobs", [6, 40])
+@pytest.mark.parametrize("many", [False, True])
+def test_what_a_full_queue_dropped_during_a_stop_is_missed_and_not_lost(tmp_path, jobs, many):
+    """The worker waits for the disk; then recording stops, before all that was dropped."""
+    with desk(tmp_path, jobs=jobs) as at:
+        disk = Hanging(at)
+        ask(at, 0, caller="a")
+        disk.gate.clear()
+        disk.asked.clear()
+        stop(at, "disk_low")
+        at.ask(message(1), answer(1), caller="a")
+        assert disk.asked.wait(60)
+        for number in range(200):
+            at.ask(message(number), answer(number), caller=f"{number}" if many else "a")
+        assert at.trail._put - at.trail._done < 200  # so most were dropped
+        disk.gate.set()
+        at.settle()
+        wait_until(lambda: not at.trail._dropped, what="the drops to be told")
+        assert at.trail._stop.missed == 201 and at.trail._untold == {}
+        mend(at)
+        at.mono.value += 5
+        ask(at, 5, caller="b")
+        ask(at, 6, caller="a")
+        at.trail.close()
+        assert [notes(events)[0]["missed"] for events in at.files()[1:]] == [201, 201]
+        assert counted(at) == (3, [{"client": 0, "server": 0}] * 3)
+
+
+def test_a_drop_during_a_stop_counts_only_what_would_have_been_recorded(tmp_path):
+    with desk(tmp_path, jobs=6) as at:
+        disk = Hanging(at)
+        ask(at, 0, session="s", caller="alice")
+        disk.gate.clear()
+        disk.asked.clear()
+        stop(at, "disk_low")
+        late = at.begin(message(1), session="s", caller="alice")
+        late.answered(200, "events")
+        assert disk.asked.wait(60)
+        for _ in range(20):  # the queue takes the first of these
+            late.part(event(NOTICE))
+        for _ in range(3):
+            at.ask(message(2), refusal(2), status=500, session="s", caller="alice")
+        for _ in range(5):
+            at.ask(message(2), refusal(2), status=500, session="s", caller="mallory")
+            at.ask(message(2), refusal(2), status=404, caller="mallory")
+        disk.gate.set()
+        at.settle()
+        wait_until(lambda: not at.trail._dropped, what="the drops to be told")
+        assert at.trail._stop.missed == 1 + 3
+
+
+def test_what_was_dropped_before_a_stop_is_lost_and_not_missed(tmp_path, monkeypatch):
+    gate, entered = threading.Event(), threading.Event()
+
+    class Slow(Recorder):
+        def message(self, side, message, **options) -> None:
+            entered.set()
+            assert gate.wait(60)
+            super().message(side, message, **options)
+
+    monkeypatch.setattr(http_trail, "Recorder", Slow)
+    with desk(tmp_path, jobs=2) as at:
+        at.ask(message(1), answer(1), caller="a")
+        assert entered.wait(60)
+        for _ in range(9):
+            at.ask(message(2), answer(2), caller="b")
+        gate.set()
+        at.settle()
+        wait_until(lambda: not at.trail._dropped, what="the drops to be told")
+        stop(at, "disk_low")
+        ask(at, 3, caller="a")
+        mend(at)
+        at.mono.value += 5
+        ask(at, 4, caller="b")
+        (note,) = notes(at.files()[1])
+        assert note["missed"] == 1
+        assert said(at.files()[1])[1:3] == [
+            ("other", side, "lost") for side in ("client", "server")
+        ]
+
+
+def test_a_request_that_is_missed_has_no_answer_that_is_lost(tmp_path):
+    """Its request was read during the stop, and its answer was dropped after that ended."""
+    with desk(tmp_path, jobs=2) as at:
+        ask(at, 1, caller="a")
+        stop(at, "disk_low")
+        late = at.begin(message(2), caller="a")
+        late.answered(200, "events")
+        at.settle()
+        mend(at)
+        at.mono.value += 5
+        ask(at, 3, caller="a")
+        disk = Hanging(at)
+        disk.gate.clear()
+        disk.asked.clear()
+        at.mono.value += 5
+        at.ask(message(4), answer(4), caller="a")
+        assert disk.asked.wait(60)
+        for _ in range(9):
+            late.part(event(NOTICE))
+        assert at.trail._dropped
+        disk.gate.set()
+        at.settle()
+        wait_until(lambda: not at.trail._dropped, what="the drops to be told")
+        ask(at, 5, caller="a")
+        at.trail.close()
+        assert notes(at.files()[1])[0]["missed"] == 1
+        assert at.files()[1][-1]["lost"] == {"client": 0, "server": 0}
+
+
+@pytest.mark.parametrize("kind", ["answer", "stream"])
+def test_only_a_request_starts_recording_again(tmp_path, kind):
+    """What comes on an exchange that began before the stop does not."""
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        late = at.begin(message(2), caller="a") if kind == "answer" else None
+        late = late or at.begin(method="GET", caller="a")
+        late.answered(200, "events")
+        at.settle()
+        stop(at, "disk_low")
+        ask(at, 3, caller="b")
+        mend(at)
+        at.mono.value += 5
+        late.part(event(NOTICE, answer(2)))
+        at.settle()
+        assert at.told == ["disk_low"] and len(at.files()) == 1
+        ask(at, 4, caller="b")
+        assert at.told == ["disk_low", "recording_on"]
+        late.ended(whole=True)
+        at.settle()
+        assert [said(events) for events in at.files()[1:]] == [[NOTE, ping(4), pong(4)]]
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_an_answer_after_the_start_is_recorded_only_if_its_request_was(tmp_path, when):
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        if when == "during":
+            stop(at, "disk_low")
+        late = at.begin(message(2), caller="a")
+        late.answered(200, "events")
+        at.settle()
+        if when == "before":
+            stop(at, "disk_low")
+        ask(at, 3, caller="a")
+        mend(at)
+        at.mono.value += 5
+        ask(at, 4, caller="a")
+        late.part(event(answer(2)))
+        late.ended(whole=True)
+        ask(at, 5, caller="a")
+        found = [entry for entry in said(at.files()[1]) if entry != NOTE]
+        others = [entry for entry in found if entry not in (ping(4), pong(4), ping(5), pong(5))]
+        assert len(others) == (1 if when == "before" else 0)
+        assert notes(at.files()[1])[0]["missed"] == (1 if when == "before" else 2)
+
+
 def test_a_run_that_never_starts_again_has_no_other_note(tmp_path):
     with desk(tmp_path, disk={"free": LOW}) as at:
         for hours in range(3):
