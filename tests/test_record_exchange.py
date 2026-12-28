@@ -141,6 +141,23 @@ def test_ids_that_are_not_canonical_are_not_looked_for(session):
     assert words == ["unknown"] * 5 + ["get_bike"]
 
 
+def test_an_id_that_only_equals_one_does_not_free_it(session):
+    client(session, call(1), 1)
+    client(session, call(1), 2)
+    for number in (True, 1.0, 1):
+        server(session, result(number), 2)
+    assert shown(session, "response")[-1] == ("#0", "get_bike")
+
+
+def test_what_comes_without_an_exchange_is_not_looked_for_in_the_last_one(session):
+    client(session, call(1), 1)
+    session.recorder.message("server", result(1))
+    session.recorder.lost("client", exchange=1)
+    session.recorder.message("client", call(2))
+    session.recorder.message("server", result(2))
+    assert shown(session, "response") == [(1, "unknown"), (2, "get_bike")]
+
+
 # What stops pairing
 
 

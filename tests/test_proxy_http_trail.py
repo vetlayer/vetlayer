@@ -1197,7 +1197,9 @@ def test_what_was_dropped_before_there_was_a_recording_is_told_when_it_opens(tmp
             at.settle()
         others = [[ping(1), pong(1)], [ping(2), pong(2)]]
         assert at.said() == [*others, [*FIRST, ping(3), pong(3), ping(4), pong(4)]]
-        assert at.files()[-1][-1]["lost"] == {"client": 1, "server": 1}
+        end = at.files()[-1][-1]
+        assert end["lost"] == {"client": 1, "server": 1}
+        assert end["pairing_stopped"]["client"] is None
 
 
 def test_a_loss_is_told_in_one_recording_only(tmp_path, held):
