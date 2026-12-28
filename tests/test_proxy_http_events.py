@@ -111,6 +111,27 @@ def test_an_event_over_the_cap_is_told_once_and_the_next_one_is_read(event):
         assert most <= 50
 
 
+@pytest.mark.parametrize(
+    "first", [b"data: " + b"x" * 60, b"x" * 60, b"data: a\ndata: " + b"x" * 60]
+)
+def test_after_an_event_over_the_cap_a_byte_order_mark_does_not_begin_the_stream(first):
+    """A client drops a line with one inside the stream, so it is no message."""
+    data = first + b"\n\n\xef\xbb\xbfdata: no\n\ndata: b\n\n"
+    for size in (1, 7, 60, len(data)):
+        assert parsed(*(data[at : at + size] for at in range(0, len(data), size)), cap=50) == [
+            OVERSIZE,
+            b"b",
+        ]
+
+
+@pytest.mark.parametrize("forget", ["resync", "give_up"])
+def test_nor_does_one_after_a_part_that_was_forgotten(forget):
+    parser = EventParser()
+    parser.feed(b"data: a")
+    getattr(parser, forget)()
+    assert parser.feed(b"b\n\n\xef\xbb\xbfdata: no\n\ndata: b\n\n") == [b"b"]
+
+
 def test_an_event_at_the_cap_is_read():
     assert parsed(b"data: " + b"x" * 44, b"\n\n", cap=50) == [b"x" * 44]
 

@@ -182,6 +182,7 @@ class EventParser:
 
     def _skip(self, *, inside: bool) -> None:
         self._skipping, self._inside = True, inside
+        self._at_start = False
         self._forget()
 
     def _forget(self) -> None:

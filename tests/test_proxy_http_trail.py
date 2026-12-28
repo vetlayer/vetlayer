@@ -599,6 +599,13 @@ def test_every_recording_is_closed_at_the_end(tmp_path):
     assert {events[-1]["reason"] for events in files} == {"close"}
 
 
+def test_the_end_of_a_run_that_failed_is_an_error(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1))
+        at.trail.close("error")
+        assert at.files()[0][-1]["reason"] == "error"
+
+
 @pytest.mark.parametrize("who", [{"caller": "a"}, {}])
 def test_after_30_minutes_without_a_request_the_next_one_starts_another(tmp_path, who):
     with desk(tmp_path) as at:

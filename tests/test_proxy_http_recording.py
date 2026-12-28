@@ -289,7 +289,7 @@ def test_only_the_path_of_the_server_is_recorded(tmp_path):
         assert ask(port, post("/other", body=message(1))).status == 404
         assert ask(port, post("/mcp", "Origin: null", body=message(1))).status == 403
         assert ask(port, request("HEAD", "/mcp")).status == 200
-        assert ask(port, request("PUT", "/mcp", "Content-Length: 2", body=b"{}")).status == 200
+        assert ask(port, request("PUT", "/mcp", "Content-Length: 2", body=b"{}")).status == 405
     assert recordings(tmp_path) == []
     assert [path.name for path in tmp_path.iterdir()] == ["salt"]
 
@@ -400,6 +400,34 @@ def test_a_signal_closes_the_recordings_with_a_stream_open(tmp_path, number, cod
     (events,) = recordings(tmp_path)
     assert said(events) == [ping(1), NOTED]
     assert events[-1]["kind"] == "session_end" and events[-1]["reason"] == "close"
+
+
+def test_a_relay_that_fails_closes_its_recordings_as_an_error(tmp_path, monkeypatch):
+    trail = http_trail.Trail(tmp_path, say=lambda key: None)
+    with server(echo) as upstream:
+        proxy = http.HttpProxy(http.read_settings(upstream.url, "127.0.0.1:0"), trail)
+        port, asked = proxy.bind(), []
+        real = proxy._server.on_tick
+
+        async def tick(counter: int) -> bool:
+            if asked and trail._groups:
+                raise RuntimeError("zq")
+            return await real(counter)
+
+        def client() -> None:
+            asked.append(ask(port, post("/mcp", body=message(1))).status)
+
+        monkeypatch.setattr(proxy._server, "on_tick", tick)
+        thread = threading.Thread(target=client)
+        thread.start()
+        with pytest.raises(RuntimeError):
+            proxy.run()
+        thread.join(WAIT)
+        proxy._socket.close()
+    assert asked == [200]
+    (events,) = recordings(tmp_path)
+    assert said(events) == [ping(1), pong(1)]
+    assert events[-1]["kind"] == "session_end" and events[-1]["reason"] == "error"
 
 
 # What the client gets does not depend on it

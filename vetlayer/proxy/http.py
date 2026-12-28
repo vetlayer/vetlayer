@@ -7,8 +7,10 @@ asked for. It is not an MCP server, and no message changes what it relays.
 - Where it connects is fixed at start. No path, header or environment variable of a proxy
   changes it. Redirects are relayed, never followed.
 - Two places are relayed: the path of the upstream address, compared as the bytes that were
-  sent, and plain paths under `/.well-known/`, for GET, HEAD and OPTIONS without a body.
-  Everything else is a 404 of the layer.
+  sent, for GET, HEAD, OPTIONS, POST and DELETE in just these letters, and plain paths under
+  `/.well-known/`, for the first three. Another method at the first is a 405 of the layer, and
+  everything else a 404. Only a POST can have a body: a server that does not look at the method
+  must not get a message that the layer did not see.
 - Where two readers could disagree, the layer does not guess. A head with a bare LF or a folded
   line is refused, and so is a body framed in two ways. A connection ends after a body in
   chunks, and after an answer that did not wait for the body. After such an answer the layer
@@ -127,6 +129,7 @@ ANSWERS: Final = {
     400: b"VetLayer could not relay this request.\n",
     403: b"VetLayer does not accept this origin.\n",
     404: b"VetLayer does not relay this path.\n",
+    405: b"VetLayer does not relay this method.\n",
     413: b"VetLayer does not relay a body of this size.\n",
     502: b"VetLayer got no answer from the server.\n",
     504: b"VetLayer got no answer from the server in time.\n",
@@ -140,7 +143,8 @@ _WELL_KNOWN = b"/.well-known/"
 _SEGMENT = re.compile(rb"[A-Za-z0-9._~-]+")
 _LOOPBACK_ORIGIN = re.compile(rb"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?")
 _SESSION = b"mcp-session-id"
-_READS = frozenset({"GET", "HEAD", "OPTIONS"})
+_READS = ("GET", "HEAD", "OPTIONS")
+_METHODS = (*_READS, "POST", "DELETE")
 # A line end without a CR, or a line that goes on with the one before it.
 _ODD_LINE = re.compile(rb"(?<!\r)\n|\n[ \t]")
 # The headers of one connection; `Content-Length` is handled on its own.
@@ -281,6 +285,8 @@ def _own_headers(status: int, close: bool) -> Headers:
         (b"content-type", b"text/plain"),
         (b"content-length", b"%d" % len(ANSWERS[status])),
     ]
+    if status == 405:
+        headers.append((b"allow", ", ".join(_METHODS).encode()))
     return headers + ([_CLOSE] if close else [])
 
 
@@ -378,8 +384,8 @@ class _Relay:
         at_upstream = scope["raw_path"] == self.settings.upstream.raw_path
         if not at_upstream and not self._reads_well_known(scope):
             raise _Refused(404)
-        if scope["method"] == "CONNECT":  # its target is a server, never a path
-            raise _Refused(404)
+        if scope["method"] not in _METHODS:
+            raise _Refused(405)
         if self.settings.address.is_loopback and not all(
             _LOOPBACK_ORIGIN.fullmatch(origin) or origin in self.settings.origins
             for origin in _values(headers, b"origin")
@@ -389,7 +395,7 @@ class _Relay:
             (in_chunks and not self._chunks_are_clear(scope))
             or not _named(headers) <= _HOP_BY_HOP_REQUEST | {b"close"}
             or not _values(headers, b"host")
-            or (not at_upstream and (in_chunks or _length(headers) > 0))
+            or (scope["method"] != "POST" and (in_chunks or _length(headers) > 0))
         ):
             raise _Refused(400)
 
@@ -435,7 +441,7 @@ class _Relay:
 
     def _request(self, scope: Any, body: bytes) -> httpx2.Request:
         query = scope["query_string"]
-        request = httpx2.Request(
+        return httpx2.Request(
             scope["method"],
             self.settings.upstream,
             headers=self._request_headers(scope["headers"], len(body)),
@@ -445,8 +451,6 @@ class _Relay:
                 "timeout": {"connect": self.limits.connect},
             },
         )
-        request.method = scope["method"]  # `Request` has put it in capital letters
-        return request
 
     def _request_headers(self, headers: Headers, length: int) -> Headers:
         # The headers of the layer's own, each put where the client's stands or at the end.

@@ -4,7 +4,9 @@ nothing can hide behind the first request."""
 
 import re
 import socket
+import time
 
+import h11
 import pytest
 from http_proxy_support import (
     LAST_CHUNK,
@@ -13,6 +15,7 @@ from http_proxy_support import (
     ask,
     chunk,
     closed_by_peer,
+    command,
     everything,
     layer,
     post,
@@ -22,6 +25,8 @@ from http_proxy_support import (
     server,
 )
 from test_proxy_http_relay import OWN, assert_closed_after, assert_own
+
+from vetlayer.proxy import http
 
 CHUNKED = "Transfer-Encoding: chunked"
 SECOND = request("GET", "/mcp?second", "Connection: close")
@@ -123,6 +128,54 @@ def test_a_good_head_that_comes_byte_by_byte_is_relayed(running):
             connection.sendall(bytes([byte]))
         assert read_answer(connection).status == 200
     assert upstream.requests[0].body == b"{}"
+
+
+@pytest.mark.parametrize("cut", [1, 2, 3])
+def test_a_head_cut_in_its_last_four_bytes_ends_before_the_body(running, cut):
+    """The body holds what a head may not; it comes in one piece with the end of the head."""
+    upstream, port = running
+    body = b"a\n\n b\n c"
+    data = post("/mcp", body=body)
+    at = data.index(b"\r\n\r\n") + cut
+    with sent(port, data[:at]) as connection:
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        time.sleep(0.05)  # so that the two are not read as one; if they are, nothing is tested
+        connection.sendall(data[at:])
+        assert read_answer(connection).status == 200
+    assert upstream.requests[0].body == body
+
+
+def test_a_head_is_judged_up_to_its_end_wherever_it_was_cut():
+    """As above, without the wire: here the cut is certain."""
+    data = b"POST /mcp HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\n\n\n "
+    for at in range(1, len(data)):
+        connection = http._Connection(h11.SERVER)
+        events = []
+        for part in (data[:at], data[at:]):
+            connection.receive_data(part)
+            while (event := connection.next_event()) not in (h11.NEED_DATA, h11.PAUSED):
+                events.append(event)
+        assert [type(event) for event in events if type(event) is not h11.Data] == [
+            h11.Request,
+            h11.EndOfMessage,
+        ], at
+        assert b"".join(e.data for e in events if type(e) is h11.Data) == b"\n\n "
+
+
+def test_a_body_that_cannot_be_read_after_its_answer_began_gets_no_second_answer(tmp_path):
+    """The layer has sent a 404 and reads on; what comes is no chunk."""
+    with server(always(OK)) as upstream, command(upstream.url, tmp_path) as proxy:
+        data = request("POST", "/other", CHUNKED, body=chunk(b"{}"))
+        with sent(proxy.port, data) as connection:
+            got = b""
+            while OWN[404] not in got:
+                got += connection.recv(65536)
+            connection.sendall(b"no chunk\r\n")
+            assert closed_by_peer(connection)
+        assert ask(proxy.port, request("GET", "/mcp")).status == 200
+        proxy.stop()
+        assert proxy.quiet, "the layer tried to answer twice"
+        assert upstream.connections == 1
 
 
 # The size of a head

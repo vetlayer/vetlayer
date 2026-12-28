@@ -148,8 +148,6 @@ ANSWERS = [
     ),
     ("options", request("OPTIONS", "/mcp"), reply("204 No Content", "Allow: POST", length=False)),
     ("not modified", request("GET", "/mcp"), reply("304 Not Modified", "Etag: x", length=False)),
-    ("small letters", request("get", "/mcp"), reply("501 Not Implemented", body=b"no")),
-    ("a method of its own", request("m-SEARCH", "/mcp"), OK),
     ("no length", request("GET", "/mcp"), b"HTTP/1.1 200 OK\r\nX-A: 1\r\n\r\nuntil the end"),
     ("empty stream", request("GET", "/mcp"), events()),
     (
@@ -362,6 +360,7 @@ OWN = {
     400: b"VetLayer could not relay this request.\n",
     403: b"VetLayer does not accept this origin.\n",
     404: b"VetLayer does not relay this path.\n",
+    405: b"VetLayer does not relay this method.\n",
     413: b"VetLayer does not relay a body of this size.\n",
     502: b"VetLayer got no answer from the server.\n",
     504: b"VetLayer got no answer from the server in time.\n",
@@ -370,6 +369,8 @@ OWN = {
 
 def assert_own(answer: Answer, status: int, *, closes: bool = False) -> None:
     headers = [("content-type", "text/plain"), ("content-length", str(len(OWN[status])))]
+    if status == 405:
+        headers.append(("allow", "GET, HEAD, OPTIONS, POST, DELETE"))
     if closes:
         headers.append(("connection", "close"))
     assert (answer.status, answer.body, answer.whole) == (status, OWN[status], True)
@@ -444,11 +445,51 @@ def test_an_old_request_without_a_host_is_refused(running):
     refused(running, b"GET /mcp HTTP/1.0\r\n\r\n", 400)
 
 
-def test_connect_is_not_relayed(running):
+# The methods
+
+RELAYED = ["GET", "HEAD", "OPTIONS", "POST", "DELETE"]
+OTHERS = ["post", "Post", "POSt", "get", "delete", "PUT", "PATCH", "TRACE", "QUERY", "m-SEARCH"]
+OTHERS += ["CONNECT", "POST1", "XPOST", "*"]
+
+
+@pytest.mark.parametrize("method", RELAYED)
+def test_these_methods_are_relayed_as_they_came(running, method):
+    assert relayed(running, request(method, "/mcp", "Content-Length: 0")).method == method
+
+
+@pytest.mark.parametrize("method", OTHERS)
+def test_any_other_method_is_a_405_and_the_server_is_not_contacted(running, method):
+    """A server that does not look at the method would take the body for a message, and the layer
+    would not have seen it."""
     upstream, port = running
     before = upstream.connections
-    assert_own(ask(port, request("CONNECT", "/mcp")), 404)
+    with sent(port, request(method, "/mcp")) as connection:
+        assert_own(read_answer(connection), 405)
+        connection.sendall(request(method, "/mcp?x", "Content-Length: 0"))
+        assert_own(read_answer(connection), 405)
+    for framing, body in (("Content-Length: 2", b"{}"), (CHUNKED, chunk(b"{}") + LAST_CHUNK)):
+        assert_closed_after(port, request(method, "/mcp", framing, body=body), 405)
     assert upstream.connections == before
+
+
+@pytest.mark.parametrize("method", [m for m in RELAYED if m != "POST"])
+@pytest.mark.parametrize(
+    ("framing", "body"),
+    [("Content-Length: 2", b"{}"), (CHUNKED, chunk(b"{}") + LAST_CHUNK), (CHUNKED, LAST_CHUNK)],
+)
+def test_a_body_that_does_not_come_with_a_post_is_refused(running, method, framing, body):
+    upstream, port = running
+    before = upstream.connections
+    with sent(port, request(method, "/mcp", framing, body=body)) as connection:
+        answer = read_answer(connection, method)
+        assert (answer.status, answer.body) == (400, b"" if method == "HEAD" else OWN[400])
+        assert closed_by_peer(connection)
+    assert upstream.connections == before
+
+
+def test_another_path_is_a_404_whatever_the_method(running):
+    for method in ("CONNECT", "PUT", "post"):
+        assert_own(ask(running[1], request(method, "/other")), 404)
 
 
 # The size of a body
