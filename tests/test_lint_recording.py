@@ -6,13 +6,14 @@ import shutil
 from pathlib import Path
 
 import pytest
-from index_sessions import initialize
+from index_sessions import initialize, make_session_rows_unusable
 from recording import Session, tool
 from test_cli import invoke
 
 from vetlayer.index import UNUSABLE
 from vetlayer.record import Allowlist
 from vetlayer.recorded import SENTENCES
+from vetlayer.report import left_out_line
 from vetlayer.rules import r8
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -159,8 +160,9 @@ def test_alone_on_the_committed_sessions_runs_r12_and_r14_only(recordings):
     assert result.stderr == ""
 
 
-def test_alone_with_a_directory_that_has_no_sessions_says_so(tmp_path):
-    result = lint(tmp_path)
+def test_alone_with_sessions_whose_rows_cannot_be_used_says_none_was_read(recordings):
+    rows = make_session_rows_unusable(recordings)
+    result = lint(recordings)
     assert result.exit_code == 0
     assert result.stdout == (
         "recordings: no tool list was read\n"
@@ -171,7 +173,7 @@ def test_alone_with_a_directory_that_has_no_sessions_says_so(tmp_path):
         "No findings. 0 of the 14 rules ran (--verbose lists the rest). "
         "Exit code 0: no finding is critical.\n"
     )
-    assert list(tmp_path.iterdir()) == []
+    assert result.stderr == left_out_line(rows) + "\n"
 
 
 def test_alone_with_a_lower_limit_finds_what_it_counts(recordings):

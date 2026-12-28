@@ -13,7 +13,7 @@ import vetlayer.recorded as recorded_module
 from vetlayer.index import CANNOT_READ, MAX_COUNT, UNUSABLE
 from vetlayer.record import MAX_NAME, Allowlist
 from vetlayer.recorded import read_recordings
-from vetlayer.report import ReportError
+from vetlayer.report import NO_SESSION, ReportError
 from vetlayer.rules import r8, r12, r14
 from vetlayer.rules.recorded import Answer, ErrorFact
 
@@ -83,14 +83,18 @@ def test_the_limits_move_the_findings_over_the_committed_sessions(committed):
     }
 
 
-def test_a_directory_with_no_sessions_gives_nothing_and_writes_nothing(tmp_path):
-    assert read(tmp_path) == ([], [], [], 0)
+def test_a_directory_with_no_sessions_is_refused_and_nothing_is_written(tmp_path):
+    with pytest.raises(ReportError) as refused:
+        read(tmp_path)
+    assert str(refused.value) == NO_SESSION
     assert list(tmp_path.iterdir()) == []
 
 
-def test_an_empty_sessions_folder_is_not_an_error(tmp_path):
+def test_an_empty_sessions_folder_is_refused(tmp_path):
     (tmp_path / "sessions").mkdir()
-    assert read(tmp_path) == ([], [], [], 0)
+    with pytest.raises(ReportError) as refused:
+        read(tmp_path)
+    assert str(refused.value) == NO_SESSION
 
 
 def test_a_missing_directory_is_refused_with_the_reports_sentence(tmp_path):

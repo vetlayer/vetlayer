@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from index_sessions import OK, initialize
+from index_sessions import OK, initialize, make_session_rows_unusable
 from recording import Session, tool
 from test_cli import invoke
 
@@ -206,8 +206,9 @@ def test_the_json_keeps_recordings_when_every_recording_rule_ran(tmp_path):
     )
 
 
-def test_verbose_gives_what_the_recording_rules_need_when_nothing_was_read(tmp_path):
-    out = lint(tmp_path, "--verbose").stdout
+def test_verbose_gives_what_the_recording_rules_need_when_nothing_was_read(recordings):
+    make_session_rows_unusable(recordings)
+    out = lint(recordings, "--verbose").stdout
     assert (
         "  R8  Errors are instructions: needs an error message kept in a recording "
         "(error.message on the keep list of config.toml)"

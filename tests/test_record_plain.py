@@ -4,6 +4,8 @@ is written as an `other` event that carries nothing from it and stops pairing fo
 
 import copy
 import json
+import sys
+import unicodedata
 
 import pytest
 from recording import Session, tool
@@ -603,36 +605,41 @@ READ_KEYS = [
 ]
 
 
-def maps_to(char, letter):
-    import unicodedata
-
-    return any(
-        step(char) == letter
-        for step in (
-            str.upper,
-            str.lower,
-            str.casefold,
-            lambda c: unicodedata.normalize("NFKC", c),
-            lambda c: unicodedata.normalize("NFKC", c).casefold(),
-            lambda c: unicodedata.normalize("NFKC", c).upper(),
-            lambda c: unicodedata.normalize("NFKC", c).upper().casefold(),
-        )
-    )
+def mapped(char):
+    """What the case and compatibility mappings make of `char`."""
+    compatible = unicodedata.normalize("NFKC", char)
+    upper = compatible.upper()
+    return {
+        char.upper(),
+        char.lower(),
+        char.casefold(),
+        compatible,
+        compatible.casefold(),
+        upper,
+        upper.casefold(),
+    }
 
 
-def test_every_one_character_substitute_of_a_read_key_looks_like_it():
-    import sys
-
-    letters = {c for key in READ_KEYS for c in key if c.isalpha()}
+def substitutes():
+    """For each letter of the read keys, every other character that a mapping sends to it."""
+    variants = {
+        letter: {letter, letter.upper(), letter.lower()}
+        for letter in {c for key in READ_KEYS for c in key if c.isalpha()}
+    }
     wanted = {}
     for code in range(sys.maxunicode + 1):
         if 0xD800 <= code <= 0xDFFF:
             continue
         char = chr(code)
-        for letter in letters:
-            for variant in {letter, letter.upper(), letter.lower()}:
-                if char != variant and maps_to(char, variant):
-                    wanted.setdefault(letter, set()).add(char)
+        found = mapped(char) - {char}
+        for letter, forms in variants.items():
+            if not forms.isdisjoint(found):
+                wanted.setdefault(letter, set()).add(char)
+    return wanted
+
+
+def test_every_one_character_substitute_of_a_read_key_looks_like_it():
+    wanted = substitutes()
     missed = []
     for key in READ_KEYS:
         for index, letter in enumerate(key):
