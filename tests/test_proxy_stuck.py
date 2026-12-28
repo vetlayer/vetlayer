@@ -1,13 +1,11 @@
 """A server that stops reading its stdin: how the session ends when the client leaves, and what
 the server still gets when it reads again. Every test runs with the guard off and on.
 
-A test has the client send more than the pipe to the server holds, so a write of the proxy to the
-server must wait: what the proxy has read over `PIPE` bytes has no room in that pipe, and the
-proxy reads no more until its write is done. The server is `fixtures/proxy/pausing_upstream.py`,
-which reads only when a test lets it.
+A test has the client send until a write of the proxy to the server waits: `Held.waits` is set when
+one does, and it goes on waiting, whatever a pipe holds on this machine, because the server,
+`fixtures/proxy/pausing_upstream.py`, reads only when a test lets it.
 """
 
-import contextlib
 import fcntl
 import os
 import select
@@ -33,22 +31,21 @@ from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Outcome, Timings
 
 PAUSING = Path(__file__).resolve().parent / "fixtures" / "proxy" / "pausing_upstream.py"
 BOUND = 60.0  # nothing that goes well comes near it
-PIPE = 65536  # what a pipe holds at most, on Linux and on macOS
 GRACE = 0.5
 QUICK = Timings(grace=GRACE, kill_after=30.0, drain=5.0, recorder=30.0)
 LONG = Timings(grace=30.0, kill_after=30.0, drain=5.0, recorder=30.0)
+READER = "vetlayer-proxy-in"  # the thread that reads the client and writes to the server
 CLIENTS = ["pipes", "non-blocking pipes", "sockets"]
 
 
 def pings(count: int, size: int = 128) -> bytes:
-    """`count` lines of `size` bytes each, a size of which whole lines fill the pages of a pipe."""
+    """`count` lines of `size` bytes each."""
     lines = [line(ping(number)) for number in range(count)]
     data = b"".join(text[:-1] + b" " * (size - len(text)) + b"\n" for text in lines)
     assert len(data) == size * count
     return data
 
 
-ALL_READ = pings(514)  # what fills the pipe, and two lines more that come in one piece
 MORE = pings(10_000)  # so much that some of it stays in the client's pipe
 LONG_LINES = pings(2_500, 512)  # each needs more room than `trickle` makes in three seconds
 
@@ -68,6 +65,7 @@ class Held:
         self.timings = timings
         self.outcome: Outcome | None = None
         self.sent = b""
+        self.waits = threading.Event()  # a write of the proxy to the server has had to wait
         self.open: dict[str, int] = {}
 
     def start(self, client: str) -> None:
@@ -100,29 +98,52 @@ class Held:
 
     # The client
 
+    def push(self, data: bytes) -> int:
+        """Send what the client's pipe takes now of `data`; how much that was."""
+        try:
+            count = os.write(self.open["in_w"], data)
+        except BlockingIOError:
+            return 0
+        self.sent += data[:count]
+        return count
+
     def send(self, data: bytes) -> None:
-        """Send what fills the server's pipe, then the rest, or as much of it as the client's
-        pipe takes. Then the proxy waits in a write: it has read more than the pipe holds."""
-        taken = 0
+        """Send `data`, or as much of it as the client's pipe takes once the proxy waits."""
+        rest = memoryview(data)
 
-        def push(end: int) -> None:
-            nonlocal taken
-            with contextlib.suppress(BlockingIOError):
-                taken += os.write(self.open["in_w"], data[taken:end]) if taken < end else 0
+        def sent() -> bool:
+            nonlocal rest
+            waits = self.waits.is_set()  # asked first: what is sent after that stays unread
+            count = self.push(rest) if rest else 0
+            rest = rest[count:]
+            return waits and (not rest or not count)
 
-        def filled() -> bool:
-            push(PIPE)
-            return taken == PIPE and self.unread_by_the_proxy() == 0
+        wait_until(sent, BOUND, "a write to the server that must wait")
+        self.read = len(self.sent) - self.unread_by_the_proxy()  # how much the proxy has read
 
-        def waits() -> bool:
-            push(len(data))
-            unread = self.unread_by_the_proxy()
-            return taken - unread > PIPE and (taken == len(data) or unread > 0)
+    def fill(self) -> None:
+        """Send line after line until the proxy waits, so that it has read all that was sent."""
+        deadline = time.monotonic() + BOUND
+        for text in MORE.splitlines(keepends=True):
+            assert self.push(text) == len(text)
+            while self.in_the_servers_pipe() != len(self.sent):
+                if self.waits.is_set() and self.unread_by_the_proxy() == 0:
+                    self.read = len(self.sent)
+                    return
+                assert time.monotonic() < deadline, "timed out waiting for the proxy to write"
+                time.sleep(0)
+        raise AssertionError("the server's pipe was not filled")
 
-        wait_until(filled, BOUND, "the proxy to read what fills the server's pipe")
-        wait_until(waits, BOUND, "a write to the server that must wait")
-        self.sent = data[:taken]
-        self.read = taken - self.unread_by_the_proxy()  # how much the proxy has read
+    def in_the_servers_pipe(self) -> int:
+        return stdio._pipe_holds(self.relay.child.stdin.fileno())
+
+    @property
+    def begun(self) -> bytes:
+        """What the proxy has begun to write or written, while a write waits: with the guard on
+        up to the end of the line that waits, else all that it has read."""
+        if self.guarded:
+            return self.sent[: self.sent.find(b"\n", self.in_the_servers_pipe()) + 1]
+        return self.sent[: self.read]
 
     @property
     def due(self) -> bytes:
@@ -196,6 +217,15 @@ def held(request, tmp_path, monkeypatch) -> Iterator:
     made: list[Held] = []
     monkeypatch.setenv("PROXY_PID_FILE", str(tmp_path / "pid"))
 
+    real = stdio._wait_writable
+
+    def wait_writable(descriptor, seconds):
+        if threading.current_thread().name == READER and made:
+            made[-1].waits.set()
+        real(descriptor, seconds)
+
+    monkeypatch.setattr(stdio, "_wait_writable", wait_writable)
+
     def start(*steps: str, timings: Timings = QUICK, client: str = "pipes") -> Held:
         made.append(Held(tmp_path, request.param, list(steps), timings))
         made[-1].start(client)
@@ -209,12 +239,14 @@ def held(request, tmp_path, monkeypatch) -> Iterator:
 # The client leaves while a write to the server waits
 
 
-@pytest.mark.parametrize("data", [ALL_READ, MORE], ids=["all read", "unread bytes"])
+@pytest.mark.parametrize("unread", [False, True], ids=["all read", "unread bytes"])
 @pytest.mark.parametrize("client", CLIENTS)
-def test_the_session_ends_by_the_grace_step_when_the_client_leaves(held, client, data):
+def test_the_session_ends_by_the_grace_step_when_the_client_leaves(held, client, unread):
     session = held("stay", client=client)
-    session.send(data)
-    assert (session.read == len(session.sent)) is (data is ALL_READ)
+    session.fill()
+    if unread:
+        session.send(MORE)
+    assert (session.read < len(session.sent)) is unread
     started = time.monotonic()
     session.leave()
     outcome = session.ends()
@@ -224,29 +256,62 @@ def test_the_session_ends_by_the_grace_step_when_the_client_leaves(held, client,
     assert session.received == b""
 
 
+@pytest.mark.parametrize("waits", [True, False], ids=["a write waits", "no write waits"])
+def test_there_is_one_grace(held, waits):
+    """Long enough that twice as long is told apart on a slow machine."""
+    session = held("stay", timings=Timings(grace=6.0, kill_after=30.0, drain=5.0, recorder=30.0))
+    if waits:
+        session.fill()
+    started = time.monotonic()
+    session.leave()
+    assert session.ends().code == 128 + signal.SIGTERM
+    assert 6 <= time.monotonic() - started < 11.5
+
+
 def test_a_server_that_ignores_sigterm_is_killed(held):
     session = held("ignore", "stay", timings=Timings(GRACE, 0.3, 5.0, 30.0))
-    session.send(ALL_READ)
+    session.fill()
     session.leave()
     assert session.ends().code == 128 + signal.SIGKILL
     assert session.reason == "timeout"
 
 
+def test_a_server_that_reads_the_rest_at_sigterm_gets_it(held):
+    """What still waits in the client's pipe is read and written while the server ends."""
+    session = held("term", "sigterm", "read")
+    session.send(MORE)
+    assert session.read < len(session.sent)
+    session.leave()
+    assert session.ends().code == 0
+    assert session.received == session.due
+    assert session.reason == "timeout"
+
+
+def test_a_server_that_exited_and_left_a_process_with_its_pipes_gives_its_own_code(held):
+    """The process is in the server's group, so it is ended; nothing timed out for the server."""
+    session = held("heir")
+    wait_until((session.gates / "child").exists, BOUND, "the server's child")
+    session.fill()
+    session.leave()
+    assert session.ends().code == 0
+    assert_dead(int((session.gates / "child").read_text()))
+    assert session.reason == "close"
+
+
 def test_every_line_that_was_read_is_recorded_or_counted_as_not_recorded(held):
     session = held("stay")
-    session.send(ALL_READ)
+    session.fill()
     session.leave()
     outcome = session.ends()
-    assert session.read == len(ALL_READ)
     seen = [e["id"] for e in events(session.recording) if e["kind"] == "request"]
     assert seen == list(range(len(seen))) and len(seen) > 0
-    assert len(seen) + outcome.dropped == ALL_READ.count(b"\n")
+    assert len(seen) + outcome.dropped == session.sent.count(b"\n")
 
 
 def test_a_process_that_left_the_servers_group_with_its_stdin_does_not_keep_the_session(held):
     session = held("child", "stay")
     wait_until((session.gates / "child").exists, BOUND, "the server's child")
-    session.send(ALL_READ)
+    session.fill()
     session.leave()
     assert session.ends().code == 128 + signal.SIGTERM
 
@@ -256,8 +321,9 @@ def test_a_guarded_call_without_a_token_never_reaches_a_server_that_reads_again(
     the client is not read after it."""
     session = held("wait:go", "read", timings=LONG)
     guarded = line(call("delete_ticket", {"ticket_id": 7}, 5000))
-    before, after = ALL_READ, pings(2)
-    session.send(before + guarded + after)
+    session.fill()
+    before, after = session.sent, pings(2)
+    assert session.push(guarded + after) == len(guarded + after)
     session.leave()
     session.let("go")
     outcome = session.ends()
@@ -282,8 +348,8 @@ def test_a_server_that_reads_again_within_the_grace_gets_everything(held, client
     assert session.reason == "close"
 
 
-def test_a_server_that_reads_a_few_bytes_at_a_time_is_not_ended(held):
-    """It takes fewer bytes in the grace than make room for a write of the proxy."""
+def test_a_few_bytes_taken_while_a_write_waits_start_the_grace_again(held):
+    """They are fewer in the grace than make room for a write of the proxy."""
     timings = Timings(grace=3.0, kill_after=30.0, drain=5.0, recorder=30.0)
     session = held("wait:go", "trickle:0.1:6", "read", timings=timings)
     session.send(LONG_LINES)
@@ -298,13 +364,25 @@ def test_the_grace_counts_from_the_last_byte_the_server_took(held):
     timings = Timings(grace=3.0, kill_after=30.0, drain=5.0, recorder=30.0)
     session = held("wait:go", "trickle:0.1:3", "stay", timings=timings)
     session.send(LONG_LINES)
-    started = time.monotonic()
     session.let("go")
     session.leave()
     assert session.ends().code == 128 + signal.SIGTERM
-    assert time.monotonic() - started >= 3 + 3 - 0.5  # the last byte is taken before second 3
+    assert time.monotonic() - float((session.gates / "last").read_text()) >= 3
     assert session.reason == "timeout"
     assert session.sent.startswith(session.received) and session.received
+
+
+def test_the_end_of_the_input_starts_the_ordinary_grace_which_a_slow_reader_does_not_extend(held):
+    """The server makes room for the last write, and is still reading what is left in its pipe
+    when the grace is over."""
+    session = held("wait:go", "take:8192", "trickle:0.02:100")
+    session.fill()
+    session.let("go")
+    session.leave()
+    assert session.ends().code == 128 + signal.SIGTERM
+    assert session.reason == "timeout"
+    assert session.sent.startswith(session.received)
+    assert 8192 < len(session.received) < len(session.sent)
 
 
 # A client that has not left
@@ -329,7 +407,7 @@ def test_a_client_that_closed_one_of_its_streams_is_not_gone(held, monkeypatch, 
         patched.setattr(select, "poll", poll)
         started = time.monotonic()
         session.stays()
-        rounds = polls.count("vetlayer-proxy-in") / (time.monotonic() - started)
+        rounds = polls.count(READER) / (time.monotonic() - started)
     assert rounds < 100
     session.let("go")
     if closed == "out_r":
@@ -342,21 +420,26 @@ def test_a_client_that_closed_one_of_its_streams_is_not_gone(held, monkeypatch, 
 # The other endings: a write that has begun goes on
 
 
-def test_a_write_that_waits_goes_on_when_the_client_stops_reading(held):
-    """The server writes a line nobody reads, which stops the reading of the client. What the
-    proxy had begun to write, one long line, still arrives whole."""
+ONE_LINE = b'{"jsonrpc":"2.0","id":1,"method":"ping","pad":"' + b"p" * 100_000 + b'"}\n'
+
+
+@pytest.mark.parametrize("leaves", [False, True], ids=["stops reading", "leaves"])
+@pytest.mark.parametrize("data", [ONE_LINE, MORE], ids=["one long line", "many lines"])
+def test_a_line_of_the_server_that_nobody_reads_stops_the_reading_of_the_client(held, data, leaves):
+    """What the proxy had begun to write arrives whole, and nothing after it."""
     session = held("wait:write", "write", "wait:read", "read", timings=LONG)
-    long = b'{"jsonrpc":"2.0","id":1,"method":"ping","pad":"' + b"p" * 100_000 + b'"}\n'
-    session.send(long)
+    session.send(data)
+    begun = session.begun
     session.close("out_r")
+    if leaves:
+        session.close("in_w")
     session.let("write")
     assert session.relay.stop_in.wait(BOUND)
     time.sleep(GRACE)  # so that the proxy looks at its write again before the server reads
     session.let("read")
     assert session.ends().code == 0
-    # Without the guard a write is a chunk, and the last one the proxy read arrives whole.
-    assert session.received == long[: session.read]
-    assert session.read == len(long) or not session.guarded
+    assert session.received == begun
+    assert session.reason == "close"
 
 
 def test_a_signal_ends_the_session_at_once_while_a_write_waits(held):
@@ -372,11 +455,43 @@ def test_a_signal_ends_the_session_at_once_while_a_write_waits(held):
 def test_a_server_that_closes_its_stdin_ends_a_write_that_waits(held):
     """It exits, which closes it. The client gets a broken pipe, as on a direct connection."""
     session = held("wait:go", timings=LONG)
-    session.send(ALL_READ)
+    session.fill()
     session.let("go")
     assert session.ends().code == 0
     with pytest.raises(BrokenPipeError):
         os.write(session.open["in_w"], b"x")
+
+
+# A write that waits a moment
+
+
+def test_a_write_goes_on_as_soon_as_there_is_room(held):
+    """The server's end of the pipe is read a hundred times, each time after a short pause in
+    which the pipe fills up. Looking only every tenth of a second would take ten seconds."""
+    session = held("stay")
+    source, sink = os.pipe()
+    os.set_blocking(sink, False)
+    size = 100 * 65536
+    got = 0
+
+    def read() -> None:
+        nonlocal got
+        while got < size:
+            time.sleep(0.002)
+            got += len(os.read(source, 65536))
+
+    reader = threading.Thread(target=read, daemon=True)
+    try:
+        started = time.monotonic()
+        reader.start()
+        assert session.relay._to_child(sink, bytes(size)) == "ok"
+        assert time.monotonic() - started < 5
+        reader.join(BOUND)
+        assert got == size
+    finally:
+        os.close(sink)
+        reader.join(BOUND)
+        os.close(source)
 
 
 # The thread that reads the client fails
