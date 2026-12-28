@@ -10,6 +10,7 @@ one does, and it goes on waiting, whatever a pipe holds on this machine, because
 import contextlib
 import errno
 import fcntl
+import json
 import os
 import select
 import signal
@@ -50,7 +51,24 @@ def pings(count: int, size: int = 128) -> bytes:
     return data
 
 
-MORE = pings(10_000)  # so much that some of it stays in the client's pipe
+def pipe_takes() -> int:
+    """How many bytes a pipe takes in lines of 128, before anyone reads it."""
+    source, sink = os.pipe()
+    os.set_blocking(sink, False)
+    count = 0
+    try:
+        while os.write(sink, bytes(128)) == 128:
+            count += 128
+    except BlockingIOError:
+        pass
+    finally:
+        os.close(source)
+        os.close(sink)
+    return count
+
+
+PIPE = max(65536, pipe_takes())  # on Linux it depends on the size of a page
+MORE = pings(10_000 + 2 * PIPE // 128)  # so much that some of it stays in the client's pipe
 LONG_LINES = pings(2_500, 512)  # each needs more room than `trickle` makes in three seconds
 
 
@@ -151,9 +169,15 @@ class Held:
 
     @property
     def due(self) -> bytes:
-        """What a server that reads to the end gets: all that was sent, and with the guard on
-        without the unfinished last line, which is no JSON."""
-        return self.sent[: self.sent.rfind(b"\n") + 1] if self.guarded else self.sent
+        """What a server that reads to the end gets: all that was sent. With the guard on a last
+        line without its newline is a line too: it is there when it is a whole message."""
+        whole = self.sent.rfind(b"\n") + 1
+        if self.guarded:
+            try:
+                json.loads(self.sent[whole:])
+            except ValueError:
+                return self.sent[:whole]
+        return self.sent
 
     def unread_by_the_proxy(self) -> int:
         """How many bytes of the client wait in its pipe."""
@@ -346,6 +370,28 @@ def test_a_guarded_call_without_a_token_never_reaches_a_server_that_reads_again(
 # The server reads again
 
 
+LAST = line(ping(2))[:-1]
+CUTS = {
+    "inside the message": (LAST[:-1], False),
+    "after the message": (LAST, True),
+    "inside the spaces after it": (LAST + b" " * 5, True),
+    "before the newline": (LAST + b" " * (127 - len(LAST)), True),
+    "after the newline": (LAST + b"\n", True),
+}
+
+
+@pytest.mark.parametrize("held", [True], ids=["guard on"], indirect=True)
+@pytest.mark.parametrize("cut", CUTS)
+def test_a_last_line_without_its_newline_is_forwarded_when_it_is_a_whole_message(held, cut):
+    """Wherever the client's stream ends, the server gets the bytes of whole messages only."""
+    last, whole = CUTS[cut]
+    session = held("read")
+    assert session.push(pings(2) + last) == 256 + len(last)
+    session.close("in_w")
+    assert session.ends().code == 0
+    assert session.received == session.due == pings(2) + (last if whole else b"")
+
+
 @pytest.mark.parametrize("client", CLIENTS)
 def test_a_server_that_reads_again_within_the_grace_gets_everything(held, client):
     session = held("wait:go", "read", timings=LONG, client=client)
@@ -432,7 +478,7 @@ def test_a_client_that_closed_one_of_its_streams_is_not_gone(held, monkeypatch, 
 # The other endings: a write that has begun goes on
 
 
-ONE_LINE = b'{"jsonrpc":"2.0","id":1,"method":"ping","pad":"' + b"p" * 100_000 + b'"}\n'
+ONE_LINE = b'{"jsonrpc":"2.0","id":1,"method":"ping","pad":"' + b"p" * (PIPE + 40_000) + b'"}\n'
 
 
 @pytest.mark.parametrize("leaves", [False, True], ids=["stops reading", "leaves"])
@@ -629,18 +675,7 @@ def connect(kind: str, tmp_path: Path) -> tuple[list[int], list[int]]:
 
 def more_than_a_pipe_holds() -> bytes:
     """By a few lines only, because a named pipe holds little."""
-    source, sink = os.pipe()
-    os.set_blocking(sink, False)
-    count = 0
-    try:
-        while os.write(sink, bytes(128)) == 128:
-            count += 1
-    except BlockingIOError:
-        pass
-    finally:
-        os.close(source)
-        os.close(sink)
-    return pings(count + 8)
+    return pings(pipe_takes() // 128 + 8)
 
 
 def read_through(descriptor: int, last: bytes) -> bytes:
