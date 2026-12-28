@@ -4,7 +4,7 @@ the relay hands it. Who may cause a recording comes first, then what the guard s
 import json
 
 import pytest
-from http_trail_support import answer, desk, message, ping, pong, told
+from http_trail_support import NOTICE, answer, desk, event, message, ping, pong, told
 
 from vetlayer import record
 from vetlayer.proxy import http_trail
@@ -235,9 +235,11 @@ def test_an_exchange_that_was_not_handed_over_moves_to_the_session_the_server_na
 
 
 def _fill(at) -> None:
-    """Requests of a session until its recording is full and closed."""
-    for number in range(100):
-        at.ask(message(number), answer(number), session="s-1", caller="a")
+    """Notifications of the server in a session until its recording is full and closed. Only a
+    message of a client that fills a file is told again in the next, so this one is not."""
+    at.ask(message(0), answer(0), session="s-1", caller="a")
+    for _ in range(100):
+        at.ask(b"", event(NOTICE), method="GET", form="events", session="s-1", caller="a")
         at.settle()
         if ended(at.files()[-1]):
             return

@@ -419,6 +419,7 @@ class _Exchange(Unrecorded):
         self.word: str | None = None  # what the guard decided about the request
         self.cause: str | None = None
         self._fixed = False  # the request was handed over, and so the key may not change
+        self._untaken = False  # the queue did not take it, and so nothing of its answer is told
         self._came = trail.now()
         self._session = session
         self.caller = caller
@@ -434,6 +435,8 @@ class _Exchange(Unrecorded):
         # The worker's
         self.reader: EventParser | _Body | None = None
         self.skipped = False
+        # A confirmed call that had no place yet: its body and moment, until the server accepts it.
+        self.waiting: tuple[bytes | None, Moment] | None = None
         self._take_off(session or caller or SHARED)
 
     def _take_off(self, key: bytes) -> None:
@@ -471,6 +474,8 @@ class _Exchange(Unrecorded):
         if self._method == "POST" or (self._method == "GET" and ok):
             self._form = form if self._method == "POST" or form == "events" else None
             self._encoded = encoded
+            if self._untaken:
+                self._form = None
             self.reads_events = form == "events"
             # What was handed over keeps its recording: the worker reads the key for each job.
             if ok and session is not None and session != self.key and not self._fixed:
@@ -488,6 +493,9 @@ class _Exchange(Unrecorded):
             return
         self.word, self.cause = word, cause
         self.accepted = self.accepted or accepted
+        if not self.ends_session:
+            # It counts from now: a session that ended while the guard decided is not its own.
+            self.began = self._trail.step()
         self._request, self._body = self._body, None
         if word is not None:
             # Before the request goes on: its token is spent, and it may run.
@@ -495,7 +503,7 @@ class _Exchange(Unrecorded):
 
     @_quiet
     def replied(self, answer: bytes) -> None:
-        if self._over or not self._fixed:
+        if self._over or not self._fixed or self._untaken:
             return
         if not self._hand_over("own", answer, len(answer)):
             self._trail.drop(self, "server")
@@ -553,7 +561,7 @@ class _Exchange(Unrecorded):
             taken = self._hand_over("request", body, len(body), at=self._came)
         if not taken:
             # Nothing of the exchange is recorded, so both sides miss something.
-            self._form = None
+            self._form, self._untaken = None, True
             self._trail.drop(self, "client", request=True)
             self._trail.drop(self, "server", request=True)
 
@@ -580,7 +588,8 @@ class _Group:
     recorder: Recorder
     lasts: bool  # it is a session's, and does not end by being idle
     used: float
-    callers: set[bytes | None] = field(default_factory=set)  # who has the session
+    # Who has the session, the last ones, the one who was accepted last at the end.
+    callers: dict[bytes | None, None] = field(default_factory=dict)
     counted: int = 0  # how much of its file is in the size of the folder
 
 
@@ -692,7 +701,7 @@ class Trail:
         self._away: dict[bytes, _Away] = {}
         # The callers of the sessions whose recording the trail closed, as far as it was not their
         # end: the next event of one of them may be a call that the server never answers.
-        self._left: dict[bytes, set[bytes | None]] = {}
+        self._left: dict[bytes, dict[bytes | None, None]] = {}
 
     def guarded(self, token_param: str, tools: Iterable[str]) -> None:
         """The proxy has a guard: its recordings say so, and name the tools it holds calls to.
@@ -869,6 +878,12 @@ class Trail:
         self._untold.setdefault(None if full else what.key, set()).add(what.side)
 
     def _do(self, kind: str, exchange: _Exchange, data: Any, gap: bool, at: Moment) -> None:
+        if exchange.waiting is not None and exchange.accepted:
+            # The server accepted the confirmed call: it is recorded before anything of the answer.
+            (body, self._at), exchange.waiting = exchange.waiting, None
+            self._held -= len(body or b"")
+            exchange.skipped = False
+            self._request(exchange, body)
         self._at = at
         if kind == "request":
             self._request(exchange, data)
@@ -881,8 +896,20 @@ class Trail:
         elif kind == "end":
             self._end(exchange, data)
         group = self._groups.get(exchange.key)
-        if exchange.accepted and group is not None and len(group.callers) < self.limits.callers:
-            group.callers.add(exchange.caller)
+        if exchange.accepted and group is not None:
+            self._add_a_caller(group, exchange.caller)
+
+    def _add_a_caller(self, group: _Group, caller: bytes | None) -> None:
+        """The server accepted this caller in the session. With a guard the last callers are kept,
+        for the one who is accepted moves to the end and the oldest goes; without, the first."""
+        if self._token_param is None:
+            if len(group.callers) < self.limits.callers:
+                group.callers[caller] = None
+            return
+        group.callers.pop(caller, None)
+        group.callers[caller] = None
+        for old in list(group.callers)[: -self.limits.callers]:
+            del group.callers[old]
 
     def _has_place(self, what: "_Exchange | _Drop") -> bool:
         """Whether a request is recorded: the server accepted it, or its recording is open and,
@@ -902,6 +929,8 @@ class Trail:
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
         has_place = self._has_place(exchange)
         if not has_place:
+            if exchange.word == "confirmed" and exchange.waiting is None:
+                self._wait_for_the_server(exchange, body)
             recorded = False
         elif body is None:
             recorded = self._tell(exchange, "lost", "client")
@@ -914,6 +943,15 @@ class Trail:
         exchange.skipped = not recorded
         if has_place and not recorded and self._stop is not None:
             self._stop.missed += 1
+
+    def _wait_for_the_server(self, exchange: _Exchange, body: bytes | None) -> None:
+        """A confirmed call may have run, and its caller is not known to its recording yet: keep
+        it until the server accepts it. What is kept counts in what is held; what does not fit is
+        told as lost then."""
+        if body is not None and self._held + len(body) > self.limits.held:
+            body = None
+        exchange.waiting = (body, self._at)
+        self._held += len(body or b"")
 
     def _part(self, exchange: _Exchange, data: bytes, gap: bool) -> None:
         if exchange.skipped:
@@ -950,6 +988,9 @@ class Trail:
             self._tell(exchange, "message", "proxy", message)
 
     def _end(self, exchange: _Exchange, whole: bool) -> None:
+        if exchange.waiting is not None:
+            self._held -= len(exchange.waiting[0] or b"")
+            exchange.waiting = None  # it was not accepted
         reader = exchange.reader
         if reader is not None:
             self._held -= reader.held
@@ -984,11 +1025,27 @@ class Trail:
         if group is None:
             return False
         group.used = max(group.used, self._at[1])
+        dropped = group.recorder.dropped
         self._call(group, method, *args, exchange=exchange.number, **options)
         written = not (group.recorder.failed or group.recorder.no_room)
+        if self._cut(group, method, args, dropped):
+            # The message filled the file and is not in it: it is the first of the next, once.
+            group = self._open(exchange.key)
+            if group is None:
+                return False
+            self._call(group, method, *args, exchange=exchange.number, **options)
+            written = written and not (group.recorder.full or group.recorder.failed)
         if written and self._stop is not None:
             self._start_again(group)
         return written
+
+    @staticmethod
+    def _cut(group: _Group, method: str, args: tuple, dropped: int) -> bool:
+        """Whether a single message of a client was not written because it filled the file. A
+        server's answer and a batch are not told again: a part of a batch can be in the file."""
+        recorder = group.recorder
+        single = method == "message" and args[0] == "client" and type(args[1]) is not list
+        return single and recorder.full and recorder.dropped > dropped
 
     def _open(self, key: bytes) -> _Group | None:
         stop = self._stop
@@ -1025,7 +1082,7 @@ class Trail:
             self._say_at_times("files_full")
             return None
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
-        group.callers |= self._left.pop(key, set())
+        group.callers.update(self._left.pop(key, {}))
         self._groups[key] = group
         self._after_a_call(group)
         if key in self._groups:
@@ -1090,10 +1147,10 @@ class Trail:
     def _leave(self, group: _Group) -> None:
         """Remember who had the session of a recording that is closed. A session that ends forgets
         them: `_end` does that after this."""
-        if not group.lasts or not group.callers:
+        if self._token_param is None or not group.lasts or not group.callers:
             return
         self._left.pop(group.key, None)
-        self._left[group.key] = set(group.callers)
+        self._left[group.key] = dict(group.callers)
         for key in list(self._left)[: -self.limits.jobs]:
             del self._left[key]
 
