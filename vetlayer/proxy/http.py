@@ -64,6 +64,7 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
+from vetlayer.proxy.http_guard import Forward, Headers, HttpGuard, Reply, _values
 from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
 from vetlayer.proxy.stdio import _stderr_waits, say
 from vetlayer.record import Allowlist
@@ -80,13 +81,12 @@ __all__ = [
     "relay_http",
 ]
 
-Headers = list[tuple[bytes, bytes]]
-
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
 OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
+MAX_REFUSAL = MIB  # of the server's 401 or 403 to the guard's question
 
 _PREFIX = "vetlayer proxy: "
 
@@ -333,10 +333,6 @@ class _Refused(Exception):
         self.status = status
 
 
-def _values(headers: Headers, name: bytes) -> list[bytes]:
-    return [value for key, value in headers if key.lower() == name]
-
-
 def _named(headers: Headers) -> frozenset[bytes]:
     """What `Connection` names, in small letters."""
     named = b",".join(_values(headers, b"connection")).split(b",")
@@ -360,9 +356,12 @@ class _Relay:
     """The application the web server runs for each request; it gives header names in small
     letters, and the path before any decoding in `scope["raw_path"]`."""
 
-    def __init__(self, settings: Settings, trail: Trail | None) -> None:
+    def __init__(
+        self, settings: Settings, trail: Trail | None, guard: HttpGuard | None = None
+    ) -> None:
         self.settings = settings
         self.trail = trail
+        self.guard = guard
         self.limits = settings.limits
         # Made once, because it reads the certificates; without TLS it is not used.
         self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
@@ -389,7 +388,12 @@ class _Relay:
             await _answer(send, refused.status, close=close, rest=rest)
             return
         if body is not None:
-            exchange = self._exchange(scope, body, send, close=in_chunks)
+            # A body comes with a POST only, and the check has let none pass but to the server's
+            # own path, so this is every message there is.
+            guarded = self.guard is not None and scope["method"] == "POST"
+            exchange = (self._guarded if guarded else self._exchange)(
+                scope, body, send, close=in_chunks
+            )
             await self._until_the_client_leaves(exchange, receive)
 
     # What is relayed
@@ -451,6 +455,37 @@ class _Relay:
                 raise _Refused(413)
             more = message.get("more_body", False)
         return bytes(body)
+
+    # What the guard decides
+
+    async def _guarded(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
+        """Send on what the guard gives in place of the request, or answer what it says. Only a
+        `Forward` reaches the server."""
+        verdict = await self.guard.decide(scope["headers"], body, partial(self._ask, scope))
+        if type(verdict) is Forward:
+            await self._exchange(
+                {**scope, "headers": verdict.headers}, verdict.body, send, close=close
+            )
+            return
+        headers = verdict.headers + ([_CLOSE] if close else [])
+        await send({"type": "http.response.start", "status": verdict.status, "headers": headers})
+        await send({"type": "http.response.body", "body": verdict.body, "more_body": False})
+
+    async def _ask(self, scope: Any, headers: Headers, body: bytes) -> tuple[int, Reply]:
+        """Send the guard's own question to the server the way every request goes there. Returns
+        the server's status, and for a 401 or 403 what the client is to get."""
+        async with httpx2.AsyncHTTPTransport(verify=self.tls) as transport:
+            request = self._request({**scope, "headers": headers}, body)
+            response = await transport.handle_async_request(request)
+            status = response.status_code
+            if status not in (401, 403):
+                return status, Reply(status, [], b"")
+            told = bytearray()
+            async for part in response.stream:
+                told += part
+                if len(told) > MAX_REFUSAL:
+                    return status, Reply(502, _own_headers(502, False), ANSWERS[502])
+            return status, Reply(status, self._answer_headers(response.headers.raw), bytes(told))
 
     # The exchange with the server
 
@@ -630,16 +665,19 @@ class _Server(uvicorn.Server):
 
 class HttpProxy:
     """The relay with its listening socket: `bind`, then `run`, which returns after `stop`.
-    Without a `trail` nothing is recorded."""
+    Without a `trail` nothing is recorded, and without a `guard` nothing is guarded."""
 
-    def __init__(self, settings: Settings, trail: Trail | None = None) -> None:
+    def __init__(
+        self, settings: Settings, trail: Trail | None = None, guard: HttpGuard | None = None
+    ) -> None:
         self.settings = settings
         self.trail = trail
+        self.guard = guard
         self._told = False
         self._socket: socket.socket | None = None
         self._server = _Server(
             uvicorn.Config(
-                _Relay(settings, trail),
+                _Relay(settings, trail, guard),
                 http=_Protocol,
                 ws="none",
                 lifespan="off",
@@ -686,6 +724,8 @@ class HttpProxy:
                 asyncio.run(self._serve())
             reason = "close"
         finally:
+            if self.guard is not None:
+                self.guard.close()
             if self.trail is not None:
                 self.trail.close(reason)
 
