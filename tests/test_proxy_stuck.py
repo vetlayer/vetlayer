@@ -6,12 +6,14 @@ one does, and it goes on waiting, whatever a pipe holds on this machine, because
 `fixtures/proxy/pausing_upstream.py`, reads only when a test lets it.
 """
 
+import errno
 import fcntl
 import os
 import select
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import termios
 import threading
@@ -492,6 +494,55 @@ def test_a_write_goes_on_as_soon_as_there_is_room(held):
         os.close(sink)
         reader.join(BOUND)
         os.close(source)
+
+
+# A fault in the looking
+
+
+@pytest.mark.parametrize("fault", ["client left", "wait", "module"])
+def test_a_fault_in_the_looking_does_not_hurt_a_client_that_is_there(held, monkeypatch, fault):
+    """Whether the client has left, when there is room, or how much the pipe holds cannot be
+    told. The proxy tries again, a few times a second, and all arrives."""
+    session = held("wait:go", "read")
+    session.send(MORE)
+    looks = []
+    real_wait, real_left = stdio._wait_writable, stdio._Relay._client_left
+
+    def wait(descriptor, seconds):
+        if fault == "wait" and threading.current_thread().name == READER:
+            raise OSError(errno.EINVAL, "cannot tell")
+        real_wait(descriptor, seconds)
+
+    def left(relay):
+        looks.append(relay)
+        if fault == "client left":
+            raise OSError(errno.EINVAL, "cannot tell")
+        return real_left(relay)
+
+    monkeypatch.setattr(stdio, "_wait_writable", wait)
+    monkeypatch.setattr(stdio._Relay, "_client_left", left)
+    if fault == "module":
+        monkeypatch.setitem(sys.modules, "termios", None)
+    started = time.monotonic()
+    session.stays()
+    assert looks and len(looks) / (time.monotonic() - started) < 100
+    session.let("go")
+    session.close("in_w")
+    assert session.ends().code == 0
+    assert session.received == session.due
+    assert session.reason == "close"
+
+
+def test_without_the_modules_that_tell_it_a_pipe_is_said_to_hold_nothing():
+    """The module is imported all the same."""
+    code = (
+        "import os, sys, vetlayer.guard, vetlayer.record\n"
+        "sys.modules['fcntl'] = sys.modules['termios'] = None\n"
+        "from vetlayer.proxy import stdio\n"
+        "r, w = os.pipe(); os.write(w, b'x'); print(stdio._pipe_holds(w))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=BOUND)
+    assert (done.stdout, done.stderr) == (b"0\n", b"")
 
 
 # The thread that reads the client fails

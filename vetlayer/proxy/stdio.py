@@ -251,6 +251,12 @@ from vetlayer.record import (
     parse_message,
 )
 
+try:
+    import fcntl
+    import termios
+except ImportError:  # not a POSIX system
+    fcntl = termios = None  # type: ignore[assignment]
+
 __all__ = [
     "DIAGNOSTICS",
     "MAX_LINE",
@@ -463,9 +469,8 @@ def _write_all(descriptor: int, data: bytes, stop: threading.Event) -> Written:
 def _pipe_holds(descriptor: int) -> int:
     """How many bytes wait in the pipe whose write end this is, or 0 when that cannot be told.
     Linux says it to FIONREAD, macOS as the size in `fstat`; the other of the two gives 0."""
-    import fcntl
-    import termios
-
+    if fcntl is None or termios is None:
+        return 0
     try:
         found = fcntl.ioctl(descriptor, termios.FIONREAD, bytes(4))
         return max(int.from_bytes(found, sys.byteorder), os.fstat(descriptor).st_size)
@@ -688,7 +693,8 @@ class _Relay:
         outside it keeps the pipe open and full. While the pipe is full this looks, a few times
         a second, whether the client has left, and sets `stuck` when it has and the child has
         taken nothing for `Timings.grace` since. A byte taken at any time counts, also when it
-        does not make room for a write.
+        does not make room for a write. When whether the client has left cannot be told, it
+        has not.
         """
         if self.stop_in.is_set():
             return "stopped"
@@ -708,14 +714,21 @@ class _Relay:
                 return "stopped"
             before, held = held, _pipe_holds(sink)
             now = time.monotonic()
-            if held < before or not self._client_left():
+            try:
+                left = held >= before and self._client_left()
+            except (OSError, ValueError):
+                left = False
+            if not left:
                 since = None
             elif since is None:
                 since = now
             elif now - since >= self.timings.grace:
                 self.stuck.set()
                 self.wake.set()
-            _wait_writable(sink, 0.1)
+            try:
+                _wait_writable(sink, 0.1)
+            except (OSError, ValueError):
+                time.sleep(0.1)
         return "ok"
 
     def _client_left(self) -> bool:
