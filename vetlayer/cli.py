@@ -704,7 +704,11 @@ def _over_http(
             **({"max_body_mb": max_body_mb[0]} if max_body_mb else {}),
         )
         code = proxy_http.relay_http(
-            settings, where, allowlist=config.allowlist, max_file_bytes=config.max_file_bytes
+            settings,
+            where,
+            allowlist=config.allowlist,
+            max_file_bytes=config.max_file_bytes,
+            max_total_bytes=config.max_total_bytes,
         )
         return typer.Exit(code)
     except proxy_http.StartRefused as exc:
@@ -816,6 +820,8 @@ def proxy(
         # a [guard] table gives `config.guard`, and the relay below then guards the session.
         try:
             config = load_config(where, require_guard=require_guard)
+            if config.max_total_bytes is not None:
+                raise ConfigError("max_total_mb_stdio")
         except ConfigError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(2) from None

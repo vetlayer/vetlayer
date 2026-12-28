@@ -699,12 +699,19 @@ def relay_http(
     *,
     allowlist: Allowlist = NO_KEEP,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int | None = None,
 ) -> int:
     """Listen, relay and record under `directory` until SIGINT or SIGTERM; the exit code of the
     command.
 
     Raises `StartRefused` when the address cannot be bound; nothing is written then."""
-    trail = Trail(directory, say=_say, allowlist=allowlist, max_file_bytes=max_file_bytes)
+    trail = Trail(
+        directory,
+        say=_say,
+        allowlist=allowlist,
+        max_file_bytes=max_file_bytes,
+        max_total_bytes=max_total_bytes,
+    )
     proxy = HttpProxy(settings, trail)
     caught: list[int] = []
 

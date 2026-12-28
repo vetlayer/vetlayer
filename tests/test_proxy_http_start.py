@@ -248,6 +248,20 @@ def test_a_guard_that_is_asked_for_stops_the_command(tmp_path, bound, text, word
     assert_refused(result, EXPECTED["guard"], bound, directory)
 
 
+@pytest.mark.parametrize(("text", "total"), [("", None), ("max_total_mb = 3\n", 3 * 1024 * 1024)])
+def test_the_total_budget_of_the_config_reaches_the_recording(tmp_path, monkeypatch, text, total):
+    given = {}
+
+    def relay(settings, directory, **options):
+        given.update(options)
+        return 143
+
+    monkeypatch.setattr(http, "relay_http", relay)
+    (tmp_path / "config.toml").write_text("[record]\n" + text)
+    assert invoke(*GOOD, "--dir", str(tmp_path)).exit_code == 143
+    assert given["max_total_bytes"] == total
+
+
 def test_a_guard_in_the_default_folder_stops_the_command(tmp_path, bound):
     (tmp_path / ".vetlayer").mkdir()
     (tmp_path / ".vetlayer" / "config.toml").write_text(BIKE_SHOP)

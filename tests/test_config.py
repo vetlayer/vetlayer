@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from vetlayer.config import CONFIG_ERRORS, Config, ConfigError, load_config
+from vetlayer.config import (
+    CONFIG_ERRORS,
+    DEFAULT_MAX_TOTAL_BYTES,
+    Config,
+    ConfigError,
+    load_config,
+)
 from vetlayer.record import Allowlist
 
 SECRET = "zq-planted-word-7"
@@ -30,12 +36,18 @@ SENTENCES = {
     "this file.",
     "record_not_table": PREFIX + "config.toml: record must be a table.",
     "unknown_record_key": PREFIX
-    + "config.toml: [record] has a key that is not known; the keys are keep and max_file_mb.",
+    + "config.toml: [record] has a key that is not known; the keys are keep, "
+    "max_file_mb and max_total_mb.",
     "keep_type": PREFIX + "config.toml: [record] keep must be an array of strings.",
     "keep_many": PREFIX + "config.toml: [record] keep holds more than 1000 entries.",
     "keep_entry": PREFIX + "config.toml: [record] keep entry {0} " + KEEP_FORM,
     "max_file_mb": PREFIX
     + "config.toml: [record] max_file_mb must be a whole number from 1 to 1024.",
+    "max_total_mb": PREFIX
+    + "config.toml: [record] max_total_mb must be a whole number from 1 to 1048576.",
+    "max_total_mb_stdio": PREFIX
+    + "config.toml: [record] max_total_mb works over HTTP only, not yet with --stdio; nothing "
+    "was started.",
 }
 
 
@@ -96,6 +108,16 @@ REFUSED = [
     ("[record]\nmax_file_mb = 2000-01-01\n", "max_file_mb"),
     ("[record]\nmax_file_mb = [64]\n", "max_file_mb"),
     (f"[record]\nmax_file_mb = 1\nmax_file_mb = 2\n# {SECRET}\n", "bad_toml"),
+    ("[record]\nmax_total_mb = true\n", "max_total_mb"),
+    ("[record]\nmax_total_mb = 64.0\n", "max_total_mb"),
+    ("[record]\nmax_total_mb = 0\n", "max_total_mb"),
+    ("[record]\nmax_total_mb = -1\n", "max_total_mb"),
+    ("[record]\nmax_total_mb = 1048577\n", "max_total_mb"),
+    (f'[record]\nmax_total_mb = "{SECRET}"\n', "max_total_mb"),
+    ("[record]\nmax_total_mb = 2000-01-01\n", "max_total_mb"),
+    ("[record]\nmax_total_mb = [64]\n", "max_total_mb"),
+    ("max_total_mb = 64\n", "unknown_table"),
+    (f"[record]\nmax_total_gb = 1\n# {SECRET}\n", "unknown_record_key"),
     (f"[upstream\ncommand = '{SECRET}'\n", "bad_toml"),
     (f"this is not toml {SECRET}\n", "bad_toml"),
     ("a = " + "[" * 30000 + "\n", "bad_toml"),
@@ -289,6 +311,14 @@ def test_a_whole_file_is_read(tmp_path):
 def test_the_limits_of_max_file_mb_are_read(tmp_path):
     assert load_config(put(tmp_path, "[record]\nmax_file_mb = 1\n")).max_file_bytes == MIB
     assert load_config(put(tmp_path, "[record]\nmax_file_mb = 1024\n")).max_file_bytes == 1024 * MIB
+
+
+def test_a_total_that_is_set_can_be_told_from_none(tmp_path):
+    for megabytes in (1, 10240, 1048576):
+        config = load_config(put(tmp_path, f"[record]\nmax_total_mb = {megabytes}\n"))
+        assert config == Config(max_total_bytes=megabytes * MIB)
+    assert load_config(put(tmp_path, "[record]\n")).max_total_bytes is None
+    assert DEFAULT_MAX_TOTAL_BYTES == 10 * 1024 * MIB  # what stands for None over HTTP
 
 
 def test_a_symlink_to_a_regular_file_is_read(tmp_path):

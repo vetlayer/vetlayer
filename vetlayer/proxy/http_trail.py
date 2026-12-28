@@ -78,7 +78,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Final, Literal, NamedTuple
 
-from vetlayer.config import DEFAULT_MAX_FILE_BYTES
+from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
 from vetlayer.record import BLANK, Allowlist, Recorder, SaltRefused, load_salt, parse_message
 
 __all__ = [
@@ -457,6 +457,7 @@ class Trail:
         say: Callable[..., None],
         allowlist: Allowlist = NO_KEEP,
         max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+        max_total_bytes: int | None = None,
         limits: TrailLimits = TrailLimits(),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
@@ -471,6 +472,7 @@ class Trail:
         self._say = say
         self._allowlist = allowlist
         self._max_file_bytes = max_file_bytes
+        self._budget = DEFAULT_MAX_TOTAL_BYTES if max_total_bytes is None else max_total_bytes
         self._clock = clock
         self._monotonic = monotonic
         self._key = secrets.token_bytes(32)
