@@ -383,6 +383,14 @@ IDEMPOTENCY_MESSAGE = "guard: idempotency must map tool names to parameter names
 IDEMPOTENCY_TOKEN_MESSAGE = (
     "guard: an idempotency parameter must not be the token parameter or look like it"
 )
+CHANGING_TOKEN_MESSAGE = (
+    "guard: token_param must not be a key that some servers read as a change to an object: "
+    "__proto__, << or json_class"
+)
+CHANGING_PARAMETER_MESSAGE = (
+    "guard: an idempotency parameter must not be a key that some servers read as a change to "
+    "an object: __proto__, << or json_class"
+)
 
 
 @pytest.mark.parametrize(
@@ -413,6 +421,9 @@ IDEMPOTENCY_TOKEN_MESSAGE = (
         ({"token_param": "{confirm_token}"}, TOKEN_PARAM_MESSAGE),
         ({"token_param": 5}, TOKEN_PARAM_MESSAGE),
         ({"token_param": StrSub("confirm_token")}, TOKEN_PARAM_MESSAGE),
+        ({"token_param": "<<"}, TOKEN_PARAM_MESSAGE),
+        ({"token_param": "__proto__"}, CHANGING_TOKEN_MESSAGE),
+        ({"token_param": "json_class"}, CHANGING_TOKEN_MESSAGE),
         ({"proposals": ["delete_ticket"]}, PROPOSALS_MESSAGE),
         ({"proposals": 5}, PROPOSALS_MESSAGE),
         ({"proposals": {"delete_ticket": 5}}, PROPOSALS_MESSAGE),
@@ -438,6 +449,9 @@ IDEMPOTENCY_TOKEN_MESSAGE = (
         ({"idempotency": {"post_tickets": 5}}, IDEMPOTENCY_MESSAGE),
         ({"idempotency": {5: "idempotency_key"}}, IDEMPOTENCY_MESSAGE),
         ({"idempotency": {"post_tickets": StrSub("idempotency_key")}}, IDEMPOTENCY_MESSAGE),
+        ({"idempotency": {"post_tickets": "__proto__"}}, CHANGING_PARAMETER_MESSAGE),
+        ({"idempotency": {"post_tickets": "<<"}}, CHANGING_PARAMETER_MESSAGE),
+        ({"idempotency": {"post_tickets": "json_class"}}, CHANGING_PARAMETER_MESSAGE),
         ({"idempotency": {"post_tickets": "confirm_token"}}, IDEMPOTENCY_TOKEN_MESSAGE),
         ({"idempotency": {"post_tickets": "Confirm_Token"}}, IDEMPOTENCY_TOKEN_MESSAGE),
         ({"idempotency": {"post_tickets": "confirm_token "}}, IDEMPOTENCY_TOKEN_MESSAGE),

@@ -10,6 +10,8 @@ import pytest
 from test_config import PREFIX, SECRET, SENTENCES, put, refusal
 from test_guard import (
     ARGS,
+    CHANGING_PARAMETER_MESSAGE,
+    CHANGING_TOKEN_MESSAGE,
     EDGES_PARAMETER_MESSAGE,
     EDGES_TOOL_MESSAGE,
     EXPIRES_MESSAGE,
@@ -57,6 +59,9 @@ GUARD_SENTENCES = {
     "max_calls": FILE + "[guard] max_calls must be a whole number from 1 to 1000000000.",
     "token_param": FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
+    "token_param_changing": FILE
+    + "[guard] token_param is a name that some servers read as a change to an object rather "
+    "than as a name: __proto__, << or json_class.",
     "proposal_not_table": FILE + "[guard] proposal must be a table.",
     "proposal_tool": FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
     "proposal_template": FILE
@@ -70,6 +75,9 @@ GUARD_SENTENCES = {
     "characters without a control or invisible character and without white space at either end.",
     "idempotency_token_param": FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
+    "idempotency_changing": FILE
+    + "[guard.idempotency] has a value that some servers read as a change to an object rather "
+    "than as a name: __proto__, << or json_class.",
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it, is longer than 256 characters, or has a character VetLayer does not know.",
@@ -435,6 +443,14 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
             None,
         )
         for name in (MARK, MARK.upper(), MARK.replace("_", "_-", 1), MARK + "?")
+    ],
+    *[
+        (under("idempotency", f"{q(SECRET)} = {q(name)}"), "idempotency_changing", None)
+        for name in ("__proto__", "<<", "json_class")
+    ],
+    *[
+        (guard(f"tools = [{q(SECRET)}]", f"token_param = {q(name)}"), "token_param_changing", None)
+        for name in ("__proto__", "json_class")
     ],
     (f'[record]\nkeep = ["{SECRET}:args.confirm_token"]\n[guard]\n', "keep_token_param", 0),
     (
@@ -921,6 +937,24 @@ def test_a_fault_while_the_table_is_read_is_still_a_config_error(tmp_path, monke
 
 TOOLS_LINE = 'tools = ["delete_ticket", "post_tickets"]'
 CONSTRUCTOR: list[tuple[str, dict, str, str]] = [
+    *[
+        (
+            f"{TOOLS_LINE}\n[guard.idempotency]\npost_tickets = {q(name)}",
+            {"idempotency": {"post_tickets": name}},
+            CHANGING_PARAMETER_MESSAGE,
+            "idempotency_changing",
+        )
+        for name in ("__proto__", "<<", "json_class")
+    ],
+    *[
+        (
+            f"{TOOLS_LINE}\ntoken_param = {q(name)}",
+            {"token_param": name},
+            CHANGING_TOKEN_MESSAGE,
+            "token_param_changing",
+        )
+        for name in ("__proto__", "json_class")
+    ],
     ('tools = "delete_ticket"', {"tools": "delete_ticket"}, TOOLS_MESSAGE, "tools_type"),
     (
         'tools = ["delete_ticket", 5]',
@@ -1081,9 +1115,11 @@ def test_the_rows_above_hold_every_refusal_the_constructor_has():
         TEMPLATE_MESSAGE,
         IDEMPOTENCY_MESSAGE,
         IDEMPOTENCY_TOKEN_MESSAGE,
+        CHANGING_TOKEN_MESSAGE,
+        CHANGING_PARAMETER_MESSAGE,
     }
     source = inspect.getsource(GuardConfig.__post_init__)
-    assert source.count("raise ValueError(") == 9
+    assert source.count("raise ValueError(") == 11
     assert source.count("_text_mapping(") == 2
     assert source.count("_scan(") == 1
 
@@ -1110,6 +1146,11 @@ CANDIDATES = [
     "vl_token",
     "token\u0661",
     "tok\u0131n",
+    "__proto__",
+    "<<",
+    "json_class",
+    "constructor",
+    "prototype",
 ]
 
 
@@ -1122,7 +1163,7 @@ def test_the_loader_and_the_constructor_agree_on_a_token_parameter(tmp_path, tex
     else:
         refused = False
     key = loader_key(put(tmp_path, guard(f"token_param = {q(text)}")))
-    assert (key == "token_param") is refused
+    assert (key in ("token_param", "token_param_changing")) is refused
 
 
 @pytest.mark.parametrize("text", CANDIDATES)
@@ -1144,9 +1185,41 @@ def test_the_loader_and_the_constructor_agree_on_an_idempotency_parameter(tmp_pa
     key = loader_key(put(tmp_path, under("idempotency", f"delete_ticket = {q(text)}")))
     assert key != "idempotency_token_param" or refused
     if refused:
-        assert key in ("idempotency_token_param", "idempotency_name")
+        assert key in ("idempotency_token_param", "idempotency_name", "idempotency_changing")
     else:
         assert key != "idempotency_name" or not 1 <= len(text) <= 200
+
+
+# A name the guard would write as a key that changes objects
+
+
+@pytest.mark.parametrize("name", ["__proto__", "json_class"])
+def test_a_token_parameter_that_changes_objects_is_refused(tmp_path, name):
+    error = refusal(put(tmp_path, guard('tools = ["delete_ticket"]', f"token_param = {q(name)}")))
+    assert str(error) == sentence("token_param_changing")
+    assert error.key == "token_param_changing"
+
+
+def test_a_token_parameter_of_two_angle_brackets_is_not_a_parameter_name(tmp_path):
+    error = refusal(put(tmp_path, guard('tools = ["delete_ticket"]', 'token_param = "<<"')))
+    assert str(error) == sentence("token_param")
+
+
+@pytest.mark.parametrize("name", ["__proto__", "<<", "json_class"])
+def test_an_idempotency_parameter_that_changes_objects_is_refused(tmp_path, name):
+    error = refusal(put(tmp_path, under("idempotency", f"delete_ticket = {q(name)}")))
+    assert str(error) == sentence("idempotency_changing")
+    assert error.key == "idempotency_changing"
+
+
+@pytest.mark.parametrize(
+    "name", ["constructor", "prototype", "__proto", "x__proto__", "JSON_CLASS"]
+)
+def test_a_name_that_only_resembles_one_is_read(tmp_path, name):
+    text = guard('tools = ["delete_ticket"]', f"token_param = {q(name)}")
+    assert load_config(put(tmp_path, text)).guard.token_param == name
+    found = load_config(put(tmp_path, under("idempotency", f"delete_ticket = {q(name)}")))
+    assert dict(found.guard.idempotency) == {"delete_ticket": name}
 
 
 # Without the table the guard is off and a keep entry names any argument

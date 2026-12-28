@@ -768,10 +768,13 @@ class GuardConfig:
     tool to its template and `idempotency` maps a tool to the parameter that is filled when a
     confirmed call has none.
 
-    The constructor checks nothing a file would need checked; it refuses, with a `ValueError`
-    whose message is fixed, what would make the guard unsound: a value of the wrong type, a
-    template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
-    of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
+    The constructor checks nothing a file would need checked; it refuses, with a `ValueError` whose
+    message is fixed, what would make the guard unsound: a value of the wrong type, a template
+    with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64 of
+    `[A-Za-z0-9_]`, a template in which two placeholders touch, a `token_param` or an
+    idempotency parameter that is a key which changes objects (`__proto__`, `<<` or
+    `json_class`, see `changes_objects`), because the guard writes an idempotency parameter into
+    a confirmed call and refuses every confirmation with such a key, an idempotency parameter
     that looks like the token parameter (`looks_like`), a tool name or an idempotency parameter
     with a character that `cannot_be_shown` or with white space at either end, an `expires_s`
     outside 30..3600 and a `max_calls` below 1. The two mappings are copied and cannot be
@@ -803,6 +806,11 @@ class GuardConfig:
             raise ValueError("guard: max_calls must be None or an integer from 1")
         if type(self.token_param) is not str or _WORD.fullmatch(self.token_param) is None:
             raise ValueError("guard: token_param must be 1 to 64 letters, digits or underscores")
+        if self.token_param in _CHANGING_KEYS:
+            raise ValueError(
+                "guard: token_param must not be a key that some servers read as a change to an "
+                "object: __proto__, << or json_class"
+            )
         proposals = _text_mapping(
             self.proposals, "guard: proposals must map tool names to templates, all strings"
         )
@@ -812,6 +820,11 @@ class GuardConfig:
             self.idempotency,
             "guard: idempotency must map tool names to parameter names, all strings",
         )
+        if any(name in _CHANGING_KEYS for name in idempotency.values()):
+            raise ValueError(
+                "guard: an idempotency parameter must not be a key that some servers read as a "
+                "change to an object: __proto__, << or json_class"
+            )
         if any(looks_like(name, self.token_param) for name in idempotency.values()):
             raise ValueError(
                 "guard: an idempotency parameter must not be the token parameter or look like it"
