@@ -682,6 +682,21 @@ def test_an_id_can_come_again_while_a_stream_of_the_ended_session_runs(tmp_path)
         assert at.said() == [[ping(1), pong(1)], [ping(2), pong(2), ping(3), pong(3)]]
 
 
+def test_a_request_belongs_to_a_session_from_the_answer_that_named_it(tmp_path):
+    """It came before the last session with that id had ended, and is of the next one."""
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), session="s")
+        stream = at.begin(method="GET", session="s")
+        stream.answered(200, "events")
+        first = at.begin(message(2))
+        at.ask(b"", method="DELETE", session="s")
+        first.answered(200, "json", session=at.key("session", "s"))
+        first.part(answer(2))
+        first.ended(whole=True)
+        stream.ended(whole=True)
+        assert at.said() == [[ping(1), pong(1)], [ping(2), pong(2)]]
+
+
 # Who has a session
 
 
