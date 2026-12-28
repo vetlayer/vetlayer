@@ -21,7 +21,8 @@ A header with an empty value is none.
 Only a request that the server answered with a 2xx opens a recording; an open one has every
 request, answered or not, but those refused with a 401 or 403. The end of the run closes them. At
 most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
-seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. A
+seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It
+is the same when a file cannot be opened because too many are open; the other recordings go on. A
 file that is full is closed, and the next message opens another.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
@@ -156,7 +157,7 @@ class TrailLimits:
     look: float = 5.0  # how long what the disk has is believed
     recount: float = 300.0  # how long the size of the folder is believed, but for what is added
     retry: float = RETRY  # before the next try, when recording stopped for the other two reasons
-    quiet: float = 3600.0  # before `recordings_full` is said again
+    quiet: float = 3600.0  # before `recordings_full` or `files_full` is said again
 
 
 def free_space(directory: Path) -> int:
@@ -570,7 +571,7 @@ class Trail:
         self._untold: dict[bytes | None, set[str]] = {}
         self._at: Moment = (datetime.now(UTC), 0.0)  # what the clocks of the recorders say
         self._held = 0
-        self._told_full = -math.inf  # when `recordings_full` was said
+        self._told: dict[str, float] = {}  # when a sentence that is no stop was said
         self._looked = 0.0  # at the disk
         self._total = 0  # the size of the folder, as far as it is known
         self._recounted = 0.0
@@ -835,9 +836,7 @@ class Trail:
             idle = [group for group in self._groups.values() if group.key not in self.flying]
             oldest = min(idle, key=lambda group: group.used, default=None)
             if oldest is None or self._monotonic() - oldest.used < self.limits.spare:
-                if self._monotonic() - self._told_full >= self.limits.quiet:
-                    self._told_full = self._monotonic()
-                    self._say("recordings_full")
+                self._say_at_times("recordings_full")
                 return None
             self._close(oldest)
         recorder = Recorder(
@@ -851,6 +850,12 @@ class Trail:
             shared=key == SHARED,
             room=self._gives_room,
         )
+        if recorder.out_of_files:
+            # Nothing is wrong with the recordings that are open, so they go on.
+            if stop is not None:
+                self._wait(stop)
+            self._say_at_times("files_full")
+            return None
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
         self._groups[key] = group
         self._after_a_call(group)
@@ -861,6 +866,12 @@ class Trail:
         for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
             self._lose(group, side)
         return self._groups.get(key)
+
+    def _say_at_times(self, key: str) -> None:
+        now = self._monotonic()
+        if now - self._told.get(key, -math.inf) >= self.limits.quiet:
+            self._told[key] = now
+            self._say(key)
 
     def _close_idle(self) -> None:
         now = self._monotonic()
@@ -973,10 +984,14 @@ class Trail:
                 self.failures += 1
             self._close(group, "error" if group.recorder.failed else None)
             stop.closed[group.key] = group
-        wait = self.limits.look if cause == "disk_low" else self.limits.retry
-        stop.retry = self._monotonic() + wait
+        self._wait(stop)
         if not told:
             self._say(cause)
+
+    def _wait(self, stop: _Stop) -> None:
+        """Set when recording is tried again."""
+        wait = self.limits.look if stop.cause == "disk_low" else self.limits.retry
+        stop.retry = self._monotonic() + wait
 
     def _tell_of_a_stop(self, group: _Group) -> None:
         """What a new recording says when it is the first after a stop, or its key had one that a

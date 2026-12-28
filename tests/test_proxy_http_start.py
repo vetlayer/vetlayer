@@ -1,13 +1,14 @@
 """`vetlayer proxy --upstream-url`: what it refuses at start, with which sentence, and how it
 says where it listens and ends. A refusal binds nothing and records nothing."""
 
+import resource
 import signal
 import socket
 import subprocess
 import sys
 
 import pytest
-from http_proxy_support import OK, WAIT, always, ask, command, command_words, request, server
+from http_proxy_support import OK, WAIT, always, ask, command, command_words, post, request, server
 from test_cli import plain_env
 from test_config import REFUSED, SECRET, SENTENCES, put
 from test_config_guard import BIKE_SHOP, guard
@@ -40,6 +41,8 @@ EXPECTED = {
     + "recording is off: the salt file in the session directory cannot be used.",
     "recordings_full": PREFIX + "too many recordings are open; requests that need another one are "
     "not recorded until one can be closed.",
+    "files_full": PREFIX + "too many files are open; requests that need a new recording are not "
+    "recorded until one can be opened.",
     "disk_low": PREFIX + "recording has stopped: the disk of the session directory has less than "
     "512 MiB free. Requests are still relayed. Nothing is recorded until 640 MiB are free.",
     "budget_spent": PREFIX + "recording has stopped: the files in the sessions folder have reached "
@@ -407,6 +410,56 @@ def test_a_connection_is_kept_longer_than_a_load_balancer_keeps_it():
     from the web server's settings, because the only other way is to wait."""
     proxy = http.HttpProxy(http.read_settings(URL, LISTEN))
     assert proxy._server.config.timeout_keep_alive == 75
+
+
+INFINITE = resource.RLIM_INFINITY
+
+
+@pytest.mark.parametrize(
+    ("limits", "set_to"),
+    [
+        ((256, INFINITE), (10_240, INFINITE)),
+        ((256, 100_000), (10_240, 100_000)),
+        ((256, 4096), (4096, 4096)),
+        ((4096, 4096), None),
+        ((10_240, 100_000), None),
+        ((50_000, 100_000), None),
+        ((INFINITE, INFINITE), None),
+    ],
+)
+def test_the_limit_of_open_files_is_raised_and_never_lowered(monkeypatch, limits, set_to):
+    given = []
+    monkeypatch.setattr(resource, "getrlimit", lambda what: limits)
+    monkeypatch.setattr(resource, "setrlimit", lambda what, value: given.append(value))
+    http.raise_the_file_limit()
+    assert given == ([] if set_to is None else [set_to])
+
+
+@pytest.mark.parametrize("error", [ValueError("zq"), OSError("zq")])
+def test_a_limit_that_cannot_be_raised_is_left_as_it_is(monkeypatch, capfd, error):
+    def fail(what, value):
+        raise error
+
+    monkeypatch.setattr(resource, "getrlimit", lambda what: (256, INFINITE))
+    monkeypatch.setattr(resource, "setrlimit", fail)
+    http.raise_the_file_limit()
+    assert capfd.readouterr() == ("", "")
+
+
+def test_the_command_takes_more_connections_than_the_limit_of_the_shell_allows(tmp_path):
+    def few() -> None:
+        resource.setrlimit(
+            resource.RLIMIT_NOFILE, (40, resource.getrlimit(resource.RLIMIT_NOFILE)[1])
+        )
+
+    with server(always(OK)) as upstream:
+        with command(upstream.url, tmp_path, preexec_fn=few) as proxy:
+            idle = [socket.create_connection(("127.0.0.1", proxy.port), WAIT) for _ in range(60)]
+            try:
+                assert ask(proxy.port, post("/mcp")).status == 200
+            finally:
+                for connection in idle:
+                    connection.close()
 
 
 def test_the_command_can_listen_again_on_the_port_it_had(tmp_path):

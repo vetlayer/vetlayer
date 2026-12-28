@@ -278,6 +278,7 @@ the event model has no field for them and the public API has no parameter that a
 Descriptions of tools are never written.
 """
 
+import errno
 import hashlib
 import hmac
 import json
@@ -1225,6 +1226,7 @@ class Recorder:
         self._last_stamp = ""
         self._next_stamp: str | None = ""
         self._failed = False
+        self._out_of_files = False
         self._truncated = False
         self._torn = False
         self._guard_fields: dict[str, object] = {}
@@ -1235,8 +1237,9 @@ class Recorder:
         self.path = directory / "sessions" / f"{self.session_id}.jsonl"
         try:
             self._open(directory)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
             self._failed = True
+            self._out_of_files = getattr(error, "errno", None) in (errno.EMFILE, errno.ENFILE)
         start: dict[str, object] = {
             "v": FORMAT_VERSION,
             "vetlayer": __version__,
@@ -1265,6 +1268,11 @@ class Recorder:
     def failed(self) -> bool:
         """Whether a write failed or there is no file: only the closing event is still tried."""
         return self._failed
+
+    @property
+    def out_of_files(self) -> bool:
+        """Whether there is no file because the process or the system has too many open."""
+        return self._out_of_files
 
     @property
     def no_room(self) -> bool:

@@ -84,6 +84,7 @@ Headers = list[tuple[bytes, bytes]]
 
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
+OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
 
@@ -116,6 +117,8 @@ DIAGNOSTICS: Final = {
     + "recording is off: the salt file in the session directory cannot be used.",
     "recordings_full": _PREFIX + "too many recordings are open; requests that need another one are "
     "not recorded until one can be closed.",
+    "files_full": _PREFIX + "too many files are open; requests that need a new recording are not "
+    "recorded until one can be opened.",
     "refused": _PREFIX
     + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": _PREFIX
@@ -698,6 +701,20 @@ class HttpProxy:
             _say("connection")
 
 
+def raise_the_file_limit() -> None:
+    """Allow this process more open files, as far as the system lets it: many shells give 256,
+    and each connection takes one, or two while it runs a request, and each recording one."""
+    try:
+        import resource  # not on every system the package is imported on
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        most = OPEN_FILES if hard == resource.RLIM_INFINITY else min(hard, OPEN_FILES)
+        if soft != resource.RLIM_INFINITY and soft < most:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (most, hard))
+    except Exception:
+        pass
+
+
 def relay_http(
     settings: Settings,
     directory: Path,
@@ -710,6 +727,7 @@ def relay_http(
     command.
 
     Raises `StartRefused` when the address cannot be bound; nothing is written then."""
+    raise_the_file_limit()
     trail = Trail(
         directory,
         say=_say,

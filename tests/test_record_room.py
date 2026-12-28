@@ -1,6 +1,7 @@
 """What the HTTP proxy tells a recording about itself: that recording stopped and went on, and how
 much room there is for more of it."""
 
+import errno
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -150,6 +151,21 @@ def test_a_room_that_raises_counts_what_it_was_asked_for_as_dropped(tmp_path):
     session.close()
     assert [event["kind"] for event in session.events()] == ["session_end"]
     assert session.last()["dropped"] == 2
+
+
+@pytest.mark.parametrize(
+    ("number", "out"), [(errno.EMFILE, True), (errno.ENFILE, True), (errno.ENOSPC, False)]
+)
+def test_a_recorder_that_got_no_file_says_whether_too_many_are_open(tmp_path, number, out):
+    class Without(Recorder):
+        def _open(self, directory) -> None:
+            raise OSError(number, "zq-planted")
+
+    recorder = Without(tmp_path, salt=SALT)
+    assert (recorder.failed, recorder.out_of_files) == (True, out)
+    with pytest.raises(AttributeError):
+        recorder.out_of_files = True
+    assert Recorder(tmp_path, salt=SALT).out_of_files is False
 
 
 def test_written_is_the_size_of_the_file(tmp_path):

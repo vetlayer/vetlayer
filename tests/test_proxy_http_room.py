@@ -1,6 +1,7 @@
 """When the HTTP proxy stops recording, for want of room or after a failed write, what it says of
 that, and when it starts again. What the disk has is what each test says, never the real disk."""
 
+import errno
 import os
 import threading
 from datetime import timedelta
@@ -594,6 +595,75 @@ def test_a_worker_that_was_left_behind_writes_no_note(tmp_path, monkeypatch):
         gate.set()
         at.trail._worker.join(60)
         assert at.files() == before and at.told == []
+
+
+# No file can be opened
+
+
+class Files(Recorder):
+    """While `none` is set, too many files are open for one more."""
+
+    none, tried = False, 0
+
+    def _open(self, directory) -> None:
+        Files.tried += 1
+        if Files.none:
+            raise OSError(errno.EMFILE, "Too many open files")
+        super()._open(directory)
+
+
+@pytest.fixture
+def files(monkeypatch):
+    monkeypatch.setattr(http_trail, "Recorder", Files)
+    monkeypatch.setattr(Files, "none", False)
+    monkeypatch.setattr(Files, "tried", 0)
+    return Files
+
+
+def test_without_a_file_only_that_recording_is_left_out(tmp_path, files):
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        files.none = True
+        for later in (0, 3599, 1):
+            at.mono.value += later
+            for caller in ("b", "c"):
+                ask(at, 1, 2, caller=caller)
+            assert at.told == ["files_full"] * (1 if later != 1 else 2)
+        ask(at, 2, session="s")
+        ask(at, 2, caller="d")
+        files.none = False
+        ask(at, 3, caller="b")  # there is no wait, since nothing has stopped
+        assert at.trail._stop is None and len(at.told) == 2
+        assert at.said() == [[ping(1), pong(1)], [ping(3), pong(3)]]
+        assert ends(at) == ["close"] * 2
+
+
+def test_an_open_recording_goes_on_while_another_gets_no_file(tmp_path, files):
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        files.none = True
+        ask(at, 1, caller="b")
+        ask(at, 2, caller="a")
+        assert at.told == ["files_full"]
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+
+
+def test_no_file_during_a_stop_is_a_try_that_waits_for_the_next(tmp_path, files):
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        stop(at, "budget_spent")
+        ask(at, 2, caller="a")
+        mend(at)
+        files.none = True
+        at.mono.value += 60
+        ask(at, *range(20), caller="a")
+        assert files.tried == 2 and at.told == ["budget_spent", "files_full"]
+        files.none = False
+        ask(at, 3, caller="a")
+        at.mono.value += 60
+        ask(at, 4, caller="a")
+        assert at.told == ["budget_spent", "files_full", "recording_on"]
+        assert notes(at.files()[1])[0]["missed"] == 1 + 20 + 1
 
 
 # Two reasons
