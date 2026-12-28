@@ -128,6 +128,9 @@ SENTENCES: Final = {
     "application/json, with no charset or charset=utf-8, and no Content-Encoding.",
     "names": _NOTHING + "The names in this message are too long: together they may have 65536 "
     "characters.",
+    "message": _NOTHING + "The body has to be one JSON-RPC message, or a list of them that is not "
+    "empty: a request or a notification, which has a method, or an answer, which has an id and "
+    "either a result or an error.",
     "values": _NOTHING + "This message has too many values: a list or an object in it may hold "
     "many, but together they may be about 200000.",
     "headers": _NOTHING + "A header that repeats a part of the message does not fit it: "
@@ -354,6 +357,23 @@ def _routing_fits(headers: Headers, message: object) -> bool:
         value = params.get(key) if type(params) is dict else None
         return type(value) is str and decode_header_value(names[0].decode("latin-1")) == value
     return True
+
+
+def _is_message(item: object) -> bool:
+    """A request or a notification, or an answer. What is neither goes to no server: one that
+    looks for a message where this layer does not could find a call in it."""
+    if type(item) is not dict:
+        return False
+    if "method" in item:
+        return type(item["method"]) is str
+    return "id" in item and ("result" in item) != ("error" in item)
+
+
+def _are_messages(message: object) -> bool:
+    """A message, or a batch of them."""
+    if type(message) is list:
+        return bool(message) and all(map(_is_message, message))
+    return _is_message(message)
 
 
 def _guarded_tool(config: GuardConfig, message: object) -> str | None:
@@ -886,6 +906,8 @@ class HttpGuard:
         guard = self._new_guard() if caller is None else caller.guard
         decision = guard.decide(message)
         if decision.kind == "forward":
+            if not _are_messages(message):
+                return _error(message, INVALID_REQUEST, SENTENCES["message"])
             return Forward(body, headers, self._listing(message, who))
         if decision.guard != "refused":
             raise _Failed

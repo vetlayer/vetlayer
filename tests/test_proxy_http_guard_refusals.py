@@ -50,6 +50,9 @@ SENTENCES = {
     "application/json, with no charset or charset=utf-8, and no Content-Encoding.",
     "names": DONE_NOTHING + "The names in this message are too long: together they may have 65536 "
     "characters.",
+    "message": DONE_NOTHING + "The body has to be one JSON-RPC message, or a list of them that is "
+    "not empty: a request or a notification, which has a method, or an answer, which has an id and "
+    "either a result or an error.",
     "values": DONE_NOTHING + "This message has too many values: a list or an object in it may hold "
     "many, but together they may be about 200000.",
     "headers": DONE_NOTHING + "A header that repeats a part of the message does not fit it: "

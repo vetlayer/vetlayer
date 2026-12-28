@@ -206,10 +206,13 @@ def test_the_two_ways_do_not_disturb_each_other():
 
 
 def of_plain_json(rows: list) -> list:
-    """The rows whose request the guard can read: its body, if it has one, says that it is JSON,
-    and its headers say what the body says."""
-    kept = []
+    """The rows whose request the guard can read: its body, if it has one, says that it is JSON and
+    is a message, and its headers say what the body says."""
+    kept, ping = [], encoded(rpc("ping"))
     for name, data, answer in rows:
+        if data.endswith(b"\r\nContent-Length: 2\r\n\r\n{}"):  # any body, for the answer's sake
+            data = data.replace(b"Content-Length: 2", b"Content-Length: %d" % len(ping))
+            data = data.removesuffix(b"{}") + ping
         if data.startswith(b"POST") and JSON.encode() not in data:
             data = data.replace(b"\r\n\r\n", b"\r\n" + JSON.encode() + b"\r\n\r\n", 1)
         if name == "large body":
@@ -251,9 +254,6 @@ def test_both_sides_get_what_they_get_without_the_layer(script, known, running):
         b'{ "jsonrpc": "2.0",\r\n "id": 1.0, "method": "ping" }\n\n',
         b'[{"jsonrpc":"2.0","method":"notifications/cancelled"}]',
         b'{"jsonrpc":"2.0","id":4,"result":{"action":"accept"}}',
-        b" ",
-        b"",
-        b"7",
         encoded(call(name="get_ticket")),
         encoded(with_token(call(name="get_ticket"), "x")),
         encoded(rpc("resources/read", {"uri": "bike://1", "requestState": "s-1"})),
