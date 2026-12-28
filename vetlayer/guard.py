@@ -1377,6 +1377,20 @@ class Guard:
         except Exception:
             return self._check_exception_refuses(message)
 
+    def decline(self, token: str) -> None:
+        """Spend the open proposal with this token, if there is one: the person said no."""
+        entry = self._find(token)
+        if entry is not None:
+            self._check_single_use(entry)
+
+    def drop_expired(self) -> int:
+        """Drop the proposals that have expired, and return how many are still open. A token
+        dropped here is refused as unknown afterward, not as expired."""
+        for serial, entry in list(self._outstanding.items()):
+            if not self._check_expiry(entry):
+                del self._outstanding[serial]
+        return len(self._outstanding)
+
     def _decide(self, message: object) -> Decision:
         if not self._check_ambiguous_line(message):
             return self._drop("unreadable")
