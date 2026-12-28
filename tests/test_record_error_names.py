@@ -192,3 +192,66 @@ def test_r8_an_error_that_names_another_tool_or_a_parameter_is_no_finding(tmp_pa
     assert len(text.split()) >= 15
     out = lint_of(tmp_path, ("get_bike", text))
     assert "R8  Errors are instructions" not in out
+
+
+# The cut
+
+
+SHORT_AND_LONG = [tool("get-bike"), tool("get-bike-parts")]
+NOT_LISTED = [tool("get-bike")]
+
+
+@pytest.mark.parametrize("tools", [SHORT_AND_LONG, NOT_LISTED], ids=["listed", "not listed"])
+def test_a_name_that_the_cut_may_hide_inside_the_called_name_is_not_a_find(tmp_path, tools):
+    """The part read ends right after `get-bike`: the rest may be `-parts`, the called name."""
+    lead = "w " * (MAX_ERROR_TEXT // 2 - 4)
+    assert len(lead) + len("get-bike") == MAX_ERROR_TEXT
+    called = "get-bike-parts"
+    one = named(tmp_path / "a", called, lead + called, tools=tools)
+    two = named(
+        tmp_path / "b", called, "x " * (MAX_ERROR_TEXT // 2 - 4), called + ": no", tools=tools
+    )
+    assert one == two == (None, None)
+
+
+@pytest.mark.parametrize("tools", [SHORT_AND_LONG, NOT_LISTED], ids=["listed", "not listed"])
+def test_the_called_name_read_whole_before_the_cut(tmp_path, tools):
+    lead = "w " * (MAX_ERROR_TEXT // 2 - 7)
+    called = "get-bike-parts"
+    assert len(lead) + len(called) == MAX_ERROR_TEXT
+    assert named(tmp_path, called, lead + called + " more", tools=tools) == (None, True)
+
+
+@pytest.mark.parametrize("tools", [SHORT_AND_LONG, NOT_LISTED], ids=["listed", "not listed"])
+def test_another_tool_well_before_the_cut_is_a_find(tmp_path, tools):
+    text = "get-bike first, " + "w " * MAX_ERROR_TEXT
+    assert named(tmp_path, "get-bike-parts", text, tools=tools) == (True, None)
+
+
+@pytest.mark.parametrize("tools", [SHORT_AND_LONG, NOT_LISTED], ids=["listed", "not listed"])
+@pytest.mark.parametrize(("before", "found"), [("", True), ("(", None)])
+def test_at_the_edge_another_tool_is_a_find_only_where_no_called_name_can_hold_it(
+    tmp_path, tools, before, found
+):
+    """A place of the called name that holds `get-bike` and ends past the cut would start where
+    `get-bike` does: after the length of the called name before the cut, it may."""
+    called = "get-bike-parts"
+    lead = "w " * ((MAX_ERROR_TEXT - len(called)) // 2) + before
+    assert len(lead) == MAX_ERROR_TEXT - len(called) + len(before)
+    text = lead + "get-bike " + "w " * 20
+    assert named(tmp_path, called, text, tools=tools) == (found, None)
+
+
+def test_the_places_of_the_called_name_are_those_of_each_block(tmp_path):
+    called = "get-bike-parts"
+    assert named(tmp_path, called, "x", SDK.format(called), tools=SHORT_AND_LONG) == (False, True)
+
+
+def test_the_called_name_and_the_other_tools_have_tries_of_their_own(tmp_path, monkeypatch):
+    monkeypatch.setattr(record, "MAX_LOOKUPS", 4)
+    assert named(tmp_path, "-bike", "- - - - get_bikes") == (True, False)
+
+
+def test_a_parameter_found_just_before_the_cut_counts(tmp_path):
+    text = "w " * (MAX_ERROR_TEXT // 2 - 4) + "bike_id is wrong"
+    assert error_of(tmp_path, "get-bike-parts", text)["names_param"] is True

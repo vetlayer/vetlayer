@@ -209,9 +209,11 @@ The doors:
    for is not clean (door 3). Each is null when no name was found and the text goes on after the
    part read, or a name was left out: a tool that is not registered, or a property that is unclean
    or beyond the first 50 (door 3). `names_tool` is null too when another tool was found but the
-   places of the called name are not known. `words` counts the part read, and is null when the text
-   goes on and that part has fewer than MIN_CUT_WORDS (15) words: so few words in the part read say
-   little of how many the whole text has.
+   places of the called name are not known, or when, in a block or message that goes on past the
+   part read, the first one found starts later than the length of the called name before the cut: a
+   place of the called name that the cut hides may hold it. `words` counts the part read, and is
+   null when the text goes on and that part has fewer than MIN_CUT_WORDS (15) words: so few words
+   in the part read say little of how many the whole text has.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
 `responses` (counts of plain requests and responses seen), `dropped` (events not written
@@ -348,7 +350,7 @@ MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_ERROR_TEXT = 4096  # characters of an error's text that are read, of all its blocks together
 MIN_CUT_WORDS = 15  # fewer words in the part read of a text that goes on are not written
-MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its two facts
+MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its three name facts
 MAX_PENDING = 10_000
 NOTES = frozenset({"upstream_stdin_closed"})
 GUARD_WORDS = ("held", "confirmed", "refused")
@@ -898,11 +900,17 @@ class _Names:
         budget[0] = left
 
     def stand_in(
-        self, text: str, end: int, budget: list[int], outside: tuple[list[int], int] = ([], 0)
+        self,
+        text: str,
+        end: int,
+        budget: list[int],
+        outside: tuple[list[int], int] = ([], 0),
+        last: int | None = None,
     ) -> bool | None:
         """Whether a name stands as a whole in the first `end` characters of `text`, at a place
         that does not lie inside one of `outside`: the starts, in order, of places of one length.
-        None when the budget ran out first."""
+        A place that starts after `last` is not known to be outside: from there on the answer is
+        None, as it is when the budget ran out first."""
         starts, size = outside
         for found in self.standing(text, end, budget):
             if found is None:
@@ -910,7 +918,7 @@ class _Names:
             start, stop = found
             before = bisect.bisect_right(starts, start)
             if not before or starts[before - 1] + size < stop:
-                return True
+                return True if last is None or start <= last else None
         return False
 
 
@@ -1001,7 +1009,9 @@ def _text_facts(
         size = len(called or "")
         for number, (text, end) in enumerate(pieces):
             starts = places[number] if outside and number < len(places) else []
-            found = names.stand_in(text, end, budget, (starts, size))
+            # In a piece that is cut, a place of the called name may go on past the cut.
+            last = end - size if outside and end < len(text) else None
+            found = names.stand_in(text, end, budget, (starts, size), last)
             if found is not False:
                 return found
         return known(False, all_known)
