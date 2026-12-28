@@ -452,3 +452,29 @@ def test_what_is_closed_for_a_caller_without_a_session_leaves_no_caller_behind(t
         at.ask(message(200), status=500, form=None, caller="a")
         at.settle()
         assert len(at.files()) == before
+
+
+# The text
+
+
+def test_the_docstrings_say_what_the_fixes_made_true():
+    from vetlayer import report
+    from vetlayer.proxy import http_trail
+
+    text = " ".join(http_trail.__doc__.split())
+    for sentence in (
+        "With a guard they are the last 16",
+        "whatever the server answers it, but for a 401 or a 403",
+        "by its session id alone can still have calls held after the session has ended",
+        "is kept by the worker, with its moment, until the server accepts it with a 2xx",
+        "A single message of a client that filled a file is told again, once",
+        "An answer of the server that does not fit stays lost, and so does a batch",
+        "when the queue did not take the request: nothing of its answer is told",
+        "a token or a state that a client puts in another place is text like the rest",
+        "those that it held, confirmed or refused stand in the order of the decisions",
+    ):
+        assert sentence in text, sentence
+    assert "whatever the allowlist names" not in text
+    said = " ".join(report.__doc__.split())
+    assert "Over HTTP it can have more: each confirmed call whose connection" in said
+    assert "held in one session and confirmed in another" in said

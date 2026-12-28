@@ -20,15 +20,20 @@ is told as `lost`, as any other message.
 
 1. With a session id, the one in the server's answer or else the one in the request: one recording
    for each. It has its callers: up to 16 of whom the server answered a request with that id with
-   a 2xx, by their `Authorization` or without one. It ends when the server accepts a DELETE of the
-   session or answers one of these with a 404. What anybody else sends with the id and is not
-   answered with a 2xx is not recorded, and ends nothing. A request that the layer answers itself
-   has no answer of the server, so the guard says whether the server has accepted its caller in
-   this session (`Verdict.accepted` in `http_guard`). Only then it counts as a 2xx does here.
-   When the trail closes the recording of a session, because the file is full or another needs the
-   place, it remembers its callers, for the last 4096 sessions. Their next request can be a held
-   call, which the server never answers, and it opens another recording. A session that ends, with
-   a DELETE or a 404, is forgotten.
+   a 2xx, by their `Authorization` or without one. With a guard they are the last 16: the one the
+   server accepted last is the newest, and the oldest goes; without, the first 16. It ends when
+   the server accepts a DELETE of the session or answers one of these with a 404. What anybody
+   else sends with the id and is not answered with a 2xx is not recorded, and ends nothing. A
+   request that the layer answers itself has no answer of the server, so the guard says whether
+   the server has accepted its caller in this session (`Verdict.accepted` in `http_guard`). Only
+   then it counts as a 2xx does here.
+   With a guard, when the trail closes the recording of a session, because the file is full or
+   another needs the place, it remembers its callers, for the last 4096 sessions. Their next
+   request can be a held call, which the server never answers, and it opens another recording,
+   whatever the server answers it, but for a 401 or a 403. A session that ends, with a DELETE or a
+   404, is forgotten. A caller that the guard knows by its session id alone can still have calls
+   held after the session has ended, for the server is not asked again; those are in a new
+   recording of that session.
 2. Without one, but with an `Authorization` header: one recording for each caller. It ends after
    30 minutes without a request while none runs; the next request starts another.
 3. With neither: one recording for all, marked `shared`, with the same 30 minutes.
@@ -39,12 +44,19 @@ Only a request that the server answered with a 2xx, or one that the guard answer
 caller the server accepted, opens a recording; an open one has every request, answered or not, but
 those refused with a 401 or 403. One exception: a call that the guard confirmed is handed over
 before it goes to the server, so it is recorded whatever comes back, if its caller is accepted.
+A confirmed call of a caller that its recording does not know yet is kept by the worker, with its
+moment, until the server accepts it with a 2xx; then it is recorded before anything of the answer.
+Without a 2xx it goes with the exchange. What is kept counts in what the trail holds, and one that
+does not fit is told as `lost` when the 2xx comes.
 The body of a 401 or 403 stays out, and the call does not count in the sentence about refused
 requests. The end of the run closes them. At
 most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
 seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It
 is the same when a file cannot be opened because too many are open; the other recordings go on. A
-file that is full is closed, and the next message opens another.
+file that is full is closed, and the next message opens another. A single message of a client that
+filled a file is told again, once, as the first of the next, so that its answer pairs there; if it
+does not fit in an empty file either, it is lost. An answer of the server that does not fit stays
+lost, and so does a batch, because a part of it can be in the file already.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
 plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
@@ -67,6 +79,8 @@ gone with it and nobody is told, and the disk has its room back only when the re
 
 It starts again with a request that is recorded, never without one. What the server says before
 that is not recorded, and an answer to a request that was not recorded is not either, later too.
+That holds when the queue did not take the request: nothing of its answer is told, the server's
+nor the layer's own.
 
 Every open recording is closed then, with the note `recording_stopped` before its last line where
 that can still be written. The first recording after it has the note `recording_started_again`,
@@ -78,8 +92,11 @@ So has the next one of each caller or session whose recording the stop had close
 the client, and answers of another type. A guard answer that has no id answers no request, such as
 the one to a batch, and is not recorded. The question that the layer asks the server, to learn
 whether it accepts a caller, is not recorded, nor is the server's answer to it, nor is there a mark
-that it was asked. The token, the `requestState` of a form and the text of a proposal are in no
-file, whatever the allowlist names. A request that the server refused with a 401 or 403 and that
+that it was asked. The value of the token parameter, the `requestState` in `params` and the
+layer's own answers, the text of a proposal among them, are never written. Elsewhere only what an
+entry of the allowlist names is written, as of any text: a token or a state that a client puts in
+another place is text like the rest. It is worth something only to the caller who was given it,
+once, before it expires. A request that the server refused with a 401 or 403 and that
 answer, whatever is in it: such requests are only counted, in memory, and one line says at the end
 how many there were. So is a request of the client when the server refuses the question about it
 with a 401 or 403, and with a 404 it ends the session of a caller who has it, but it is not
@@ -104,7 +121,8 @@ that say how a body is read.
 - A client with a new token is a new caller.
 - A server that refuses callers with a 200 and an error inside looks to the relay like one that
   accepted them, so such callers can cause recordings.
-- Requests that run at the same time stand in the order in which their answers began. An event has
+- Requests that run at the same time stand in the order in which their answers began; with a
+  guard, those that it held, confirmed or refused stand in the order of the decisions. An event has
   the time its request came or its answer was sent, but never one before that of the event above.
 
 **The relay does not wait for it.** It hands over a copy after a part was sent. One thread owns
