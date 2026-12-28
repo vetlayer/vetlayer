@@ -262,6 +262,10 @@ LEFT |= {
     "no properties and type string": bare(type="string"),
     "no properties and description null": bare() | {"description": None},
     "required has the token parameter": bare(required=["ticket_id", "confirm_token"]),
+    "required has the token parameter first": bare(required=["confirm_token", "ticket_id"]),
+    "required has the token parameter in the middle": bare(
+        required=["ticket_id", "confirm_token", "why"]
+    ),
     "required has a look-alike of it": bare(required=["Confirm_Token"]),
     "required is no list": bare(required="ticket_id"),
     "required null": bare(required=None),
@@ -274,8 +278,11 @@ LEFT |= {
         for key in ("dependentRequired", "dependencies")
         for what, value in {
             "has the token parameter as a key": {"confirm_token": ["ticket_id"]},
+            "has the token parameter as the first key": {"confirm_token": [], "ticket_id": []},
+            "has the token parameter as the last key": {"ticket_id": [], "confirm_token": []},
             "has a look-alike of it as a key": {"Confirm_Token": []},
             "has the token parameter as a name": {"ticket_id": ["why", "confirm_token"]},
+            "has the token parameter as the first name": {"ticket_id": ["confirm_token", "why"]},
             "has a look-alike of it as a name": {"a": [], "ticket_id": ["CONFIRM_TOKEN"]},
             "is no object": ["ticket_id"],
             "null": None,
@@ -283,6 +290,22 @@ LEFT |= {
             "has a name that is no str": {"ticket_id": [7]},
             "has a schema": {"ticket_id": {"required": ["confirm_token"]}},
             "has the schema true": {"ticket_id": True},
+        }.items()
+    },
+    # One place names it, and the places beside it are clean.
+    **{
+        f"only {key} has the token parameter": bare(
+            **{
+                "required": ["ticket_id"],
+                "dependentRequired": {"ticket_id": ["why"]},
+                "dependencies": {"ticket_id": ["why"]},
+                key: value,
+            }
+        )
+        for key, value in {
+            "required": ["ticket_id", "confirm_token"],
+            "dependentRequired": {"confirm_token": ["ticket_id"]},
+            "dependencies": {"confirm_token": ["ticket_id"]},
         }.items()
     },
 }
