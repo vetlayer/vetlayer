@@ -410,7 +410,7 @@ def test_a_wide_value_is_read_without_raising():
     assert_refused_with_an_error(make().decide(wide), "unsafe_key")
 
 
-# Tokens in a refused line
+# Tokens in a refused line: the spending step of row 4, and nothing more
 
 
 def _proto_carrying(token: str) -> dict:
@@ -421,7 +421,7 @@ def _proto_carrying(token: str) -> dict:
     return {"jsonrpc": "2.0", "id": 11, "__proto__": inner}
 
 
-CARRIERS = {
+PRESENTED = {
     "a method that is a list, presenting it": (
         lambda token: {**confirming("delete_ticket", ARGS, token), "method": ["tools/call"]},
         "not_a_message",
@@ -442,6 +442,40 @@ CARRIERS = {
         lambda token: {**confirming("delete_ticket", ARGS, token, None), "<<": {}},
         "unsafe_key",
     ),
+    "a batch with a changing key, the token presented at its top": (
+        lambda token: [
+            {"method": "notifications/x", "params": {"arguments": {"confirm_token": token}}},
+            {"method": "notifications/x", "params": {"__proto__": {}}},
+        ],
+        "unsafe_key",
+    ),
+    "a batch of what is not a message, the token presented at its top": (
+        lambda token: [{"jsonrpc": "2.0", "params": {"arguments": {"confirm_token": token}}}],
+        "not_a_message",
+    ),
+}
+
+
+@pytest.mark.parametrize("how", PRESENTED)
+def test_a_token_a_refused_line_presents_is_spent(how):
+    """A line refused for its form or a changing key spends what the spending step of row 4
+    spends in any line: the token argument of the line, or of a message at the top of a
+    batch."""
+    build, cause = PRESENTED[how]
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    hold(made)
+    decision = made.decide(build(tokens.token(0)))
+    assert decision.cause == cause
+    assert repr(made).startswith("Guard(outstanding=1, spent=1, ")
+    again = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3))
+    assert_refused(again, "used", 3)
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(1), 4))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 4))
+
+
+NOT_PRESENTED = {
     "__proto__ holding the confirming call": (_proto_carrying, "unsafe_key"),
     "constructor.prototype holding the confirming call": (
         lambda token: {
@@ -479,51 +513,52 @@ CARRIERS = {
         lambda token: [[{"arguments": {"confirm_token": token}}]],
         "not_a_message",
     ),
-    "a batch holding a changing key and the token": (
+    "a batch holding a changing key and the token under it": (
         lambda token: [{"method": "notifications/x", "params": {"__proto__": {"t": token}}}],
         "unsafe_key",
     ),
 }
 
 
-@pytest.mark.parametrize("how", CARRIERS)
-def test_a_token_anywhere_in_a_line_refused_for_its_form_or_a_changing_key_is_spent(how):
-    """Such a line may be read by a server as a confirming call, so every outstanding token it
-    holds anywhere, as a key or a value or in a JSON string at its top, is spent."""
-    build, cause = CARRIERS[how]
+@pytest.mark.parametrize("how", NOT_PRESENTED)
+def test_a_token_elsewhere_in_a_refused_line_is_not_spent_and_still_confirms(how):
+    """A refused line is never forwarded, so no server reads a token that stands elsewhere in
+    it; the token stays outstanding."""
+    build, cause = NOT_PRESENTED[how]
     tokens = Tokens()
     made = make(tokens=tokens)
-    hold(made)
     hold(made)
     decision = made.decide(build(tokens.token(0)))
     assert decision.cause == cause
-    assert repr(made).startswith("Guard(outstanding=1, spent=1, ")
-    again = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3))
-    assert_refused(again, "used", 3)
-    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(1), 4))
-    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 4))
+    assert repr(made).startswith("Guard(outstanding=1, spent=0, ")
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 3))
 
 
-@pytest.mark.parametrize("what", ["__proto__", "constructor"])
-def test_the_token_inside_line_one_and_line_two_is_spent(what):
+def carrying(data: bytes, token: str) -> bytes:
+    """One of the five lines with `token` as the token argument of the call inside it."""
+    if data == STRING:
+        inner = json.dumps(confirming("delete_ticket", ARGS, token, 13))
+        return as_line(json.dumps(inner))
+    confirming_args = b'{"ticket_id": 7, "confirm_token": "' + token.encode() + b'"}'
+    changed = data.replace(b'{"ticket_id": 7}', confirming_args)
+    assert token.encode() in changed
+    return changed
+
+
+@pytest.mark.parametrize("what", ["__proto__", "constructor", "string"])
+def test_the_token_inside_line_one_two_or_three_is_not_spent(what):
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
-    data = PROTO if what == "__proto__" else CONSTRUCTOR
-    confirming_args = b'{"ticket_id": 7, "confirm_token": "' + tokens.token(0).encode() + b'"}'
-    data = data.replace(b'{"ticket_id": 7}', confirming_args)
-    assert tokens.token(0).encode() in data
-    assert_dropped(made.decide_line(data, 65536), "unsafe_key")
-    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=1)"
-
-
-def test_a_line_that_is_a_string_spends_the_tokens_of_the_message_in_it():
-    tokens = Tokens()
-    made = make(tokens=tokens)
-    hold(made)
-    data = as_line(json.dumps(json.dumps(confirming("delete_ticket", ARGS, tokens.token(0)))))
-    assert_dropped(made.decide_line(data, 65536), "not_a_message")
-    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=1)"
+    data = carrying(
+        {"__proto__": PROTO, "constructor": CONSTRUCTOR, "string": STRING}[what], tokens.token(0)
+    )
+    cause = "not_a_message" if what == "string" else "unsafe_key"
+    assert_dropped(made.decide_line(data, 65536), cause)
+    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=1)"
+    confirmed = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3))
+    assert_confirmed(confirmed, "delete_ticket", call("delete_ticket", ARGS, 3))
 
 
 @pytest.mark.parametrize(
@@ -539,8 +574,6 @@ def test_a_line_that_is_a_string_of_anything_is_dropped_without_raising(text):
 
 
 def test_a_token_in_a_clear_message_is_spent_only_where_it_is_presented():
-    """The wider spending is for lines refused for their form or a changing key; a clear
-    message presents a token only as the token argument, as before."""
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
@@ -549,13 +582,33 @@ def test_a_token_in_a_clear_message_is_spent_only_where_it_is_presented():
     assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=0)"
 
 
-def test_a_string_of_the_length_of_a_token_that_is_not_one_spends_nothing():
-    tokens = Tokens()
-    made = make(tokens=tokens)
-    hold(made)
-    other = "x" * len(tokens.token(0))
-    assert_dropped(made.decide({"id": 1, "x": [other, {other: other}]}), "not_a_message")
-    assert repr(made) == "Guard(outstanding=1, spent=0, forwarded_calls=0, dropped=1)"
+def nested_strings(size: int) -> bytes:
+    """A line of about `size` bytes: a JSON string holding a JSON string, and so on, each level
+    written with \\u0022 and \\u005c escapes, so that each decode is barely shorter."""
+    text = "x"
+    while True:
+        escaped = "".join("\\u0022" if c == '"' else "\\u005c" if c == "\\" else c for c in text)
+        wrapped = '"' + escaped + '"'
+        if len(wrapped) > size:
+            return as_line(text)
+        text = wrapped
+
+
+def test_a_line_of_nested_strings_is_decided_in_time_in_proportion_to_its_length():
+    """The guard reads a line that is a JSON string once; it does not decode what it holds."""
+    import time
+
+    timings = {}
+    for size in (1 << 18, 1 << 20):
+        data = nested_strings(size)
+        assert data.startswith(b'"') and b"\\u005c" in data
+        made = make()
+        made.decide(None)
+        start = time.process_time()
+        assert_dropped(made.decide_line(data, 1 << 24), "not_a_message")
+        timings[size] = time.process_time() - start
+    assert timings[1 << 20] < 0.5
+    assert timings[1 << 20] < 8 * timings[1 << 18] + 0.05
 
 
 # Honest traffic

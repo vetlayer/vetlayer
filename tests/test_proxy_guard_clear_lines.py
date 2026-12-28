@@ -20,7 +20,7 @@ from guard_proxy_support import (
     stub_line,
 )
 from proxy_support import argv_for, drive_full
-from test_guard_clear_lines import CONSTRUCTOR, METHOD_LIST, NO_FORM, PROTO, STRING
+from test_guard_clear_lines import CONSTRUCTOR, METHOD_LIST, NO_FORM, PROTO, STRING, carrying
 
 from vetlayer.proxy.stdio import DIAGNOSTICS, GuardCounts, Outcome, Timings, relay_stdio
 
@@ -120,6 +120,28 @@ def test_all_five_lines_in_one_session_are_one_sentence_and_five_drops(tmp_path,
     assert capfd.readouterr().err == DROPPED
     causes = [event.get("cause") for event in recorded(session) if event.get("cause")]
     assert causes == [cause for _, cause in FIVE.values()]
+
+
+@pytest.mark.parametrize("what", ["__proto__", "constructor", "string"])
+def test_a_token_inside_line_one_two_or_three_is_not_spent_and_confirms_afterward(
+    tmp_path, capfd, what
+):
+    data = {"__proto__": PROTO, "constructor": CONSTRUCTOR, "string": STRING}[what]
+    cause = "not_a_message" if what == "string" else "unsafe_key"
+    with Session(tmp_path, config()) as session:
+        token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
+        session.dropped(carrying(data, token))
+        session.works(100)
+        session.passes_rewritten(
+            line(call("delete_ticket", {**ARGS, "confirm_token": token}, 2)),
+            line(call("delete_ticket", ARGS, 2)),
+            stub_line(2, "tools/call"),
+        )
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(held=1, confirmed=1, dropped=1)
+    assert capfd.readouterr().err == DROPPED
+    causes = [event.get("cause") for event in recorded(session) if event.get("cause")]
+    assert causes == [cause]
 
 
 def test_without_a_guard_the_five_lines_pass_byte_for_byte(tmp_path, capfd):

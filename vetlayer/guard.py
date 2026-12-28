@@ -28,8 +28,10 @@ The decision
 ============
 
 The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
-refuses one thing and passes whatever it is not about, so no check does the work of another,
-and a call is forwarded only when every check on its way passed. One of them,
+refuses one thing and passes whatever it is not about, and a call is forwarded only when every
+check on its way passed. One check backs up another: `_check_message` refuses every value that
+is neither exactly a dict nor exactly a list, so it refuses all that `_check_ambiguous_line`
+refuses too, which comes first and names the cause `unreadable` for it. One of them,
 `_check_single_use`, refuses nothing itself: it is the step that spends a presented token. No
 flag, option or setting turns a check off. The rows, in order:
 
@@ -38,8 +40,8 @@ flag, option or setting turns a check off. The rows, in order:
    have) is dropped, cause `unreadable`. No id is read out of such a line, and no token.
    `BLANK` is forwarded.
 2. A value at the top that is neither a dict nor a list (a JSON string, number, bool or null)
-   is refused, cause `not_a_message`; it has no id, so the line is dropped. The wider spending
-   step of row 4 runs on it first.
+   is refused, cause `not_a_message`; it has no id, so the line is dropped. A JSON string is
+   not read a second time.
 3. A batch (a `list`): first the spending step of row 4 runs for every element at the top of
    the batch. Then the batch is dropped, in this order: cause `unsafe_key` when it has a key
    that changes objects (see "Clear messages" below) at any depth; cause `unreadable` when any
@@ -47,8 +49,7 @@ flag, option or setting turns a check off. The rows, in order:
    `method` that is or looks like `tools/call`, or a dict whose `method` is of a type JSON does
    not have, or is a value no parser produces (a type JSON does not have, a list met twice);
    cause `not_a_message` when it is empty or any element at its top is not a message (see
-   `is_message`). The wider spending step of row 4 runs before the `unsafe_key` and
-   `not_a_message` drops. Any other batch, one of requests without `tools/call`, notifications
+   `is_message`). Any other batch, one of requests without `tools/call`, notifications
    and answers, is forwarded. A batch is never answered and never rewritten.
 4. The spending step. A token is spent by any message that presents it, whatever the message
    is and whatever becomes of it: accepted, refused, dropped or forwarded. Only a fault of the
@@ -61,23 +62,18 @@ flag, option or setting turns a check off. The rows, in order:
    forwarded with a token that is dead), by a call with a look-alike name, method or key, by a
    message of another method, and by a message at the top of a batch. A token anywhere else
    in a message is not presented: deeper inside an argument, outside `arguments`, in a batch
-   inside a batch.
-
-   The wider spending step. A line refused with cause `not_a_message` or `unsafe_key` may be
-   read by a server as a message the guard did not see, a confirming call among them, so every
-   outstanding proposal whose token is exactly a str anywhere in it is spent too: a key or a
-   value at any depth of dicts and lists. When the line is a JSON string, what that string reads
-   as JSON (`parse_message`) is searched the same way, and so on while that is a string again.
+   inside a batch, under a key that changes objects, in a JSON string. A line refused for its
+   form or for such a key (rows 2, 3, 5 and 6) is never forwarded, so no server reads a token
+   that stands elsewhere in it, and that token stays outstanding.
 5. A dict with a key that changes objects at any depth (see "Clear messages" below) is
-   refused, cause `unsafe_key`, after the wider spending step of row 4. A dict with a top-level
-   key that looks like `jsonrpc`, `id`, `method` or `params` without being it is refused, cause
-   `lookalike`.
+   refused, cause `unsafe_key`. A dict with a top-level key that looks like `jsonrpc`, `id`,
+   `method` or `params` without being it is refused, cause `lookalike`.
 6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`,
    and so is a `method` of a type JSON does not have. A dict that is not a message (see
-   `is_message`) is refused, cause `not_a_message`, after the wider spending step of row 4: a
-   `method` that is not a str, or no `method` and not an answer. A message with a `method`
-   other than `tools/call`, and an answer, are forwarded: the guard decides the calls of
-   `tools/call`, and every other request, every notification and every answer passes.
+   `is_message`) is refused, cause `not_a_message`: a `method` that is not a str, or no
+   `method` and not an answer. A message with a `method` other than `tools/call`, and an
+   answer, are forwarded: the guard decides the calls of `tools/call`, and every other
+   request, every notification and every answer passes.
 7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
@@ -1528,26 +1524,26 @@ class Guard:
             for item in message:
                 self._spend_presented(item)
             if not self._check_unsafe_keys(message):
-                return self._refuse_unclear("unsafe_key", message)
+                return self._refuse("unsafe_key", message)
             if not self._check_batch(message):
                 return self._drop("unreadable")
             if not self._check_message(message):
-                return self._refuse_unclear("not_a_message", message)
+                return self._refuse("not_a_message", message)
             return _FORWARD
         if type(message) is not dict:
             if not self._check_message(message):
-                return self._refuse_unclear("not_a_message", message)
+                return self._refuse("not_a_message", message)
             return _FORWARD
         presented = self._spend_presented(message)
         if not self._check_unsafe_keys(message):
-            return self._refuse_unclear("unsafe_key", message)
+            return self._refuse("unsafe_key", message)
         if not self._check_lookalike_message_key(message):
             return self._refuse("lookalike", message)
         method = _member(message, "method")
         if not self._check_lookalike_method(method):
             return self._refuse("lookalike", message)
         if not self._check_message(message):
-            return self._refuse_unclear("not_a_message", message)
+            return self._refuse("not_a_message", message)
         if not (type(method) is str and method == _CALL):
             return _FORWARD
         params = _member(message, "params")
@@ -1599,36 +1595,6 @@ class Guard:
                         self._check_single_use(entry)
                         spent[value] = entry
         return spent
-
-    def _spend_anywhere(self, message: object) -> None:
-        """The wider spending step, for a line refused with cause `not_a_message` or
-        `unsafe_key`: every outstanding proposal whose token is exactly a str anywhere in
-        `message`, a key or a value at any depth of dicts and lists, is spent. When `message` is
-        a str, what it reads as JSON is searched too, and so on while that is a str again; each
-        such read is shorter than the string it came from."""
-        lengths = {len(entry.token) for entry in self._outstanding.values()}
-        values = [message]
-        while type(message) is str:
-            message = parse_message(message.encode("utf-8", "surrogatepass"))
-            values.append(message)
-        stack = values
-        seen: set[int] = set()
-        while stack and lengths:
-            item = stack.pop()
-            if type(item) is str:
-                if len(item) in lengths:
-                    entry = self._find(item)
-                    if entry is not None:
-                        self._check_single_use(entry)
-                        lengths = {len(entry.token) for entry in self._outstanding.values()}
-            elif type(item) in _CONTAINERS and id(item) not in seen:
-                seen.add(id(item))
-                if type(item) is dict:
-                    for key, inner in item.items():
-                        stack.append(key)
-                        stack.append(inner)
-                else:
-                    stack.extend(item)
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, an argument name out of a message, looks like a name whose fold is
@@ -2034,12 +2000,6 @@ class Guard:
             answer = form(_member(message, "id"), REFUSALS[cause])
             return Decision("answer", answer, "refused", cause, tool, serialize(answer))
         return self._drop(cause, tool)
-
-    def _refuse_unclear(self, cause: str, message: object) -> Decision:
-        """The refusal of a line for its form or a key that changes objects, after the wider
-        spending step."""
-        self._spend_anywhere(message)
-        return self._refuse(cause, message)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:
         self._dropped += 1
