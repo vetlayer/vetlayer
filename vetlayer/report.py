@@ -1349,6 +1349,9 @@ GUARD_CAUSE_MEANINGS = {
         "a message had a key that some readers of JSON take for a change to the object it is in "
         "(__proto__, <<, json_class, or constructor with a prototype in it)"
     ),
+    "extra_key": (
+        "a message had a key at its top other than jsonrpc, id, method, params, result and error"
+    ),
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
         "the tool has a parameter of its own that the guard cannot tell from the confirmation "

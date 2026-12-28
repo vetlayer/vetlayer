@@ -1,5 +1,6 @@
-"""The report of a guarded bike shop session with a refusal for each of the two causes of the
-clear-message rule: `unsafe_key` on a call, and `not_a_message` on a line that is no call.
+"""The report of a guarded bike shop session with a refusal for each of the causes of the
+clear-message rule: `unsafe_key` on a call, `not_a_message` on a line that is no call, and
+`extra_key` on a request that is no call.
 
 The session is recorded through the real proxy into a temporary directory, indexed with
 `vetlayer reindex` and reported with `vetlayer report`. `guard_clear_lines_section.txt` is the
@@ -23,6 +24,7 @@ def recorded_session(tmp_path: Path) -> Path:
         session.dropped(NOT_A_MESSAGE)
         unsafe = line(call("get_tickets", {"<<": {"status": "open"}}, 3))
         session.refused(unsafe, 3, "unsafe_key")
+        session.refused(line({"jsonrpc": "2.0", "id": 5, "method": "ping", "x": 1}), 5, "extra_key")
         session.works(4)
         session.finish()
     result = invoke("reindex", "--dir", str(session.directory))
@@ -47,4 +49,15 @@ def test_the_json_report_counts_each_cause_once(tmp_path):
     assert result.exit_code == 0 and result.stderr == ""
     found = json.loads(result.stdout)["guard"]
     assert found["refused_by_cause"] == [{"cause": "unsafe_key", "calls": 1}]
-    assert found["refused_outside_calls"] == [{"cause": "not_a_message", "count": 1}]
+    assert found["refused_outside_calls"] == [
+        {"cause": "extra_key", "count": 1},
+        {"cause": "not_a_message", "count": 1},
+    ]
+
+
+def test_the_meaning_of_extra_key_names_the_six_keys():
+    from vetlayer.report import GUARD_CAUSE_MEANINGS
+
+    assert GUARD_CAUSE_MEANINGS["extra_key"] == (
+        "a message had a key at its top other than jsonrpc, id, method, params, result and error"
+    )
