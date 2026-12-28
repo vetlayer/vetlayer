@@ -1297,11 +1297,12 @@ class Guard:
           `unevaluatedProperties`, `dependentSchemas`, `const`, `enum`, `$dynamicRef`,
           `$recursiveRef` and `extends`, and `description` is absent or exactly a str. A tool
           whose entry is left is held all the same.
-        - A schema is left too, with or without `properties`, when it names the token parameter
-          or a look-alike in `required`, or as a key or a name in `dependentRequired` or
-          `dependencies`: the server then takes an argument of that name that `properties` does
-          not declare. So is one in which that cannot be told, because `required` is not a list
-          of str or one of the other two is not a dict of such lists. The tool is not marked.
+        - A schema whose `properties` are absent or do not hold the token parameter or a
+          look-alike is left too when it names one in `required`, or as a key or a name in
+          `dependentRequired` or `dependencies`: the server then takes an argument of that name
+          that it does not declare. So is one in which that cannot be told, because `required`
+          is not a list of str or one of the other two is not a dict of such lists. Such a tool
+          is not marked.
         - Otherwise the entry is extended: `properties` gets the token parameter, last, with
           the value `{"type": "string", "description": TOKEN_PARAM_SENTENCE}`; a schema without
           `properties` gets them as its last key, with nothing else in them; and

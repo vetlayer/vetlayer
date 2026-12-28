@@ -253,11 +253,11 @@ LEFT = {
 
 def bare(**more: object) -> dict:
     """The entry of a guarded tool whose object schema has no `properties`."""
-    return tool("delete_ticket", {"type": "object", **more})
+    return tool("delete_ticket", {"type": "object", **more}, description="Delete ticket.")
 
 
-# A schema without `properties` that is not extended, first because another part of the rule stops
-# it, then because it names the token parameter, or may, in a place that declares nothing.
+# A schema without `properties` that is not extended because another part of the rule stops it.
+# Those that are not extended because they name the token parameter, or may, are in `NAMING`.
 LEFT |= {
     **{
         f"no properties and the key {key}": bare(**{key: {"type": "object"}}) for key in UNSAFE_KEYS
@@ -271,7 +271,8 @@ LEFT |= {
 
 def declared(**more: object) -> dict:
     """The entry of a guarded tool whose object schema declares a parameter in `properties`."""
-    return tool("delete_ticket", {"type": "object", "properties": {"ticket_id": {}}, **more})
+    schema = {"type": "object", "properties": {"ticket_id": {}}, **more}
+    return tool("delete_ticket", schema, description="Delete ticket.")
 
 
 # The keys beside `properties`, or in place of them, that name the token parameter, or may: the
@@ -299,6 +300,10 @@ NAMING = {
             "has a look-alike of it as a key": {"Confirm_Token": []},
             "has the token parameter as a name": {"ticket_id": ["why", "confirm_token"]},
             "has the token parameter as the first name": {"ticket_id": ["confirm_token", "why"]},
+            "has the token parameter in a value that is not the last": {
+                "ticket_id": ["confirm_token"],
+                "why": [],
+            },
             "has a look-alike of it as a name": {"a": [], "ticket_id": ["CONFIRM_TOKEN"]},
             "is no object": ["ticket_id"],
             "null": None,
@@ -345,7 +350,12 @@ def test_every_key_of_the_rule_has_its_left_shape():
 
 def test_an_unsafe_key_below_the_top_level_is_not_looked_at():
     made = make()
-    nested = schema(ticket={"oneOf": [{"type": "integer"}, {"type": "string"}], "not": {}})
+    nested = schema(
+        ticket={"oneOf": [{"type": "integer"}, {"type": "string"}], "not": {}},
+        kind={"enum": [1]},
+        size={"const": 1},
+        part={"$dynamicRef": "#part", "$recursiveRef": "#", "extends": {"type": "string"}},
+    )
     result = made.tool_list_answer(answer([tool("delete_ticket", nested)]))
     assert result is not None
     assert counts(made) == (1, 0, 0)
