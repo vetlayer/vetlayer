@@ -103,7 +103,10 @@ _SPAN = re.compile(r"([0-9]{1,5})([dh])")
 
 # What a command that needs a recorded session says of a directory without one. `make_report` gives
 # the empty report for it.
-NO_SESSION = "no recorded session was found; give the directory that has the sessions folder in it."
+NO_SESSION = (
+    "no recorded session could be read; give the directory that has the sessions folder in it, "
+    "and check that its files can be read."
+)
 
 
 class ReportError(Exception):
@@ -1007,26 +1010,38 @@ def over_cap_line(files: int, read: int) -> str:
     return f"vetlayer: {OVER_CAP} ({files} in the folder, {read} read)"
 
 
-def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
-    """The index of the recordings in `directory`, opened read-only, for the caller to close, and
-    how many session files the sessions folder holds (the index reads at most MAX_FILES of them).
-
-    The index is rebuilt first when it is missing, stale or unusable while session files exist,
-    as `make_report` does. Raises `ReportError` with a fixed sentence when the directory cannot
-    be read, the index cannot be rebuilt or used, or it is locked, and with `NO_SESSION` when the
-    index has no session row or the directory has no index and no sessions folder; nothing is
-    written in the last case.
-    """
-    connection, files = _open(Path(directory))
-    if connection is None:
-        raise ReportError(NO_SESSION)
+def _with_a_session(connection: sqlite3.Connection) -> sqlite3.Connection | None:
+    """`connection` when its index has a session row; otherwise it is closed and None is given."""
     try:
         (found,) = connection.execute(_ANY_SESSION).fetchone()
     except sqlite3.Error:
         connection.close()
         raise ReportError(UNUSABLE) from None
-    if not found:
-        connection.close()
+    if found:
+        return connection
+    connection.close()
+    return None
+
+
+def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
+    """The index of the recordings in `directory`, opened read-only, for the caller to close, and
+    how many session files the sessions folder holds (the index reads at most MAX_FILES of them).
+
+    The index is rebuilt first when it is missing, stale or unusable while session files exist,
+    as `make_report` does. An index with no session row is rebuilt once more when the folder holds
+    session files: files copied with their times can be older than an index that has not read them.
+    Raises `ReportError` with a fixed sentence when the directory cannot be read, the index cannot
+    be rebuilt or used, or it is locked, and with `NO_SESSION` when the index has no session row
+    after that or the directory has no index and no sessions folder; nothing is written in the
+    last case.
+    """
+    directory = Path(directory)
+    opened, files = _open(directory)
+    connection = None if opened is None else _with_a_session(opened)
+    if connection is None and files > 0:
+        _rebuild(directory)
+        connection = _with_a_session(_connect(directory / "index.db"))
+    if connection is None:
         raise ReportError(NO_SESSION)
     return connection, files
 

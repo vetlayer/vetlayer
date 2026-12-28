@@ -1008,8 +1008,8 @@ def playbook_test(
     named in a code span of the text and missing from the list is a warning. With --dir, prints
     how many recorded sessions called the listed tools in the listed order, other calls allowed
     between; none doing so is not a failure. Exits 1 when a finding is critical (with --fail-on
-    warning, also a warning), 2 when the file, the server or the directory cannot be used,
-    otherwise 0.
+    warning, also a warning), 2 when the file, the server or the recording directory cannot be
+    used or the recording directory has no recorded session, otherwise 0.
     """
     if ctx.args:
         raise typer.BadParameter(
