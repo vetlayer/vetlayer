@@ -224,9 +224,10 @@ LEFT = {
     "type Object": tool("delete_ticket", {"type": "Object", "properties": {}}),
     "type null": tool("delete_ticket", {"type": None, "properties": {}}),
     "type of a subclass": tool("delete_ticket", {"type": StrSub("object"), "properties": {}}),
-    "no properties": tool("delete_ticket", {"type": "object"}),
     "properties null": tool("delete_ticket", {"type": "object", "properties": None}),
     "properties a list": tool("delete_ticket", {"type": "object", "properties": []}),
+    "properties a string": tool("delete_ticket", {"type": "object", "properties": "ticket_id"}),
+    "properties false": tool("delete_ticket", {"type": "object", "properties": False}),
     "properties true": tool("delete_ticket", {"type": "object", "properties": True}),
     "properties of a subclass": tool(
         "delete_ticket", {"type": "object", "properties": DictSub(ticket_id={})}
@@ -242,6 +243,48 @@ LEFT = {
     "description a number": tool("delete_ticket", schema(), description=7),
     "description a list": tool("delete_ticket", schema(), description=["Delete ticket."]),
     "description of a subclass": tool("delete_ticket", schema(), description=StrSub("Delete.")),
+}
+
+
+def bare(**more: object) -> dict:
+    """The entry of a guarded tool whose object schema has no `properties`."""
+    return tool("delete_ticket", {"type": "object", **more})
+
+
+# A schema without `properties` that is not extended, first because another part of the rule stops
+# it, then because it names the token parameter, or may, in a place that declares nothing.
+LEFT |= {
+    **{
+        f"no properties and the key {key}": bare(**{key: {"type": "object"}}) for key in UNSAFE_KEYS
+    },
+    "no properties and no type": tool("delete_ticket", {}),
+    "no properties and a type in a list": bare(type=["object", "null"]),
+    "no properties and type string": bare(type="string"),
+    "no properties and description null": bare() | {"description": None},
+    "required has the token parameter": bare(required=["ticket_id", "confirm_token"]),
+    "required has a look-alike of it": bare(required=["Confirm_Token"]),
+    "required is no list": bare(required="ticket_id"),
+    "required null": bare(required=None),
+    "required true": bare(required=True),
+    "required of a subclass": bare(required=ListSub()),
+    "required has a number": bare(required=["ticket_id", 7]),
+    "required has a str of a subclass": bare(required=[StrSub("ticket_id")]),
+    **{
+        f"{key} {what}": bare(**{key: value})
+        for key in ("dependentRequired", "dependencies")
+        for what, value in {
+            "has the token parameter as a key": {"confirm_token": ["ticket_id"]},
+            "has a look-alike of it as a key": {"Confirm_Token": []},
+            "has the token parameter as a name": {"ticket_id": ["why", "confirm_token"]},
+            "has a look-alike of it as a name": {"a": [], "ticket_id": ["CONFIRM_TOKEN"]},
+            "is no object": ["ticket_id"],
+            "null": None,
+            "has a value that is no list": {"ticket_id": "why"},
+            "has a name that is no str": {"ticket_id": [7]},
+            "has a schema": {"ticket_id": {"required": ["confirm_token"]}},
+            "has the schema true": {"ticket_id": True},
+        }.items()
+    },
 }
 
 
@@ -435,6 +478,44 @@ def test_the_sentence_follows_the_description_after_one_space_or_stands_alone(gi
         assert list(changed) == ["name", "description", "inputSchema"]
     else:
         assert list(changed) == ["name", "inputSchema", "description"]
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {},
+        {"additionalProperties": False},
+        {"required": []},
+        {"title": "Delete", "required": ["ticket_id", "token"], "$defs": {"a": {"oneOf": []}}},
+        {"dependentRequired": {"ticket_id": ["why"]}, "dependencies": {"why": ["ticket_id"]}},
+        {"dependentRequired": {}, "dependencies": {}, "x-note": "confirm_token"},
+    ],
+)
+def test_a_schema_without_properties_gets_them_last_with_the_token_parameter_alone(more):
+    made = make()
+    message = answer([READ, bare(**more) | {"description": "Delete ticket."}])
+    before = copy.deepcopy(message)
+    result = made.tool_list_answer(message)
+    assert message == before
+    assert counts(made) == (1, 0, 0)
+    changed = result["result"]["tools"][1]
+    assert changed["description"] == "Delete ticket. " + B
+    assert list(changed["inputSchema"].items()) == [
+        ("type", "object"),
+        *more.items(),
+        ("properties", {"confirm_token": TOKEN_PROPERTY}),
+    ]
+    assert made.decide(call("delete_ticket", {})).guard == "held"
+
+
+def test_the_configured_token_parameter_is_looked_for_where_no_properties_are():
+    made = make(token_param="vl_token")
+    left, given = bare(required=["VL_Token"]), bare(required=["confirm_token"])
+    result = made.tool_list_answer(answer([left, given]))
+    tools = result["result"]["tools"]
+    assert tools[0] is left
+    assert list(tools[1]["inputSchema"]["properties"]) == ["vl_token"]
+    assert counts(made) == (1, 1, 0)
 
 
 def test_required_is_never_touched_and_is_not_added():
