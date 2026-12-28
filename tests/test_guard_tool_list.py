@@ -49,6 +49,7 @@ UNSAFE_KEYS = (
     "$dynamicRef",
     "$recursiveRef",
     "extends",
+    "disallow",
 )
 
 
@@ -345,7 +346,7 @@ def test_an_entry_whose_schema_cannot_be_extended_safely_is_left_and_counted(sha
 
 def test_every_key_of_the_rule_has_its_left_shape():
     assert {f"the key {key}" for key in UNSAFE_KEYS} <= set(LEFT)
-    assert len(UNSAFE_KEYS) == 18
+    assert len(UNSAFE_KEYS) == 19
 
 
 def test_an_unsafe_key_below_the_top_level_is_not_looked_at():
@@ -355,6 +356,7 @@ def test_an_unsafe_key_below_the_top_level_is_not_looked_at():
         kind={"enum": [1]},
         size={"const": 1},
         part={"$dynamicRef": "#part", "$recursiveRef": "#", "extends": {"type": "string"}},
+        note={"disallow": "integer"},
     )
     result = made.tool_list_answer(answer([tool("delete_ticket", nested)]))
     assert result is not None
@@ -677,3 +679,10 @@ def test_a_token_is_never_part_of_a_tool_list():
     made.decide(call("delete_ticket", {"ticket_id": 7}))
     result = made.tool_list_answer(answer([copy.deepcopy(DELETE)]))
     assert tokens.token(0) not in json.dumps(result)
+
+
+def test_the_docstring_names_every_key_of_the_rule_in_the_order_of_the_rule():
+    text = " ".join(Guard.tool_list_answer.__doc__.split())
+    places = [text.find(f"`{key}`") for key in UNSAFE_KEYS]
+    assert -1 not in places and places == sorted(places)
+    assert guard_module._UNSAFE_SCHEMA_KEYS == UNSAFE_KEYS
