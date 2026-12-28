@@ -27,7 +27,7 @@ from http_guard_support import (
 from http_proxy_support import forms
 from test_proxy_http_guard_refusals import SENTENCES, internal, together
 
-from vetlayer.guard import REFUSALS
+from vetlayer.guard import REFUSALS, Guard
 from vetlayer.proxy import http_guard
 
 PREFIX = "vetlayer-confirm:"
@@ -67,19 +67,20 @@ def test_the_state_of_a_form_is_no_confirmation_token():
         assert shop.shop.ran == []
 
 
-def test_the_token_of_the_guard_is_in_no_byte_the_client_gets_with_a_form():
+def test_the_token_of_the_guard_is_in_no_byte_the_client_gets_with_a_form(monkeypatch):
+    tokens = []
+    real = Guard._issue
+    monkeypatch.setattr(Guard, "_issue", lambda guard: tokens.append(made := real(guard)) or made)
     with rig() as shop:
         got = []
         for answer in (YES, {"action": "decline"}, {"action": "accept", "content": {}}):
             first = shop.send(FORM_CALL)
             got.append(first)
             got.append(shop.send(with_answer(FORM_CALL, state_of(first), answer)))
-        states = {state_of(answer).removeprefix(PREFIX) for answer in got[::2]}
-        kept = [made for made in shop.secrets.made if made not in states]
-        assert len(states) == 3 and len(kept) == 3, "the state and the token are one secret"
-        for answer in got:
-            told = answer.body + repr(answer.headers).encode()
-            assert not any(form in told for token in kept for form in forms(token))
+    assert len(tokens) == 4, "one for each form, and the one of the look before the question"
+    for answer in got:
+        told = answer.body + repr(answer.headers).encode()
+        assert not any(form in told for token in tokens for form in forms(token))
 
 
 # What the client is asked

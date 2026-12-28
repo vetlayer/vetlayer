@@ -644,8 +644,13 @@ class HttpGuard:
         return self._carried_out(headers, decision)
 
     def _carried_out(self, headers: Headers, decision: Decision) -> Forward | Reply:
-        """What the guard decided about a guarded call."""
-        return self._refused(decision)
+        """What the guard decided about a guarded call: only its confirmation goes to the server,
+        as the bytes the guard made."""
+        if decision.kind != "rewrite":
+            return self._refused(decision)
+        if decision.guard != "confirmed" or type(decision.line) is not bytes:
+            raise _Failed
+        return Forward(decision.line, headers)
 
     def _ask_with_a_form(self, message: dict[str, Any], tool: str, caller: _Caller) -> Reply:
         """Ask the person about the call the guard has just held, in place of giving the client
