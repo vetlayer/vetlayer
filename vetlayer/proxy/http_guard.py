@@ -17,10 +17,13 @@ something else, a header name that is another one when `_` is read as `-`.
 **The caller** is the one `Authorization` value, or else the one `Mcp-Session-Id`, as a keyed hash;
 the key is made at start and neither leaves the memory. Each caller has a `Guard` of its own. It is
 made when the first call is to be held, and only after the server has accepted the caller, which it
-is asked with the headers of that call: the only request the layer makes by itself. A message that
-is no guarded call goes to the caller's `Guard` when there is one, because presenting a token spends
-it. Else it goes to one that is made for this message alone and forgotten, so that nobody waits for
-the message of another caller. Whatever either would hold or confirm is refused.
+is asked with the headers of that call: the only request the layer makes by itself. For a guarded
+call with neither value the server is asked too, because its 401 or 403 is what makes a client sign
+in; whatever else it says, the call is refused and nothing is kept.
+
+A message that is no guarded call goes to the caller's `Guard` when there is one, because presenting
+a token spends it. Else it goes to one that is made for this message alone and forgotten, so that
+nobody waits for the message of another caller. Whatever either would hold or confirm is refused.
 
 **Turns.** Decisions run in threads, away from the event loop, and one at a time for each caller. A
 client that leaves while it waits for its turn gives it up; once the decision runs, the turn ends
@@ -488,12 +491,14 @@ class _Turn:
 
 @dataclass(frozen=True)
 class _Unasked:
-    """A guarded call of a caller that the server was not asked about yet."""
+    """A guarded call of a caller that the server was not asked about yet. With `nobody` there is
+    none to hold it for, and only a refusal of the server is of use."""
 
     message: dict[str, Any] = field(repr=False)
     tool: str
     method: str
     question: bytes = field(repr=False)
+    nobody: bool = False
 
 
 class HttpGuard:
@@ -549,10 +554,14 @@ class HttpGuard:
         found = await self._in_turn(who, partial(self._read, headers, body, who))
         if type(found) is not _Unasked:
             return found
+        if found.nobody:
+            refused = _refusal(found.message, SENTENCES["anonymous"])
+            return await self._ask_the_server(headers, found, ask, refused) or refused
         refused = _refusal(found.message, SENTENCES["full"])
         if not (who.key in self._callers or self._has_room()):
             return refused
-        answer = await self._ask_the_server(headers, found, ask)
+        unaccepted = _refusal(found.message, SENTENCES["not_accepted"])
+        answer = await self._ask_the_server(headers, found, ask, unaccepted)
         if answer is not None:
             return answer
         call = partial(self._call, headers, found.message, found.tool)
@@ -611,8 +620,11 @@ class HttpGuard:
     def _hash(self, label: bytes, value: bytes) -> bytes:
         return hmac.digest(self._key, label + b"\0" + value, "sha256")
 
-    async def _ask_the_server(self, headers: Headers, found: _Unasked, ask: Ask) -> Reply | None:
-        """None when the server accepts the caller, else what the client gets."""
+    async def _ask_the_server(
+        self, headers: Headers, found: _Unasked, ask: Ask, refused: Reply
+    ) -> Reply | None:
+        """None when the server accepts the caller, else what the client gets: the server's own
+        answer when that says what to do about it, or `refused`."""
         sent = [
             (name, found.method.encode() if name.lower() == _METHOD else value)
             for name, value in headers
@@ -622,12 +634,12 @@ class HttpGuard:
             async with asyncio.timeout(self.limits.ask):
                 status, answer = await ask(sent, found.question)
         except Exception:
-            return _refusal(found.message, SENTENCES["not_accepted"])
+            return refused
         if 200 <= status <= 299:
             return None
         if status in (401, 403):
             return answer
-        return _refusal(found.message, SENTENCES["not_accepted"])
+        return refused
 
     def _has_room(self) -> bool:
         """There is room for one more caller, after those that can go have gone when there was
@@ -714,6 +726,8 @@ class HttpGuard:
         tool = _guarded_tool(self.config, message)
         if tool is None:
             return self._other(headers, body, message, who, caller)
+        if who.unclear == "anonymous":
+            return _Unasked(message, tool, *_question(message), nobody=True)
         if who.unclear is not None:
             return _refusal(message, SENTENCES[who.unclear])
         if not self._params_fit(headers, message, tool):

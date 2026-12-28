@@ -365,11 +365,16 @@ def test_a_parameter_header_of_a_tool_that_was_never_listed_is_refused(headers):
 # Who is calling
 
 
-def test_a_call_of_nobody_is_refused_and_the_server_is_not_asked():
+NOBODY = [[], ["Authorization:"], ["Mcp-Session-Id:"], ["Cookie: sid=1"]]
+
+
+@pytest.mark.parametrize("message", [call(), call(_meta=FORMS)], ids=["token", "form"])
+def test_a_call_of_nobody_is_refused_also_when_the_server_accepts_it(message):
     with rig() as shop:
-        for headers in ([], ["Authorization:"], ["Mcp-Session-Id:"], ["Cookie: sid=1"]):
-            assert text_of(shop.send(call(), *headers, who=None)) == SENTENCES["anonymous"]
-        assert shop.upstream.requests == []
+        for headers in NOBODY:
+            assert text_of(shop.send(message, *headers, who=None)) == SENTENCES["anonymous"]
+        assert len(shop.shop.questions) == len(NOBODY) and shop.shop.ran == []
+        assert not shop.guard._callers and shop.secrets.made == []
 
 
 @pytest.mark.parametrize(
@@ -515,22 +520,22 @@ def test_a_refusal_of_the_server_that_is_too_long_is_a_502():
         assert shop.shop.ran == []
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        reply("500 Internal Server Error", body=b"zq"),
-        reply("302 Found", "Location: /mcp"),
-        reply("307 Temporary Redirect", "Location: /mcp"),
-        reply("400 Bad Request"),
-        reply("404 Not Found"),
-        reply("429 Too Many Requests"),
-        b"",
-        b"HTTP/1.1 ",
-        b"zq\r\n\r\n",
-        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 99\r\n\r\nx",
-        b"HTTP/1.1 777 What\r\nContent-Length: 0\r\n\r\n",
-    ],
-)
+NOT_ACCEPTED = [
+    reply("500 Internal Server Error", body=b"zq"),
+    reply("302 Found", "Location: /mcp"),
+    reply("307 Temporary Redirect", "Location: /mcp"),
+    reply("400 Bad Request"),
+    reply("404 Not Found"),
+    reply("429 Too Many Requests"),
+    b"",
+    b"HTTP/1.1 ",
+    b"zq\r\n\r\n",
+    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 99\r\n\r\nx",
+    b"HTTP/1.1 777 What\r\nContent-Length: 0\r\n\r\n",
+]
+
+
+@pytest.mark.parametrize("answer", NOT_ACCEPTED)
 def test_a_caller_the_server_does_not_accept_is_refused(answer):
     with rig() as shop:
         shop.shop.question = answer
@@ -538,6 +543,39 @@ def test_a_caller_the_server_does_not_accept_is_refused(answer):
         shop.shop.question = None
         shop.hold()
         assert len(shop.shop.questions) == 2, "a refused caller was remembered"
+        assert shop.shop.ran == []
+
+
+@pytest.mark.parametrize("answer", [*NOT_ACCEPTED, reply("202 Accepted")])
+def test_a_call_of_nobody_that_the_server_does_not_refuse_gets_the_layers_sentence(answer):
+    with rig() as shop:
+        shop.shop.question = answer
+        assert text_of(shop.send(call(), who=None)) == SENTENCES["anonymous"]
+        assert len(shop.shop.questions) == 1 and shop.shop.ran == []
+        assert not shop.guard._callers and shop.secrets.made == []
+
+
+@pytest.mark.parametrize("status", ["401 Unauthorized", "403 Forbidden"])
+def test_a_call_of_nobody_gets_the_servers_refusal_so_that_it_can_sign_in(status):
+    challenge = 'WWW-Authenticate: Bearer resource_metadata="x"'
+    with rig(limits={"callers": 1}) as shop:
+        shop.hold()  # a full table is no reason not to ask: nobody gets a row in it
+        shop.shop.question = reply(status, JSON, challenge, body=b'{"error":"zq"}')
+        for headers in NOBODY:
+            answer = shop.send(call(), *headers, who=None)
+            assert (answer.status, answer.body) == (int(status[:3]), b'{"error":"zq"}')
+            assert answer.all("www-authenticate") == ['Bearer resource_metadata="x"']
+        assert len(shop.shop.questions) == 1 + len(NOBODY) and shop.shop.ran == []
+        assert len(shop.guard._callers) == 1
+
+
+def test_the_question_for_nobody_has_nothing_of_the_call():
+    with rig() as shop:
+        token, state = shop.hold(), "vetlayer-confirm:zqstate"
+        for message in (with_token(call(), token), call(requestState=state)):
+            assert text_of(shop.send(message, who=None)) == SENTENCES["anonymous"]
+        asked = [seen.body for seen in shop.shop.questions[1:]]
+        assert [json.loads(body)["method"] for body in asked] == ["ping", "ping"]
         assert shop.shop.ran == []
 
 
@@ -551,7 +589,8 @@ def test_a_server_that_does_not_answer_the_question_in_time(begins):
 
         shop.shop.question = silent
         assert text_of(shop.send(call())) == SENTENCES["not_accepted"]
-        assert shop.shop.ran == []
+        assert text_of(shop.send(call(), who=None)) == SENTENCES["anonymous"]
+        assert len(shop.shop.questions) == 2 and shop.shop.ran == []
 
 
 def test_a_server_that_cannot_be_reached():

@@ -337,7 +337,8 @@ def test_the_command_guards(tmp_path, anonymous):
             told = ask(proxy.port, data).body.decode()
             assert proxy.stop() == 143 and proxy.quiet
         assert ("VetLayer is holding this call" in told) == anonymous
-        assert [b"tools/call" in seen.body for seen in upstream.requests] == [False] * anonymous
+        # The one request is the layer's own question.
+        assert [b"tools/call" in seen.body for seen in upstream.requests] == [False]
 
 
 @pytest.mark.parametrize(("text", "total"), [("", None), ("max_total_mb = 3\n", 3 * 1024 * 1024)])
