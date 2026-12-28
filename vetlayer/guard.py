@@ -697,13 +697,12 @@ def changes_objects(value: object) -> bool:
             continue
         seen.add(id(item))
         if type(item) is dict:
-            for key, inner in item.items():
-                if key in _CHANGING_KEYS:
-                    return True
-                if key == "constructor" and type(inner) is dict and "prototype" in inner:
-                    return True
-                if type(inner) in _CONTAINERS:
-                    stack.append(inner)
+            if not _CHANGING_KEYS.isdisjoint(item):
+                return True
+            inner = item.get("constructor")
+            if type(inner) is dict and "prototype" in inner:
+                return True
+            stack.extend(inner for inner in item.values() if type(inner) in _CONTAINERS)
         elif type(item) is list:
             stack.extend(inner for inner in item if type(inner) in _CONTAINERS)
     return False

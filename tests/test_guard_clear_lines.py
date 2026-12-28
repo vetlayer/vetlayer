@@ -316,6 +316,20 @@ def test_a_changing_key_in_a_batch_is_dropped(key):
     assert made.dropped == 3
 
 
+def test_a_changing_key_is_named_before_a_look_alike_and_before_the_form():
+    """The order of the rows: a changing key, then a look-alike key or method, then the form."""
+    made = make()
+    both = {**PING, "Method": "tools/call", "params": {"__proto__": {}}}
+    assert_refused_with_an_error(made.decide(both), "unsafe_key", 2)
+    method = {**PING, "method": "Tools/Call", "<<": {}}
+    assert_refused_with_an_error(made.decide(method), "unsafe_key", 2)
+    assert_dropped(
+        made.decide({"jsonrpc": "2.0", "id": 1, "ID": 2, "json_class": "A"}), "unsafe_key"
+    )
+    assert_dropped(made.decide({"jsonrpc": "2.0", "id": 1, "ID": 2}), "lookalike")
+    assert_dropped(made.decide({"jsonrpc": "2.0", "method": ["x"], "Params": {}}), "lookalike")
+
+
 def test_a_changing_key_on_an_object_that_is_not_a_message_is_that_key():
     made = make()
     assert_dropped(made.decide({"jsonrpc": "2.0", "id": 1, "<<": {"id": 2}}), "unsafe_key")
