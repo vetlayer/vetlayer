@@ -5,6 +5,7 @@ import math
 import os
 import re
 from collections import Counter
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -27,6 +28,7 @@ from vetlayer.playbook import (
     load_playbook,
     standing_text,
 )
+from vetlayer.proxy import http as proxy_http
 from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
 from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
@@ -639,8 +641,8 @@ def scan(
     typer.echo(f"{counts.total()} servers: {tally} ({len(results)} in this run)")
 
 
-def _refuse(key: str) -> typer.Exit:
-    typer.echo(proxy_stdio.DIAGNOSTICS[key], err=True)
+def _refuse(key: str, sentences: Mapping[str, str] = proxy_stdio.DIAGNOSTICS) -> typer.Exit:
+    typer.echo(sentences[key], err=True)
     return typer.Exit(2)
 
 
@@ -673,6 +675,37 @@ def _open(descriptor: int) -> bool:
     except OSError:
         return False
     return True
+
+
+def _over_http(
+    upstream_url: list[str],
+    listen: list[str],
+    rewrite_host: bool,
+    allow_origin: list[str],
+    max_body_mb: list[str],
+    where: Path,
+    require_guard: bool,
+) -> typer.Exit:
+    """The HTTP form of `proxy`, after its usage is checked; a config that asks for a guard, or
+    `--require-guard`, never gets a relay without one."""
+    try:
+        config = load_config(where)
+    except ConfigError as exc:
+        typer.echo(str(exc), err=True)
+        return typer.Exit(2)
+    try:
+        if config.guard is not None or require_guard:
+            raise proxy_http.StartRefused("guard")
+        settings = proxy_http.read_settings(
+            upstream_url[0],
+            listen[0],
+            rewrite_host=rewrite_host,
+            allow_origin=allow_origin,
+            **({"max_body_mb": max_body_mb[0]} if max_body_mb else {}),
+        )
+        return typer.Exit(proxy_http.relay_http(settings))
+    except proxy_http.StartRefused as exc:
+        return _refuse(exc.key, proxy_http.DIAGNOSTICS)
 
 
 @app.command(
@@ -709,6 +742,35 @@ def proxy(
             help="Refuse to start unless PATH/config.toml lists a guarded tool.",
         ),
     ] = False,
+    # The HTTP form, hidden too. Each value is read as text, so that a refusal of click, which
+    # repeats the value, is never printed.
+    upstream_url: Annotated[
+        list[str] | None,
+        typer.Option("--upstream-url", metavar="URL", hidden=True, help="The MCP server's URL."),
+    ] = None,
+    listen: Annotated[
+        list[str] | None,
+        typer.Option("--listen", metavar="IP:PORT", hidden=True, help="Where to listen."),
+    ] = None,
+    rewrite_host: Annotated[
+        bool,
+        typer.Option("--rewrite-host", hidden=True, help="Send the host of URL as Host."),
+    ] = False,
+    allow_origin: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allow-origin",
+            metavar="ORIGIN",
+            hidden=True,
+            help="An origin a request may name besides this machine's own.",
+        ),
+    ] = None,
+    max_body_mb: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--max-body-mb", metavar="N", hidden=True, help="The cap on a request's body."
+        ),
+    ] = None,
 ) -> None:
     """Relay an MCP stdio session between the client and COMMAND, recording it."""
     # No refusal below repeats a word of the command line: any word may carry a credential,
@@ -716,6 +778,17 @@ def proxy(
     try:
         if os.name != "posix":
             raise _refuse("not_posix")
+        over_http = bool(upstream_url or listen or rewrite_host or allow_origin or max_body_mb)
+        if over_http and (
+            stdio
+            or len(upstream_url or []) != 1
+            or len(listen or []) != 1
+            or len(max_body_mb or []) > 1
+            or len(directory or []) > 1
+            or ctx.args
+            or directory == [""]
+        ):
+            raise _refuse("usage", proxy_http.DIAGNOSTICS)
         if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
         # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`.
@@ -725,6 +798,16 @@ def proxy(
         if stdio and _swallowed(_command_words(stdio[0])):
             raise _refuse("require_guard_in_stdio")
         where = Path(directory[0]) if directory else Path(".vetlayer")
+        if over_http:
+            raise _over_http(
+                upstream_url,
+                listen,
+                rewrite_host,
+                allow_origin or [],
+                max_body_mb or [],
+                where,
+                require_guard,
+            )
         # The config is read before the upstream is started and before anything is recorded,
         # and a config the proxy cannot honour stops it even when --stdio is given. A file with
         # a [guard] table gives `config.guard`, and the relay below then guards the session.

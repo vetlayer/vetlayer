@@ -1,0 +1,350 @@
+"""Helpers for the tests of `vetlayer proxy` over HTTP: a scripted server, a raw client, and the
+layer between them, as the command or inside this process.
+
+Everything is on `127.0.0.1`, on ports the system picks. The server and the client work on
+sockets, so a test sees the bytes that were sent and not what a library made of them. Every wait
+has a bound.
+"""
+
+import base64
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from http.client import HTTPException, HTTPResponse
+from pathlib import Path
+from urllib.parse import quote
+
+WAIT = 120.0
+
+HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+}
+
+Headers = list[tuple[str, str]]
+
+
+@dataclass
+class Seen:
+    """One request as a server got it: the line, the headers in order, and the body."""
+
+    method: str
+    target: str
+    headers: Headers
+    body: bytes
+
+    def all(self, name: str) -> list[str]:
+        return [value for key, value in self.headers if key.lower() == name]
+
+    def names(self) -> list[str]:
+        return [key.lower() for key, _ in self.headers]
+
+
+def _read_request(stream) -> Seen | None:
+    line = stream.readline()
+    if not line.strip():
+        return None
+    method, target, _ = line.decode("latin-1").rstrip("\r\n").split(" ", 2)
+    headers: Headers = []
+    while (raw := stream.readline()) not in (b"\r\n", b"\n", b""):
+        name, _, value = raw.decode("latin-1").rstrip("\r\n").partition(":")
+        headers.append((name, value.strip()))
+    seen = Seen(method, target, headers, b"")
+    if seen.all("transfer-encoding"):
+        while size := int(stream.readline(), 16):
+            seen.body += stream.read(size)
+            stream.readline()
+        stream.readline()
+    elif lengths := seen.all("content-length"):
+        seen.body = stream.read(int(lengths[0]))
+    return seen
+
+
+class Server:
+    """A loopback server that hands each request to `answer(seen, connection)`, which writes the
+    whole answer itself, bytes as it likes; the connection is then closed. `requests` holds what
+    came, and `connections` how many connections were accepted."""
+
+    def __init__(self, answer: Callable[[Seen, socket.socket], None]) -> None:
+        self.answer = answer
+        self.requests: list[Seen] = []
+        self.connections = 0
+        self.stopping = threading.Event()
+        self._listener = socket.create_server(("127.0.0.1", 0), backlog=64)
+        self.port = self._listener.getsockname()[1]
+        self._thread = threading.Thread(target=self._accept, daemon=True)
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/mcp"
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                connection, _ = self._listener.accept()
+            except OSError:
+                return
+            if self.stopping.is_set():
+                connection.close()
+                return
+            self.connections += 1
+            threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
+
+    def _serve(self, connection: socket.socket) -> None:
+        with connection, connection.makefile("rb") as stream:
+            connection.settimeout(WAIT)
+            try:
+                seen = _read_request(stream)
+                if seen is not None:
+                    self.requests.append(seen)
+                    self.answer(seen, connection)
+            except (OSError, ValueError):
+                pass
+
+    def stop(self) -> None:
+        self.stopping.set()
+        with socket.socket() as wake:  # `accept` is not ended by closing the socket under it
+            wake.connect_ex(("127.0.0.1", self.port))
+        self._thread.join(WAIT)
+        self._listener.close()
+
+
+@contextmanager
+def server(answer: Callable[[Seen, socket.socket], None]) -> Iterator[Server]:
+    running = Server(answer)
+    try:
+        yield running
+    finally:
+        running.stop()
+
+
+def reply(status: str, *headers: str, body: bytes = b"", length: bool = True) -> bytes:
+    """A whole answer: `status` is the code and the reason, each header a line."""
+    lines = [f"HTTP/1.1 {status}", *headers]
+    if length:
+        lines.append(f"Content-Length: {len(body)}")
+    return "\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + body
+
+
+def always(answer: bytes) -> Callable[[Seen, socket.socket], None]:
+    return lambda seen, connection: connection.sendall(answer)
+
+
+OK = reply("200 OK", "Content-Type: application/json", body=b'{"ok":true}')
+
+
+def chunk(data: bytes) -> bytes:
+    return f"{len(data):x}\r\n".encode() + data + b"\r\n"
+
+
+STREAM_HEAD = (
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+)
+LAST_CHUNK = b"0\r\n\r\n"
+
+
+def closed_by_peer(connection: socket.socket) -> bool:
+    """Wait for the other side to go; False when it is still there after `WAIT`."""
+    connection.settimeout(WAIT)
+    try:
+        while connection.recv(65536):
+            pass
+    except TimeoutError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+# The client
+
+
+@dataclass
+class Answer:
+    """What a client got. `whole` is false when the body broke off."""
+
+    status: int
+    headers: Headers
+    body: bytes
+    whole: bool = True
+
+    def all(self, name: str) -> list[str]:
+        return [value for key, value in self.headers if key.lower() == name]
+
+
+def request(
+    method: str, target: str, *headers: str, body: bytes = b"", host: str = "bikeshop.example"
+) -> bytes:
+    """The bytes of a request with exactly these headers after `Host`. A body gets no length
+    unless `headers` has one."""
+    lines = [f"{method} {target} HTTP/1.1", f"Host: {host}", *headers]
+    return "\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + body
+
+
+def post(target: str, *headers: str, body: bytes = b"{}") -> bytes:
+    return request("POST", target, *headers, f"Content-Length: {len(body)}", body=body)
+
+
+@contextmanager
+def sent(port: int, data: bytes) -> Iterator[socket.socket]:
+    """A connection on which `data` was sent and nothing was read."""
+    with socket.create_connection(("127.0.0.1", port), timeout=WAIT) as connection:
+        connection.sendall(data)
+        yield connection
+
+
+def read_answer(connection: socket.socket, method: str = "GET") -> Answer:
+    answer = HTTPResponse(connection, method=method)
+    answer.begin()
+    headers = answer.getheaders()
+    body = bytearray()
+    try:
+        while part := answer.read1(65536):
+            body += part
+        # `read1` tells a body cut short of its length, or of its last chunk, as its end.
+        whole = answer.isclosed()
+    except (HTTPException, OSError):
+        whole = False
+    if answer.length:
+        whole = False
+    return Answer(answer.status, headers, bytes(body), whole)
+
+
+def ask(port: int, data: bytes) -> Answer:
+    with sent(port, data) as connection:
+        return read_answer(connection, data.split(b" ", 1)[0].decode())
+
+
+def end_to_end(headers: Headers, *also: str) -> Headers:
+    """The headers, names in small letters, without those that belong to one connection."""
+    left_out = HOP_BY_HOP | set(also)
+    return [(name.lower(), value) for name, value in headers if name.lower() not in left_out]
+
+
+# The layer as the command
+
+LISTENING = re.compile(rb"vetlayer proxy: listening on port (\d+)\.\n")
+
+
+@dataclass
+class Command:
+    process: subprocess.Popen
+    port: int = 0
+    err: bytearray = field(default_factory=bytearray)
+    out: bytearray = field(default_factory=bytearray)
+    readers: list[threading.Thread] = field(default_factory=list)
+
+    @property
+    def quiet(self) -> bool:
+        """Whether the command printed nothing but the line that says where it listens."""
+        return not self.out and LISTENING.fullmatch(bytes(self.err)) is not None
+
+    def stop(self, number: int = signal.SIGTERM) -> int:
+        """End the command with a signal; its exit code. All it printed is then in `out`, `err`."""
+        if self.process.poll() is None:
+            self.process.send_signal(number)
+        code = self.process.wait(WAIT)
+        for reader in self.readers:
+            reader.join(WAIT)
+        return code
+
+
+def _keep(stream, into: bytearray, ready: threading.Event | None = None) -> None:
+    while line := stream.readline():
+        into += line
+        if ready is not None and LISTENING.search(into):
+            ready.set()
+    if ready is not None:
+        ready.set()
+
+
+def command_words(url: str, directory: Path, *more: str, listen: str = "127.0.0.1:0") -> list[str]:
+    words = [sys.executable, "-m", "vetlayer", "proxy", "--upstream-url", url]
+    return [*words, "--listen", listen, "--dir", str(directory), *more]
+
+
+@contextmanager
+def command(url: str, directory: Path, *more: str, **options) -> Iterator[Command]:
+    """`vetlayer proxy` in front of `url`, running and listening; ended when the block ends."""
+    listen = options.pop("listen", "127.0.0.1:0")
+    process = subprocess.Popen(
+        command_words(url, directory, *more, listen=listen),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **options,
+    )
+    running = Command(process)
+    ready = threading.Event()
+    try:
+        for args in ((process.stderr, running.err, ready), (process.stdout, running.out)):
+            reader = threading.Thread(target=_keep, args=args, daemon=True)
+            reader.start()
+            running.readers.append(reader)
+        assert ready.wait(WAIT), "the command printed no line in time"
+        found = LISTENING.search(running.err)
+        assert found, f"the command did not listen: {bytes(running.err)!r}"
+        running.port = int(found.group(1))
+        yield running
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(WAIT)
+        for reader in running.readers:
+            reader.join(WAIT)
+        process.stdout.close()
+        process.stderr.close()
+
+
+# The layer inside this process, for a test that lowers a limit or reads the log
+
+
+@contextmanager
+def layer(url: str, *, listen: str = "127.0.0.1:0", **changed) -> Iterator[int]:
+    """The port of a layer in front of `url`. `changed` names what differs from the defaults: a
+    field of `Limits`, or an option of the command."""
+    from vetlayer.proxy import http
+
+    limits = {name: changed.pop(name) for name in list(changed) if hasattr(http.Limits(), name)}
+    settings = http.read_settings(url, listen, **changed)
+    proxy = http.HttpProxy(replace(settings, limits=replace(settings.limits, **limits)))
+    port = proxy.bind()
+    thread = threading.Thread(target=proxy.run)
+    thread.start()
+    try:
+        yield port
+    finally:
+        proxy.stop()
+        thread.join(WAIT)
+        assert not thread.is_alive(), "the layer did not stop"
+
+
+# Looking for a value that must not be there
+
+
+def forms(value: str) -> set[bytes]:
+    """`value` as it is, percent-encoded, and as the middle of any base64 text that holds it."""
+    raw = value.encode()
+    found = {raw, quote(value, safe="").encode(), quote(value, safe="").lower().encode()}
+    found.add("".join(f"%{byte:02X}" for byte in raw).encode())
+    found.add("".join(f"%{byte:02x}" for byte in raw).encode())
+    for offset in range(3):
+        # The characters at both ends also depend on the bytes around the value.
+        start = [0, 2, 3][offset]
+        whole = (offset + len(raw)) * 8 // 6
+        for encode in (base64.b64encode, base64.urlsafe_b64encode):
+            found.add(encode(b"\0" * offset + raw)[start:whole])
+    return found
