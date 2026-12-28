@@ -176,8 +176,9 @@ The doors:
 
    The text is `error.message` when that is a string, or, for a result with `isError`, the `text`
    of its content blocks of type `text`, each on its own: no word and no name spans two blocks. No
-   text has 0 words and names nothing. `structuredContent`, `error.data` and other blocks are not
-   read.
+   text has 0 words and names nothing. An `error` that is not an object, or whose `message` is
+   there and is neither a string nor null, may hold text that is not read: all three are null.
+   `structuredContent`, `error.data` and other blocks are not read.
 
    A name is there when its exact characters stand in the text and are not part of a longer run of
    letters, digits and underscores. So `get_bike` is in "Call get_bike." and not in `get_bikes`,
@@ -907,6 +908,10 @@ def _text_facts(
     error: object, result: object, tools: _Names, tools_whole: bool, called: _Listed | None
 ) -> dict[str, object]:
     """What is written about the text of an error: see door 9 of the module docstring."""
+    if error is not None and not (
+        type(error) is dict and type(error.get("message")) in (str, type(None))
+    ):
+        return dict.fromkeys(("words", "names_tool", "names_param"))
     pieces, whole = _error_text(error, result)
     words = sum(len(text[:end].split()) for text, end in pieces)
 
