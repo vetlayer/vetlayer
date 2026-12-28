@@ -46,7 +46,7 @@ def fed_boom(_splitter, data) -> bool:
     return b"boom" in data
 
 
-def written_boom(_descriptor, data, _stop) -> bool:
+def written_boom(_relay, _descriptor, data) -> bool:
     return b"boom" in data
 
 
@@ -112,7 +112,7 @@ def test_a_fault_of_the_clock_is_a_loss_when_it_ends_the_thread(tmp_path, monkey
 
 def test_a_fault_of_the_write_is_told_after_the_line_it_was_for(tmp_path, monkeypatch, fault):
     """The line was handed over before the write; those after it were read and not decided."""
-    raises(monkeypatch, stdio, "_write_all", fault, written_boom)
+    raises(monkeypatch, stdio._Relay, "_to_child", fault, written_boom)
     with Session(tmp_path, config()) as session:
         data = BOOM + line(ping(6)) + line(ping(7))
         told = ended_by_a_fault(session, data, 2, failures_of(fault))
@@ -134,7 +134,7 @@ def test_a_line_that_was_counted_as_lost_is_not_counted_again_when_its_write_fai
     tmp_path, monkeypatch, fault, why
 ):
     raises(monkeypatch, stdio._LineQueue, "put_nowait", why, queued_boom)
-    raises(monkeypatch, stdio, "_write_all", fault, written_boom)
+    raises(monkeypatch, stdio._Relay, "_to_child", fault, written_boom)
     failures = failures_of(fault) + (why is RuntimeError)
     with Session(tmp_path, config()) as session:
         told = ended_by_a_fault(session, BOOM, 1, failures)

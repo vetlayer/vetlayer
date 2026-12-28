@@ -440,25 +440,29 @@ def each_write_waits_for_the_peers_answer(monkeypatch) -> None:
     """
     queued: list[str] = []
     real_record = stdio._Relay._record
-    real_write = stdio._write_all
+    real_write, real_to_child = stdio._write_all, stdio._Relay._to_child
 
     def spy(self, sender, data):
         queued.append(sender)
         return real_record(self, sender, data)
 
-    def write_then_wait(descriptor, data, stop):
-        name = threading.current_thread().name
-        other = {"vetlayer-proxy-in": "server", "vetlayer-proxy-out": "client"}.get(name)
-        before = queued.count(other) if other else 0
-        result = real_write(descriptor, data, stop)
-        if other:
-            deadline = time.monotonic() + 1.0
-            while queued.count(other) == before and time.monotonic() < deadline:
-                time.sleep(0.005)
-        return result
+    def then_wait(write):
+        def write_then_wait(*args):
+            name = threading.current_thread().name
+            other = {"vetlayer-proxy-in": "server", "vetlayer-proxy-out": "client"}.get(name)
+            before = queued.count(other) if other else 0
+            result = write(*args)
+            if other:
+                deadline = time.monotonic() + 1.0
+                while queued.count(other) == before and time.monotonic() < deadline:
+                    time.sleep(0.005)
+            return result
+
+        return write_then_wait
 
     monkeypatch.setattr(stdio._Relay, "_record", spy)
-    monkeypatch.setattr(stdio, "_write_all", write_then_wait)
+    monkeypatch.setattr(stdio, "_write_all", then_wait(real_write))
+    monkeypatch.setattr(stdio._Relay, "_to_child", then_wait(real_to_child))
 
 
 def test_a_response_is_never_recorded_before_its_request(tmp_path, monkeypatch):
