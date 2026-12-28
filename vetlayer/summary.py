@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, fields, replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from vetlayer.rules import NOT_RUN, RULES, SEVERITY_ORDER, Finding
+from vetlayer.rules import NOT_RUN, RULES, SEVERITY_ORDER, Finding, r8
 from vetlayer.rules.r5 import MIN_WORDS
 from vetlayer.surface import one_line
 
@@ -95,8 +95,13 @@ R6_HEADING_REQUIRED = "Cut the required parameters"
 R6_HEADING_OBJECTS = "Give object parameters a shape"
 R6_HEADING_BOTH = "Cut the required parameters and give objects a shape"
 _R4_STEP = "{k} tools look like the same action as another tool."
-_R8_STEP = "{k} tools have kept error messages of fewer than {limit} words."
-_R8_STEP_ONE = "1 tool has kept error messages of fewer than {limit} words."
+_R8_STEP = (
+    "{k} tools have error messages of fewer than {limit} words, or that name no tool and no "
+    "parameter."
+)
+_R8_STEP_ONE = (
+    "1 tool has error messages of fewer than {limit} words, or that name no tool and no parameter."
+)
 _R12_STEP = (
     "{k} recorded sessions made more than {limit} {calls}, of the {n} read. "
     "The most in one session is {r}."
@@ -329,9 +334,9 @@ CI_COMMAND = "vetlayer lint --url https://mcp.example.com/mcp --fail-on warning"
 SENTENCE_FOUND = "{a} found something"
 SENTENCE_CLEAN = "{b} are clean"
 SENTENCE_CLEAN_ONE = "{b} is clean"
-# R8 reads the length of an error message only, so it is never called clean without saying so.
-RESULT_WORD_LENGTH = "Clean on length only"
-SENTENCE_LENGTH = "1 is clean on length only"
+# For R8 when it found nothing and could not check every error, or not every error in full.
+RESULT_WORD_AS_CHECKED = "Clean as far as checked"
+SENTENCE_AS_CHECKED = "1 is clean as far as checked"
 SENTENCE_NEEDS = "{c} need a recorded session"
 SENTENCE_NEEDS_ONE = "{c} needs a recorded session"
 SENTENCE_OTHER = "{c} need more than a tool list or recordings"
@@ -416,8 +421,8 @@ def _collect_wording() -> tuple[str, ...]:
             SENTENCE_FOUND,
             SENTENCE_CLEAN,
             SENTENCE_CLEAN_ONE,
-            RESULT_WORD_LENGTH,
-            SENTENCE_LENGTH,
+            RESULT_WORD_AS_CHECKED,
+            SENTENCE_AS_CHECKED,
             SENTENCE_NEEDS,
             SENTENCE_NEEDS_ONE,
             CLEAN_LINE,
@@ -626,7 +631,9 @@ _R2_NOTE = re.compile(
 _R2_OLD_NOTE = re.compile(r"([0-9]{1,9}) read tools? and ([0-9]{1,9}) write tools?")
 _R3_NOTE = re.compile(r"([0-9]{1,9}) tools; the budget is ([0-9]{1,9})")
 _R8_NOTE = re.compile(
-    r"([0-9]{1,9}) of ([0-9]{1,9}) kept error messages?; fewer than ([0-9]{1,9}) words"
+    r"[0-9]{1,9} of [0-9]{1,9} error messages? (?:has|have) fewer than ([0-9]{1,9}) words, "
+    r"[0-9]{1,9} of [0-9]{1,9} names? no tool and no parameter"
+    r"(?: \(not known for [0-9]{1,9} of [0-9]{1,9}\))?"
 )
 _R12_NOTE = re.compile(
     r"([0-9]{1,9}) of ([0-9]{1,9}) sessions; the most calls( passed on)? in one: ([0-9]{1,9}); "
@@ -1053,7 +1060,7 @@ def _recorded_values(rule_id: str, facts: _Facts, found: tuple[Finding, ...]) ->
         return {**numbers, "passed_on": match[3] is not None, "ok": True}
     if rule_id == "R14":
         return {"limit": int(match[4]), "ok": True}
-    return {"k": facts.ki, "limit": int(match[3]), "ok": True}
+    return {"k": facts.ki, "limit": int(match[1]), "ok": True}
 
 
 def _r6_heading(main: tuple[Finding, ...]) -> str:
@@ -1257,7 +1264,8 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     groups: list[Group] = []
     counts = {"found": 0, "clean": 0, "needs": 0, "list": 0, "unchecked": 0, "other": 0}
     clean_ids: list[str] = []
-    length_only = False
+    in_part = {r8.NOT_IN_FULL, r8.DID_NOT_SEE}
+    as_checked = False
     for title, ids in GROUPS:
         tiles: list[RuleResult] = []
         for rule_id in ids:
@@ -1269,9 +1277,9 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
                 counts["found"] += 1
             elif rule_id in ran:
                 result = "clean"
-                if rule_id == "R8":
-                    length_only = True
-                    word = RESULT_WORD_LENGTH
+                if rule_id == "R8" and recorded is not None and in_part & set(recorded.notes):
+                    as_checked = True
+                    word = RESULT_WORD_AS_CHECKED
                 else:
                     counts["clean"] += 1
                     clean_ids.append(rule_id)
@@ -1305,8 +1313,8 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     if counts["clean"]:
         row = SENTENCE_CLEAN_ONE if counts["clean"] == 1 else SENTENCE_CLEAN
         parts.append(row.format(b=counts["clean"]))
-    if length_only:
-        parts.append(SENTENCE_LENGTH)
+    if as_checked:
+        parts.append(SENTENCE_AS_CHECKED)
     for key, many, one in (
         ("needs", SENTENCE_NEEDS, SENTENCE_NEEDS_ONE),
         ("list", SENTENCE_LIST, SENTENCE_LIST_ONE),

@@ -1,8 +1,8 @@
 # bikeshop
 
-9 tools, 5 critical, 26 warnings.
+9 tools, 5 critical, 26 warnings, 2 info.
 
-9 found something, 2 are clean, 2 need more than a tool list or recordings, and 1 was not checked.
+10 found something, 2 are clean, and 2 need more than a tool list or recordings.
 
 ## Fourteen rules
 
@@ -15,7 +15,7 @@
 | [R5](https://vetlayer.dev/rules#r5) | A description says when to use the tool and when not to | Warning | 9 tools |
 | [R6](https://vetlayer.dev/rules#r6) | Six required parameters at most | Warning | 4 tools |
 | [R7](https://vetlayer.dev/rules#r7) | Enums over free strings where the set is known | Warning | 3 tools |
-| [R8](https://vetlayer.dev/rules#r8) | Errors are instructions | Not checked | - |
+| [R8](https://vetlayer.dev/rules#r8) | Errors are instructions | Info | 2 tools |
 | [R9](https://vetlayer.dev/rules#r9) | Every write proposes, then confirms, then executes | Critical | 4 tools |
 | [R10](https://vetlayer.dev/rules#r10) | The agent can never do more than the person behind it | Needs the auth configuration | - |
 | [R11](https://vetlayer.dev/rules#r11) | Writes are idempotent | Warning | 4 tools |
@@ -107,6 +107,19 @@ Warning, 3 tools
 
 Fix: Add an enum that lists the allowed values.
 
+### [R8](https://vetlayer.dev/rules#r8) Errors are instructions
+
+Info, 2 tools
+
+2 tools have error messages of fewer than 15 words, or that name no tool and no parameter.
+
+| Tool | As served | What the linter saw |
+| --- | --- | --- |
+| get\_ticket\_by\_id | “Get ticket.” | 1 of 1 error message has fewer than 15 words. |
+| \<unlisted\> | - | 1 of 1 error message has fewer than 15 words. |
+
+Fix: Make the error say what went wrong and what to do next.
+
 ### [R9](https://vetlayer.dev/rules#r9) Every write proposes, then confirms, then executes
 
 Critical, 4 tools
@@ -168,4 +181,4 @@ R2 and R3 ran and found nothing.
 
 ## Recordings
 
-R8 was not checked: no error message was kept in the recordings. A recording keeps only the message of a protocol error, of at most 256 characters, and only with error.message on the keep list of config.toml.
+R8 could not check every error in full: for some, the recordings do not say how many words the message has, or whether it names a tool or a parameter.

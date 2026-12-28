@@ -128,7 +128,7 @@ def test_a_sessions_folder_that_cannot_be_listed_is_the_fixed_refusal(recordings
         raise PermissionError("secret path")
         yield
 
-    monkeypatch.setattr("vetlayer.recorded.error_words", broken)
+    monkeypatch.setattr("vetlayer.recorded.error_facts", broken)
     result = lint(recordings)
     assert result.exit_code == 2 and result.stdout == ""
     assert result.stderr == f"vetlayer: {CANNOT_READ}\n"

@@ -2,6 +2,7 @@
 
 import itertools
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,31 @@ from typing import Any
 from vetlayer.record import Allowlist, Recorder
 
 SALT = bytes(range(16, 48))
+FACTS = ("words", "names_tool", "names_param")  # what is written about the text of an error
 START = datetime(2026, 3, 4, 5, 6, 7, 8000, tzinfo=UTC)
+
+
+def rewrite_errors(path: Path, change: Callable[[dict[str, Any]], object]) -> None:
+    """The session file `path` with `change` applied to the `error` of each event that has one."""
+    lines = []
+    for line in path.read_text("utf-8").splitlines():
+        event = json.loads(line)
+        if isinstance(event.get("error"), dict):
+            change(event["error"])
+        lines.append(json.dumps(event))
+    path.write_text("\n".join(lines) + "\n", "utf-8")
+
+
+def without_facts(directory: Path) -> None:
+    """The recordings in `directory` as a recorder that writes no facts about an error text
+    leaves them."""
+
+    def change(error: dict[str, Any]) -> None:
+        for key in FACTS:
+            error.pop(key, None)
+
+    for path in (directory / "sessions").glob("*.jsonl"):
+        rewrite_errors(path, change)
 
 
 class Clock:
