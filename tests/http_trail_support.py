@@ -38,9 +38,13 @@ def answer(number: Any = 1, **result: Any) -> bytes:
     return json.dumps({"jsonrpc": "2.0", "id": number, "result": result}).encode()
 
 
-def refusal(number: Any = 1) -> bytes:
-    error = {"code": -32600, "message": "zq-refused"}
+def failure(number: Any, code: int) -> bytes:
+    error = {"code": code, "message": "zq-refused"}
     return json.dumps({"jsonrpc": "2.0", "id": number, "error": error}).encode()
+
+
+def refusal(number: Any = 1) -> bytes:
+    return failure(number, -32600)
 
 
 NOTICE = b'{"jsonrpc":"2.0","method":"notifications/message","params":{}}'

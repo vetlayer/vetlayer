@@ -3,6 +3,7 @@ what the relay hands it."""
 
 import json
 import threading
+from contextlib import closing
 
 import pytest
 from http_trail_support import (
@@ -11,6 +12,7 @@ from http_trail_support import (
     answer,
     desk,
     event,
+    failure,
     message,
     ping,
     pong,
@@ -20,6 +22,7 @@ from http_trail_support import (
 from proxy_support import wait_until
 from recording import Mono
 
+from vetlayer.index import open_index, reindex
 from vetlayer.proxy import http_trail
 from vetlayer.record import Recorder
 
@@ -94,16 +97,94 @@ def test_requests_with_neither_share_one_recording_that_says_so(tmp_path):
         assert at.files()[0][0]["shared"] is True
 
 
-def test_in_a_shared_recording_an_id_that_two_use_at_once_is_not_paired(tmp_path):
+# Clients that share a recording
+
+
+def test_an_id_that_two_use_at_once_is_paired_rightly_in_the_file_and_in_the_index(tmp_path):
+    def call(name: str) -> bytes:
+        return message(1, "tools/call", name=name, arguments={})
+
     with desk(tmp_path) as at:
-        one, two = at.begin(message(1)), at.begin(message(1))
-        for exchange in (one, two):
+        at.list_tools(0)
+        tools = ("get_bike", "search_tickets", "get_bike")
+        begun = [at.begin(call(name)) for name in tools]
+        for exchange in begun:
             exchange.answered(200, "json")
-        for exchange in (one, two):
-            exchange.part(answer(1))
-            exchange.ended(whole=True)
-        unpaired = ("response", "server", 1, "ambiguous")
-        assert at.said() == [[ping(1), ping(1), unpaired, unpaired]]
+        for number in (2, 0, 1):
+            begun[number].part(failure(1, number))
+            begun[number].ended(whole=True)
+        at.trail.close()
+        events = at.files()[0]
+    answers = [e for e in events if e["kind"] == "response"][1:]
+    told = [(e["id"], e["tool"], e["error"]["code"]) for e in answers]
+    assert told == [("#1", "get_bike", 2), (1, "get_bike", 0), ("#0", "search_tickets", 1)]
+    reindex(tmp_path)
+    with closing(open_index(tmp_path / "index.db")) as connection:
+        rows = connection.execute("SELECT tool, error_code FROM calls ORDER BY seq").fetchall()
+        sessions = connection.execute("SELECT unpaired, pairing_stopped_client FROM sessions")
+        assert [tuple(row) for row in sessions] == [(0, None)]
+    assert [tuple(row) for row in rows] == list(zip(tools, range(3), strict=True))
+
+
+@pytest.mark.parametrize("first", [0, "a"])
+def test_two_clients_with_ids_of_two_kinds_are_both_paired(tmp_path, first):
+    with desk(tmp_path) as at:
+        at.ask(message(first), answer(first))
+        for prefix in ("b-", ""):
+            for number in (1, 2):
+                name = f"{prefix}{number}" if prefix else number
+                at.ask(message(name), answer(name))
+        assert all(row[2] == "ping" for row in at.said()[0])
+        assert at.files()[0][-1]["pairing_stopped"] == {"client": None, "server": None}
+
+
+def test_a_body_that_is_no_message_stops_nobody_else(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1))
+        at.ask(b"{", b"bad", status=400, form=None)
+        at.ask(message(2), answer(2))
+        assert at.said() == [[ping(1), pong(1), ("other", "client"), ping(2), pong(2)]]
+        assert at.files()[0][-1]["pairing_stopped"] == {"client": None, "server": None}
+
+
+def test_an_id_that_got_no_answer_can_be_used_again(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1))
+        at.ask(message(2), b"oops", status=500, form=None)
+        at.ask(message(2), answer(2))
+        at.ask(message(1), answer(1))
+        last = [ping("#0"), pong("#0"), ping(1), pong(1)]
+        assert at.said() == [[ping(1), pong(1), ping(2), *last]]
+
+
+def test_an_answer_on_a_standing_stream_answers_no_request(tmp_path):
+    with desk(tmp_path) as at:
+        waiting, listening = at.begin(message(1), session="s"), at.begin(method="GET", session="s")
+        waiting.answered(200, "json")
+        listening.answered(200, "events")
+        listening.part(event(answer(1)))
+        waiting.part(answer(1))
+        waiting.ended(whole=True)
+        assert at.said() == [[ping(1), ("response", "server", 1, "unknown"), pong(1)]]
+
+
+def test_a_request_of_the_server_is_answered_in_a_request_of_its_own(tmp_path):
+    with desk(tmp_path) as at:
+        listening = at.begin(method="GET", session="s")
+        listening.answered(200, "events")
+        listening.part(event(message(7)))
+        at.ask(answer(7), status=202, form=None, session="s")
+        asked, answered = ("request", "server", "ping", 7), ("response", "client", "ping", 7)
+        assert at.said() == [[asked, answered]]
+
+
+def test_what_a_recorder_knows_of_an_exchange_ends_with_it(tmp_path):
+    with desk(tmp_path) as at:
+        for number in range(20):
+            at.ask(message(number), status=[200, 500][number % 2], form=None)
+        at.settle()
+        ((_, group),) = at.trail._groups.items()
+        assert group.recorder._exchanges == {} and group.recorder._requests == 20
 
 
 # What opens a recording
@@ -317,7 +398,7 @@ def test_a_message_over_the_cap_is_told_as_lost_and_the_next_is_read(tmp_path):
         LOST_REQUEST,
         ("response", "server", 3, "gap"),
         ping(4),
-        ("response", "server", 4, "gap"),
+        pong(4),
     ]
 
 
@@ -731,7 +812,7 @@ def test_what_a_full_queue_does_not_take_is_told_as_lost_where_it_belongs(tmp_pa
     assert first == [ping(1), pong(1), ping(4), pong(4)]
     assert second[:4] == [ping(1), pong(1), ping(2), NOTED]
     assert sorted(second[4:6]) == [LOST_REQUEST, LOST]
-    assert second[6:] == [NOTED, ping(5), ("response", "server", 5, "gap")]
+    assert second[6:] == [NOTED, ping(5), pong(5)]
 
 
 def test_a_body_with_a_part_missing_is_not_put_together(tmp_path, held):

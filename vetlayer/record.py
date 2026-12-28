@@ -14,7 +14,8 @@ The doors:
 2. `id`: an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any
    other id is written `"#k"`, k counting the distinct such ids of the session in order of
    first appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
-   written; pairing reads the raw id.
+   written; pairing reads the raw id. In a recording with exchanges some requests of a client
+   and their answers have a `"#k"` of their own instead (see "Exchanges").
 
    Pairing. A message is plain or it is not. Only plain messages are tracked and paired. A
    message that is not plain is written as an `other` event that carries nothing from it
@@ -83,6 +84,23 @@ The doors:
    chunks dropped from a queue). A caller that skips a line without calling `lost` breaks the
    pairing rule. The causes written in `pairing_stopped` are `parse` (`AMBIGUOUS`), `keys`,
    `shape`, `id`, `kind`, `limit`, `batch`, `lookalike` and `lost`.
+
+   Exchanges. Over HTTP a server answers a request on the connection it came on, so the caller
+   gives each message the number of the exchange it was in (`exchange=`), and says when nothing
+   more comes in it (`finish`). A client's requests are then remembered for each exchange
+   alone: a response of the server is paired only with a request of its own exchange, and is
+   `unknown` when there is none, as on a stream that no request opened. So is all that stops the
+   pairing of a client's requests, and the kind of its ids: a message that is not plain is an
+   `other` event as ever, and stops its own exchange only. `pairing_stopped` for `client` is then
+   null; the `other` events and `lost` tell what was not read. What MAX_PENDING bounds is counted
+   for all exchanges together, apart from the requests of the server. A client answers a request
+   of the server in another exchange, so those are paired, and stopped, in the whole recording.
+
+   A reader of the file pairs by the written id. So that this is right too, a request of an
+   exchange is written with a `"#k"` that nothing else has, and its answer with the same, when
+   its id as door 2 writes it was already given to a request that has no answer yet or whose
+   exchange ended without one. At most MAX_UNANSWERED written ids are remembered for that; past
+   them every request gets a `"#k"` of its own.
 3. `tool`: kept only when the name is exactly one that a `tools/list` result of this session
    listed. A name passes the tool-list door only when it is clean: printable ASCII
    (U+0021..U+007E, with single spaces between such characters), at most 200 characters, no
@@ -246,8 +264,8 @@ neither do names without a `token_param`. Nothing else of the guard's config is 
 
 `session_start` carries `"shared": true` when the recorder was made with `shared=True`, and has no
 `shared` key otherwise. The HTTP proxy does that for a recording of requests that nothing tells
-apart: they can be of several clients. Such clients can use the same id at the same time, and the
-answers to it are then written as unpaired.
+apart: they can be of several clients. Their messages have exchanges, so that no client's request
+is paired with the answer to another's.
 
 There is no door for headers, access tokens, environment variables or the upstream command line:
 the event model has no field for them and the public API has no parameter that accepts them.
@@ -265,7 +283,7 @@ import stat
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -305,6 +323,7 @@ MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
+MAX_UNANSWERED = 10_000  # written ids of requests of an exchange that are not used again
 NOTES = frozenset({"upstream_stdin_closed"})
 GUARD_WORDS = ("held", "confirmed", "refused")
 # The causes of `vetlayer.guard.CAUSES`, which imports this module; a test holds the two equal.
@@ -377,8 +396,8 @@ def _known_capabilities() -> frozenset[str]:
     """The top-level capability names the SDK declares for clients and for servers."""
     names: set[str] = set()
     for model in (mcp_types.ClientCapabilities, mcp_types.ServerCapabilities):
-        for name, field in model.model_fields.items():
-            names.add(field.alias or name)
+        for name, declared in model.model_fields.items():
+            names.add(declared.alias or name)
     return frozenset(names)
 
 
@@ -1091,6 +1110,14 @@ _Shape = tuple[str | None, str]
 
 
 @dataclass
+class _Written:
+    """The id written for a request of an exchange, and how many answers to it are to come."""
+
+    text: object
+    waiting: int = 1
+
+
+@dataclass
 class _Pending:
     method: str
     started: float | None
@@ -1098,6 +1125,17 @@ class _Pending:
     tool: str | None = None
     ambiguous: bool = False
     outstanding: int = 1
+
+
+@dataclass
+class _Requests:
+    """What pairing knows of the requests of one side or, for a client over HTTP, of one
+    exchange, which alone has `ids`."""
+
+    pending: dict[int | str, _Pending] = field(default_factory=dict)
+    kind: str | None = None  # of their ids, None while nothing was tracked
+    gap: dict[str, object] | None = None  # why nothing more is paired
+    ids: dict[int | str, _Written] | None = None
 
 
 class Recorder:
@@ -1150,12 +1188,15 @@ class Recorder:
         self._max_file_bytes = max_file_bytes
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
-        self._pending: dict[tuple[str, int | str], _Pending] = {}
-        self._gap: dict[str, dict[str, object] | None] = {side: None for side in _SIDES}
-        self._id_kind: dict[str, str | None] = {side: None for side in _SIDES}
+        self._requested: dict[str, _Requests] = {side: _Requests() for side in _SIDES}
+        self._exchanges: dict[int, _Requests] = {}
+        self._asking: _Requests | None = None  # of the exchange whose message is recorded now
+        self._held = 0  # how many `ids` all exchanges have together
+        self._unanswered: set[object] = set()  # written ids that no other request may have
         self._lost: dict[str, int] = {side: 0 for side in _SIDES}
         self._identified: dict[str, bool] = {side: False for side in _SIDES}
         self._id_numbers: dict[bytes, int] = {}
+        self._next_number = 0
         self._seq = 0
         self._written = 0
         self._requests = 0
@@ -1312,12 +1353,15 @@ class Recorder:
         *,
         guard: str | None = None,
         cause: str | None = None,
+        exchange: int | None = None,
     ) -> None:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
 
         `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
         proxy's guard decided about a client's line, and the sender `"proxy"` is for a response
         the proxy wrote to the client itself; see "The guard" in the module docstring.
+        `exchange` is the number of the HTTP request that the message came in or was answered
+        on; see "Exchanges" there. A recording has a number for every message or for none.
         """
         try:
             if self._closed:
@@ -1330,6 +1374,7 @@ class Recorder:
             if message is BLANK:
                 return
             self._guard_fields = self._guard_door(sender, guard, cause)
+            self._enter(exchange, keep=side == "client")
             if sender == _PROXY:
                 self._own(message)
                 return
@@ -1360,6 +1405,7 @@ class Recorder:
         finally:
             self._guard_fields = {}
             self._guard_calls = False
+            self._asking = None
 
     def _batch_shapes(self, side: str, items: list[Any]) -> list[_Shape]:
         """The shape of each item of a batch, decided before any of them is written.
@@ -1371,7 +1417,8 @@ class Recorder:
         tracking, and nothing new is tracked at the pending limit. The limit is looked at once,
         for the whole batch.
         """
-        kind = self._id_kind.get(side)
+        requests = self._requests_of(side)
+        kind = requests.kind if requests is not None else None
         tracking = self._tracks(side)
         shapes = []
         for item in items:
@@ -1412,12 +1459,13 @@ class Recorder:
         else:
             self._write("other", {"from": _PROXY})
 
-    def lost(self, side: str) -> None:
+    def lost(self, side: str, *, exchange: int | None = None) -> None:
         """Say that something `side` sent could not be handed over whole. Never raises.
 
         The caller reports a line it dropped, cut or could not read, since a peer may have
         served it. It writes an `other` event with `reason` `"lost"` the first time for a side and
-        only counts later ones (`session_end` has the counts), and stops pairing for that side.
+        only counts later ones (`session_end` has the counts), and stops pairing for that side,
+        of a client in an `exchange` for that exchange alone.
         A caller that skips a line without calling `lost` breaks the pairing rule. A `side` that
         is not exactly `"client"` or `"server"` is counted in `dropped`. Does nothing after
         `close`.
@@ -1429,11 +1477,24 @@ class Recorder:
                 self._dropped += 1
                 return
             self._lost[side] += 1
+            self._enter(exchange, keep=side == "client")
             self._stop_pairing(side, "lost")
             if self._lost[side] == 1:
                 self._write("other", {"from": side, "reason": "lost"})
         except Exception:
             self._dropped += 1
+        finally:
+            self._asking = None
+
+    def finish(self, exchange: int) -> None:
+        """Forget what the client asked in this exchange: nothing answers it any more. The caller
+        owes this for every number it gave. Never raises; does nothing for one it did not give."""
+        try:
+            requests = self._exchanges.pop(exchange, None)
+        except TypeError:
+            return
+        if requests is not None and requests.ids is not None:
+            self._held -= len(requests.ids)
 
     def note(self, what: str) -> None:
         """Write one `note` event naming something the proxy itself did. Never raises.
@@ -1465,7 +1526,7 @@ class Recorder:
                     "requests": self._requests,
                     "responses": self._responses,
                     "dropped": self._dropped,
-                    "pairing_stopped": {side: self._gap[side] for side in _SIDES},
+                    "pairing_stopped": {side: self._requested[side].gap for side in _SIDES},
                     "lost": dict(self._lost),
                 },
                 final=True,
@@ -1483,7 +1544,9 @@ class Recorder:
     def _handle(self, side: str, message: object, batch: bool, decided: _Shape | None) -> None:
         """Write one message, in the shape `decided` for it or, with None, in the one it has
         now."""
-        shape, cause = decided or self._classify(side, message, batch, self._id_kind.get(side))
+        requests = self._requests_of(side)
+        kind = requests.kind if requests is not None else None
+        shape, cause = decided or self._classify(side, message, batch, kind)
         if shape is None:
             self._stop_pairing(side, cause)
             self._write("other", {"from": side})
@@ -1497,10 +1560,30 @@ class Recorder:
         else:
             self._response(side, message)  # type: ignore[arg-type]
 
+    def _enter(self, exchange: int | None, *, keep: bool) -> None:
+        """Look for the client's requests in this exchange until the message is recorded; `keep`
+        what is noted of an exchange that is new."""
+        if exchange is None:
+            return
+        found = self._exchanges.get(exchange)
+        if found is None:
+            found = _Requests(ids={})
+            if keep:
+                self._exchanges[exchange] = found
+        self._asking = found
+
+    def _requests_of(self, side: str | None) -> _Requests | None:
+        """Where the requests of `side` are looked for now; None when it is not a side."""
+        if side == "client" and self._asking is not None:
+            return self._asking
+        return self._requested.get(side)  # type: ignore[arg-type]
+
     def _stop_pairing(self, side: str, cause: str) -> None:
-        """Stop pairing the responses to `side`'s requests for the rest of the session."""
-        if side in _SIDES and self._gap[side] is None:
-            self._gap[side] = {"seq": self._seq, "cause": cause}
+        """Stop pairing the responses to `side`'s requests for the rest of the session or, for a
+        client in an exchange, of the exchange."""
+        requests = self._requests_of(side)
+        if requests is not None and requests.gap is None:
+            requests.gap = {"seq": self._seq, "cause": cause}
 
     def _classify(self, side: str, message: object, batch: bool, kind: str | None) -> _Shape:
         """The shape of a plain message, else `(None, cause)`. `kind` is the kind of the ids of
@@ -1579,8 +1662,51 @@ class Recorder:
         if number is None:
             if len(self._id_numbers) >= MAX_ID_NUMBERS:
                 return "#?"
-            number = self._id_numbers[digest] = len(self._id_numbers)
+            number = self._id_numbers[digest] = self._next_number
+            self._next_number += 1
         return f"#{number}"
+
+    def _new_id(self) -> str:
+        """A written id that no other request or response has."""
+        self._next_number += 1
+        return f"#{self._next_number - 1}"
+
+    def _request_id(self, side: str, raw: Any) -> object:
+        """The written id of a plain request. In an exchange it is not one that waits for its
+        answer elsewhere, so that who pairs by the written id pairs rightly."""
+        requests = self._requests_of(side)
+        if requests is None or requests.ids is None:
+            return self._door_id(raw)
+        known = requests.ids.get(raw)
+        if known is not None:
+            known.waiting += 1
+            return known.text
+        if self._held >= MAX_PENDING or len(self._unanswered) >= MAX_UNANSWERED:
+            written: object = self._new_id()
+        else:
+            written = self._door_id(raw)
+            if written in self._unanswered:
+                written = self._new_id()
+            elif written != "#?":
+                self._unanswered.add(written)
+        if self._held < MAX_PENDING:
+            requests.ids[raw] = _Written(written)
+            self._held += 1
+        return written
+
+    def _response_id(self, requester: str | None, raw: Any) -> object:
+        """The written id of a response: in an exchange that of its request, if it has one."""
+        requests = self._requests_of(requester)
+        ids = requests.ids if requests is not None else None
+        known = ids.get(raw) if ids and id_kind(raw) is not None else None
+        if ids is None or known is None:
+            return self._door_id(raw)
+        known.waiting -= 1
+        if known.waiting <= 0:
+            del ids[raw]
+            self._held -= 1
+            self._unanswered.discard(known.text)
+        return known.text
 
     def _token_key(self, key: object) -> bool:
         """True when a top-level argument key is the token parameter or looks like it. A key
@@ -1603,7 +1729,7 @@ class Recorder:
     def _request(self, side: str, message: dict[Any, Any]) -> None:
         self._requests += 1
         method = _method(message["method"])
-        request_id = self._door_id(message["id"])
+        request_id = self._request_id(side, message["id"])
         params = message.get("params")
         params = params if type(params) is dict else {}
         event: dict[str, object] = {"from": side, "method": method, "id": request_id}
@@ -1671,7 +1797,12 @@ class Recorder:
 
     def _tracks(self, side: str) -> bool:
         """True when a request of `side` with an id that is not outstanding will be tracked."""
-        return side in _SIDES and self._gap[side] is None and len(self._pending) < MAX_PENDING
+        requests = self._requests_of(side)
+        if requests is None or requests.gap is not None:
+            return False
+        if requests.ids is not None:
+            return self._held < MAX_PENDING
+        return sum(len(each.pending) for each in self._requested.values()) < MAX_PENDING
 
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
         """Remember an outstanding request so its response can be paired.
@@ -1681,20 +1812,23 @@ class Recorder:
         batch whose shapes were decided at the pending limit can fix the kind after that. Once a
         side has a gap nothing more is tracked for it.
         """
-        if side not in _SIDES or self._gap[side] is not None:
+        requests = self._requests_of(side)
+        if requests is None or requests.gap is not None:
             return
         kind = id_kind(raw_id)
-        entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
-        if self._id_kind[side] not in (None, kind):
+        entry = requests.pending.get(raw_id)  # type: ignore[call-overload]
+        # In an exchange `_request_id` has just looked whether there is room for the request.
+        room = self._tracks(side) if requests.ids is None else raw_id in requests.ids
+        if requests.kind not in (None, kind):
             self._stop_pairing(side, "kind")
         elif entry is not None:
             entry.outstanding += 1
             entry.ambiguous = True
-        elif not self._tracks(side):
+        elif not room:
             self._stop_pairing(side, "limit")
         else:
-            self._id_kind[side] = kind
-            self._pending[(side, raw_id)] = pending  # type: ignore[index]
+            requests.kind = kind
+            requests.pending[raw_id] = pending  # type: ignore[index]
 
     def _pair(self, requester: str | None, raw_id: object) -> tuple[_Pending | None, str]:
         """The request that a response answers, or None and why it is unpaired.
@@ -1702,27 +1836,27 @@ class Recorder:
         Only while the requester's stream has no gap and exactly one request with that id is
         outstanding from it.
         """
-        if requester is None:
+        requests = self._requests_of(requester)
+        if requests is None:
             return None, "unknown"
-        if self._gap[requester] is not None:
+        if requests.gap is not None:
             return None, "gap"
         if id_kind(raw_id) is None:
             return None, "unknown"
-        key = (requester, raw_id)
-        entry = self._pending.get(key)  # type: ignore[arg-type]
+        entry = requests.pending.get(raw_id)  # type: ignore[call-overload]
         if entry is None:
             return None, "unknown"
         entry.outstanding -= 1
         if entry.outstanding <= 0:
-            del self._pending[key]  # type: ignore[arg-type]
+            del requests.pending[raw_id]  # type: ignore[arg-type]
         return (None, "ambiguous") if entry.ambiguous else (entry, "")
 
     # Responses
 
     def _response(self, side: str, message: dict[Any, Any]) -> None:
         self._responses += 1
-        response_id = self._door_id(message["id"])
         requester = "client" if side == _PROXY else _SIDES.get(side)
+        response_id = self._response_id(requester, message["id"])
         pending, why = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")

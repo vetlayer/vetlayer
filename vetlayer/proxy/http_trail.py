@@ -28,8 +28,13 @@ two that say how a body is read.
 
 **What it cannot tell.**
 
-- Clients that share a recording can use the same id at the same time, and the answers are then
-  written as unpaired. One caller with two clients shares one too.
+- An answer belongs to the request of its own exchange, so clients that share a recording do not
+  confuse each other, whatever ids they use. An answer that comes on another stream, such as one
+  that the client took up again, is written as `unpaired`. A request of the server is answered in
+  another exchange, so those are paired by their ids in the whole recording, and two of the
+  server's with one id at the same time are not paired.
+- What several clients share is written as if it were of one: the tools, and who the client is.
+  One caller with two clients shares a recording too.
 - A new recording knows no tools: when the client does not list them again, its calls are written
   as `<unlisted>`.
 - A client with a new token is a new caller.
@@ -45,6 +50,7 @@ not written by then is missing, and the files it did not close have no `session_
 
 import hashlib
 import hmac
+import itertools
 import queue
 import re
 import secrets
@@ -77,6 +83,7 @@ NO_KEEP: Final = Allowlist.empty()
 TICK = 0.5  # how often the worker looks for idle recordings, in seconds
 OVERHEAD = 256  # what a job weighs beside its bytes
 SHARED = b"shared"  # the key of the requests that nothing tells apart
+UNKNOWN = 0  # the number of an exchange of which nothing is recorded
 
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
@@ -268,6 +275,7 @@ class _Exchange(Unrecorded):
         self, trail: "Trail", method: str, body: bytes, session: bytes | None, caller: bytes | None
     ) -> None:
         self._trail = trail
+        self.number = next(trail.numbers)
         self._method = method
         self._request: bytes | None = body if method == "POST" else None
         self._came = trail.now()
@@ -417,6 +425,7 @@ class Trail:
         self.failures = 0
         self.off = False
         self.flying: dict[bytes, _Flight] = {}  # changed by the event loop only
+        self.numbers = itertools.count(UNKNOWN + 1)  # of the exchanges
         self._directory = Path(directory)
         self._say = say
         self._allowlist = allowlist
@@ -552,7 +561,7 @@ class Trail:
         for key, side in due:
             for group in list(self._groups.values()):
                 if key is None or key == group.key:
-                    self._call(group, "lost", side)
+                    self._lose(group, side)
 
     def _do(self, kind: str, exchange: _Exchange, data: Any, gap: bool, at: Moment) -> None:
         self._at = at
@@ -625,6 +634,7 @@ class Trail:
         group = self._groups.get(exchange.key)
         if group is not None:
             group.used = max(group.used, self._at[1])
+            self._call(group, "finish", exchange.number)
             if exchange.ends_session:
                 self._close(group)
         exchange.flight.over = exchange.flight.over or exchange.ends_session
@@ -641,7 +651,7 @@ class Trail:
         if group is None:
             return False
         group.used = max(group.used, self._at[1])
-        self._call(group, method, *args)
+        self._call(group, method, *args, exchange=exchange.number)
         return True
 
     def _open(self, key: bytes) -> _Group | None:
@@ -675,11 +685,16 @@ class Trail:
             if idle and not group.lasts:
                 self._close(group)
 
-    def _call(self, group: _Group, method: str, *args: object) -> None:
+    def _lose(self, group: _Group, side: str) -> None:
+        """Tell a recording that something is missing of an exchange it does not know."""
+        self._call(group, "lost", side, exchange=UNKNOWN)
+        self._call(group, "finish", UNKNOWN)
+
+    def _call(self, group: _Group, method: str, *args: object, **options: int) -> None:
         if self._abandoned:
             return
         try:
-            getattr(group.recorder, method)(*args)
+            getattr(group.recorder, method)(*args, **options)
         except Exception:
             self.failures += 1
         if group.recorder.full:

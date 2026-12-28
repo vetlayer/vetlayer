@@ -87,6 +87,7 @@ SCRIPT = [
     (answer(1, role="assistant"), [answer(5, content=[], isError=True)]),
     (b'{"jsonrpc":"2.0","id":6,"id":7,"method":"ping"}', [answer(6)]),
     (message(8), [b'{"jsonrpc":"2.0","id":8,"result":{},"extra":1}']),
+    (message(9), [answer(9)]),
 ]
 CONFIG = '[record]\nkeep = ["*:args.status", "search_tickets:result.count"]\n'
 
@@ -194,9 +195,14 @@ def comparable(events: list[dict]) -> list[dict]:
 def test_the_same_script_over_stdio_and_over_http_gives_the_same_events(tmp_path, form):
     with_one_salt(tmp_path)
     stdio, http = over_stdio(tmp_path), over_http(tmp_path, form)
-    assert comparable(http) == comparable(stdio)
     assert (stdio[0]["transport"], http[0]["transport"]) == ("stdio", "http")
-    assert len(http) == 21, "the script lost its events"
+    assert len(http) == 23, "the script lost its events"
+    # Over HTTP a message that is not plain stops the pairing of its own exchange only.
+    (last_stdio, end_stdio), (last_http, end_http) = stdio[-2:], http[-2:]
+    assert end_stdio["pairing_stopped"].pop("client")["cause"] == "parse"
+    assert end_http["pairing_stopped"].pop("client") is None
+    assert (last_stdio.pop("unpaired"), last_http.pop("method")) == ("gap", "ping")
+    assert comparable(http) == comparable(stdio)
     calls = [e for e in http if e.get("method") == "tools/call" and e["kind"] == "request"]
     assert calls[0]["args"] == {"status": "open", "query": "<redacted:8>"}
     assert all("ms" in e for e in http if e["kind"] == "response" and "method" in e)
