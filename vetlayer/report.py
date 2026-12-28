@@ -1102,8 +1102,8 @@ SENTENCES = {
         "not plain, a line is reported lost, or more requests are outstanding than it tracks. A "
         "response it did not pair is recorded as unpaired. While pairing runs, a single response "
         "is unpaired too when it matches no single outstanding request, or when its result has a "
-        "key that looks like one the recorder reads or is too long to be compared. A tool call "
-        "whose response was not paired is counted above as a call with no recorded response: "
+        "key that looks like one the recorder reads or has keys too long to be compared. A tool "
+        "call whose response was not paired is counted above as a call with no recorded response: "
         "whether it returned an error is not known."
     ),
     "pairing_none": "No session records a stop of pairing.",
@@ -1217,8 +1217,8 @@ GUARDED_SENTENCES = {
         "not plain, a line is reported lost, or more requests are outstanding than it tracks. A "
         "response it did not pair is recorded as unpaired. While pairing runs, a single response "
         "is unpaired too when it matches no single outstanding request, or when its result has a "
-        "key that looks like one the recorder reads or is too long to be compared. A tool call "
-        "that was passed on and whose response was not paired is counted above as a call with no "
+        "key that looks like one the recorder reads or has keys too long to be compared. A tool "
+        "call that was passed on and whose response was not paired is counted above as a call with no "
         "recorded response: whether it returned an error is not known. The responses include the "
         "proxy's own answers to calls it held or refused."
     ),
@@ -1271,7 +1271,7 @@ CAUSE_MEANINGS = {
     "batch": "a batch had an item that is not an object, or items past the batch limit",
     "lookalike": (
         "a client tools/call or initialize request had a key in params or clientInfo that looks "
-        "like one the recorder reads, without being exactly it, or is too long to be compared"
+        "like one the recorder reads, without being exactly it, or had keys too long to be compared"
     ),
     "lost": "a line was reported as lost before it could be recorded",
     OTHER: (

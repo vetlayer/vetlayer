@@ -1,11 +1,13 @@
 """`vetlayer proxy --upstream-url`: what it refuses at start, with which sentence, and how it
 says where it listens and ends. A refusal binds nothing and records nothing."""
 
+import os
 import resource
 import signal
 import socket
 import subprocess
 import sys
+import time
 
 import pytest
 from http_proxy_support import OK, WAIT, always, ask, command, command_words, post, request, server
@@ -364,6 +366,34 @@ def test_a_signal_ends_the_command_with_its_code_and_without_a_word(tmp_path, nu
         assert running.err.decode() == EXPECTED["listening"].format(running.port) + "\n"
     # The salt is made at the start of a run, as over stdio, and a recording by a request.
     assert [path.name for path in tmp_path.iterdir()] == ["salt"]
+
+
+@pytest.mark.parametrize(("number", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_the_code_is_the_same_when_nobody_can_read_stderr(tmp_path, number, code):
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    reader, writer = os.pipe()
+    os.close(reader)
+    with server(always(OK)) as upstream:
+        words = command_words(upstream.url, tmp_path, listen=f"127.0.0.1:{port}")
+        running = subprocess.Popen(words, stdout=subprocess.PIPE, stderr=writer)
+        os.close(writer)
+        try:
+            deadline = time.monotonic() + WAIT
+            while True:
+                try:
+                    assert ask(port, post("/mcp")).status == 200
+                    break
+                except OSError:
+                    assert running.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.05)
+            running.send_signal(number)
+            assert running.wait(WAIT) == code
+            assert running.stdout.read() == b""
+        finally:
+            running.kill()
+            running.wait()
+            running.stdout.close()
 
 
 def has_ipv6() -> bool:

@@ -50,7 +50,6 @@ import logging
 import re
 import signal
 import socket
-import sys
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -66,6 +65,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
 from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
+from vetlayer.proxy.stdio import say
 from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
 
@@ -267,11 +267,7 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
 
 
 def _say(key: str, *values: int) -> None:
-    try:
-        sys.stderr.write(DIAGNOSTICS[key].format(*values) + "\n")
-        sys.stderr.flush()
-    except Exception:
-        pass
+    say(DIAGNOSTICS[key].format(*values))
 
 
 @contextlib.contextmanager
