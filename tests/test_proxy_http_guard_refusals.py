@@ -289,7 +289,7 @@ def test_a_message_of_too_many_values_is_refused_before_it_is_parsed(monkeypatch
         assert parsed
 
 
-@pytest.mark.parametrize("text", ["a,", "[{", '\\"', "\\\\", "\u00e9,"])
+@pytest.mark.parametrize("text", ["a,", "[{", '\\",', "\\\\,", "\u00e9,"])
 def test_what_stands_in_a_text_is_no_value(text):
     message = rpc("ping", {"note": text * 300_000})
     with rig() as shop:
@@ -300,7 +300,7 @@ def test_what_stands_in_a_text_is_no_value(text):
 @pytest.mark.parametrize(
     "body",
     [
-        b'"' + b'\\"' * 2_000_000,
+        b"," * 200_001 + b'"' + b'\\"' * 1_900_000 + b'"',
         b"," * 200_001 + b'"' + b'\\"' * 1_900_000,
         b"," * 200_001 + b'"' + b'\\"' * 1_900_000 + b"\\",
         b"," * 200_001 + b'"' * 3_900_001,
