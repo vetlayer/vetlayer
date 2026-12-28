@@ -176,8 +176,9 @@ The doors:
 
    The text is `error.message` when that is a string, or, for a result with `isError`, the `text`
    of its content blocks of type `text`, each on its own: no word and no name spans two blocks. No
-   text has 0 words and names nothing; a `message`, or a `text` of a block, that is missing or null
-   adds no text. An `error` that is not an object, or a `message` or a `text` of one of the blocks
+   text has 0 words and names nothing; a `message`, a `content` or a `text` of a block that is
+   missing or null adds no text. An `error` that is not an object, a `content` that is not a list,
+   one of the blocks read that is not an object, or a `message` or a `text` of one of the blocks
    read that is neither a string nor null, may hold text that is not read: all three are null.
    `structuredContent`, `error.data` and other blocks are not read.
 
@@ -889,11 +890,15 @@ def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], b
         whole = True
     else:
         content = result.get("content") if type(result) is dict else None
-        blocks = content if type(content) is list else []
+        blocks = [] if content is None else content
+        if type(blocks) is not list or any(
+            type(b) is not dict for b in blocks[:MAX_CONTENT_BLOCKS]
+        ):
+            return None
         texts = [
             block.get("text")
             for block in blocks[:MAX_CONTENT_BLOCKS]
-            if type(block) is dict and block.get("type") == "text"
+            if block.get("type") == "text"
         ]
         whole = len(blocks) <= MAX_CONTENT_BLOCKS
     pieces: list[tuple[str, int]] = []

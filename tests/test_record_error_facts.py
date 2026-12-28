@@ -450,7 +450,7 @@ def test_only_the_text_of_text_blocks_is_read(tmp_path):
         {"type": "resource", "resource": {"text": "delete_ticket"}},
         {"type": "text", "text": "not found"},
         {"type": "text"},
-        "delete_ticket",
+        {"text": "delete_ticket"},
     ]
     result = {"isError": True, "content": blocks, "structuredContent": {"a": "delete_ticket"}}
     error = answered(session, result=result)["error"]
@@ -460,6 +460,32 @@ def test_only_the_text_of_text_blocks_is_read(tmp_path):
 
 
 # What is not known
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "Unknown tool delete_ticket",
+        {"type": "text", "text": "Unknown tool delete_ticket"},
+        ["Unknown tool delete_ticket"],
+        [{"type": "text", "text": "no"}, "delete_ticket"],
+        [{"type": "text", "text": "no"}, ["delete_ticket"]],
+        7,
+    ],
+)
+def test_content_that_is_not_a_list_of_blocks_has_no_fact_known(tmp_path, content):
+    session = Session(tmp_path)
+    session.list_tools(SHOP)
+    written = answered(session, result={"isError": True, "content": content})["error"]
+    assert [written[key] for key in FACTS] == [None, None, None]
+
+
+@pytest.mark.parametrize("result", [{"isError": True}, {"isError": True, "content": None}])
+def test_missing_or_null_content_is_no_text(tmp_path, result):
+    session = Session(tmp_path)
+    session.list_tools(SHOP)
+    written = answered(session, result=result)["error"]
+    assert [written[key] for key in FACTS] == [0, False, False]
 
 
 @pytest.mark.parametrize(
