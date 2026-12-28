@@ -11,7 +11,8 @@ is not an MCP server, and without a guard no message changes what it relays.
   sent, for GET, HEAD, OPTIONS, POST and DELETE in just these letters, and plain paths under
   `/.well-known/`, for the first three. Another method at the first is a 405 of the layer, and
   everything else a 404. Only a POST can have a body: a server that does not look at the method
-  must not get a message that the layer did not see.
+  must not get a message that the layer did not see. With the guard on, a request whose query or
+  cookies have a name of a message in them is refused too, whatever its method.
 - Where two readers could disagree, the layer does not guess. A head with a bare LF or a folded
   line is refused, and so is a body framed in two ways. A connection ends after a body in
   chunks, and after an answer that did not wait for the body. After such an answer the layer

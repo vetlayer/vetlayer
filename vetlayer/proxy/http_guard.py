@@ -12,7 +12,16 @@ request without a body does not come here, so it does not depend on this module.
 **Reading.** The body is read once, by `parse_message`, and what is decided is what was read. So a
 request is refused when a server could read another message in it: a `Content-Encoding`, a
 `Content-Type` that is not plain JSON in UTF-8, a header that repeats a part of the body and says
-something else, a header name that is another one when `_` is read as `-`.
+something else, a header name that is another one when `_` is read as `-`, a body that is no message
+of JSON-RPC and no list of them, a key that changes the object it is in for some servers
+(`_CHANGING`), a line of the body that could be a message of its own, a query or a cookie with a
+name of a message in it.
+
+What is assumed: the server reads the body as one JSON message in UTF-8, or as a list of them, and
+takes the method from `method` and the tool from `name` in `params`. A server that does otherwise
+can run a call the guard did not see: one that looks for a message inside a value of another one,
+such as an envelope `{"body": {...}}` or a text, that makes one name out of several
+(`"params.name"`), that has further names for a guarded tool, or that reads headers of its own.
 
 **The caller** is the one `Authorization` value, or else the one `Mcp-Session-Id`, as a keyed hash;
 the key is made at start and neither leaves the memory. Each caller has a `Guard` of its own. It is
@@ -31,8 +40,9 @@ client that leaves while it waits for its turn gives it up; once the decision ru
 with the decision. There are four threads for all callers (`GuardLimits.workers`), and they share
 one interpreter. A message may have 200,000 values, and is refused before it is parsed when it has
 more: time goes with their number, and a body of 4 MiB with nothing but small ones took two seconds.
-Under that limit one takes up to about 0.2 seconds. So many slow bodies at once can still hold up
-the decisions of other callers. Requests without a body do not wait.
+Under that limit one takes up to about 0.2 seconds, and a guarded call that is held up to about 0.5.
+So many slow bodies at once can still hold up the decisions of other callers. Requests without a
+body do not wait.
 
 **The two ways to ask.** With the token, the client gets the text of the stdio proxy. A client of
 the new protocol that declares forms gets `input_required` with a form. Its `requestState` is a

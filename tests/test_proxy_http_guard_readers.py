@@ -373,6 +373,7 @@ NESTED = call({"method": "GET", "a": [{"method": 1}, {}, []], "gr\u00f6\u00dfe":
         '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n{"%s": 1}\n]}}' % ("k" * 300),
         '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":\n{"b":\n{"method":1\n}}}}',
         '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n"method", {"method":1}\n]}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":\n{"a":{"method":1},\n"b":[\n{"c":1}\n]}}',
     ],
     ids=lambda body: json.dumps(body)[:60],
 )
@@ -471,6 +472,7 @@ def test_a_call_in_the_query_is_refused(query, message):
         "%CD%B8",  # not known to this version of Unicode
         "method[]",
         "]method",
+        "+[method]",
         ".params.name",
         "?method",
         "__proto__[method]",

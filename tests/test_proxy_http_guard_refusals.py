@@ -105,6 +105,12 @@ def test_the_docstring_says_who_waits_for_slow_bodies():
     assert ("many slow bodies at once can still hold up the decisions of other callers") in text
 
 
+def test_the_docstring_says_what_is_assumed_of_a_server():
+    text = " ".join(http_guard.__doc__.split())
+    assert "the server reads the body as one JSON message in UTF-8" in text
+    assert "looks for a message inside a value of another one" in text
+
+
 # The body
 
 
