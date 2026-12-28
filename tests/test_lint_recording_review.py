@@ -280,7 +280,8 @@ def test_with_no_session_usable_the_rows_and_the_files_are_still_counted(tmp_pat
     database.execute("UPDATE sessions SET tool_calls = 'many'")
     database.commit()
     database.close()
-    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
+    # The index keeps its own cap, so that the folder still matches the files it was built from.
+    for module in ("vetlayer.report", "vetlayer.recorded"):
         monkeypatch.setattr(f"{module}.MAX_FILES", 1)
     result = lint(tmp_path)
     assert SENTENCES["none_read"] in result.stdout
