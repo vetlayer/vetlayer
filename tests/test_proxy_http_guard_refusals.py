@@ -63,6 +63,8 @@ SENTENCES = {
     "it did not say yes. Try again later. If that does not help, tell the user.",
     "full": DONE_NOTHING + "VetLayer holds calls for as many callers as it can. Try again in a "
     "few minutes.",
+    "kept": DONE_NOTHING + "VetLayer keeps what the server had asked for while it holds a call, "
+    "and it has no room for more of that now. Try again in a few minutes.",
     "declined": DONE_NOTHING + "The user did not agree to this call, and it is not held any more. "
     "Do not call the tool again unless the user asks for it.",
     "state": DONE_NOTHING + "VetLayer has no open question for this requestState: it was answered "

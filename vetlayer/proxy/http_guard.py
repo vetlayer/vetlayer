@@ -37,7 +37,8 @@ first request of its caller that carries it, whatever that request is; only a cl
 guard's token into the call, and then `Guard.decide` decides as always. The server never gets a
 state or an answer that belongs to the layer. What the server had asked for itself, its own
 `requestState` and `inputResponses`, is shown and bound by the guard, kept here while the call is
-held, and put back.
+held, and put back. All that is kept has one bound for all callers together, and a call over it is
+refused. The room is given back when the form ends, which it does with its proposal.
 
 A refused request spends the tokens and states of its caller that it carries, but for a body that
 nobody read, one with too many names, and a request that names two callers.
@@ -62,6 +63,7 @@ import re
 import secrets
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -87,7 +89,6 @@ from mcp.types import (
 )
 
 from vetlayer.guard import (
-    MAX_OUTSTANDING,
     REFUSALS,
     Decision,
     FirstToolList,
@@ -136,6 +137,8 @@ SENTENCES: Final = {
     "did not say yes. Try again later. If that does not help, tell the user.",
     "full": _NOTHING + "VetLayer holds calls for as many callers as it can. Try again in a few "
     "minutes.",
+    "kept": _NOTHING + "VetLayer keeps what the server had asked for while it holds a call, and it "
+    "has no room for more of that now. Try again in a few minutes.",
     "declined": _NOTHING + "The user did not agree to this call, and it is not held any more. Do "
     "not call the tool again unless the user asks for it.",
     "state": _NOTHING + "VetLayer has no open question for this requestState: it was answered "
@@ -149,6 +152,7 @@ STATE = "vetlayer-confirm:"  # what every state of the layer starts with
 ANSWER = "vetlayer-confirm"  # the name of its question, and so of the answer
 BOX = "confirm"
 QUESTION_ID = "vetlayer"
+_OF_THE_SERVER = ("requestState", "inputResponses")  # what a call can carry of the server's own
 _FORM_HEAD = "VetLayer is holding this call until you confirm it.\n\nProposal:\n"
 _FORM: Final = {
     "type": "object",
@@ -174,6 +178,7 @@ class GuardLimits:
     ask: float = 5.0  # for the server to say whether it accepts a caller
     sweep: float = 1.0  # between two looks for callers that can go
     list: int = 16 * 1024 * 1024  # bytes of an answer with a tool list
+    kept: int = 64 * 1024 * 1024  # bytes of what servers had asked for, for all callers together
     workers: int = 4  # threads that decide; they share the interpreter with the relay
 
 
@@ -444,16 +449,53 @@ def _with_event(stream: bytes, number: int, data: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class _Form:
-    """An open question: the guard's token for it, what the call had of the server's own, and
-    when the question is too old."""
+    """An open question: the guard's token for it, when it is too old, and whether the call had
+    something of the server's own, which is then in `_Kept`."""
 
     token: str = field(repr=False)
-    kept: dict[str, Any] = field(repr=False)
     until: float
+    keeps: bool
 
 
 def _digest(state: str) -> bytes:
     return hashlib.sha256(state.encode("utf-8", "surrogatepass")).digest()
+
+
+class _Kept:
+    """What servers had asked for themselves in the calls that are held with a form, for all
+    callers together, by the hash of the form's state. It is kept as JSON, because the objects
+    made of it can take many times the bytes that are counted. Every thread uses it."""
+
+    def __init__(self, most: int, lasts: float, clock: Callable[[], float]) -> None:
+        self.total = 0  # bytes
+        self._most, self._lasts, self._clock = most, lasts, clock
+        self._lock = threading.Lock()
+        # When each is too old, how much it counts, and the JSON; all last equally long, so the
+        # oldest is the first.
+        self._held: OrderedDict[bytes, tuple[float, int, bytes]] = OrderedDict()
+
+    def put(self, key: bytes, own: dict[str, Any], size: int) -> bool:
+        """Keep `own`, which came in a body of `size` bytes, and return whether there was room."""
+        data = serialize(own)
+        size = max(size, len(data))
+        with self._lock:
+            now = self._clock()
+            while self._held and next(iter(self._held.values()))[0] <= now:
+                self.total -= self._held.popitem(last=False)[1][1]
+            if self.total + size > self._most:
+                return False
+            self._held[key] = (now + self._lasts, size, data)
+            self.total += size
+            return True
+
+    def take(self, key: bytes) -> bytes | None:
+        """Give the room back, and return the JSON if it was still there."""
+        with self._lock:
+            found = self._held.pop(key, None)
+            if found is None:
+                return None
+            self.total -= found[1]
+            return found[2]
 
 
 class _Caller:
@@ -461,10 +503,15 @@ class _Caller:
     state. Used only by the decision whose turn it is."""
 
     def __init__(
-        self, config: GuardConfig, clock: Callable[[], float], new_secret: Callable[[], str]
+        self,
+        config: GuardConfig,
+        clock: Callable[[], float],
+        new_secret: Callable[[], str],
+        kept: _Kept,
     ) -> None:
         self.guard = Guard(config, clock, self._issue)
         self.forms: dict[bytes, _Form] = {}
+        self.kept = kept
         self.issued = ""  # the token of the last proposal
         self._new_secret = new_secret
 
@@ -477,9 +524,26 @@ class _Caller:
         for item in message if type(message) is list else [message]:
             self.guard._spend_presented(item)
         for state in _states(message):
-            form = self.forms.pop(_digest(state), None)
+            form, _ = self.end(_digest(state))
             if form is not None:
                 self.guard.decline(form.token)
+
+    def end(self, key: bytes) -> tuple[_Form | None, bytes | None]:
+        """End the form whose state has this hash, and return it with what was kept for it. This
+        is the only way a form goes, so that its room is always given back."""
+        form = self.forms.pop(key, None)
+        return form, self.kept.take(key) if form is not None and form.keeps else None
+
+    def end_old(self, now: float) -> None:
+        """End the forms that are too old, and those whose proposal the guard has dropped."""
+        open_now = {entry.token for entry in self.guard._outstanding.values()}
+        for key, form in list(self.forms.items()):
+            if now >= form.until or form.token.encode() not in open_now:
+                self.end(key)
+
+    def end_all(self) -> None:
+        for key in list(self.forms):
+            self.end(key)
 
 
 @dataclass(eq=False)
@@ -499,6 +563,7 @@ class _Unasked:
     tool: str
     method: str
     question: bytes = field(repr=False)
+    size: int  # of the body it came in
     nobody: bool = False
 
 
@@ -525,6 +590,7 @@ class HttpGuard:
         self._clock = clock
         self._new_secret = new_secret
         self._key = secrets.token_bytes(32)
+        self._kept = _Kept(limits.kept, config.expires_s, clock)
         # The next three belong to the event loop.
         self._callers: dict[bytes, _Caller] = {}
         self._turns: dict[bytes, _Turn] = {}
@@ -565,7 +631,7 @@ class HttpGuard:
         answer = await self._ask_the_server(headers, found, ask, unaccepted)
         if answer is not None:
             return answer
-        call = partial(self._call, headers, found.message, found.tool)
+        call = partial(self._call, headers, found.message, found.tool, found.size)
         return await self._in_turn(who, call, admit=True, full=refused)
 
     async def read_list(self, listing: Listing, form: Form, parts: AsyncIterator[bytes]) -> Listed:
@@ -654,6 +720,7 @@ class HttpGuard:
         self._swept = now
         for key, caller in list(self._callers.items()):
             if key not in self._turns and not caller.guard.drop_expired():
+                caller.end_all()
                 del self._callers[key]
         return len(self._callers) < self.limits.callers
 
@@ -687,7 +754,7 @@ class HttpGuard:
                 if caller is None and admit:
                     if not self._has_room():
                         return full
-                    caller = _Caller(self.config, self._clock, self._new_secret)
+                    caller = _Caller(self.config, self._clock, self._new_secret, self._kept)
                     self._callers[who.key] = caller
                 loop = asyncio.get_running_loop()
                 running = loop.run_in_executor(self._workers, _quietly, work, caller)
@@ -729,13 +796,13 @@ class HttpGuard:
         if tool is None:
             return self._other(headers, body, message, who, caller)
         if who.unclear == "anonymous":
-            return _Unasked(message, tool, *_question(message), nobody=True)
+            return _Unasked(message, tool, *_question(message), len(body), nobody=True)
         if who.unclear is not None:
             return _refusal(message, SENTENCES[who.unclear])
         if not self._params_fit(headers, message, tool):
             return self._mismatch(message, caller)
         if caller is not None:
-            return self._call(headers, message, tool, caller)
+            return self._call(headers, message, tool, len(body), caller)
         if _states(message) or _answers(message):
             return self._misplaced_or_unknown(message, None)
         # Only a call that would be held is worth a question. This guard is forgotten, and so is
@@ -743,7 +810,7 @@ class HttpGuard:
         decision = self._new_guard().decide(message)
         if decision.guard != "held":
             return self._refused(decision)
-        return _Unasked(message, tool, *_question(message))
+        return _Unasked(message, tool, *_question(message), len(body))
 
     def _mismatch(self, message: object, caller: _Caller | None) -> Reply:
         if caller is not None:
@@ -810,9 +877,9 @@ class HttpGuard:
         return _json_reply(200, decision.line)
 
     def _call(
-        self, headers: Headers, message: dict[str, Any], tool: str, caller: _Caller
+        self, headers: Headers, message: dict[str, Any], tool: str, size: int, caller: _Caller
     ) -> Forward | Reply:
-        """A guarded call of a caller the server accepts."""
+        """A guarded call of a caller the server accepts, which came in a body of `size` bytes."""
         self._mark(caller.guard)
         states = _states(message)
         params = message["params"]
@@ -821,8 +888,11 @@ class HttpGuard:
         if states or _answers(message):
             return self._misplaced_or_unknown(message, caller)
         decision = caller.guard.decide(message)
-        if decision.guard == "held" and _takes_forms(params):
-            return self._ask_with_a_form(message, tool, caller)
+        if decision.guard == "held":
+            # The guard drops its oldest proposal for a new one when there are too many.
+            caller.end_old(self._clock())
+            if _takes_forms(params):
+                return self._ask_with_a_form(message, tool, size, caller)
         return self._carried_out(headers, params.get("arguments", {}), tool, decision)
 
     def _carried_out(
@@ -849,7 +919,9 @@ class HttpGuard:
             for header_name, value in mcp_param_headers({(name,): header}, made).items()
         ]
 
-    def _ask_with_a_form(self, message: dict[str, Any], tool: str, caller: _Caller) -> Reply:
+    def _ask_with_a_form(
+        self, message: dict[str, Any], tool: str, size: int, caller: _Caller
+    ) -> Reply:
         """Ask the person about the call the guard has just held, in place of giving the client
         the token."""
         token, params = caller.issued, message["params"]
@@ -864,16 +936,17 @@ class HttpGuard:
                 "inputRequests": {ANSWER: {"method": "elicitation/create", "params": asked}},
             }
             line = serialize({"jsonrpc": "2.0", "id": message["id"], "result": result})
-            now = self._clock()
+            answer = _json_reply(200, line)
+            own = {name: params[name] for name in _OF_THE_SERVER if name in params}
+            key, until = _digest(state), self._clock() + self.config.expires_s
+            if own and not caller.kept.put(key, own, size):
+                caller.guard.decline(token)
+                return _refusal(message, SENTENCES["kept"])
         except Exception:
             caller.guard.decline(token)
             raise
-        own = {name: params[name] for name in ("requestState", "inputResponses") if name in params}
-        caller.forms = {key: form for key, form in caller.forms.items() if now < form.until}
-        caller.forms[_digest(state)] = _Form(token, own, now + self.config.expires_s)
-        while len(caller.forms) > MAX_OUTSTANDING:
-            del caller.forms[next(iter(caller.forms))]
-        return _json_reply(200, line)
+        caller.forms[key] = _Form(token, until, bool(own))
+        return answer
 
     def _answered(
         self, headers: Headers, message: dict[str, Any], tool: str, caller: _Caller, state: str
@@ -881,7 +954,7 @@ class HttpGuard:
         """A guarded call with a state of the layer. The state is spent by now, whatever comes;
         after a clear yes the call goes to the guard as the client first sent it, with the
         guard's token."""
-        form = caller.forms.pop(_digest(state), None)
+        form, kept = caller.end(_digest(state))
         if form is None:
             return self._misplaced_or_unknown(message, caller)
         params, token_param = message["params"], self.config.token_param
@@ -892,6 +965,7 @@ class HttpGuard:
                 and token_param not in arguments
                 and _says_yes(params.get("inputResponses"))
             )
+            own = {} if kept is None else parse_message(kept)
         except Exception:
             caller.guard.decline(form.token)
             raise
@@ -899,12 +973,11 @@ class HttpGuard:
             caller.guard.decline(form.token)
             caller.spend(message)
             return _refusal(message, SENTENCES["declined"])
-        call = {
-            name: value
-            for name, value in params.items()
-            if name not in ("requestState", "inputResponses")
-        }
-        call |= form.kept
+        if form.keeps and kept is None:  # it was too old for `_Kept`, and so is the proposal
+            caller.guard.decline(form.token)
+            return _refusal(message, SENTENCES["state"])
+        call = {name: value for name, value in params.items() if name not in _OF_THE_SERVER}
+        call |= own  # type: ignore[arg-type]
         call["arguments"] = {**arguments, token_param: form.token}
         decision = caller.guard.decide({**message, "params": call})
         if decision.cause in ("expired", "used", "unknown_token"):

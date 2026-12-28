@@ -111,8 +111,8 @@ def test_no_repr_shows_one():
         http_guard.Reply(200, [(b"zqkey", b"zqkey")], b"zqkey"),
         http_guard.Listing(who, ("str", "zqkey"), 0, False),
         http_guard.Listed(b"zqkey", b"zqkey", True),
-        http_guard._Form("zqkey", {"requestState": "zqkey"}, 1.0),
-        http_guard._Unasked({"zqkey": 1}, "delete_ticket", "ping", b"zqkey"),
+        http_guard._Form("zqkey", 1.0, True),
+        http_guard._Unasked({"zqkey": 1}, "delete_ticket", "ping", b"zqkey", 1),
     ):
         assert "zqkey" not in repr(made)
 
