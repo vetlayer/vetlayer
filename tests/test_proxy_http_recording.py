@@ -255,6 +255,32 @@ def test_all_authorization_headers_together_are_the_caller(tmp_path, first, seco
     assert lengths == [2, 1]
 
 
+@pytest.mark.parametrize("header", ["Authorization:", "Authorization: \t ", "Mcp-Session-Id:"])
+def test_an_empty_header_of_a_request_names_nobody(tmp_path, header):
+    with server(echo) as upstream, layer(upstream.url, tmp_path) as port:
+        for headers in ([header], [], [ALICE, header], [ALICE]):
+            number = len(upstream.requests)
+            assert ask(port, post("/mcp", *headers, body=message(number))).status == 200
+    first, second = recordings(tmp_path)
+    assert said(first) == [ping(0), pong(0), ping(1), pong(1)]
+    assert said(second) == [ping(2), pong(2), ping(3), pong(3)]
+    assert first[0]["shared"] is True and "shared" not in second[0]
+
+
+def test_an_empty_session_id_of_the_server_is_none(tmp_path):
+    def shop(seen, connection):
+        number = json.loads(seen.body)["id"]
+        connection.sendall(reply("200 OK", JSON, "Mcp-Session-Id:", body=answer(number)))
+
+    with server(shop) as upstream, layer(upstream.url, tmp_path) as port:
+        for number, who in enumerate((ALICE, BOB)):
+            assert ask(port, post("/mcp", who, body=message(number))).status == 200
+    assert [said(events) for events in recordings(tmp_path)] == [
+        [ping(0), pong(0)],
+        [ping(1), pong(1)],
+    ]
+
+
 def test_only_the_path_of_the_server_is_recorded(tmp_path):
     with server(echo) as upstream, layer(upstream.url, tmp_path) as port:
         upstream.answer = always(STREAM_HEAD + chunk(event(NOTICE)) + LAST_CHUNK)

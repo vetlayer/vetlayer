@@ -13,6 +13,8 @@ what is written of them. An exchange that breaks off leaves its request and its 
    30 minutes without a request while none runs; the next request starts another.
 3. With neither: one recording for all, marked `shared`, with the same 30 minutes.
 
+A header with an empty value is none.
+
 Only a request that the server answered with a 2xx opens a recording; an open one has every
 request, answered or not. The end of the run closes them. At most 100 are open: when another is
 needed, the one idle longest is closed if that is at least 60 seconds; otherwise the new one is not
@@ -20,8 +22,8 @@ recorded, and a sentence says so once. A file that is full is closed, and the ne
 another.
 
 **What is not recorded.** The layer's own answers, and answers of another type. A request answered
-with a 401 or 403, unless that answer is a JSON-RPC response: the client sends it again after it
-has signed in. A message that is over 16 MiB, compressed or left out for want of room is told as
+with a 401 or 403, unless a JSON-RPC response with its id says so: the client sends it again after
+it has signed in. A message that is over 16 MiB, compressed or left out for want of room is told as
 `lost`. Session ids and `Authorization` values only tell callers apart, as a keyed hash: the key is
 made at start, and neither it nor a hash leaves the memory. No other header is looked at but the
 two that say how a body is read.
@@ -87,6 +89,8 @@ UNKNOWN = 0  # the number of an exchange of which nothing is recorded
 
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
+
+_IDS = (int, str)  # the types an id that is answered can have
 
 Form = Literal["json", "events"]
 Moment = tuple[datetime, float]  # of the clock on the wall and of the one for durations
@@ -292,6 +296,7 @@ class _Exchange(Unrecorded):
         # The worker's
         self.reader: EventParser | _Body | None = None
         self.withheld: tuple[bytes | None, Moment] | None = None
+        self.asked: set[tuple[type, object]] | None = None  # the ids of the withheld requests
         self.skipped = False
         self._take_off(session or caller or SHARED)
 
@@ -472,8 +477,9 @@ class Trail:
     # For the event loop
 
     def key(self, kind: bytes, values: Sequence[bytes]) -> bytes | None:
-        """What stands for the values of a header, None when there are none: the only place
-        where such a value is seen here."""
+        """What stands for the values of a header, None when there are none but empty ones: the
+        only place where such a value is seen here."""
+        values = [value for value in values if value]
         if not values:
             return None
         digest = hmac.new(self._key, kind, hashlib.sha256)
@@ -566,7 +572,7 @@ class Trail:
     def _do(self, kind: str, exchange: _Exchange, data: Any, gap: bool, at: Moment) -> None:
         self._at = at
         if kind == "request":
-            if exchange.signs_in:
+            if exchange.signs_in and self._has_place(exchange):
                 # Not counted as held: the relay keeps the same bytes while the exchange runs.
                 exchange.withheld = (data, at)
             else:
@@ -578,8 +584,12 @@ class Trail:
         else:
             self._end(exchange, data)
 
+    def _has_place(self, exchange: _Exchange) -> bool:
+        """Whether the request of an exchange is recorded."""
+        return exchange.accepted or exchange.key in self._groups
+
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
-        if not exchange.accepted and exchange.key not in self._groups:
+        if not self._has_place(exchange):
             recorded = False
         elif body is None:
             recorded = self._tell(exchange, "lost", "client")
@@ -609,19 +619,31 @@ class Trail:
     def _answer(self, exchange: _Exchange, found: list[object]) -> None:
         for data in found:
             message = OVERSIZE if data is OVERSIZE else parse_message(data, line=False)
-            if message is BLANK or (exchange.signs_in and not _is_response(message)):
+            if message is BLANK or (exchange.signs_in and not self._let_in(exchange, message)):
                 continue
-            if exchange.withheld is not None:
-                body, came = exchange.withheld
-                exchange.withheld = None
-                exchange.signs_in = False
-                sent, self._at = self._at, came
-                self._request(exchange, body)
-                self._at = sent
             if message is OVERSIZE:
                 self._tell(exchange, "lost", "server")
             else:
                 self._tell(exchange, "message", "server", message)
+
+    def _let_in(self, exchange: _Exchange, message: object) -> bool:
+        """Record a withheld request, if `message` is a response with its id or, for a batch, the
+        id of one of its requests."""
+        if exchange.withheld is None or type(message) is not dict or not _is_response(message):
+            return False
+        body, came = exchange.withheld
+        if exchange.asked is None:
+            asked = None if body is None else parse_message(body, line=False)
+            exchange.asked = _request_ids(asked)
+        number = message["id"]
+        if type(number) not in _IDS or (type(number), number) not in exchange.asked:
+            return False
+        exchange.withheld = None
+        exchange.signs_in = False
+        sent, self._at = self._at, came
+        self._request(exchange, body)
+        self._at = sent
+        return True
 
     def _end(self, exchange: _Exchange, whole: bool) -> None:
         reader = exchange.reader
@@ -714,10 +736,19 @@ class Trail:
             self._at = before
 
 
-def _is_response(message: object) -> bool:
+def _request_ids(message: object) -> set[tuple[type, object]]:
+    """The ids of the requests in a message, each with its type: 1 and true are equal here."""
+    items = message if type(message) is list else [message]
+    return {
+        (type(item["id"]), item["id"])
+        for item in items
+        if type(item) is dict and "method" in item and type(item.get("id")) in _IDS
+    }
+
+
+def _is_response(message: dict[Any, Any]) -> bool:
     return (
-        type(message) is dict
-        and message.get("jsonrpc") == "2.0"
+        message.get("jsonrpc") == "2.0"
         and "id" in message
         and "method" not in message
         and ("result" in message) != ("error" in message)

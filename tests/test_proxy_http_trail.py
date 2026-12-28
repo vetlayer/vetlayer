@@ -81,12 +81,17 @@ def test_a_key_is_of_all_values_and_of_where_they_stood(tmp_path):
             at.key("caller", "ab"),
             at.key("caller", "a", "b"),
             at.key("caller", "b", "a"),
-            at.key("caller", "ab", ""),
             at.key("session", "ab"),
             other.key("caller", "ab"),
         ]
         assert len(set(keys)) == len(keys)
         assert at.key("caller", "ab") == keys[0] and at.key("caller") is None
+
+
+def test_a_header_without_a_value_is_none(tmp_path):
+    with desk(tmp_path) as at:
+        assert at.key("caller", "") is at.key("session", "", "") is None
+        assert at.key("caller", "", "ab") == at.key("caller", "ab", "") == at.key("caller", "ab")
 
 
 def test_requests_with_neither_share_one_recording_that_says_so(tmp_path):
@@ -239,7 +244,8 @@ def test_a_request_that_is_not_recorded_is_not_parsed(tmp_path, monkeypatch):
     with desk(tmp_path) as at:
         for status in (None, 400, 401, 403, 404, 500):
             at.ask(message(1), status=status, form=None, caller="a")
-        at.ask(message(1), answer(1), status=500, caller="a")
+        for status in (401, 403, 500):
+            at.ask(message(1), refusal(1), status=status, caller="a")
         assert at.said() == []
     assert parsed == []
 
@@ -268,6 +274,13 @@ def test_an_id_in_an_answer_that_is_no_2xx_names_no_recording(tmp_path):
         b'{"id":1,"error":{}}',
         b'{"jsonrpc":"2.0","error":{"code":1}}',
         b'{"jsonrpc":"2.0","id":1,"error":{"code":1},"result":{}}',
+        # A response, but none to this request
+        refusal(None),
+        refusal(1),
+        refusal(2.0),
+        refusal("2"),
+        refusal(True),
+        b"[" + refusal(2) + b"]",
     ],
 )
 def test_a_request_that_is_repeated_after_signing_in_is_recorded_once(tmp_path, status, body):
@@ -288,6 +301,54 @@ def test_a_refusal_in_the_protocol_is_an_answer(tmp_path, status, form):
         data = event(refusal(2)) if form == "events" else refusal(2)
         at.ask(message(2), data[:9], data[9:], status=status, form=form, caller="a")
         assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+
+
+@pytest.mark.parametrize("number", ["a", 0, 2**40, "caf\u00e9"])
+def test_a_refusal_in_the_protocol_has_the_id_of_the_request_whatever_it_is(tmp_path, number):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(number), refusal(number), status=401, caller="a")
+        assert [row[0] for row in at.said()[0][2:]][-1] == "response"
+
+
+def test_a_refusal_to_a_batch_answers_one_of_its_requests(tmp_path):
+    def batch(*bodies: bytes) -> bytes:
+        return b"[" + b",".join(bodies) + b"]"
+
+    asked = batch(message(2), b"5", b'{"id":4}', answer(5), message(3))
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        for other in (1, 4, 5, None):
+            at.ask(asked, refusal(other), status=403, caller="a")
+        at.ask(asked, refusal(3), status=403, caller="a")
+        rows = at.said()[0]
+    assert [row[0] for row in rows] == ["request", "response"] + (
+        ["request", "other", "other", "response", "request", "response"]
+    )
+    assert rows[-1] == ("response", "server", 3, "gap")
+
+
+@pytest.mark.parametrize("body", [b"{", b"", b"{}", b'{"id":2,"id":2,"method":"ping"}'])
+def test_a_refusal_to_what_is_no_request_is_not_recorded(tmp_path, body):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(body, refusal(2), status=401, caller="a")
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_in_a_stream_the_first_answer_with_the_id_lets_the_request_in(tmp_path):
+    data = event(NOTICE, refusal(None), refusal(9), refusal(2), NOTICE)
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(2), data, status=403, form="events", caller="a")
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2), NOTED]]
+
+
+def test_a_request_too_large_to_be_read_has_no_id_to_answer(tmp_path):
+    with desk(tmp_path, message=300) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(2, text="x" * 400), refusal(2), status=401, caller="a")
+        assert at.said() == [[ping(1), pong(1)]]
 
 
 @pytest.mark.parametrize("how", [{"encoded": True}, {"whole": False}])
