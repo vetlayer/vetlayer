@@ -1218,9 +1218,9 @@ GUARDED_SENTENCES = {
         "response it did not pair is recorded as unpaired. While pairing runs, a single response "
         "is unpaired too when it matches no single outstanding request, or when its result has a "
         "key that looks like one the recorder reads or has keys too long to be compared. A tool "
-        "call that was passed on and whose response was not paired is counted above as a call with no "
-        "recorded response: whether it returned an error is not known. The responses include the "
-        "proxy's own answers to calls it held or refused."
+        "call that was passed on and whose response was not paired is counted above as a call with "
+        "no recorded response: whether it returned an error is not known. The responses include "
+        "the proxy's own answers to calls it held or refused."
     ),
 }
 HEADINGS = (
