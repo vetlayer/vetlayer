@@ -37,10 +37,10 @@ asked for. It is not an MCP server, and no message changes what it relays.
 The recording sees a part after the client was sent it, and nothing waits for it. When the folder
 cannot be used, a sentence says so and the relay goes on without a recording.
 
-The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the
-fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an
-exception. A request that still waits for the server's status line when the command ends gets a
-500 of the web server, also with fixed text.
+The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
+sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an exception.
+A sentence is left out when stderr is full and nobody reads it. A request that still waits for the
+server's status line when the command ends gets a 500 of the web server, also with fixed text.
 """
 
 import asyncio
@@ -65,7 +65,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
 from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
-from vetlayer.proxy.stdio import say
+from vetlayer.proxy.stdio import _stderr_waits, say
 from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
 
@@ -266,8 +266,15 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
         raise StartRefused("listen") from None
 
 
+_saying = threading.Lock()
+
+
 def _say(key: str, *values: int) -> None:
-    say(DIAGNOSTICS[key].format(*values))
+    """Say a sentence, or leave it out when stderr takes nothing now: the event loop and the
+    recording's thread both say things, and neither may wait for somebody to read them."""
+    with _saying:  # so that no other thread fills stderr between the look and the write
+        if not _stderr_waits():
+            say(DIAGNOSTICS[key].format(*values))
 
 
 @contextlib.contextmanager

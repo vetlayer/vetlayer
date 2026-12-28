@@ -10,12 +10,13 @@ is not JSON).
 
 The doors:
 
-1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`. 2. `id`:
-an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any other id
-is written `"#k"`, k counting the distinct such ids of the session in order of first appearance,
-and `"#?"` once 100,000 have been numbered (not for the requests of an exchange). The written id
-is only what is written; pairing reads the raw id. In a recording with exchanges some requests of
-a client and their answers have a `"#k"` of their own instead (see "Exchanges").
+1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
+2. `id`: an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any
+   other id is written `"#k"`, k counting the distinct such ids of the session in order of first
+   appearance, and `"#?"` once 100,000 have been numbered (not for the requests of an exchange).
+   The written id is only what is written; pairing reads the raw id. In a recording with
+   exchanges some requests of a client and their answers have a `"#k"` of their own instead (see
+   "Exchanges").
 
    Pairing. A message is plain or it is not. Only plain messages are tracked and paired. A
    message that is not plain is written as an `other` event that carries nothing from it

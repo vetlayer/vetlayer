@@ -1,8 +1,10 @@
 """`vetlayer proxy --upstream-url`: what it refuses at start, with which sentence, and how it
 says where it listens and ends. A refusal binds nothing and records nothing."""
 
+import contextlib
 import os
 import resource
+import select
 import signal
 import socket
 import subprocess
@@ -394,6 +396,36 @@ def test_the_code_is_the_same_when_nobody_can_read_stderr(tmp_path, number, code
             running.kill()
             running.wait()
             running.stdout.close()
+
+
+@pytest.mark.parametrize(("number", "code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_the_command_ends_when_stderr_is_full_and_nobody_reads_it(tmp_path, number, code):
+    # The 401 leaves a sentence to say at the end. Written to a full pipe it would wait forever.
+    reader, writer = os.pipe()
+    refusal = always(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+    with server(refusal) as upstream:
+        words = command_words(upstream.url, tmp_path, listen="127.0.0.1:0")
+        running = subprocess.Popen(words, stdout=subprocess.PIPE, stderr=writer)
+        try:
+            assert select.select([reader], [], [], WAIT)[0]
+            said = os.read(reader, 4096).decode()
+            port = int(said.rstrip(".\n").rsplit(" ", 1)[1])
+            assert said == EXPECTED["listening"].format(port) + "\n"
+            os.set_blocking(writer, False)
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(writer, b"x" * 512)
+            os.set_blocking(writer, True)
+            assert ask(port, post("/mcp")).status == 401
+            running.send_signal(number)
+            assert running.wait(WAIT) == code
+            assert running.stdout.read() == b""
+        finally:
+            running.kill()
+            running.wait()
+            running.stdout.close()
+            os.close(reader)
+            os.close(writer)
 
 
 def has_ipv6() -> bool:
