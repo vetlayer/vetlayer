@@ -617,7 +617,11 @@ def test_the_section_follows_the_window(shop):
 
 
 def test_every_cause_has_a_phrase_and_no_phrase_is_without_a_cause():
-    assert set(GUARD_CAUSE_MEANINGS) == set(guard_module.CAUSES) | {OTHER}
+    assert set(GUARD_CAUSE_MEANINGS) == set(guard_module.CAUSES) | {"declined", "caller", OTHER}
+    assert GUARD_CAUSE_MEANINGS["declined"] == "a person was asked and did not agree to the call"
+    assert GUARD_CAUSE_MEANINGS["caller"] == (
+        "the proxy could not tell who was asking, or the server did not accept them"
+    )
     for phrase in GUARD_CAUSE_MEANINGS.values():
         assert phrase and phrase.isascii() and not phrase.endswith(".")
 
