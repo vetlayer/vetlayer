@@ -12,9 +12,11 @@ The doors:
 
 1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
 2. `id`: an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any
-   other id is written `"#k"`, k counting the distinct such ids of the session in order of
-   first appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
-   written; pairing reads the raw id.
+   other id is written `"#k"`, k counting the distinct such ids of the session in order of first
+   appearance, and `"#?"` once 100,000 have been numbered (not for the requests of an exchange).
+   The written id is only what is written; pairing reads the raw id. In a recording with
+   exchanges some requests of a client and their answers have a `"#k"` of their own instead (see
+   "Exchanges").
 
    Pairing. A message is plain or it is not. Only plain messages are tracked and paired. A
    message that is not plain is written as an `other` event that carries nothing from it
@@ -27,10 +29,11 @@ The doors:
    Plain, at the parse level (`parse_message`, which is given the raw line): strict UTF-8
    without a byte order mark; strict JSON with nothing after the value; no repeated key at any
    depth (after escapes are decoded); no lone surrogate escape; no CR or LF anywhere but at the
-   end of the line; no `NaN`, `Infinity` or number that overflows; nesting
-   within the parser's bound. Any other line is `AMBIGUOUS`, because a lenient reader somewhere
-   may take a message out of it. A line that is empty or only JSON whitespace is `BLANK` and is
-   ignored entirely.
+   end of the line (between two tokens of a body of the HTTP proxy, which is one message
+   whatever its line breaks, they are allowed: `line=False`); no `NaN`, `Infinity` or number
+   that overflows; nesting within the parser's bound. Any other line is `AMBIGUOUS`, because a
+   lenient reader somewhere may take a message out of it. A line that is empty or only JSON
+   whitespace is `BLANK` and is ignored entirely.
 
    Plain, at the top level: an exact `dict`, or a non-empty `list` of at most MAX_BATCH items
    that are each such a dict. Any other value is not plain, a scalar that parsed as JSON
@@ -61,12 +64,21 @@ The doors:
    definition, `fold`: NFKC, then upper-casing and case folding, then removal of every character
    that is not a letter, a digit or an underscore; two keys look alike when their folds are equal.
    A key of more than MAX_FOLDED (256) characters is not folded and looks like every key it is
-   compared with, here and in every rule below. A paired response whose `result` has a key that
-   looks like one that chooses how it is read (`tools` in a `tools/list` result; `serverInfo` with
-   its `name` and `version`, `protocolVersion` and `capabilities` in an `initialize` result;
-   `structuredContent`, `content` and `isError` in a `tools/call` result) is written as an
-   unpaired response with `"unpaired": "ambiguous"` and nothing is registered from it; it does not
-   stop pairing.
+   compared with, here and in every rule below. How slow a long one is to fold depends on the
+   Python version, down to the patch release: it was with 3.12.13, 3.13.3 and 3.14.5, and was
+   not with 3.14.6. For all of one message, with every item of a batch, at most MAX_FOLDED_KEYS
+   (65,536) characters of keys are folded; a key is counted once however often it is in the
+   message, and one the recorder reads (such as `name`) is not. From the first key that does not
+   fit, each that was not folded looks like every key it is compared with. So a mapping that has
+   such a key has a look-alike, and one with only keys the recorder reads, or that were folded
+   before, is read as always. The `params` (and `clientInfo`) of all requests of a client's
+   batch come first, then the other mappings in the order in which they are read.
+
+   A paired response whose `result` has a key that looks like one that chooses how it is read
+   (`tools` in a `tools/list` result; `serverInfo` with its `name` and `version`,
+   `protocolVersion` and `capabilities` in an `initialize` result; `structuredContent`, `content`
+   and `isError` in a `tools/call` result) is written as an unpaired response with
+   `"unpaired": "ambiguous"` and nothing is registered from it; it does not stop pairing.
 
    Two requests outstanding on one id make it ambiguous until both are answered. The pending
    key is the pair of the side and the raw canonical id. After a gap a side's requests are
@@ -82,6 +94,24 @@ The doors:
    chunks dropped from a queue). A caller that skips a line without calling `lost` breaks the
    pairing rule. The causes written in `pairing_stopped` are `parse` (`AMBIGUOUS`), `keys`,
    `shape`, `id`, `kind`, `limit`, `batch`, `lookalike` and `lost`.
+
+   Exchanges. Over HTTP a server answers a request on the connection it came on, so the caller
+   gives each message the number of the exchange it was in (`exchange=`), and says when nothing
+   more comes in it (`finish`). A client's requests are then remembered for each exchange alone: a
+   response of the server is paired only with a request of its own exchange, and is `unknown` when
+   there is none, as on a stream that no request opened. So is all that stops the pairing of a
+   client's requests, and the kind of its ids: a message that is not plain is an `other` event as
+   ever, and stops its own exchange only. `pairing_stopped` for `client` is then null; the `other`
+   events and `lost` tell what was not read. What MAX_PENDING bounds is counted for all exchanges
+   together, apart from the requests of the server, but each exchange has room for one request
+   whatever the others have. A client answers a request of the server in another exchange, so
+   those are paired, and stopped, in the whole recording.
+
+   A reader of the file pairs by the written id. So that this is right too, a request of an
+   exchange is written with a `"#k"` that nothing else has, and its answer with the same, when
+   its id as door 2 writes it was already given to a request that has no answer yet or whose
+   exchange ended without one, or when door 2 has no number left for it. At most MAX_UNANSWERED
+   written ids are remembered for that; past them every request gets a `"#k"` of its own.
 3. `tool`: kept only when the name is exactly one that a `tools/list` result of this session
    listed. A name passes the tool-list door only when it is clean: printable ASCII
    (U+0021..U+007E, with single spaces between such characters), at most 200 characters, no
@@ -146,17 +176,18 @@ The doors:
    `initialize` message is not read. An unpaired response never gives identity and does not
    close it.
 
-   Once a side's identity is written, no later message changes or repeats it. A `_meta`
-   carrier is ambiguous, and nothing is read from it, when `params` (or `result`) has a key
-   that is not `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta`
-   has a key that is not exactly an identity key but looks like one; or when the info under it
-   is not an exact `dict` or has a key that looks like `name` or `version` without being it. A key
-   of more than MAX_FOLDED characters in any of the three looks like all of these.
-   Ambiguity closes that side's identity for the session, so it is recorded as absent and a
-   later message cannot supply a different one. It does not stop pairing: identity is not used
-   to pair a response or to read a tool call. A `_meta` with none of the identity keys and no
-   look-alike of one is not a carrier, and a later message can be. A message that is not
-   plain, a notification and a request of the server are never carriers.
+   Once a side's identity is written, no later message changes or repeats it. A `_meta` carrier is
+   ambiguous, and nothing is read from it, when `params` (or `result`) has a key that is not
+   `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta` has a key that is
+   not exactly an identity key but looks like one; or when the info under it is not an exact
+   `dict` or has a key that looks like `name` or `version` without being it. A key of more than
+   MAX_FOLDED characters in any of the three looks like all of these, and so does one past
+   MAX_FOLDED_KEYS characters of keys in the message. Ambiguity closes that side's identity for
+   the session, so it is recorded as absent and a later message cannot supply a different one. It
+   does not stop pairing: identity is not used to pair a response or to read a tool call. A
+   `_meta` with none of the identity keys and no look-alike of one is not a carrier, and a later
+   message can be. A message that is not plain, a notification and a request of the server are
+   never carriers.
 
 7. Content block types: kept only from a fixed set; the length of the block is a number.
    `error.code`: an integer within +-100000 is kept; anything else is the marker of its type.
@@ -216,17 +247,20 @@ The doors:
    in the part read say little of how many the whole text has.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
-`responses` (counts of plain requests and responses seen), `dropped` (events not written
-because the file was full or a write failed, items past MAX_BATCH, notes and `lost` calls that
-were refused, and messages that could not be recorded), `lost` (per side, how many times
-`lost` was called) and `pairing_stopped`. For each of `client` and `server`, `pairing_stopped`
-is `null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is the `seq` of
-the last line written before the gap, and C is one of the causes above. Only integers and
-these fixed strings are written there.
+`responses` (counts of plain requests and responses seen), `dropped` (events not written because
+the file was full, there was no room or a write failed, items past MAX_BATCH, notes and `lost`
+calls that were refused, and messages that could not be recorded), `lost` (per side, how many
+times `lost` was called) and `pairing_stopped`. For each of `client` and `server`,
+`pairing_stopped` is `null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is
+the `seq` of the last line written before the gap, and C is one of the causes above. Only integers
+and these fixed strings are written there.
 
 A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
 `what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
-no door.
+no door. The HTTP proxy writes `recording_stopped` before it closes a recording because nothing
+more can be recorded, and `recording_started_again` in one that it opens after that, with two more
+fields: `stopped`, the time at which it stopped, in the form of `t`, and `missed`, an integer: how
+many requests, of all callers, were not recorded meanwhile.
 
 The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
 about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message
@@ -259,12 +293,13 @@ names.
 
 The token parameter. A recorder that is given `token_param`, the name of the argument a confirming
 call carries its token in, applies one more rule to every `tools/call` of the client, whatever the
-tool: a top-level key of the arguments that is the token parameter or looks like it (`fold`, and
-any key of more than MAX_FOLDED characters, as the guard has it) is never written as a key. It is
-counted under `<redacted:key>` even when the tool declared it, so its value is never looked into
-and nothing under it passes the allowlist, whatever that holds. `args_hash` is computed over the
-arguments without those keys, so it does not come from the value of the token parameter, and a
-call and the call that confirms it have the same hash.
+tool: a top-level key of the arguments that is the token parameter or looks like it (`fold`, and any
+key of more than MAX_FOLDED characters, as the guard has it, or past MAX_FOLDED_KEYS characters of
+keys in the message) is never written as a key. It is counted under `<redacted:key>` even when the
+tool declared it, so its value is never looked into and nothing under it passes the allowlist,
+whatever that holds. `args_hash` is computed over the arguments without those keys, so it does not
+come from the value of the token parameter, and a call and the call that confirms it have the same
+hash.
 
 The value of the token parameter of a call is therefore never written from its arguments. A
 token that a client puts anywhere else goes through the doors as any other text: in another
@@ -292,12 +327,18 @@ user's own words, from the config, which bounds and checks them, so they have no
 there need not be one that a tool list of the session names. No names give no event, and
 neither do names without a `token_param`. Nothing else of the guard's config is written.
 
+`session_start` carries `"shared": true` when the recorder was made with `shared=True`, and has no
+`shared` key otherwise. The HTTP proxy does that for a recording of requests that nothing tells
+apart: they can be of several clients. Their messages have exchanges, so that no client's request
+is paired with the answer to another's.
+
 There is no door for headers, access tokens, environment variables or the upstream command line:
 the event model has no field for them and the public API has no parameter that accepts them.
 Descriptions of tools are never written.
 """
 
 import bisect
+import errno
 import hashlib
 import hmac
 import json
@@ -309,7 +350,7 @@ import stat
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -352,7 +393,9 @@ MAX_ERROR_TEXT = 4096  # characters of an error's text that are read, of all its
 MIN_CUT_WORDS = 15  # fewer words in the part read of a text that goes on are not written
 MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its three name facts
 MAX_PENDING = 10_000
-NOTES = frozenset({"upstream_stdin_closed"})
+MAX_UNANSWERED = 10_000  # written ids of requests of an exchange that are not used again
+_STARTED_AGAIN = "recording_started_again"  # the only note with fields of its own
+NOTES = frozenset({"upstream_stdin_closed", "recording_stopped", _STARTED_AGAIN})
 GUARD_WORDS = ("held", "confirmed", "refused")
 # The causes of `vetlayer.guard.CAUSES`, which imports this module; a test holds the two equal.
 GUARD_CAUSES = (
@@ -376,6 +419,7 @@ MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
 MAX_FOLDED = 256  # a longer key is not folded, and looks like every key it is compared with
+MAX_FOLDED_KEYS = 65_536  # characters of all keys of one message that are folded
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
@@ -426,8 +470,8 @@ def _known_capabilities() -> frozenset[str]:
     """The top-level capability names the SDK declares for clients and for servers."""
     names: set[str] = set()
     for model in (mcp_types.ClientCapabilities, mcp_types.ServerCapabilities):
-        for name, field in model.model_fields.items():
-            names.add(field.alias or name)
+        for name, declared in model.model_fields.items():
+            names.add(declared.alias or name)
     return frozenset(names)
 
 
@@ -1105,7 +1149,7 @@ BLANK = _Sentinel("BLANK")
 _JSON_SPACE = " \t\n\r"
 
 
-def parse_message(text: str | bytes) -> object:
+def parse_message(text: str | bytes, *, line: bool = True) -> object:
     """Parse one line the way a strict reader would, or say what a lenient one could do with it.
 
     The result is the parsed JSON value when the line is strict UTF-8 without a byte order
@@ -1116,8 +1160,9 @@ def parse_message(text: str | bytes) -> object:
     read. Every other line is `AMBIGUOUS`:
     a lenient reader somewhere may take a message out of it, so `Recorder.message` stops pairing
     for its sender. A line that is empty or only JSON whitespace is `BLANK`, which
-    `Recorder.message` ignores. An argument that is neither `str` nor `bytes` raises
-    `TypeError`; no line raises anything.
+    `Recorder.message` ignores. With `line=False` the text is a whole body and not a line, and CR
+    and LF may stand between its tokens; every other rule holds. An argument that is neither
+    `str` nor `bytes` raises `TypeError`; no line raises anything.
     """
     if type(text) is bytes:
         try:
@@ -1132,9 +1177,10 @@ def parse_message(text: str | bytes) -> object:
         return AMBIGUOUS
     if not text.strip(_JSON_SPACE):
         return BLANK
-    body = text.rstrip("\r\n")
-    if "\r" in body or "\n" in body:
-        return AMBIGUOUS
+    if line:
+        body = text.rstrip("\r\n")
+        if "\r" in body or "\n" in body:
+            return AMBIGUOUS
     ambiguous = False
 
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1199,15 +1245,42 @@ def fold(text: str) -> str:
     )
 
 
-def lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
-    """True when a key of `mapping` is not one of `names` but folds to one of them, or is too long
-    to be folded: normalizing takes time by the square of the length for some texts, and holds
-    the interpreter lock."""
-    folded = {fold(name) for name in names}
+class _Folds:
+    """The folds of the keys of one message, each made once. Normalizing takes time by the square
+    of the length for some texts, and holds the interpreter lock, so a key that is too long is
+    not folded; and since the time for many short ones adds up, no other key is after
+    MAX_FOLDED_KEYS characters. What was folded once is known to the end of the message, and what
+    was refused is refused to the end, so a mapping that is read twice is read the same."""
+
+    def __init__(self) -> None:
+        self._known: dict[str, str] = {}
+        self._left = MAX_FOLDED_KEYS
+
+    def of(self, key: str) -> str | None:
+        """The fold of `key`, None when it is not folded and may look like any other."""
+        if len(key) > MAX_FOLDED:
+            return None
+        found = _READ_FOLDS.get(key) or self._known.get(key)
+        if found is None:
+            self._left -= len(key)
+            if self._left < 0:
+                return None
+            found = self._known[key] = fold(key)
+        return found
+
+
+def lookalike(mapping: dict[Any, Any], names: tuple[str, ...], folds: _Folds | None = None) -> bool:
+    """True when a key of `mapping` is not one of `names` but folds to one of them, or is not
+    folded (see `_Folds`; without `folds` the mapping counts as a message of its own)."""
+    folds = _Folds() if folds is None else folds
+    folded = {_READ_FOLDS.get(name) or fold(name) for name in names}
     for key in mapping:
         if type(key) is not str:
             return True
-        if key not in names and (len(key) > MAX_FOLDED or fold(key) in folded):
+        if key in names:
+            continue
+        found = folds.of(key)
+        if found is None or found in folded:
             return True
     return False
 
@@ -1224,7 +1297,7 @@ _RESULT_KEYS = {
 }
 
 
-def _request_params_plain(message: dict[Any, Any]) -> bool:
+def _request_params_plain(message: dict[Any, Any], folds: _Folds) -> bool:
     """False when a client request's `params` is read by the recorder and is of the wrong type
     or has a look-alike of a key it reads."""
     method = message["method"]
@@ -1234,28 +1307,35 @@ def _request_params_plain(message: dict[Any, Any]) -> bool:
     params = message["params"]
     if type(params) is not dict:
         return False
-    if lookalike(params, names):
+    if lookalike(params, names, folds):
         return False
     info = params.get("clientInfo")
     return not (
-        method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS)
+        method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS, folds)
     )
 
 
-def _result_lookalike(method: str, result: dict[Any, Any]) -> bool:
+def _result_lookalike(method: str, result: dict[Any, Any], folds: _Folds) -> bool:
     """True when a result has a key that looks like one that chooses how it is read."""
     names = _RESULT_KEYS.get(method)
     if names is None:
         return False
-    if lookalike(result, names):
+    if lookalike(result, names, folds):
         return True
     info = result.get("serverInfo")
-    return method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS)
+    if method != "initialize" or type(info) is not dict:
+        return False
+    return lookalike(info, _CLIENT_INFO_KEYS, folds)
 
 
 CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
 PROTOCOL_META = "io.modelcontextprotocol/protocolVersion"
 SERVER_INFO_META = "io.modelcontextprotocol/serverInfo"
+_READ_KEYS = {"_meta", CLIENT_INFO_META, PROTOCOL_META, SERVER_INFO_META, *_CLIENT_INFO_KEYS}
+# The folds of the keys that are read, which cost a message nothing.
+_READ_FOLDS = {
+    key: fold(key) for key in _READ_KEYS.union(*_REQUEST_KEYS.values(), *_RESULT_KEYS.values())
+}
 _AMBIGUOUS: Any = object()
 
 
@@ -1265,6 +1345,7 @@ def _meta_identity(
     info_field: str,
     protocol_key: str | None,
     guarded: bool,
+    folds: _Folds,
 ) -> dict[str, object] | None:
     """The identity fields that `container["_meta"]` carries, through the identity and
     protocol doors; None when it is not a carrier; `_AMBIGUOUS` when nothing can be read from it.
@@ -1275,7 +1356,7 @@ def _meta_identity(
     an exact `dict` or has a key that looks like `name` or `version` without being it. A
     `_meta` with none of the identity keys and no look-alike of them is not a carrier.
     """
-    if lookalike(container, ("_meta",)):
+    if lookalike(container, ("_meta",), folds):
         return _AMBIGUOUS
     if "_meta" not in container:
         return None
@@ -1283,12 +1364,12 @@ def _meta_identity(
     if type(meta) is not dict:
         return _AMBIGUOUS
     keys = (info_key,) if protocol_key is None else (info_key, protocol_key)
-    if lookalike(meta, keys):
+    if lookalike(meta, keys, folds):
         return _AMBIGUOUS
     fields: dict[str, object] = {}
     if info_key in meta:
         info = meta[info_key]
-        if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS):
+        if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS, folds):
             return _AMBIGUOUS
         fields[info_field] = _who(info, guarded)
     if protocol_key is not None and protocol_key in meta:
@@ -1325,6 +1406,14 @@ _Shape = tuple[str | None, str]
 
 
 @dataclass
+class _Written:
+    """The id written for a request of an exchange, and how many answers to it are to come."""
+
+    text: object
+    waiting: int = 1
+
+
+@dataclass
 class _Pending:
     method: str
     started: float | None
@@ -1335,6 +1424,17 @@ class _Pending:
     outstanding: int = 1
 
 
+@dataclass
+class _Requests:
+    """What pairing knows of the requests of one side or, for a client over HTTP, of one
+    exchange, which alone has `ids`."""
+
+    pending: dict[int | str, _Pending] = field(default_factory=dict)
+    kind: str | None = None  # of their ids, None while nothing was tracked
+    gap: dict[str, object] | None = None  # why nothing more is paired
+    ids: dict[int | str, _Written] | None = None
+
+
 class Recorder:
     """Writes one session as JSONL under `<directory>/sessions/<session_id>.jsonl`.
 
@@ -1343,15 +1443,20 @@ class Recorder:
     written with `ensure_ascii`, so the file is ASCII and a lone surrogate is written as a
     `\\ud800`-style escape: it neither crashes the writer nor is replaced, and it round-trips.
 
-    The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes,
-    a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
-    string that is not empty. With `token_param`, the argument of that name is never written,
-    nor a name or version in a token's shape (see "The token parameter" in the module
-    docstring), and the names in `guarded_tools` are written as the tools the guard holds calls
-    to; without it they are not. An unusable directory of any kind never raises; the recorder
-    then only counts dropped events. After a failed write the next line starts on a new line,
-    so a torn line stands alone (a blank line is possible). There is no parameter for headers,
-    URLs, environment variables or a command line.
+    The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes, a
+    `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
+    string that is not empty. With `token_param`, the argument of that name is never written, nor
+    a name or version in a token's shape (see "The token parameter" in the module docstring), and
+    the names in `guarded_tools` are written as the tools the guard holds calls to; without it
+    they are not. `shared=True` marks a recording that several clients can be in. `full` says that
+    the file reached `max_file_bytes`, after which nothing but the closing event is written; the
+    HTTP proxy then goes on in a new recording. `failed` says that a write failed, after which the
+    same holds. `room` is asked before each event but a note and the closing one whether so many
+    bytes may be written; `no_room` says that it refused one, after which no other is written.
+    `written` is the size of the file. An unusable directory of any kind never raises; the
+    recorder then only counts dropped events. After a failed write the next line starts on a new
+    line, so a torn line stands alone (a blank line is possible). There is no parameter for
+    headers, URLs, environment variables or a command line.
     """
 
     def __init__(
@@ -1366,6 +1471,8 @@ class Recorder:
         transport: Literal["stdio", "http"] = "stdio",
         token_param: str | None = None,
         guarded_tools: Iterable[str] = (),
+        shared: bool = False,
+        room: Callable[[int], bool] | None = None,
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
@@ -1380,16 +1487,21 @@ class Recorder:
         self._clock = clock
         self._monotonic = monotonic
         self._max_file_bytes = max_file_bytes
+        self._room = room
+        self._no_room = False
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
+        self._requested: dict[str, _Requests] = {side: _Requests() for side in _SIDES}
+        self._exchanges: dict[int, _Requests] = {}
+        self._asking: _Requests | None = None  # of the exchange whose message is recorded now
+        self._held = 0  # how many `ids` all exchanges have together
+        self._unanswered: set[object] = set()  # written ids that no other request may have
         self._tool_names = _Names()  # the names of `_tools`
         self._tools_whole = True  # whether every tool that was listed is in `_tools`
-        self._pending: dict[tuple[str, int | str], _Pending] = {}
-        self._gap: dict[str, dict[str, object] | None] = {side: None for side in _SIDES}
-        self._id_kind: dict[str, str | None] = {side: None for side in _SIDES}
         self._lost: dict[str, int] = {side: 0 for side in _SIDES}
         self._identified: dict[str, bool] = {side: False for side in _SIDES}
         self._id_numbers: dict[bytes, int] = {}
+        self._next_number = 0
         self._seq = 0
         self._written = 0
         self._requests = 0
@@ -1399,23 +1511,28 @@ class Recorder:
         self._last_stamp = ""
         self._next_stamp: str | None = ""
         self._failed = False
+        self._out_of_files = False
         self._truncated = False
         self._torn = False
         self._guard_fields: dict[str, object] = {}
         self._guard_calls = False  # the fields go on the events of `tools/call` requests only
+        self._folds = _Folds()  # of the message that is recorded now
         self._file: Any = None
         directory = Path(directory)
         self.session_id = "s_" + _ulid(self._milliseconds())
         self.path = directory / "sessions" / f"{self.session_id}.jsonl"
         try:
             self._open(directory)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
             self._failed = True
+            self._out_of_files = getattr(error, "errno", None) in (errno.EMFILE, errno.ENFILE)
         start: dict[str, object] = {
             "v": FORMAT_VERSION,
             "vetlayer": __version__,
             "transport": transport,
         }
+        if shared is True:
+            start["shared"] = True
         if token_param is not None:
             start["guard"] = True
         self._write("session_start", start)
@@ -1427,6 +1544,31 @@ class Recorder:
     def dropped(self) -> int:
         """How many events were not written."""
         return self._dropped
+
+    @property
+    def full(self) -> bool:
+        """Whether the file reached its cap: only the closing event is still written."""
+        return self._truncated
+
+    @property
+    def failed(self) -> bool:
+        """Whether a write failed or there is no file: only the closing event is still tried."""
+        return self._failed
+
+    @property
+    def out_of_files(self) -> bool:
+        """Whether there is no file because the process or the system has too many open."""
+        return self._out_of_files
+
+    @property
+    def no_room(self) -> bool:
+        """Whether `room` refused an event: only notes and the closing event are still written."""
+        return self._no_room
+
+    @property
+    def written(self) -> int:
+        """How many bytes of whole lines are in the file."""
+        return self._written
 
     def _milliseconds(self) -> int:
         try:
@@ -1503,15 +1645,17 @@ class Recorder:
     def _write(self, kind: str, fields: dict[str, object], *, final: bool = False) -> None:
         """Write one event, or count it as dropped; never raises.
 
-        After the first failed write, or once the file is full, events are only counted. The
-        closing event (`final`) is always tried once.
+        After the first failed write, or once the file is full or an event had no room, events
+        are only counted. The closing event (`final`) is always tried once, and room is left for
+        a note.
         """
         if self._guard_fields:
             if not self._guard_calls:
                 fields, self._guard_fields = {**fields, **self._guard_fields}, {}
             elif kind == "request" and fields.get("method") == "tools/call":
                 fields = {**fields, **self._guard_fields}
-        if not final and (self._failed or self._truncated):
+        spared = final or kind == "note"  # from the question whether there is room
+        if not final and (self._failed or self._truncated or (self._no_room and not spared)):
             self._dropped += 1
             return
         try:
@@ -1522,6 +1666,10 @@ class Recorder:
                 if len(data) > MAX_LINE_BYTES:
                     self._dropped += 1
                     return
+            if self._room is not None and not spared and not self._room(len(data)):
+                self._no_room = True
+                self._dropped += 1
+                return
             if not final and self._written + len(data) + TAIL_RESERVE > self._max_file_bytes:
                 self._truncated = True
                 self._dropped += 1
@@ -1539,12 +1687,15 @@ class Recorder:
         *,
         guard: str | None = None,
         cause: str | None = None,
+        exchange: int | None = None,
     ) -> None:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
 
         `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
         proxy's guard decided about a client's line, and the sender `"proxy"` is for a response
         the proxy wrote to the client itself; see "The guard" in the module docstring.
+        `exchange` is the number of the HTTP request that the message came in or was answered
+        on; see "Exchanges" there. A recording has a number for every message or for none.
         """
         try:
             if self._closed:
@@ -1556,7 +1707,9 @@ class Recorder:
             side = sender if sender in _SIDES else "other"
             if message is BLANK:
                 return
+            self._folds = _Folds()
             self._guard_fields = self._guard_door(sender, guard, cause)
+            self._enter(exchange, keep=side == "client")
             if sender == _PROXY:
                 self._own(message)
                 return
@@ -1566,6 +1719,12 @@ class Recorder:
                 return
             batch = type(message) is list and bool(message)
             items = message if batch else [message]
+            if batch and side == "client":
+                # First, so that nothing else of the batch has a say in what is plain, and it is
+                # the same whether the shapes are decided at once or one by one.
+                for item in items[:MAX_BATCH]:
+                    if type(item) is dict and type(item.get("method")) is str:
+                        _request_params_plain(item, self._folds)
             shapes: list[_Shape | None] = [None] * len(items[:MAX_BATCH])
             if batch and self._guard_fields:
                 shapes = self._batch_shapes(side, items[:MAX_BATCH])  # type: ignore[assignment]
@@ -1587,6 +1746,7 @@ class Recorder:
         finally:
             self._guard_fields = {}
             self._guard_calls = False
+            self._asking = None
 
     def _batch_shapes(self, side: str, items: list[Any]) -> list[_Shape]:
         """The shape of each item of a batch, decided before any of them is written.
@@ -1598,7 +1758,8 @@ class Recorder:
         tracking, and nothing new is tracked at the pending limit. The limit is looked at once,
         for the whole batch.
         """
-        kind = self._id_kind.get(side)
+        requests = self._requests_of(side)
+        kind = requests.kind if requests is not None else None
         tracking = self._tracks(side)
         shapes = []
         for item in items:
@@ -1639,12 +1800,13 @@ class Recorder:
         else:
             self._write("other", {"from": _PROXY})
 
-    def lost(self, side: str) -> None:
+    def lost(self, side: str, *, exchange: int | None = None) -> None:
         """Say that something `side` sent could not be handed over whole. Never raises.
 
         The caller reports a line it dropped, cut or could not read, since a peer may have
         served it. It writes an `other` event with `reason` `"lost"` the first time for a side and
-        only counts later ones (`session_end` has the counts), and stops pairing for that side.
+        only counts later ones (`session_end` has the counts), and stops pairing for that side,
+        of a client in an `exchange` for that exchange alone.
         A caller that skips a line without calling `lost` breaks the pairing rule. A `side` that
         is not exactly `"client"` or `"server"` is counted in `dropped`. Does nothing after
         `close`.
@@ -1656,24 +1818,48 @@ class Recorder:
                 self._dropped += 1
                 return
             self._lost[side] += 1
+            self._enter(exchange, keep=side == "client")
             self._stop_pairing(side, "lost")
             if self._lost[side] == 1:
                 self._write("other", {"from": side, "reason": "lost"})
         except Exception:
             self._dropped += 1
+        finally:
+            self._asking = None
 
-    def note(self, what: str) -> None:
+    def finish(self, exchange: int) -> None:
+        """Forget what the client asked in this exchange: nothing answers it any more. The caller
+        owes this for every number it gave. Never raises; does nothing for one it did not give."""
+        try:
+            requests = self._exchanges.pop(exchange, None)
+        except TypeError:
+            return
+        if requests is not None and requests.ids is not None:
+            self._held -= len(requests.ids)
+
+    def note(
+        self, what: str, *, stopped: datetime | None = None, missed: int | None = None
+    ) -> None:
         """Write one `note` event naming something the proxy itself did. Never raises.
 
-        `what` must be one of NOTES. Anything else is not written and is counted in `dropped`.
-        Nothing from either peer is involved, so the event needs no door. Does nothing after
-        `close`.
+        `what` must be one of NOTES. `recording_started_again` must have both `stopped`, exactly a
+        `datetime`, which is written in the form of `t`, and `missed`, exactly an `int` that is
+        not negative; no other note may have one of them. Anything else is not written and is
+        counted in `dropped`. Nothing from either peer is involved, so the event needs no door.
+        Does nothing after `close`.
         """
         try:
             if self._closed:
                 return
-            if type(what) is str and what in NOTES:
-                self._write("note", {"what": what})
+            known = type(what) is str and what in NOTES
+            if known and what == _STARTED_AGAIN:
+                known = type(stopped) is datetime and type(missed) is int and missed >= 0
+                more = {"stopped": _stamp(stopped), "missed": missed} if known else {}
+            else:
+                known = known and stopped is None and missed is None
+                more = {}
+            if known:
+                self._write("note", {"what": what, **more})
             else:
                 self._dropped += 1
         except Exception:
@@ -1692,7 +1878,7 @@ class Recorder:
                     "requests": self._requests,
                     "responses": self._responses,
                     "dropped": self._dropped,
-                    "pairing_stopped": {side: self._gap[side] for side in _SIDES},
+                    "pairing_stopped": {side: self._requested[side].gap for side in _SIDES},
                     "lost": dict(self._lost),
                 },
                 final=True,
@@ -1710,7 +1896,9 @@ class Recorder:
     def _handle(self, side: str, message: object, batch: bool, decided: _Shape | None) -> None:
         """Write one message, in the shape `decided` for it or, with None, in the one it has
         now."""
-        shape, cause = decided or self._classify(side, message, batch, self._id_kind.get(side))
+        requests = self._requests_of(side)
+        kind = requests.kind if requests is not None else None
+        shape, cause = decided or self._classify(side, message, batch, kind)
         if shape is None:
             self._stop_pairing(side, cause)
             self._write("other", {"from": side})
@@ -1724,10 +1912,30 @@ class Recorder:
         else:
             self._response(side, message)  # type: ignore[arg-type]
 
+    def _enter(self, exchange: int | None, *, keep: bool) -> None:
+        """Look for the client's requests in this exchange until the message is recorded; `keep`
+        what is noted of an exchange that is new."""
+        if exchange is None:
+            return
+        found = self._exchanges.get(exchange)
+        if found is None:
+            found = _Requests(ids={})
+            if keep:
+                self._exchanges[exchange] = found
+        self._asking = found
+
+    def _requests_of(self, side: str | None) -> _Requests | None:
+        """Where the requests of `side` are looked for now; None when it is not a side."""
+        if side == "client" and self._asking is not None:
+            return self._asking
+        return self._requested.get(side)  # type: ignore[arg-type]
+
     def _stop_pairing(self, side: str, cause: str) -> None:
-        """Stop pairing the responses to `side`'s requests for the rest of the session."""
-        if side in _SIDES and self._gap[side] is None:
-            self._gap[side] = {"seq": self._seq, "cause": cause}
+        """Stop pairing the responses to `side`'s requests for the rest of the session or, for a
+        client in an exchange, of the exchange."""
+        requests = self._requests_of(side)
+        if requests is not None and requests.gap is None:
+            requests.gap = {"seq": self._seq, "cause": cause}
 
     def _classify(self, side: str, message: object, batch: bool, kind: str | None) -> _Shape:
         """The shape of a plain message, else `(None, cause)`. `kind` is the kind of the ids of
@@ -1763,7 +1971,7 @@ class Recorder:
                 return None, "id"
             if kind not in (None, this):
                 return None, "kind"
-            if side == "client" and not _request_params_plain(message):
+            if side == "client" and not _request_params_plain(message, self._folds):
                 return None, "lookalike" if type(message.get("params")) is dict else "shape"
             return "request", ""
         if "id" in message and has_result != has_error:
@@ -1806,15 +2014,64 @@ class Recorder:
         if number is None:
             if len(self._id_numbers) >= MAX_ID_NUMBERS:
                 return "#?"
-            number = self._id_numbers[digest] = len(self._id_numbers)
+            number = self._id_numbers[digest] = self._next_number
+            self._next_number += 1
         return f"#{number}"
+
+    def _new_id(self) -> str:
+        """A written id that no other request or response has."""
+        self._next_number += 1
+        return f"#{self._next_number - 1}"
+
+    def _has_place(self, requests: _Requests) -> bool:
+        """Whether an exchange may remember one more id. It always may remember one, so that no
+        client can stop the pairing of the others."""
+        return self._held < MAX_PENDING or not requests.ids
+
+    def _request_id(self, side: str, raw: Any) -> object:
+        """The written id of a plain request. In an exchange it is not one that waits for its
+        answer elsewhere, so that who pairs by the written id pairs rightly."""
+        requests = self._requests_of(side)
+        if requests is None or requests.ids is None:
+            return self._door_id(raw)
+        known = requests.ids.get(raw)
+        if known is not None:
+            known.waiting += 1
+            return known.text
+        if self._held >= MAX_PENDING or len(self._unanswered) >= MAX_UNANSWERED:
+            written: object = self._new_id()
+        else:
+            written = self._door_id(raw)
+            if written == "#?" or written in self._unanswered:
+                written = self._new_id()
+            else:
+                self._unanswered.add(written)
+        if self._has_place(requests):
+            requests.ids[raw] = _Written(written)
+            self._held += 1
+        return written
+
+    def _response_id(self, requester: str | None, raw: Any) -> object:
+        """The written id of a response: in an exchange that of its request, if it has one."""
+        requests = self._requests_of(requester)
+        ids = requests.ids if requests is not None else None
+        known = ids.get(raw) if ids and id_kind(raw) is not None else None
+        if ids is None or known is None:
+            written = self._door_id(raw)
+            return self._new_id() if written == "#?" and ids is not None else written
+        known.waiting -= 1
+        if known.waiting <= 0:
+            del ids[raw]
+            self._held -= 1
+            self._unanswered.discard(known.text)
+        return known.text
 
     def _token_key(self, key: object) -> bool:
         """True when a top-level argument key is the token parameter or looks like it. A key
-        that is not exactly a str, or is too long to fold, is taken for a look-alike."""
-        if type(key) is not str or len(key) > MAX_FOLDED:
+        that is not exactly a str, or is not folded (see `_Folds`), is taken for a look-alike."""
+        if type(key) is not str or key == self._token_param:
             return True
-        return key == self._token_param or fold(key) == self._token_fold
+        return self._folds.of(key) in (None, self._token_fold)
 
     def _args_hash(self, arguments: object) -> str | None:
         try:
@@ -1830,7 +2087,7 @@ class Recorder:
     def _request(self, side: str, message: dict[Any, Any]) -> None:
         self._requests += 1
         method = _method(message["method"])
-        request_id = self._door_id(message["id"])
+        request_id = self._request_id(side, message["id"])
         params = message.get("params")
         params = params if type(params) is dict else {}
         event: dict[str, object] = {"from": side, "method": method, "id": request_id}
@@ -1844,10 +2101,9 @@ class Recorder:
                 event["class"] = listed.kind
             declared = listed.declared if listed is not None else frozenset()
             hashed = arguments
-            if self._token_param is not None:
-                declared = frozenset(name for name in declared if not self._token_key(name))
-                if type(arguments) is dict:
-                    hashed = {k: v for k, v in arguments.items() if not self._token_key(k)}
+            if self._token_param is not None and type(arguments) is dict:
+                hashed = {k: v for k, v in arguments.items() if not self._token_key(k)}
+                declared = declared.intersection(hashed)
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
             digest = self._args_hash(hashed)
             if digest is not None:
@@ -1892,7 +2148,7 @@ class Recorder:
         the session; an ambiguous one gives no fields.
         """
         guarded = self._token_param is not None
-        found = _meta_identity(container, info_key, info_field, protocol_key, guarded)
+        found = _meta_identity(container, info_key, info_field, protocol_key, guarded, self._folds)
         if found is None:
             return {}
         self._identified[side] = True
@@ -1900,7 +2156,12 @@ class Recorder:
 
     def _tracks(self, side: str) -> bool:
         """True when a request of `side` with an id that is not outstanding will be tracked."""
-        return side in _SIDES and self._gap[side] is None and len(self._pending) < MAX_PENDING
+        requests = self._requests_of(side)
+        if requests is None or requests.gap is not None:
+            return False
+        if requests.ids is not None:
+            return self._has_place(requests)
+        return sum(len(each.pending) for each in self._requested.values()) < MAX_PENDING
 
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:
         """Remember an outstanding request so its response can be paired.
@@ -1910,20 +2171,23 @@ class Recorder:
         batch whose shapes were decided at the pending limit can fix the kind after that. Once a
         side has a gap nothing more is tracked for it.
         """
-        if side not in _SIDES or self._gap[side] is not None:
+        requests = self._requests_of(side)
+        if requests is None or requests.gap is not None:
             return
         kind = id_kind(raw_id)
-        entry = self._pending.get((side, raw_id))  # type: ignore[arg-type]
-        if self._id_kind[side] not in (None, kind):
+        entry = requests.pending.get(raw_id)  # type: ignore[call-overload]
+        # In an exchange `_request_id` has just looked whether there is room for the request.
+        room = self._tracks(side) if requests.ids is None else raw_id in requests.ids
+        if requests.kind not in (None, kind):
             self._stop_pairing(side, "kind")
         elif entry is not None:
             entry.outstanding += 1
             entry.ambiguous = True
-        elif not self._tracks(side):
+        elif not room:
             self._stop_pairing(side, "limit")
         else:
-            self._id_kind[side] = kind
-            self._pending[(side, raw_id)] = pending  # type: ignore[index]
+            requests.kind = kind
+            requests.pending[raw_id] = pending  # type: ignore[index]
 
     def _pair(self, requester: str | None, raw_id: object) -> tuple[_Pending | None, str]:
         """The request that a response answers, or None and why it is unpaired.
@@ -1931,34 +2195,34 @@ class Recorder:
         Only while the requester's stream has no gap and exactly one request with that id is
         outstanding from it.
         """
-        if requester is None:
+        requests = self._requests_of(requester)
+        if requests is None:
             return None, "unknown"
-        if self._gap[requester] is not None:
+        if requests.gap is not None:
             return None, "gap"
         if id_kind(raw_id) is None:
             return None, "unknown"
-        key = (requester, raw_id)
-        entry = self._pending.get(key)  # type: ignore[arg-type]
+        entry = requests.pending.get(raw_id)  # type: ignore[call-overload]
         if entry is None:
             return None, "unknown"
         entry.outstanding -= 1
         if entry.outstanding <= 0:
-            del self._pending[key]  # type: ignore[arg-type]
+            del requests.pending[raw_id]  # type: ignore[arg-type]
         return (None, "ambiguous") if entry.ambiguous else (entry, "")
 
     # Responses
 
     def _response(self, side: str, message: dict[Any, Any]) -> None:
         self._responses += 1
-        response_id = self._door_id(message["id"])
         requester = "client" if side == _PROXY else _SIDES.get(side)
+        response_id = self._response_id(requester, message["id"])
         pending, why = self._pair(requester, message["id"])
         error = message.get("error")
         result = message.get("result")
         if (
             pending is not None
             and type(result) is dict
-            and _result_lookalike(pending.method, result)
+            and _result_lookalike(pending.method, result, self._folds)
         ):
             pending, why = None, "ambiguous"
         call = pending is not None and pending.call

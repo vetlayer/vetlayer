@@ -262,6 +262,15 @@ def test_a_config_with_only_record_works_with_stdio(tmp_path):
     assert ran.started
 
 
+@pytest.mark.parametrize("words", [["--stdio", command_for("echo")], []])
+@pytest.mark.parametrize("more", ["", '[guard]\ntools = ["delete_ticket"]\n'])
+def test_a_total_budget_is_refused_and_nothing_starts(tmp_path, words, more):
+    """Over stdio nothing keeps to it yet, and a config that is not kept to must not be read as
+    if it were."""
+    ran = run(tmp_path, "[record]\nmax_total_mb = 10240\n" + more, *words, data=LINE)
+    assert_refused(ran, SENTENCES["max_total_mb_stdio"])
+
+
 def test_the_stdio_command_is_split_without_a_shell(tmp_path):
     marker = tmp_path / "ran-in-a-shell"
     command = f"{command_for('echo')} ; touch {marker}"

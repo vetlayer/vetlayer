@@ -7,7 +7,8 @@ from vetlayer import record
 
 
 def test_the_set_of_notes_is_fixed():
-    assert record.NOTES == frozenset({"upstream_stdin_closed"})
+    words = {"upstream_stdin_closed", "recording_stopped", "recording_started_again"}
+    assert record.NOTES == frozenset(words)
 
 
 def test_a_note_is_one_exact_line(tmp_path):
