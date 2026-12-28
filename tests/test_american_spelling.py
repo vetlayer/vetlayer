@@ -24,6 +24,11 @@ BRITISH = [
         "judge|ment",
         "licen|ce",
         "hono|ur",
+        "signal|led",
+        "authori|s",
+        "neighbo|ur",
+        "saniti|s",
+        "neutrali|s",
     )
 ]
 # The three ways a word is written, inside a longer name too. A match that ignored case would also

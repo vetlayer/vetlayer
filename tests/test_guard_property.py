@@ -37,7 +37,7 @@ answers the client received. Its rules:
   parameter, each of the three spelled exactly or as a look-alike;
 - no call that reaches the upstream, guarded or not, has an argument that looks like the token
   parameter without being it;
-- each proposal authorises one forward at most;
+- each proposal authorizes one forward at most;
 - a line is answered only when it has a readable id, which the answer has too, and a method: a
   `tools/call` with a tool result that is an error, any other request with a JSON-RPC error;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
@@ -848,7 +848,7 @@ def _check_servers(setup, index, obj, say) -> None:
 
 
 def _prove(setup, model, index, step, client, presented, name, arguments, obj, say) -> None:
-    """A guarded call reached the upstream: find the proposal that authorises it."""
+    """A guarded call reached the upstream: find the proposal that authorizes it."""
     if name in step.taken:
         say(index, "taken", "the tool was marked as having the token parameter")
     if not canonical_id(dict(obj).get("id", MISSING)):
@@ -868,7 +868,7 @@ def _prove(setup, model, index, step, client, presented, name, arguments, obj, s
     if proposal.state == "evicted":
         say(index, "token-evicted", "32 newer proposals pushed this one out")
     if proposal.forwards:
-        say(index, "two-forwards", "the proposal already authorised a forward")
+        say(index, "two-forwards", "the proposal already authorized a forward")
     proposal.forwards += 1
     if proposal.tool != name:
         say(index, "other-tool", "the proposal was for another tool")

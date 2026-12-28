@@ -692,7 +692,7 @@ def test_through_the_command_a_wrapped_server_is_gone_when_the_proxy_is_signaled
     tmp_path, monkeypatch
 ):
     held = guard_the_command(tmp_path, monkeypatch)
-    endings.test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signalled(False, tmp_path)
+    endings.test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signaled(False, tmp_path)
     assert held == [1]
 
 

@@ -691,7 +691,7 @@ def test_a_blocked_server_directory_is_an_output_error(tmp_path):
         ("a=b", "a=b"),
     ],
 )
-def test_a_spreadsheet_cell_is_neutralised(text, written):
+def test_a_spreadsheet_cell_is_neutralized(text, written):
     assert cell(text) == written
 
 

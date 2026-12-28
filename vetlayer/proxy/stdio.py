@@ -999,7 +999,7 @@ class _Relay:
     def _supervise(self) -> int:
         while True:
             if self.signals:
-                return self._signalled()
+                return self._signaled()
             self.child.poll()
             if self.client_gone.is_set() or self.out_done.is_set():
                 return self._conclude(stop_reading=True)
@@ -1019,7 +1019,7 @@ class _Relay:
         deadline = time.monotonic() + (self.timings.grace if grace is None else grace)
         while self.child.poll() is None:
             if self.signals:
-                return self._signalled()
+                return self._signaled()
             if time.monotonic() >= deadline:
                 self.reason = "timeout"
                 self._end_group()
@@ -1029,10 +1029,10 @@ class _Relay:
         self._end_group()
         while not self.out_done.wait(POLL):
             if self.signals:
-                return self._signalled()
+                return self._signaled()
         return _exit_code(self.child.returncode)
 
-    def _signalled(self) -> int:
+    def _signaled(self) -> int:
         number = self.signals[0]
         self._end_group()
         self.out_done.wait(self.timings.drain)

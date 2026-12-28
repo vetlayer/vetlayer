@@ -144,7 +144,7 @@ def test_the_error_rate_rounds_half_up_to_one_decimal(tmp_path):
     assert tool_rows(source(tmp_path, sessions=s("a"), calls=calls))[0]["error_rate_percent"] == 6.3
 
 
-def test_pairs_count_neighbours_in_seq_order_and_break_ties_by_name(tmp_path):
+def test_pairs_count_neighbors_in_seq_order_and_break_ties_by_name(tmp_path):
     calls = [
         c("a", 2, "y"), c("a", 1, "x"), c("a", 3, "z"),
         c("b", 1, "x"), c("b", 2, "y"),

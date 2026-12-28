@@ -393,7 +393,7 @@ def test_the_mapping_depends_only_on_the_file():
     assert directory_names(urls[:2])[0] == directory_names(urls)[0]
 
 
-def test_two_hosts_that_sanitise_alike_do_not_collide():
+def test_two_hosts_that_sanitize_alike_do_not_collide():
     out = names("https://b\u00fccher.example/mcp", "https://b\u00e4cher.example/mcp")
     assert len(set(out)) == 2
 
