@@ -379,6 +379,30 @@ def test_a_state_that_anything_else_carries_is_spent():
             assert refused(shop, with_answer(FORM_CALL, state)) == sentence("state")
 
 
+def test_a_state_that_is_spent_like_that_leaves_no_proposal():
+    with rig() as shop:
+        state = shop.ask()
+        (caller,) = shop.guard._callers.values()
+        assert caller.guard.drop_expired() == 1
+        shop.send(carried(rpc("ping"), requestState=state))
+        assert caller.guard.drop_expired() == 0 and not caller.forms
+
+
+@pytest.mark.parametrize("place", ["params", "arguments"])
+def test_a_yes_with_a_second_state_beside_its_own_is_refused_and_spends_both(place):
+    with rig() as shop:
+        first, second = shop.ask(), shop.ask()
+        message = with_answer(FORM_CALL, first)
+        if place == "params":
+            message = carried(message, another=second)
+        else:
+            arguments = {**message["params"]["arguments"], "note": second}
+            message = carried(message, arguments=arguments)
+        assert refused(shop, message) == sentence("misplaced")
+        for state in (first, second):
+            assert refused(shop, with_answer(FORM_CALL, state)) == sentence("state")
+
+
 @pytest.mark.parametrize("server_state", [{}, {"requestState": "s-1"}, {"requestState": None}])
 def test_an_answer_of_the_layer_without_its_state_is_refused(server_state):
     with rig() as shop:

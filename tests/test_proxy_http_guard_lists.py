@@ -125,6 +125,14 @@ def test_a_compressed_list_is_as_the_server_sent_it_and_the_tool_is_held():
         shop.hold()
 
 
+def test_a_list_that_only_says_it_is_compressed_is_as_the_server_sent_it():
+    with rig() as shop:
+        serve(shop, listed(), "Content-Encoding: gzip")
+        answer = shop.send(LIST)
+        assert (answer.body, answer.all("content-encoding")) == (listed(), ["gzip"])
+        shop.hold()
+
+
 @pytest.mark.parametrize("status", ["404 Not Found", "500 Internal Server Error"])
 def test_a_list_with_a_status_that_is_no_success_is_as_the_server_sent_it(status):
     with rig() as shop:
