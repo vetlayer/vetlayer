@@ -505,6 +505,23 @@ def test_every_scenario_but_those_that_must_still_work_catches_a_row():
     assert used == set(SCENARIOS) - MUST_STILL_WORK
 
 
+def test_the_check_that_backs_up_the_ambiguous_line_check_drops_its_lines_by_another_cause():
+    """`also_off` of `ambiguous_line` states this: with that check alone off, a line no strict
+    reader reads, and a line over the cap, are still dropped, as `not_a_message`."""
+    alone = type("GuardWithout_ambiguous_line_alone", (Guard,), {"_check_ambiguous_line": passes})
+    made = alone(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
+    repeated = b'{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/call","params":{}}\n'
+    for data, cap in ((repeated, 65536), (b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', 10)):
+        decision = made.decide_line(data, cap)
+        assert (decision.kind, decision.guard, decision.cause) == (
+            "drop",
+            "refused",
+            "not_a_message",
+        )
+    assert TABLE["ambiguous_line"].also_off == ("message",)
+    assert repr(made).endswith("dropped=2)")
+
+
 def test_a_mutant_changes_one_method_and_nothing_else():
     for name in TABLE:
         mutant = without(name)

@@ -17,6 +17,7 @@ from test_guard import (
     MARK,
     DictSub,
     ListSub,
+    StrSub,
     Tokens,
     assert_confirmed,
     assert_dropped,
@@ -328,6 +329,36 @@ def test_a_changing_key_is_named_before_a_look_alike_and_before_the_form():
     )
     assert_dropped(made.decide({"jsonrpc": "2.0", "id": 1, "ID": 2}), "lookalike")
     assert_dropped(made.decide({"jsonrpc": "2.0", "method": ["x"], "Params": {}}), "lookalike")
+
+
+def test_in_a_batch_a_changing_key_is_named_before_a_call_or_a_look_alike():
+    made = make()
+    notification = {"jsonrpc": "2.0", "method": "notifications/x"}
+    for batch in (
+        [call("delete_ticket", ARGS), {**notification, "params": {"__proto__": {}}}],
+        [{"jsonrpc": "2.0", "id": 1, "Method": "ping", "<<": {}}],
+        [{**call("get_tickets"), "method": "Tools/Call", "json_class": "A"}],
+        [notification, [call("delete_ticket", ARGS)], {"constructor": {"prototype": {}}}],
+    ):
+        assert_dropped(made.decide(batch), "unsafe_key")
+    assert made.dropped == 4
+
+
+def test_a_subclass_of_str_dict_or_list_is_no_message_and_is_not_scanned_as_one():
+    """Every value is judged by its exact type, as a parser makes it."""
+    made = make()
+    assert not is_message({"jsonrpc": "2.0", "id": 1, "method": StrSub("ping")})
+    assert not is_message({"jsonrpc": "2.0", "method": StrSub("notifications/x")})
+    assert not is_message(DictSub({"jsonrpc": "2.0", "id": 1, "result": {}}))
+    assert is_message({"jsonrpc": "2.0", "id": StrSub("a"), "result": DictSub()})
+    assert not made._check_message(ListSub([PING]))
+    assert not made._check_message([PING, DictSub(PING)])
+    assert made._check_message([PING])
+    assert not changes_objects({"params": ListSub([{"__proto__": 1}])})
+    assert not changes_objects({"params": DictSub({"<<": 1})})
+    assert_dropped(made.decide({**PING, "method": StrSub("ping")}), "lookalike")
+    assert_dropped(made.decide(ListSub([PING])), "unreadable")
+    assert_dropped(made.decide([PING, DictSub(PING)]), "unreadable")
 
 
 def test_a_changing_key_on_an_object_that_is_not_a_message_is_that_key():
