@@ -8,10 +8,10 @@ With the guard on, a call the proxy held or refused never reached the server and
 proxy's own, so all three rules are given the calls that were passed on and nothing of the others,
 by the definition the report uses (`vetlayer.index.passed_on`).
 
-Only counts and tool names leave this module. The per-session and per-call numbers are rows of
-the index, each checked for its type; a row with a value of the wrong type is left out and
-counted in `Loaded.skipped`. The words of a kept error message come from `error_words`, which
-counts them where the text is read. Nothing here prints or writes.
+Only counts, tool names and yes-or-no facts leave this module. The per-session and per-call numbers
+are rows of the index, each checked for its type; a row with a value of the wrong type is left out
+and counted in `Loaded.skipped`. What is known about the text of an error comes from `error_facts`,
+which reads it from the session files. Nothing here prints or writes.
 """
 
 import sqlite3
@@ -28,7 +28,7 @@ from vetlayer.index import (
     MAX_FILES,
     PASSED_ON,
     UNUSABLE,
-    error_words,
+    error_facts,
 )
 from vetlayer.record import GUARD_WORDS, MAX_NAME
 from vetlayer.report import ReportError, Source, open_recordings_counted
@@ -127,8 +127,8 @@ def _calls(source: Source, sql: str) -> int:
 
 def _errors(directory: Path) -> Iterator[ErrorFact]:
     try:
-        for tool, words in error_words(directory):
-            yield ErrorFact(tool, words)
+        for facts in error_facts(directory):
+            yield ErrorFact(*facts)
     except OSError:
         raise ReportError(CANNOT_READ) from None
 

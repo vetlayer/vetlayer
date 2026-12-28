@@ -2,11 +2,12 @@
   "sessions": [4],
   "calls": [],
   "errors": [
-    {"tool": "delete_ticket", "message": "not found", "words": 2},
-    {"tool": "delete_ticket", "message": "that ticket is closed; try another", "words": 6},
-    {"tool": "delete_ticket", "message": "The ticket is closed, so it was not deleted. Set its status to open with put_ticket_by_id, then call delete_ticket again.", "words": 20},
-    {"tool": "get_ticket_by_id", "message": "", "words": 0},
-    {"tool": "get_customers", "message": "No customer has that customer_id. Call get_customers with part of the name, then retry with the id.", "words": 17},
-    {"tool": "get_customers", "words": null}
+    {"tool": "delete_ticket", "message": "not found", "words": 2, "names_tool": false, "names_param": false},
+    {"tool": "delete_ticket", "message": "that ticket is closed; try another", "words": 6, "names_tool": false, "names_param": false},
+    {"tool": "delete_ticket", "message": "The ticket is closed, so it was not deleted. Set its status to open with put_ticket_by_id, then call delete_ticket again.", "words": 20, "names_tool": true, "names_param": false},
+    {"tool": "get_ticket_by_id", "message": "", "words": 0, "names_tool": false, "names_param": false},
+    {"tool": "get_customer_by_id", "message": "No customer has that customer_id. Call get_customers with part of the name, then retry with the id.", "words": 17, "names_tool": true, "names_param": true},
+    {"tool": "put_ticket_by_id", "message": "The shop is closed at this hour, so nothing was saved. Try again in the morning.", "words": 16, "names_tool": false, "names_param": false},
+    {"tool": "get_customers", "words": null, "names_tool": null, "names_param": null}
   ]
 }
