@@ -118,7 +118,7 @@ class _QuietServer(ThreadingHTTPServer):
 class Stub:
     """A stdlib HTTP server in a thread. `requests` logs every request it received.
 
-    `mode` picks the behaviour: an HTTP status ("401", "403", "404", "500"), "redirect",
+    `mode` picks the behavior: an HTTP status ("401", "403", "404", "500"), "redirect",
     "html", "bad-json", "hang", "reset" (accept the request, then reset the connection without
     answering), "close" (accept the request, then close the connection cleanly without answering),
     or a JSON-RPC speaking mode ("rpc-error", "invalid-result",

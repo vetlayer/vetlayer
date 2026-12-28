@@ -179,7 +179,7 @@
     },
     {
       "name": "pay_invoice",
-      "description": "Pays a customer invoice at the till once the customer has agreed to the total. Use this when a person has approved the amount and confirm is true. Use approve_estimate instead to record agreement to a price before work starts. Example: pay_invoice(invoice_id=\"I-77\", confirm=true, idempotency_key=\"pay-I-77-1\").",
+      "description": "Pays a customer invoice at the counter once the customer has agreed to the total. Use this when a person has approved the amount and confirm is true. Use approve_estimate instead to record agreement to a price before work starts. Example: pay_invoice(invoice_id=\"I-77\", confirm=true, idempotency_key=\"pay-I-77-1\").",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -241,7 +241,7 @@ def test_duplicate_names_are_each_reported():
     assert flagged(surface(tool("delete_x"), tool("delete_x"))) == ["delete_x", "delete_x"]
 
 
-# The rule's accepted judgement calls, each chosen for precision over recall.
+# The rule's accepted judgment calls, each chosen for precision over recall.
 def r9_clean() -> Surface:
     return load_file(FIXTURES / "r9" / "clean.json")
 

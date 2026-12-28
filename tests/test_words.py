@@ -685,7 +685,7 @@ LISTING_FALSE = [
     "What the customer reports, in a sentence.",
     "Cursor from the previous page; leave out for the first page.",
     "Phone number or part of the customer's name.",
-    "Short description of the repair, for example Flat front tyre.",
+    "Short description of the repair, for example Flat front tire.",
     "Examples: road, mountain",
     "Bike kinds such as: road, mountain",
     "Bike kinds, e.g.: road, mountain",

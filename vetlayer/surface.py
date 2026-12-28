@@ -627,7 +627,7 @@ def _quiet_logging() -> Iterator[None]:
     Records quote server-supplied text, redirect targets and response details. A null handler
     on the root logger gives each propagating logger a handler, whatever its name, so the
     last-resort handler never fires; handlers the application installed itself still see the
-    records, and the root logger's handler list is as it was afterwards.
+    records, and the root logger's handler list is as it was afterward.
     """
     root = logging.getLogger()
     handler = logging.NullHandler()
