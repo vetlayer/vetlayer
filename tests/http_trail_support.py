@@ -180,11 +180,13 @@ class Desk:
         return recordings(self.directory)
 
     def said_nothing(self) -> bool:
+        self.settle()
         self.trail.close()
         return not (self.directory / "sessions").exists()
 
     def said(self) -> list[list[tuple]]:
         """End the trail; what each recording then says."""
+        self.settle()
         self.trail.close()
         return [said(events) for events in self.files()]
 

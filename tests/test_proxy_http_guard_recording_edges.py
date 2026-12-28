@@ -6,8 +6,8 @@ import threading
 
 import pytest
 from http_guard_support import RIDER, call, rig, rpc, with_token
+from http_proxy_support import TRAILS, request
 from http_proxy_support import ask as raw
-from http_proxy_support import request
 from http_trail_support import recordings
 from proxy_support import wait_until
 
@@ -116,6 +116,8 @@ def test_a_held_and_a_confirmed_call_are_each_in_one_file_where_the_file_turns(t
             shop.send(rpc("ping", number=9), A)
             shop.send(rpc("ping", number=8), A)
             assert len(shop.shop.ran) == 1
+            done = TRAILS[-1]
+            wait_until(lambda done=done: done._done == done._put, what="the worker")
         files = events_of(directory)
         every = [
             (e["kind"], e["from"], e["id"])

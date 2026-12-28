@@ -154,6 +154,7 @@ def test_a_session_has_its_last_callers_and_a_caller_who_was_pushed_out_comes_ba
         at.decide(call(11), "held", answer=HELD, session="s-1", caller="a")  # pushed out
         at.ask(message(12), answer(12), session="s-1", caller="a")  # the server accepts it
         at.decide(call(13), "held", answer=HELD, session="s-1", caller="a")
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     found = [(e["id"], e.get("guard")) for e in events if e["kind"] == "request"]
@@ -175,6 +176,7 @@ def test_a_caller_who_asks_again_is_the_last_of_the_session(tmp_path):
         at.ask(message(5), answer(5), session="s-1", caller="d")  # pushes b out, not a
         at.decide(call(10), "held", answer=HELD, session="s-1", caller="a")
         at.decide(call(11), "held", answer=HELD, session="s-1", caller="b")
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert [e["id"] for e in events if e.get("guard") == "held"] == [10]
@@ -227,6 +229,7 @@ def test_a_request_that_began_before_the_end_of_its_session_and_was_not_decided_
         running.answered(200, "json")
         running.part(answer(2))
         running.ended(whole=True)
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert [e["id"] for e in events if e["kind"] == "request"] == [1]
@@ -363,6 +366,7 @@ def test_a_call_that_does_not_fit_in_an_empty_file_either_is_lost_and_is_in_no_s
             at.ask(message(5), answer(5), **OPEN)
             at.decide(call(1), "held", accepted=True, answer=HELD, **OPEN)
             at.ask(message(6), answer(6), **OPEN)
+            at.settle()
             at.trail.close()
             files = at.files()
         every = [(e["kind"], e["from"], e["id"]) for e in events_of(files)]

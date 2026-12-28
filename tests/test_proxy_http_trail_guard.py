@@ -29,6 +29,7 @@ def shown(at) -> list[list[tuple]]:
 
 def decisions(at) -> list[tuple]:
     """The decisions of all recordings together, in the order of the files."""
+    at.settle()
     at.trail.close()
     return [row for events in at.files() for row in told(events) if row[2] is not None]
 
@@ -55,6 +56,7 @@ def test_a_refusal_in_a_session_is_in_its_recording_only_for_who_has_the_session
         at.decide(call(3), "held", answer=HELD, session="s-1", caller="a")
         at.decide(call(4), "held", answer=HELD, session="s-1", caller="b")
         at.decide(call(5), "held", answer=HELD, session="s-1")
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert told(events) == [
@@ -341,6 +343,7 @@ def test_the_word_of_a_call_is_on_the_call_and_the_answer_of_the_layer_follows(t
 def test_a_refusal_has_its_cause_and_the_answer_of_the_layer_follows(tmp_path, cause):
     with desk(tmp_path, guard=True) as at:
         at.decide(call(1), "refused", cause, accepted=True, answer=HELD, **OPEN)
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert told(events) == [
@@ -362,6 +365,7 @@ def test_the_text_of_the_answer_of_the_layer_is_not_in_the_file(tmp_path):
     keep = record.Allowlist.parse(["*:result.content", "*:result.text"])
     with desk(tmp_path, {"allowlist": keep}, guard=True) as at:
         at.decide(call(1), "held", accepted=True, answer=HELD, **OPEN)
+        at.settle()
         at.trail.close()
     assert b"zq-proposal" not in b"".join(p.read_bytes() for p in (tmp_path / "sessions").iterdir())
 
@@ -369,6 +373,7 @@ def test_the_text_of_the_answer_of_the_layer_is_not_in_the_file(tmp_path):
 def test_without_a_guard_the_recording_has_no_word_of_it(tmp_path):
     with desk(tmp_path) as at:
         at.ask(call(1), answer(1), **OPEN)
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert "guard" not in events[0]
@@ -378,6 +383,7 @@ def test_without_a_guard_the_recording_has_no_word_of_it(tmp_path):
 def test_with_a_guard_the_recording_says_so_and_names_the_guarded_tools(tmp_path):
     with desk(tmp_path, guard=True) as at:
         at.ask(message(1), answer(1), **OPEN)
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert events[0]["guard"] is True and events[0]["transport"] == "http"
@@ -391,6 +397,7 @@ def test_an_exchange_that_was_not_decided_is_recorded_as_without_a_guard_when_pa
         passed.answered(200, "json")
         passed.part(answer(1))
         passed.ended(whole=True)
+        at.settle()
         at.trail.close()
         (events,) = at.files()
     assert told(events) == [("request", "client", None, None), ("response", "server", None, None)]
