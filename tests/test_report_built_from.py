@@ -309,3 +309,11 @@ def test_an_index_of_version_three_and_no_session_file_is_refused(shop, command)
     shutil.rmtree(shop / "sessions")
     damage(shop, ["PRAGMA user_version = 3"])
     assert shown(command, shop) == (2, "", f"vetlayer: {UNUSABLE}\n")
+
+
+def test_the_help_of_report_says_when_the_index_is_rebuilt():
+    out = invoke("report", "--help").stdout.replace("\u2502", " ")
+    assert (
+        "Rebuilds <PATH>/index.db first when it is missing, older than the session files, or "
+        "built from other session files than the folder holds."
+    ) in " ".join(out.split())

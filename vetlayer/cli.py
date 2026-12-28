@@ -823,10 +823,11 @@ def report(
 ) -> None:
     """Print what the recorded sessions show, read from the index.
 
-    Rebuilds <PATH>/index.db first when it is missing or older than the session files. Prints
-    totals, calls per tool, the most frequent pairs and triples of calls, sessions whose last
-    recorded tool call returned an error, calls to write tools with no earlier read, tools
-    listed and never called, repeated identical calls, and the pairing of responses with
+    Rebuilds <PATH>/index.db first when it is missing, older than the session files, or built
+    from other session files than the folder holds. Prints totals, calls per tool, the most
+    frequent pairs and triples of calls, sessions whose last recorded tool call returned an
+    error, calls to write tools with no earlier read, tools listed and never called, repeated
+    identical calls, and the pairing of responses with
     requests (the sessions in which it stopped and the responses recorded as unpaired), and
     what the guard held, confirmed and refused in the sessions recorded with it on. A session
     is in the window when its last recorded event is at or after --since, and is then counted

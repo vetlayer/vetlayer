@@ -89,6 +89,10 @@ def test_the_encoding_cannot_confuse_two_sets_of_names_and_sizes():
     assert digest([("a.jsonl", 1), ("1b.jsonl", 2)]) != digest([("a.jsonl", 11), ("b.jsonl", 2)])
     assert digest([("ab.jsonl", 1)]) != digest([("a", 1), ("b.jsonl", 1)])
     assert digest([("a.jsonl", None)]) != digest([("a.jsonl", 0)])
+    # Without the length of a name, a name that holds the bytes of a size reads as two entries.
+    size = int.from_bytes(b"\x01" * 8, "big")
+    joined = "x" + "\x01" * 9 + "y"
+    assert digest([("x", size), ("y", None)]) != digest([(joined, None)])
     assert digest([]) != digest([("a.jsonl", None)])
 
 
