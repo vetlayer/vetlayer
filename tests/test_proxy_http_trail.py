@@ -1021,6 +1021,48 @@ def test_a_drop_that_would_not_have_been_recorded_is_not_told(tmp_path, held, st
         assert at.said()[1] == [ping(2), pong(2)]
 
 
+def test_a_refused_request_of_who_has_the_session_is_told_there_when_it_is_dropped(tmp_path, held):
+    with desk(tmp_path, jobs=6) as at:
+        held.gate.set()
+        at.ask(message(1), answer(1), **OPEN)
+        at.settle()
+        held.gate.clear()
+        held.entered.clear()
+        for number in (2, 3):
+            at.ask(message(number), answer(number), caller="mallory")
+        assert held.entered.wait(60)
+        at.ask(message(4), refusal(4), status=500, **OPEN)
+        held.gate.set()
+        at.settle()
+        at.ask(message(5), answer(5), **OPEN)
+        first = at.said()[0]
+    assert sorted(first[2:4]) == sorted(FIRST)
+    assert first[:2] + first[4:] == [ping(1), pong(1), ping(5), pong(5)]
+
+
+def test_an_answer_that_cannot_be_read_is_lost_also_when_the_queue_is_full(tmp_path, held):
+    with desk(tmp_path, jobs=3) as at:
+        at.ask(message(1), answer(1), caller="a")
+        assert held.entered.wait(60)
+        held.gate.set()
+        at.settle()
+        held.gate.clear()
+        held.entered.clear()
+        at.begin(message(2), caller="a").answered(200, "json")
+        assert held.entered.wait(60)
+        unread = at.begin(message(3), caller="a")
+        unread.answered(200, "json", encoded=True)
+        at.begin(message(4), caller="a").answered(200, "json")
+        unread.part(b"not to be read")  # not taken: three are waiting
+        unread.ended(whole=True)
+        held.gate.set()
+        at.settle()
+        at.ask(message(5), answer(5), caller="a")
+        ((*first, _, _),) = at.said()
+        assert first == [ping(1), pong(1), ping(2), ping(3), ping(4), LOST]
+        assert at.files()[0][-1].get("lost", {"server": 1})["server"] == 1
+
+
 def test_a_drop_of_a_stranger_is_not_told_to_the_session(tmp_path, held):
     with desk(tmp_path, jobs=6) as at:
         held.gate.set()

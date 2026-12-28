@@ -720,6 +720,43 @@ def test_a_try_that_fails_at_its_first_message_is_the_same_stop(tmp_path, monkey
         assert notes(at.files()[-1])[0]["missed"] == 4
 
 
+def test_who_failed_at_the_first_message_after_the_note_is_still_told_of_both_stops(
+    tmp_path, monkeypatch
+):
+    class Fragile(Recorder):
+        broken = False
+
+        def message(self, *args, **options) -> None:
+            if Fragile.broken:
+                self._file.close()
+                self._file = NoRoom()
+            super().message(*args, **options)
+
+    monkeypatch.setattr(http_trail, "Recorder", Fragile)
+    with desk(tmp_path) as at:
+        ask(at, 1, caller="a")
+        ask(at, 1, caller="b")
+        stop(at, "disk_low")
+        ask(at, 2, caller="b")
+        mend(at)
+        at.mono.value += 5
+        ask(at, 3, caller="b")
+        stop(at, "disk_low")
+        ask(at, 4, caller="b")
+        mend(at)
+        at.mono.value += 5
+        Fragile.broken = True
+        ask(at, 5, caller="a")
+        Fragile.broken = False
+        tried = at.files()[-1]
+        assert len(notes(tried)) == 1 and said(tried) == [NOTE]
+        at.mono.value += 60
+        ask(at, 6, caller="b")
+        ask(at, 7, caller="a")
+        first, last = notes(at.files()[2])[0], notes(at.files()[-1])[0]
+        assert last["missed"] == 1 + 2 and last["stopped"] == first["stopped"]
+
+
 def test_a_write_that_fails_once_leaves_a_last_line_that_says_error(tmp_path):
     with desk(tmp_path) as at:
         ask(at, 1, caller="a")
