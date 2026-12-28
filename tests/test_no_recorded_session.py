@@ -21,6 +21,7 @@ from vetlayer.index import (
     LOCKED,
     UNUSABLE,
     ReindexError,
+    is_session_file,
     reindex,
 )
 from vetlayer.playbook import PLAYBOOK_ERRORS
@@ -33,6 +34,17 @@ CLEAN = FIXTURES / "bikeshop_clean.json"
 PLAYBOOK = FIXTURES.parent.parent / "examples/bikeshop/playbooks/triage-a-ticket.md"
 FORMATS = ("text", "json", "markdown", "html")
 REFUSED = (2, "", f"vetlayer: {NO_SESSION}\n")
+
+
+def refused(directory):
+    """The refusal for `directory`: the line of the session files the index left out, when its
+    sessions folder holds any, and then the sentence."""
+    sessions = directory / "sessions"
+    count = (
+        len([p for p in sessions.iterdir() if is_session_file(p.name)]) if sessions.is_dir() else 0
+    )
+    line = f"{files_left_out_line(count, count)}\n" if count else ""
+    return (2, "", f"{line}vetlayer: {NO_SESSION}\n")
 
 
 def empty(directory):
@@ -111,7 +123,8 @@ def test_the_sentence_is_pinned():
 
 @each_kind
 def test_lint_refuses_a_directory_with_no_recorded_session(tmp_path, kind):
-    assert outcome(lint(kind(tmp_path / "rec"))) == REFUSED
+    directory = kind(tmp_path / "rec")
+    assert outcome(lint(directory)) == refused(directory)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -126,7 +139,8 @@ def test_lint_refuses_it_in_every_format_and_beside_a_file(tmp_path, fmt, beside
 def test_lint_refuses_it_before_a_server_is_started(tmp_path, kind):
     marker = tmp_path / "started"
     command = f"{sys.executable} -c \"open({str(marker)!r}, 'w').close()\""
-    assert outcome(lint(kind(tmp_path / "rec"), "--stdio", command)) == REFUSED
+    directory = kind(tmp_path / "rec")
+    assert outcome(lint(directory, "--stdio", command)) == refused(directory)
     assert not marker.exists()
 
 
@@ -170,7 +184,8 @@ def test_lint_takes_a_session_whose_row_cannot_be_used_for_a_session(tmp_path):
 @each_kind
 @pytest.mark.parametrize("args", [[], ["--json"]], ids=["text", "json"])
 def test_playbook_test_refuses_a_directory_with_no_recorded_session(tmp_path, kind, args):
-    assert outcome(playbook(kind(tmp_path / "rec"), *args)) == REFUSED
+    directory = kind(tmp_path / "rec")
+    assert outcome(playbook(directory, *args)) == refused(directory)
 
 
 def test_playbook_test_that_refuses_it_writes_nothing_into_an_empty_directory(tmp_path):
@@ -368,7 +383,7 @@ def test_one_session_older_than_an_index_with_no_rows_is_found(tmp_path, command
 @each_command
 def test_junk_older_than_the_index_is_refused_after_one_rebuild(tmp_path, command, rebuilds):
     directory = junk_older_than_the_index(tmp_path / "rec")
-    assert outcome(command(directory)) == REFUSED
+    assert outcome(command(directory)) == refused(directory)
     assert rebuilds == [directory]
 
 
@@ -434,7 +449,7 @@ def test_one_junk_file_older_than_the_index_is_refused_after_one_rebuild(
     tmp_path, command, rebuilds
 ):
     directory = one_junk_file_older_than_the_index(tmp_path / "rec")
-    assert outcome(command(directory)) == REFUSED
+    assert outcome(command(directory)) == refused(directory)
     assert rebuilds == [directory]
 
 
@@ -505,7 +520,7 @@ def test_sessions_whose_files_cannot_be_read_are_refused(tmp_path, command):
     finally:
         for path in files:
             path.chmod(0o600)
-    assert outcome(result) == REFUSED
+    assert outcome(result) == refused(directory)
 
 
 # vetlayer report
@@ -523,6 +538,6 @@ def test_report_gives_its_empty_report_for_the_same_directories(tmp_path, kind):
     directory = kind(tmp_path / "rec")
     folder = (directory / "sessions").resolve()
     result = invoke("report", "--dir", str(directory))
-    # Three of those files hold no recording, and the report says so on stderr.
+    # Three of those files cannot be read as a recording, and the report says so on stderr.
     said = f"{files_left_out_line(3, 3)}\n" if kind is files_that_are_no_session else ""
     assert outcome(result) == (0, f"No recorded sessions in {folder}.\n", said)

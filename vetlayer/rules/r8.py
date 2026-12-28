@@ -23,9 +23,10 @@ reported as not checked, with `NO_ERRORS` when no recorded tool call returned an
 When the index counts more calls that returned an error than the session files that could be read
 hold, the rule says so: `NOT_READ` in place of the other two when no number of words was read
 (the rule is not checked), `DID_NOT_SEE` when some were (the rule ran on part of the errors).
-When the index left out session files, as files that could not be read or that hold no recording
-(`Recorded.files_left_out`), what they hold is not known: `FILES_LEFT_OUT` in place of `NO_ERRORS`
-and `NO_WORD_COUNT` when no number of words was read, `DID_NOT_SEE_FILES` last when some were.
+When the index left out session files, as files that could not be read as a recording
+(`Recorded.files_left_out`), what they hold is not known: `FILES_LEFT_OUT` in place of `NO_ERRORS`,
+`NO_ERRORS_PASSED_ON` and `NO_WORD_COUNT` when no number of words was read, `DID_NOT_SEE_FILES`
+last when some were.
 """
 
 from dataclasses import dataclass
@@ -56,12 +57,12 @@ DID_NOT_SEE = (
     "session files that could be read hold."
 )
 FILES_LEFT_OUT = (
-    "R8 was not checked: the index left out session files that could not be read or hold no "
+    "R8 was not checked: the index left out session files that could not be read as a "
     "recording, and the files it read give no error message with a number of words."
 )
 DID_NOT_SEE_FILES = (
     "R8 did not see every session file: the index left out session files that could not be "
-    "read or hold no recording."
+    "read as a recording."
 )
 NO_WORD_COUNT = (
     "R8 was not checked: the recordings do not say how many words any error message has."

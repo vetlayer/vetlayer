@@ -67,6 +67,7 @@ from vetlayer.record import GUARD_CAUSES, GUARD_WORDS, UNLISTED, is_plain_identi
 __all__ = [
     "LOCKED",
     "NO_SESSION",
+    "NoSessionError",
     "Report",
     "ReportError",
     "SinceError",
@@ -115,6 +116,15 @@ NO_SESSION = (
 
 class ReportError(Exception):
     """The report cannot be made; the message is a fixed sentence."""
+
+
+class NoSessionError(ReportError):
+    """The directory has no recorded session; the message is `NO_SESSION`. `files_read` is how
+    many session files the index reads, every one of them left out (0 without any)."""
+
+    def __init__(self, files_read: int = 0) -> None:
+        super().__init__(NO_SESSION)
+        self.files_read = files_read
 
 
 CLIENT_USAGE = (
@@ -545,9 +555,12 @@ def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> Non
 def files_left_out(connection: sqlite3.Connection, files: int) -> tuple[int, int]:
     """How many of the session files the index reads gave it no session row, and how many it
     reads: the first MAX_FILES of the `files` in the folder. `reindex` writes one row per file it
-    could read as a recording, so the first number counts files that could not be read or that
-    hold no recording. Every row of the index counts, whatever the window. Raises `ReportError`
-    with `UNUSABLE` when the index cannot be read."""
+    could read as a recording, so the first number counts files that could not be read as one:
+    unreadable, or not a recording the index takes. Every row of the index counts, whatever the
+    window. `files` is counted before a rebuild lists the folder, so a file added or deleted in
+    between is miscounted in that one run and counted right in the next. Over a folder with no
+    session row at all, `lint --from-recording` and `playbook test --dir` get `NoSessionError`,
+    which carries the count. Raises `ReportError` with `UNUSABLE` when the index cannot be read."""
     read = min(files, MAX_FILES)
     try:
         (rows,) = connection.execute(_ALL_SESSIONS).fetchone()
@@ -558,10 +571,10 @@ def files_left_out(connection: sqlite3.Connection, files: int) -> tuple[int, int
 
 def files_left_out_line(left: int, read: int) -> str:
     """The line a command prints on stderr when the index left out `left` of the `read` session
-    files it reads (those within MAX_FILES): files that could not be read or hold no recording."""
+    files it reads (those within MAX_FILES): files that could not be read as a recording."""
     return (
-        "vetlayer: Session files left out of the index because they could not be read or hold "
-        f"no recording: {left} of {read}."
+        "vetlayer: Session files left out of the index because they could not be read as a "
+        f"recording: {left} of {read}."
     )
 
 
@@ -1117,8 +1130,8 @@ def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
     session row is rebuilt once more when the folder holds session files: a file made readable
     keeps its time and size, and its name and permission bits may not be what changed. Raises
     `ReportError` with a fixed sentence when the directory cannot be read, the index cannot be
-    rebuilt or used, or it is locked, and with `NO_SESSION` when the index has no session row or
-    the directory has no index and no sessions folder; nothing is written in the last case.
+    rebuilt or used, or it is locked, and raises `NoSessionError` when the index has no session
+    row or the directory has no index and no sessions folder; nothing is written in the last case.
     """
     directory = Path(directory)
     opened, files = _open(directory)
@@ -1127,7 +1140,7 @@ def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
         _rebuild(directory)
         connection = _with_a_session(_connect(directory / "index.db"))
     if connection is None:
-        raise ReportError(NO_SESSION)
+        raise NoSessionError(min(files, MAX_FILES))
     return connection, files
 
 

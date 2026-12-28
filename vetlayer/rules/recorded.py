@@ -7,7 +7,7 @@ the number of words of its text and whether the text names another tool or a par
 the proxy's guard held or refused never reached the server and is in none of the three; `left_out`
 is how many such calls there are, and with one or more the rules say that they are about the calls
 that were passed on. `files_left_out` is how many session files the index left out, as files that
-could not be read or that hold no recording: what they hold is in none of the three. A tool name is
+could not be read as a recording: what they hold is in none of the three. A tool name is
 one the index validated."""
 
 from collections.abc import Iterable

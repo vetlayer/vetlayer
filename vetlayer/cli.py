@@ -34,6 +34,7 @@ from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
 from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
 from vetlayer.report import (
+    NoSessionError,
     ReportError,
     files_left_out_line,
     left_out_line,
@@ -192,6 +193,8 @@ def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> R
     try:
         result = run_recording_rules(directory, max_calls, max_result_bytes)
     except ReportError as exc:
+        if isinstance(exc, NoSessionError) and exc.files_read:
+            typer.echo(files_left_out_line(exc.files_read, exc.files_read), err=True)
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
     if result.files > result.files_read:
@@ -934,9 +937,9 @@ def report(
     recorded with it on. A session is in the window when its last recorded event is at or after
     --since, and is then counted whole. When the folder holds more session files than the index
     reads, one line on stderr gives both counts. When the index left out session files that could
-    not be read or hold no recording, one line on stderr gives how many of the files it reads. Exits
-    0 when the report was made and 2 when the directory or the index cannot be used or --since is
-    not accepted.
+    not be read as a recording, one line on stderr gives their number and the number of files the
+    index reads. Exits 0 when the report was made and 2 when the directory or the index cannot be
+    used or --since is not accepted.
     """
     if client is not None and len(client) > 1:
         typer.echo("vetlayer: --client may be given once.", err=True)
@@ -1140,6 +1143,8 @@ def playbook_test(
         try:
             sessions = count_followed(directory, book.tools)
         except ReportError as exc:
+            if isinstance(exc, NoSessionError) and exc.files_read:
+                typer.echo(files_left_out_line(exc.files_read, exc.files_read), err=True)
             raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
         if sessions.files_left_out:
             typer.echo(files_left_out_line(sessions.files_left_out, sessions.files_read), err=True)

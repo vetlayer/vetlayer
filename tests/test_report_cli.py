@@ -587,7 +587,7 @@ def over_cap_folder(directory, files, cap, monkeypatch):
 @pytest.mark.parametrize("flags", [[], ["--json"]])
 def test_a_folder_with_more_session_files_than_are_read_says_so_once(tmp_path, monkeypatch, flags):
     over_cap_folder(tmp_path, 5, 2, monkeypatch)
-    # The two files the index reads are empty, so they hold no recording and are said too.
+    # The two files the index reads are empty, so they cannot be read as a recording: said too.
     expected = (
         "vetlayer: too many session files; the rest were skipped (5 in the folder, 2 read)\n"
         f"{files_left_out_line(2, 2)}\n"

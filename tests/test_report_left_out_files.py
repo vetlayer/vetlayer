@@ -5,6 +5,7 @@ when it could not see every session file."""
 
 import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from test_cli import invoke
 import vetlayer.report as report_module
 from vetlayer.index import reindex
 from vetlayer.record import Allowlist
-from vetlayer.report import files_left_out_line, left_out_line, over_cap_line
+from vetlayer.report import NO_SESSION, files_left_out_line, left_out_line, over_cap_line
 from vetlayer.rules import r8
 from vetlayer.rules.recorded import ErrorFact, Recorded
 
@@ -40,19 +41,40 @@ def playbook(directory):
     )
 
 
+def report_json(directory):
+    return invoke("report", "--dir", str(directory), "--json")
+
+
+def lint_json(directory):
+    return lint(directory, "--format", "json")
+
+
+def playbook_json(directory):
+    return invoke(
+        "playbook",
+        "test",
+        str(PLAYBOOK),
+        "--file",
+        str(BIKESHOP),
+        "--dir",
+        str(directory),
+        "--json",
+    )
+
+
 each_command = pytest.mark.parametrize(
     "command", [report, lint, playbook], ids=["report", "lint", "playbook"]
 )
 
 
-def erring(directory):
-    """A session whose one call is answered with a short error, its message kept."""
+def erring(directory, message="denied now"):
+    """A session whose one call is answered with an error, its message kept."""
     made = Session(directory, allowlist=KEEP)
     initialize(made)
     made.list_tools([tool("delete_ticket", ["ticket_id"])])
     made.result(
         made.call("delete_ticket", {"ticket_id": "t1"}),
-        error={"code": -32000, "message": "denied now"},
+        error={"code": -32000, "message": message},
     )
     made.close()
     return made.recorder.path
@@ -104,12 +126,16 @@ def one_unreadable(tmp_path):
 
 def test_the_line_is_pinned():
     assert files_left_out_line(1, 2) == (
-        "vetlayer: Session files left out of the index because they could not be read or hold "
-        "no recording: 1 of 2."
+        "vetlayer: Session files left out of the index because they could not be read as a "
+        "recording: 1 of 2."
     )
 
 
-@each_command
+@pytest.mark.parametrize(
+    "command",
+    [report, lint, playbook, report_json, lint_json, playbook_json],
+    ids=["report", "lint", "playbook", "report json", "lint json", "playbook json"],
+)
 def test_a_file_that_cannot_be_read_is_said_in_every_run(one_unreadable, command, rebuilds):
     first = command(one_unreadable)
     assert first.stderr == files_left_out_line(1, 2) + "\n"
@@ -208,11 +234,78 @@ def test_lint_says_it_when_no_session_row_can_be_used_either(one_unreadable):
     assert result.stderr == f"{files_left_out_line(1, 2)}\n{left_out_line(1)}\n"
 
 
+@pytest.mark.parametrize("command", [report, playbook], ids=["report", "playbook"])
+def test_the_line_comes_before_the_line_of_rows_left_out(one_unreadable, command):
+    command(one_unreadable)
+    database = sqlite3.connect(one_unreadable / "index.db")
+    database.execute("UPDATE calls SET tool = X'0102'")
+    database.commit()
+    database.close()
+    assert command(one_unreadable).stderr == f"{files_left_out_line(1, 2)}\n{left_out_line(1)}\n"
+
+
+@each_command
+def test_a_recording_under_a_name_that_is_not_its_own_is_counted(tmp_path, command):
+    directory = tmp_path / "rec"
+    path = plain(directory)
+    shutil.copy(path, directory / "sessions" / "s_copy.jsonl")
+    assert command(directory).stderr == (
+        "vetlayer: Session files left out of the index because they could not be read as a "
+        "recording: 1 of 2.\n"
+    )
+
+
+@pytest.mark.parametrize("command", [lint, playbook], ids=["lint", "playbook"])
+def test_with_every_file_left_out_the_line_comes_before_the_refusal(tmp_path, command):
+    directory = tmp_path / "rec"
+    first = plain(directory)
+    second = erring(directory)
+    (directory / "sessions" / "notes.jsonl").write_text("not a recording\n")
+    unreadable(first)
+    second.chmod(0)
+    try:
+        result = command(directory)
+    finally:
+        first.chmod(0o600)
+        second.chmod(0o600)
+    assert (result.exit_code, result.stdout) == (2, "")
+    assert result.stderr == f"{files_left_out_line(3, 3)}\nvetlayer: {NO_SESSION}\n"
+
+
+GOOD_ERROR = (
+    "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
+)
+
+
+def tiles(markdown):
+    rows = [line for line in markdown.splitlines() if line.startswith("| [R")]
+    return {row.split("]")[0].lstrip("| ["): row.split("|")[3].strip() for row in rows}
+
+
+def test_r8_that_ran_clean_with_files_left_out_is_clean_as_far_as_checked(tmp_path):
+    directory = tmp_path / "rec"
+    erring(directory, GOOD_ERROR)
+    path = erring(directory, GOOD_ERROR)
+    unreadable(path)
+    try:
+        text = lint(directory, "--format", "markdown").stdout
+        html = lint(directory, "--format", "html").stdout
+        verbose = lint(directory, "--verbose").stdout
+    finally:
+        path.chmod(0o600)
+    assert tiles(text)["R8"] == "Clean as far as checked"
+    assert tiles(text)["R12"] == tiles(text)["R14"] == "Clean"
+    lead = "2 are clean, 1 is clean as far as checked, 9 need a tool list, and 2 need more"
+    assert f"\n{lead}" in text and lead in html
+    assert 'aria-label="R8, Errors are instructions: Clean as far as checked"' in html
+    assert r8.DID_NOT_SEE_FILES in verbose and "3 of the 14 rules ran" in verbose
+
+
 def test_the_help_of_report_says_the_line():
     out = " ".join(invoke("report", "--help").stdout.replace("\u2502", " ").split())
     assert (
-        "When the index left out session files that could not be read or hold no recording, one "
-        "line on stderr gives how many of the files it reads."
+        "When the index left out session files that could not be read as a recording, one line on "
+        "stderr gives their number and the number of files the index reads."
     ) in out
 
 
@@ -244,7 +337,7 @@ EXPECTED_ALONE = (
     "recordings: no tool list was read\n"
     "\n"
     "R1 to R7, R9 and R11 need a tool list, which this run did not read.\n"
-    "R8 was not checked: the index left out session files that could not be read or hold no "
+    "R8 was not checked: the index left out session files that could not be read as a "
     "recording, and the files it read give no error message with a number of words.\n"
     "\n"
     "No findings. 2 of the 14 rules ran (--verbose lists the rest). "
@@ -269,12 +362,12 @@ def test_the_lint_report_over_a_folder_with_a_file_left_out_is_the_expected_one(
 
 def test_the_two_r8_sentences_are_pinned():
     assert r8.FILES_LEFT_OUT == (
-        "R8 was not checked: the index left out session files that could not be read or hold no "
+        "R8 was not checked: the index left out session files that could not be read as a "
         "recording, and the files it read give no error message with a number of words."
     )
     assert r8.DID_NOT_SEE_FILES == (
         "R8 did not see every session file: the index left out session files that could not be "
-        "read or hold no recording."
+        "read as a recording."
     )
 
 
