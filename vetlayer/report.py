@@ -1341,6 +1341,14 @@ GUARD_CAUSE_MEANINGS = {
         "compared safely (too long, or with a character that may be read in more than one way)"
     ),
     "unreadable": "the line could not be read as one tool call",
+    "not_a_message": (
+        "the line was neither clearly a request or a notification, with a method that is a "
+        "string, nor an answer, with an id and either a result or an error"
+    ),
+    "unsafe_key": (
+        "a message had a key that some readers of JSON take for a change to the object it is in "
+        "(__proto__, <<, json_class, or constructor with a prototype in it)"
+    ),
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
         "the tool has a parameter of its own that the guard cannot tell from the confirmation "
