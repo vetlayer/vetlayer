@@ -23,6 +23,7 @@ from test_proxy_config import (
     make_fifo,
     run,
     run_here,
+    run_in_process,
 )
 from test_proxy_guard_config import HELD, NOT_JSON, assert_guarded
 from typer.testing import CliRunner
@@ -237,16 +238,19 @@ def test_a_refused_file_is_refused_with_its_own_sentence_first(tmp_path):
     assert_refused(ran, ALL_SENTENCES["unknown_table"])
 
 
-def test_a_guard_that_is_missing_is_refused_before_a_missing_or_refused_stdio(tmp_path):
+def test_a_guard_that_is_missing_is_refused_before_a_missing_or_refused_stdio(tmp_path, proxy_here):
     for args in ([], ["--stdio", ""], ["--stdio", f"TOKEN={SECRET} python"]):
-        assert_refused(run(tmp_path, None, OPTION, *args), REQUIRED["require_guard_no_file"])
+        ran = run_in_process(proxy_here, tmp_path, None, OPTION, *args)
+        assert_refused(ran, REQUIRED["require_guard_no_file"])
 
 
 def test_with_a_guard_a_missing_stdio_is_the_usage_refusal(tmp_path):
     assert_refused(run(tmp_path, BIKE_SHOP, OPTION), USAGE.rstrip("\n"))
 
 
-def test_the_option_in_the_value_of_dir_is_refused_after_usage_and_before_the_config(tmp_path):
+def test_the_option_in_the_value_of_dir_is_refused_after_usage_and_before_the_config(
+    tmp_path, proxy_here
+):
     folder = tmp_path / f"d {OPTION}"
     folder.mkdir()
     (folder / "config.toml").write_text(f"{SECRET} = 1\n")
@@ -256,11 +260,13 @@ def test_the_option_in_the_value_of_dir_is_refused_after_usage_and_before_the_co
         (["--stdio", "a"], IN_DIR),
         ([], IN_DIR),
     ):
-        done, _ = run_here(tmp_path, "--dir", f"d {OPTION}", *args)
+        done = proxy_here("--dir", f"d {OPTION}", *args)
         assert (done.returncode, done.stdout, done.stderr.decode()) == (2, b"", expected)
 
 
-def test_the_option_in_the_server_command_is_refused_after_usage_and_before_the_config(tmp_path):
+def test_the_option_in_the_server_command_is_refused_after_usage_and_before_the_config(
+    tmp_path, proxy_here
+):
     inside = f"a {OPTION}"
     for args, expected in (
         (["--stdio", inside, "--stdio", "b"], USAGE),
@@ -268,7 +274,8 @@ def test_the_option_in_the_server_command_is_refused_after_usage_and_before_the_
         (["--stdio", inside], IN_STDIO),
         (["--stdio", inside, OPTION], IN_STDIO),
     ):
-        assert_refused(run(tmp_path, f"{SECRET} = 1\n", *args), expected.rstrip("\n"))
+        ran = run_in_process(proxy_here, tmp_path, f"{SECRET} = 1\n", *args)
+        assert_refused(ran, expected.rstrip("\n"))
 
 
 @pytest.mark.parametrize(
@@ -289,7 +296,8 @@ def test_a_guard_that_is_missing_is_refused_before_the_streams_are_checked(
 # What comes of the option in each of the command lines listed here: the guard is required, or
 # nothing starts. A word of the server command that only holds the text of the option is the
 # server's: it is started, without a guard, as the tests of `NOT_THE_OPTION` show. `SERVER` stands
-# for a command that leaves a trace when it is started.
+# for a command that leaves a trace when it is started. The lists of refused command lines run in
+# this process, where a start is seen at the call that makes it; some of each run as a command.
 
 SERVER = "{server}"
 STDIO = ["--stdio", SERVER]
@@ -434,17 +442,55 @@ PARSER_REFUSED = [
 ]
 
 
-def give(tmp_path, args: list[str]):
-    """Run the command with a server marked with a planted word, in an empty folder."""
+def with_server(args: list[str]) -> list[str]:
+    """`args` with a server marked with a planted word."""
     server = command_for("echo", SECRET)
-    done, started = run_here(tmp_path, *(a.replace(SERVER, server) for a in args), data=LINE)
+    return [word.replace(SERVER, server) for word in args]
+
+
+def give(tmp_path, args: list[str]):
+    """Run the command in an empty folder."""
+    done, started = run_here(tmp_path, *with_server(args), data=LINE)
     assert SECRET.encode() not in done.stdout + done.stderr
     return done, started
 
 
-@pytest.mark.parametrize("args", REQUIRES)
-def test_wherever_the_option_stands_the_guard_is_required(tmp_path, args):
+def give_in_process(proxy_here, args: list[str]):
+    """`give` without a process of its own, for a command line that is refused."""
+    done = proxy_here(*with_server(args))
+    assert SECRET.encode() not in done.stdout + done.stderr
+    return done, bool(proxy_here.starts)
+
+
+# A plain line and, where the value is looked into, one with a character that is not ASCII, which
+# the shell and the interpreter decode.
+AS_A_COMMAND = [
+    (REQUIRES[0], REQUIRED["require_guard_no_file"] + "\n"),
+    (["--require-gaurd", *STDIO], USAGE),
+    (["\u2014require-guard", *STDIO], USAGE),
+    (["--dir", OPTION, *STDIO], IN_DIR),
+    (["--dir", f"d\u2028{OPTION}", *STDIO], IN_DIR),
+    (["--stdio", f"{SERVER} {OPTION}"], IN_STDIO),
+    (["--stdio", f"{SERVER} x\u00a0{OPTION}={SECRET}"], IN_STDIO),
+    ([f"{OPTION}={SECRET}", *STDIO], None),
+]
+
+
+@pytest.mark.parametrize(("args", "expected"), AS_A_COMMAND)
+def test_some_of_each_refusal_stop_a_proxy_started_as_a_command(tmp_path, args, expected):
     done, started = give(tmp_path, args)
+    assert not started
+    assert (done.returncode, done.stdout) == (2, b"")
+    if expected is None:  # the parser's own words
+        assert OPTION.encode() in done.stderr
+    else:
+        assert done.stderr.decode() == expected
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("args", REQUIRES)
+def test_wherever_the_option_stands_the_guard_is_required(tmp_path, proxy_here, args):
+    done, started = give_in_process(proxy_here, args)
     assert (done.returncode, done.stdout) == (2, b"")
     assert done.stderr.decode() == REQUIRED["require_guard_no_file"] + "\n"
     assert not started
@@ -452,8 +498,8 @@ def test_wherever_the_option_stands_the_guard_is_required(tmp_path, args):
 
 
 @pytest.mark.parametrize("args", USAGE_REFUSED)
-def test_an_option_the_proxy_does_not_know_there_is_the_usage_refusal(tmp_path, args):
-    done, started = give(tmp_path, args)
+def test_an_option_the_proxy_does_not_know_there_is_the_usage_refusal(tmp_path, proxy_here, args):
+    done, started = give_in_process(proxy_here, args)
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
     assert done.stderr.decode() == USAGE
@@ -461,8 +507,10 @@ def test_an_option_the_proxy_does_not_know_there_is_the_usage_refusal(tmp_path, 
 
 
 @pytest.mark.parametrize("args", DIR_REFUSED)
-def test_the_option_in_the_value_of_dir_is_refused_with_a_sentence_that_says_so(tmp_path, args):
-    done, started = give(tmp_path, args)
+def test_the_option_in_the_value_of_dir_is_refused_with_a_sentence_that_says_so(
+    tmp_path, proxy_here, args
+):
+    done, started = give_in_process(proxy_here, args)
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
     assert done.stderr.decode() == IN_DIR
@@ -471,12 +519,12 @@ def test_the_option_in_the_value_of_dir_is_refused_with_a_sentence_that_says_so(
 
 @pytest.mark.parametrize("text", [None, BIKE_SHOP])
 @pytest.mark.parametrize("command", INSIDE)
-def test_the_option_inside_the_server_command_starts_nothing(tmp_path, command, text):
+def test_the_option_inside_the_server_command_starts_nothing(tmp_path, proxy_here, command, text):
     folder = tmp_path / ".vetlayer"
     if text is not None:
         folder.mkdir()
         (folder / "config.toml").write_text(text)
-    done, started = give(tmp_path, ["--stdio", command])
+    done, started = give_in_process(proxy_here, ["--stdio", command])
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
     assert done.stderr.decode() == IN_STDIO
@@ -528,8 +576,10 @@ def test_a_command_that_cannot_be_split_keeps_its_refusal(tmp_path, starts):
 
 
 @pytest.mark.parametrize("args", PARSER_REFUSED)
-def test_an_option_the_parser_refuses_starts_nothing_and_repeats_no_value(tmp_path, args):
-    done, started = give(tmp_path, args)
+def test_an_option_the_parser_refuses_starts_nothing_and_repeats_no_value(
+    tmp_path, proxy_here, args
+):
+    done, started = give_in_process(proxy_here, args)
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
     assert b"false" not in done.stderr and b"true" not in done.stderr
