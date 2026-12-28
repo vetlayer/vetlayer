@@ -122,7 +122,11 @@ def test_a_config_that_refuses_stops_the_proxy_before_anything_starts(
     assert_refused(ran, SENTENCES[key])
 
 
-ONE_FOR_EACH_SENTENCE = list({key: (text, key) for text, key in reversed(REFUSED)}.values())
+TOO_MANY = "[record]\nkeep = [" + ", ".join([f'"*:args.{SECRET}"'] * 1001) + "]\n"
+ONE_FOR_EACH_SENTENCE = [
+    *{key: (text, key) for text, key in reversed(REFUSED)}.values(),
+    pytest.param(TOO_MANY, "keep_many", id="keep_many"),
+]
 
 
 @pytest.mark.parametrize(("text", "key"), ONE_FOR_EACH_SENTENCE)

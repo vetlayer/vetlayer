@@ -473,6 +473,7 @@ AS_A_COMMAND = [
     (["--stdio", f"{SERVER} {OPTION}"], IN_STDIO),
     (["--stdio", f"{SERVER} x\u00a0{OPTION}={SECRET}"], IN_STDIO),
     ([f"{OPTION}={SECRET}", *STDIO], None),
+    (["--stdio", f"{SERVER} {OPTION} 'x"], UNBALANCED),
 ]
 
 
