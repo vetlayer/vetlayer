@@ -1146,17 +1146,18 @@ class Recorder:
     written with `ensure_ascii`, so the file is ASCII and a lone surrogate is written as a
     `\\ud800`-style escape: it neither crashes the writer nor is replaced, and it round-trips.
 
-    The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes,
-    a `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
-    string that is not empty. With `token_param`, the argument of that name is never written,
-    nor a name or version in a token's shape (see "The token parameter" in the module
-    docstring), and the names in `guarded_tools` are written as the tools the guard holds calls
-    to; without it they are not. `shared=True` marks a recording that several clients can be in.
-    `full` says that the file reached `max_file_bytes`, after which nothing but the closing event
-    is written; the HTTP proxy then goes on in a new recording. An unusable directory of any
-    kind never raises; the recorder then only counts dropped events. After a failed write the
-    next line starts on a new line, so a torn line stands alone (a blank line is possible).
-    There is no parameter for headers, URLs, environment variables or a command line.
+    The constructor raises `ValueError` only for a caller error: a salt shorter than 16 bytes, a
+    `transport` other than "stdio" and "http", or a `token_param` that is neither None nor a
+    string that is not empty. With `token_param`, the argument of that name is never written, nor
+    a name or version in a token's shape (see "The token parameter" in the module docstring), and
+    the names in `guarded_tools` are written as the tools the guard holds calls to; without it
+    they are not. `shared=True` marks a recording that several clients can be in. `full` says that
+    the file reached `max_file_bytes`, after which nothing but the closing event is written; the
+    HTTP proxy then goes on in a new recording. `failed` says that a write failed, after which the
+    same holds. An unusable directory of any kind never raises; the recorder then only counts
+    dropped events. After a failed write the next line starts on a new line, so a torn line stands
+    alone (a blank line is possible). There is no parameter for headers, URLs, environment
+    variables or a command line.
     """
 
     def __init__(
@@ -1241,6 +1242,11 @@ class Recorder:
     def full(self) -> bool:
         """Whether the file reached its cap: only the closing event is still written."""
         return self._truncated
+
+    @property
+    def failed(self) -> bool:
+        """Whether a write failed or there is no file: only the closing event is still tried."""
+        return self._failed
 
     def _milliseconds(self) -> int:
         try:

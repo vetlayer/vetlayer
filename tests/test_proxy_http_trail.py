@@ -4,6 +4,7 @@ what the relay hands it."""
 import json
 import threading
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 from http_trail_support import (
@@ -34,6 +35,8 @@ def test_the_limits():
     limits = http_trail.TrailLimits()
     assert (limits.recordings, limits.idle, limits.spare) == (100, 30 * 60, 60)
     assert (limits.message, limits.finish) == (16 * 1024 * 1024, 3)
+    assert (limits.free, limits.retry, limits.quiet) == (512 * 1024 * 1024, 60, 3600)
+    assert limits.look == 5
 
 
 # Which recording
@@ -830,6 +833,197 @@ def test_a_full_recording_is_closed_and_the_next_message_opens_another(tmp_path)
         assert some[0] == "session_start" and some[-2:] == ["truncated", "session_end"]
     assert sum(some.count("request") for some in kinds) > 30
     assert all((path.stat().st_size <= 3000) for path in (tmp_path / "sessions").iterdir())
+
+
+def test_the_sentence_about_too_many_recordings_is_said_once_an_hour(tmp_path):
+    with desk(tmp_path, recordings=1) as at:
+        at.ask(message(1), answer(1), gives="s")
+        listening = at.begin(method="GET", session="s")
+        for later in (0, 3599, 1, 3599, 1):
+            at.mono.value += later
+            for number in range(3):
+                at.ask(message(number), answer(number), caller=f"{number}")
+            at.settle()
+        listening.ended(whole=False)
+        assert at.told == ["recordings_full"] * 3
+
+
+# When the disk is almost full
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """The disk of the folder: set `free`, or `error` to make it unreadable; `looked` counts."""
+
+    class Disk:
+        free, error, looked = 512 * 1024 * 1024, None, 0
+
+        @staticmethod
+        def usage(path):
+            Disk.looked += 1
+            if Disk.error is not None:
+                raise Disk.error
+            return SimpleNamespace(total=2**40, used=0, free=Disk.free)
+
+    monkeypatch.setattr(http_trail, "shutil", SimpleNamespace(disk_usage=Disk.usage))
+    return Disk
+
+
+def test_with_too_little_room_nothing_is_written_until_there_is_more(tmp_path, disk):
+    disk.free -= 1
+    with desk(tmp_path) as at:
+        for number in range(3):
+            at.ask(message(number), answer(number), caller=f"{number}")
+        at.settle()
+        assert not (tmp_path / "sessions").exists() and at.told == ["disk_low"]
+        disk.free += 1
+        at.ask(message(4), answer(4), caller="a")
+        assert at.said() == [[ping(4), pong(4)]]
+
+
+def test_every_open_recording_is_closed_when_the_room_goes(tmp_path, disk):
+    with desk(tmp_path) as at:
+        for who in ({"caller": "a"}, {"session": "s"}, {}):
+            at.ask(message(1), answer(1), **who)
+        running = at.begin(message(2), caller="a")
+        running.answered(200, "json")
+        at.settle()
+        disk.free = 0
+        at.mono.value += 5
+        running.part(answer(2))
+        running.ended(whole=True)
+        at.ask(message(3), answer(3), session="s")
+        at.settle()
+        files = at.files()
+        assert all(ended(events) for events in files) and at.told == ["disk_low"]
+        assert [said(events) for events in files] == [
+            [ping(1), pong(1), ping(2)],
+            [ping(1), pong(1)],
+            [ping(1), pong(1)],
+        ]
+        assert {events[-1]["reason"] for events in files} == {"close"}
+        disk.free = 2**40
+        at.ask(message(4), answer(4), session="s")
+        assert at.said()[3:] == [[ping(4), pong(4)]]
+
+
+def test_the_room_is_looked_at_for_each_new_recording_and_every_few_seconds(tmp_path, disk):
+    with desk(tmp_path) as at:
+        for number in range(50):
+            at.ask(message(number), answer(number), caller="a")
+        at.settle()
+        assert disk.looked == 1
+        at.ask(message(1), answer(1), caller="b")
+        at.settle()
+        assert disk.looked == 2
+        at.mono.value += 4.9
+        at.ask(message(2), answer(2), caller="a")
+        at.settle()
+        assert disk.looked == 2
+        at.mono.value += 0.2
+        at.ask(message(3), answer(3), caller="a")
+        at.settle()
+        assert disk.looked == 3
+
+
+def test_a_disk_that_cannot_be_read_counts_as_having_room(tmp_path, disk):
+    disk.error = OSError("zq")
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1))
+        at.settle()
+        at.mono.value += 10
+        at.ask(message(2), answer(2))
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]] and at.told == []
+
+
+def test_too_little_room_is_said_once_an_hour(tmp_path, disk):
+    disk.free = 0
+    with desk(tmp_path) as at:
+        for later in (0, 1800, 1799, 1, 3600):
+            at.mono.value += later
+            at.ask(message(1), answer(1), caller=f"{later}")
+            at.settle()
+        assert at.told == ["disk_low"] * 3
+
+
+# When a write fails
+
+
+class NoRoom:
+    """A file that takes nothing more."""
+
+    def write(self, data) -> int:
+        raise OSError(28, "No space left on device")
+
+    def close(self) -> None:
+        pass
+
+
+def break_the_file(at, key: bytes) -> None:
+    recorder = at.trail._groups[key].recorder
+    recorder._file.close()
+    recorder._file = NoRoom()
+
+
+def test_a_failed_write_ends_that_recording_and_the_next_one_waits_60_seconds(tmp_path):
+    with desk(tmp_path) as at:
+        for caller in ("a", "b"):
+            at.ask(message(1), answer(1), caller=caller)
+        at.settle()
+        break_the_file(at, at.key("caller", "a"))
+        for later in (0, 59.9):
+            at.mono.value += later
+            for caller in ("a", "b", "c"):
+                at.ask(message(2), answer(2), caller=caller)
+            at.settle()
+        assert at.told == ["write_failed"]
+        assert list(at.trail._groups) == [at.key("caller", "b")]
+        at.mono.value += 0.1
+        at.ask(message(3), answer(3), caller="a")
+        # The first file has what was written before; "b" went on.
+        assert at.said() == [
+            [ping(1), pong(1)],
+            [ping(1), pong(1), ping(2), pong(2), ping(2), pong(2)],
+            [ping(3), pong(3)],
+        ]
+
+
+def test_a_recording_that_cannot_be_made_is_not_tried_again_for_each_message(tmp_path, monkeypatch):
+    made = []
+
+    class Counted(Recorder):
+        def __init__(self, *args, **options) -> None:
+            made.append(1)
+            super().__init__(*args, **options)
+
+    monkeypatch.setattr(http_trail, "Recorder", Counted)
+    with desk(tmp_path) as at:
+        wait_until(lambda: (tmp_path / "salt").exists(), what="the salt")
+        (tmp_path / "sessions").write_text("a file")
+        for number in range(20):
+            at.ask(message(number), answer(number), caller=f"{number}")
+        at.settle()
+        assert len(made) == 1 and at.told == ["write_failed"] and at.trail._groups == {}
+        at.mono.value += 60
+        at.ask(message(1), answer(1))
+        at.settle()
+        assert len(made) == 2 and at.told == ["write_failed"]
+        (tmp_path / "sessions").unlink()
+        at.mono.value += 3600
+        at.ask(message(1), answer(1))
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_failed_writes_are_said_once_an_hour(tmp_path):
+    with desk(tmp_path) as at:
+        for later in (0, 1800, 1800):
+            at.mono.value += later
+            at.ask(message(1), answer(1), caller="a")
+            at.settle()
+            break_the_file(at, at.key("caller", "a"))
+            at.ask(message(2), answer(2), caller="a")
+            at.settle()
+        assert at.told == ["write_failed"] * 2
 
 
 # When something fails

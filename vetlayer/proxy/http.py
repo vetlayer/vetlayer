@@ -63,7 +63,7 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
-from vetlayer.proxy.http_trail import NO_KEEP, Form, Trail, Unrecorded
+from vetlayer.proxy.http_trail import MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
 from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
 
@@ -114,6 +114,11 @@ DIAGNOSTICS: Final = {
     + "recording is off: the salt file in the session directory cannot be used.",
     "recordings_full": _PREFIX + "too many recordings are open; requests that need another one are "
     "not recorded until one can be closed.",
+    "disk_low": _PREFIX
+    + "nothing is recorded now: the disk of the session directory has less than "
+    f"{MIN_FREE // MIB} MiB free. Recording starts again when it has more.",
+    "write_failed": _PREFIX + "a recording ended because it could not be written; new ones start "
+    f"after {RETRY:.0f} seconds.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
 }
 

@@ -21,8 +21,15 @@ A header with an empty value is none.
 Only a request that the server answered with a 2xx opens a recording; an open one has every
 request, answered or not. The end of the run closes them. At most 100 are open: when another is
 needed, the one idle longest is closed if that is at least 60 seconds; otherwise the new one is not
-recorded, and a sentence says so once. A file that is full is closed, and the next message opens
+recorded, and a sentence says so. A file that is full is closed, and the next message opens
 another.
+
+**The disk.** Nothing bounds how many files a run writes. When the disk of the folder has less than
+512 MiB free, all recordings are closed and nothing is recorded until it has more; that is looked
+at for each new recording and every 5 seconds while one is written. A disk that cannot be asked
+counts as having room. A recording that cannot be written is closed, and new ones start after 60
+seconds. A sentence says each of these, and the one about too many recordings, at most once an
+hour.
 
 **What is not recorded.** The layer's own answers, and answers of another type. A request answered
 with a 401 or 403, unless a JSON-RPC response with its id says so: the client sends it again after
@@ -46,7 +53,6 @@ memory. No other header is looked at but the two that say how a body is read.
 - A client with a new token is a new caller.
 - Requests that run at the same time stand in the order in which their answers began. An event has
   the time its request came or its answer was sent, but never one before that of the event above.
-- After a write failed, as on a full disk, the rest of that recording is only counted.
 
 **The relay does not wait for it.** It hands over a copy after a part was sent. One thread owns
 every recorder. That thread shares the interpreter with the relay, so while it reads a message of
@@ -57,9 +63,11 @@ not written by then is missing, and the files it did not close have no `session_
 import hashlib
 import hmac
 import itertools
+import math
 import queue
 import re
 import secrets
+import shutil
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -84,6 +92,8 @@ __all__ = [
 ]
 
 MAX_MESSAGE = 16 * 1024 * 1024
+MIN_FREE = 512 * 1024 * 1024
+RETRY = 60.0
 OVERSIZE: Final = object()
 NO_KEEP: Final = Allowlist.empty()
 TICK = 0.5  # how often the worker looks for idle recordings, in seconds
@@ -97,6 +107,7 @@ _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
 _IDS = (int, str)  # the types an id that is answered can have
 
 Form = Literal["json", "events"]
+_Reason = Literal["close", "error"]
 Moment = tuple[datetime, float]  # of the clock on the wall and of the one for durations
 
 
@@ -113,6 +124,10 @@ class TrailLimits:
     jobs: int = 4096  # that wait for the worker
     bytes: int = 2 * MAX_MESSAGE  # that wait for the worker, unless nothing else does
     finish: float = 3.0  # for the worker at the end
+    free: int = MIN_FREE  # that the disk must have
+    look: float = 5.0  # how long what the disk has is believed while a recording is written
+    retry: float = RETRY  # without a new recording, after one could not be written
+    quiet: float = 3600.0  # before a sentence is said again
 
 
 class EventParser:
@@ -467,7 +482,7 @@ class Trail:
         self._lock = threading.Lock()  # of `_dropped`, held for a moment
         self._worker: threading.Thread | None = None
         self._abandoned = False
-        self._reason: Literal["close", "timeout", "error"] = "close"
+        self._reason: _Reason = "close"
         # The worker's
         self._salt = b""
         self._groups: dict[bytes, _Group] = {}
@@ -475,7 +490,9 @@ class Trail:
         self._untold: dict[bytes | None, set[str]] = {}
         self._at: Moment = (datetime.now(UTC), 0.0)  # what the clocks of the recorders say
         self._held = 0
-        self._told = False
+        self._told: dict[str, float] = {}  # when each sentence was said
+        self._looked = 0.0  # at the disk
+        self._resume = -math.inf  # no new recording before
 
     def start(self) -> None:
         self._worker = threading.Thread(target=self._work, name="vetlayer-proxy-trail", daemon=True)
@@ -486,7 +503,7 @@ class Trail:
             self.off = True
             self._say("recording_off")
 
-    def close(self, reason: Literal["close", "error"] = "close") -> None:
+    def close(self, reason: _Reason = "close") -> None:
         """Let the worker finish what waits and close every recording, for a few seconds. After
         that it calls no recorder any more. Called when the event loop has ended."""
         if self._worker is None:
@@ -716,6 +733,8 @@ class Trail:
         """Call the recorder of an exchange; False when it has none."""
         if exchange.skipped or exchange.began < exchange.flight.ended:
             return False
+        if self._groups and self._monotonic() - self._looked >= self.limits.look:
+            self._look_at_the_disk()
         group = self._groups.get(exchange.key)
         if group is None and exchange.accepted:
             group = self._open(exchange.key)
@@ -725,14 +744,33 @@ class Trail:
         self._call(group, method, *args, exchange=exchange.number)
         return True
 
+    def _say_at_times(self, key: str) -> None:
+        now = self._monotonic()
+        if now - self._told.get(key, -math.inf) >= self.limits.quiet:
+            self._told[key] = now
+            self._say(key)
+
+    def _look_at_the_disk(self) -> bool:
+        """Whether the disk has room; when it has not, every recording is closed."""
+        self._looked = self._monotonic()
+        try:
+            room = shutil.disk_usage(self._directory).free >= self.limits.free
+        except Exception:
+            room = True
+        if not room:
+            for group in list(self._groups.values()):
+                self._close(group)
+            self._say_at_times("disk_low")
+        return room
+
     def _open(self, key: bytes) -> _Group | None:
+        if self._monotonic() < self._resume or not self._look_at_the_disk():
+            return None
         if len(self._groups) >= self.limits.recordings:
             idle = [group for group in self._groups.values() if group.key not in self.flying]
             oldest = min(idle, key=lambda group: group.used, default=None)
             if oldest is None or self._monotonic() - oldest.used < self.limits.spare:
-                if not self._told:
-                    self._told = True
-                    self._say("recordings_full")
+                self._say_at_times("recordings_full")
                 return None
             self._close(oldest)
         recorder = Recorder(
@@ -747,9 +785,12 @@ class Trail:
         )
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
         self._groups[key] = group
+        if recorder.failed:
+            self._give_up(group)
+            return None
         for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
             self._lose(group, side)
-        return group
+        return self._groups.get(key)
 
     def _close_idle(self) -> None:
         now = self._monotonic()
@@ -770,17 +811,25 @@ class Trail:
             getattr(group.recorder, method)(*args, **options)
         except Exception:
             self.failures += 1
-        if group.recorder.full:
+        if group.recorder.failed:
+            self._give_up(group)
+        elif group.recorder.full:
             self._close(group)
 
-    def _close(self, group: _Group) -> None:
+    def _give_up(self, group: _Group) -> None:
+        """A recording cannot be written: close it, and open no other for a while."""
+        self._close(group, "error")
+        self._resume = self._monotonic() + self.limits.retry
+        self._say_at_times("write_failed")
+
+    def _close(self, group: _Group, reason: _Reason | None = None) -> None:
         self._groups.pop(group.key, None)
         if self._abandoned:
             return
         before = self._at
         try:
             self._at = self.now()
-            group.recorder.close(self._reason)
+            group.recorder.close(reason or self._reason)
         except Exception:
             self.failures += 1
         finally:

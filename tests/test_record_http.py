@@ -46,6 +46,33 @@ def test_a_recording_that_cannot_be_written_is_not_full(tmp_path):
     assert recorder.dropped and recorder.full is False
 
 
+class NoRoom:
+    """A file that takes nothing more, as on a full disk."""
+
+    def write(self, data) -> int:
+        raise OSError(28, "No space left on device")
+
+    def close(self) -> None:
+        pass
+
+
+def test_a_recorder_says_that_a_write_failed(tmp_path):
+    session = Session(tmp_path)
+    session.client(PING)
+    assert session.recorder.failed is False
+    session.recorder._file.close()
+    session.recorder._file = NoRoom()
+    session.client(PING)
+    assert session.recorder.failed is True
+    with pytest.raises(AttributeError):
+        session.recorder.failed = False
+
+
+def test_a_recorder_without_a_file_says_so_at_once(tmp_path):
+    (tmp_path / "file").write_text("")
+    assert Recorder(tmp_path / "file", salt=SALT).failed is True
+
+
 SPREAD = [
     '{\n  "jsonrpc": "2.0",\n  "id": 1,\n  "method": "ping"\n}',
     '{\r\n"jsonrpc":"2.0",\r\n"id":1,"method":"ping"}\r\n',

@@ -40,6 +40,10 @@ EXPECTED = {
     + "recording is off: the salt file in the session directory cannot be used.",
     "recordings_full": PREFIX + "too many recordings are open; requests that need another one are "
     "not recorded until one can be closed.",
+    "disk_low": PREFIX + "nothing is recorded now: the disk of the session directory has less than "
+    "512 MiB free. Recording starts again when it has more.",
+    "write_failed": PREFIX + "a recording ended because it could not be written; new ones start "
+    "after 60 seconds.",
     "not_loopback": PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
     "connection": PREFIX + "a connection failed inside the relay; later ones are not reported.",
