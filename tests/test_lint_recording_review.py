@@ -9,11 +9,12 @@ from pathlib import Path
 
 import pytest
 from index_sessions import OK, initialize, make_session_rows_unusable
-from recording import Session, tool
+from recording import Session, tool, without_facts
 from test_cli import invoke
 
 from vetlayer.record import Allowlist
 from vetlayer.recorded import SENTENCES
+from vetlayer.render import Report, to_markdown
 from vetlayer.report import left_out_line, over_cap_line
 from vetlayer.rules import r8, r14
 from vetlayer.rules.recorded import ErrorFact, Recorded
@@ -33,10 +34,12 @@ KEEP = Allowlist.parse(["*:error.message"])
 
 @pytest.fixture
 def recordings(tmp_path):
+    """The four committed bike-shop sessions, recorded without the facts about an error text."""
     directory = tmp_path / "rec"
     directory.mkdir()
     shutil.copytree(COMMITTED / "sessions", directory / "sessions")
     shutil.copy(COMMITTED / "config.toml", directory / "config.toml")
+    without_facts(directory)
     return directory
 
 
@@ -93,7 +96,7 @@ def test_session_files_gone_with_errors_in_the_index_do_not_give_the_no_errors_s
     assert invoke("report", "--dir", str(tmp_path)).exit_code == 0
     shutil.rmtree(tmp_path / "sessions")
     result = lint(tmp_path)
-    assert r8.NO_ERRORS not in result.stdout and r8.NOT_KEPT not in result.stdout
+    assert r8.NO_ERRORS not in result.stdout and r8.NO_WORD_COUNT not in result.stdout
     assert r8.NOT_READ in result.stdout
 
 
@@ -115,9 +118,19 @@ def test_one_of_two_unreadable_files_runs_r8_on_the_other_and_says_so(tmp_path):
     assert "3 of the 14 rules ran" in result.stdout
 
 
-def test_one_of_two_unreadable_files_without_a_kept_message_is_not_checked(tmp_path):
+def test_r8_that_did_not_see_every_error_is_not_called_clean(tmp_path):
+    erred(tmp_path, GOOD_ERROR)
+    report = Report.model_validate_json(lint(tmp_path, "--json").stdout)
+    for notes, word in (([r8.DID_NOT_SEE], "Clean as far as checked"), ([], "Clean")):
+        ran = report.recordings.model_copy(update={"notes": notes})
+        text = to_markdown(report.model_copy(update={"recordings": ran}))
+        assert f"| Errors are instructions | {word} |" in text
+
+
+def test_one_of_two_unreadable_files_without_a_word_count_is_not_checked(tmp_path):
     erred(tmp_path, allowlist=Allowlist.empty())
     second = erred(tmp_path, allowlist=Allowlist.empty())
+    without_facts(tmp_path)
     invoke("report", "--dir", str(tmp_path))
     path = second.recorder.path
     path.chmod(0)
@@ -127,26 +140,29 @@ def test_one_of_two_unreadable_files_without_a_kept_message_is_not_checked(tmp_p
         result = lint(tmp_path)
     finally:
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)
-    assert r8.NOT_READ in result.stdout and r8.NOT_KEPT not in result.stdout
+    assert r8.NOT_READ in result.stdout and r8.NO_WORD_COUNT not in result.stdout
 
 
 def test_r8_compares_what_it_read_with_what_the_index_counts():
     short = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", None)])
-    assert r8.check(short, indexed=1).notes == (r8.NOT_KEPT,)
+    assert r8.check(short, indexed=1).notes == (r8.NO_WORD_COUNT,)
     missing = r8.check(short, indexed=2)
     assert (missing.checked, missing.notes) == (False, (r8.NOT_READ,))
     none = r8.check(Recorded(sessions=[], answers=[], errors=[]), indexed=1)
     assert (none.checked, none.notes) == (False, (r8.NOT_READ,))
     some = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9)])
+    whole = Recorded(sessions=[], answers=[], errors=[ErrorFact("t", 9, True, True)])
+    assert r8.check(whole, indexed=3).notes == (r8.DID_NOT_SEE,)
+    assert r8.check(whole, indexed=1).notes == ()
     beside = r8.check(some, indexed=3)
-    assert (beside.checked, beside.notes) == (True, (r8.LENGTH_ONLY, r8.DID_NOT_SEE))
-    assert r8.check(some, indexed=1).notes == (r8.LENGTH_ONLY,)
+    assert (beside.checked, beside.notes) == (True, (r8.NOT_IN_FULL, r8.DID_NOT_SEE))
+    assert r8.check(some, indexed=1).notes == (r8.NOT_IN_FULL,)
 
 
-def test_has_and_have_follow_the_messages_that_are_short_not_the_ones_kept():
+def test_has_and_have_follow_the_messages_that_are_short_not_all_of_them():
     errors = [ErrorFact("t", 1), ErrorFact("t", 15)]
     (found,) = r8.check(Recorded(sessions=[], answers=[], errors=errors)).findings
-    assert "1 of 2 kept error messages has fewer than 15 words" in found.message
+    assert "1 of 2 error messages has fewer than 15 words" in found.message
 
 
 # 3. The lead of R8, R12 and R14 does not depend on how many tools the server lists
@@ -199,7 +215,7 @@ def test_the_summary_sentence_alone_is_one_exact_sentence(recordings):
 def test_the_json_keeps_recordings_when_every_recording_rule_ran(tmp_path):
     erred(tmp_path, "one two three four five")
     data = json.loads(lint(tmp_path, "--file", str(CLEAN), "--json").stdout)
-    assert data["recordings"]["notes"] == [r8.LENGTH_ONLY]
+    assert data["recordings"]["notes"] == []
     assert (
         data["recordings"]["rules_run"][-3:] == ["R8", "R12", "R14"]
         or "R8" in data["recordings"]["rules_run"]
@@ -210,8 +226,7 @@ def test_verbose_gives_what_the_recording_rules_need_when_nothing_was_read(recor
     make_session_rows_unusable(recordings)
     out = lint(recordings, "--verbose").stdout
     assert (
-        "  R8  Errors are instructions: needs an error message kept in a recording "
-        "(error.message on the keep list of config.toml)"
+        "  R8  Errors are instructions: needs a recorded error message with a word count"
     ) in out
     assert "  R12  Cap tool calls per session: needs a recorded session" in out
     assert "  R14  Bound every result: needs a recorded answer with a size" in out
@@ -328,6 +343,6 @@ def test_r8_ran_sentence_in_text_and_json(tmp_path):
     finally:
         path.chmod(stat.S_IRUSR | stat.S_IWUSR)
     assert RAN_SENTENCE in text and NOT_CHECKED_SENTENCE not in text
-    assert data["recordings"]["notes"][-2:] == [r8.LENGTH_ONLY, RAN_SENTENCE]
-    assert text.count(r8.LENGTH_ONLY) == 1
+    assert data["recordings"]["notes"][-1] == RAN_SENTENCE
+    assert text.count(RAN_SENTENCE) == 1 and r8.NOT_IN_FULL not in text
     assert NOT_CHECKED_SENTENCE not in data["recordings"]["notes"]

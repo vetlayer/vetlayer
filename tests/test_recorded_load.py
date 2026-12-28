@@ -11,7 +11,7 @@ from report_sessions import shop_sessions
 
 import vetlayer.recorded as recorded_module
 from vetlayer.index import CANNOT_READ, MAX_COUNT, UNUSABLE
-from vetlayer.record import MAX_NAME, Allowlist
+from vetlayer.record import MAX_NAME
 from vetlayer.recorded import read_recordings
 from vetlayer.report import NO_SESSION, ReportError
 from vetlayer.rules import r8, r12, r14
@@ -45,7 +45,10 @@ def test_the_committed_sessions_give_the_counts_the_index_holds(committed):
     assert len(answers) == 16
     assert Answer("get_tickets", 1171) in answers
     assert Answer("<unlisted>", 82) in answers
-    assert errors == [("get_ticket_by_id", None), ("<unlisted>", None)]
+    assert errors == [
+        ErrorFact("get_ticket_by_id", 8, True, False),
+        ErrorFact("<unlisted>", 3, False, None),
+    ]
     assert skipped == 0
 
 
@@ -66,7 +69,8 @@ def test_the_rules_over_the_committed_sessions(committed):
         assert r14.check(loaded.recorded).findings == []
     with read_recordings(committed) as loaded:
         outcome = r8.check(loaded.recorded)
-    assert outcome.checked is False and outcome.findings == []
+    assert outcome.checked is True and outcome.notes == (r8.NOT_IN_FULL,)
+    assert [found.tool for found in outcome.findings] == ["<unlisted>", "get_ticket_by_id"]
 
 
 def test_the_limits_move_the_findings_over_the_committed_sessions(committed):
@@ -111,15 +115,15 @@ def test_shop_sessions_give_the_same_totals_as_the_report(tmp_path):
     assert max(sessions) == 6
 
 
-def test_kept_error_messages_are_counted_in_words_for_the_tool(tmp_path):
-    made = Session(tmp_path, allowlist=Allowlist.parse(["*:error.message"]))
+def test_the_facts_of_an_error_come_with_its_tool(tmp_path):
+    made = Session(tmp_path)
     initialize(made)
     made.list_tools([tool("delete_ticket", ["ticket_id"])])
     request = made.call("delete_ticket", {"ticket_id": "t1"})
     made.result(request, error={"code": -32000, "message": "not allowed"})
     made.close()
     _, _, errors, _ = read(tmp_path)
-    assert errors == [ErrorFact("delete_ticket", 2)]
+    assert errors == [ErrorFact("delete_ticket", 2, False, False)]
 
 
 def test_a_value_of_the_wrong_type_in_the_index_is_left_out_and_counted(tmp_path):
@@ -209,7 +213,7 @@ def test_an_error_stream_that_cannot_read_the_folder_is_the_fixed_refusal(tmp_pa
         raise PermissionError("secret path /nowhere")
         yield
 
-    monkeypatch.setattr("vetlayer.recorded.error_words", broken)
+    monkeypatch.setattr("vetlayer.recorded.error_facts", broken)
     with pytest.raises(ReportError) as refused:
         read(tmp_path)
     assert str(refused.value) == CANNOT_READ

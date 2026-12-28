@@ -1,11 +1,12 @@
-"""What the rules that read recordings are given: counts and tool names, never recorded text.
+"""What the rules that read recordings are given: counts, tool names and yes-or-no facts, never
+recorded text.
 
-`Recorded` holds three streams, each read once by the rule that needs it: the number of tool
-calls of each session, the size of the answer to each tool call, and for each call answered with
-an error the number of words of its kept message. A call that the proxy's guard held or refused
-never reached the server and is in none of the three; `left_out` is how many such calls there are,
-and with one or more the rules say that they are about the calls that were passed on. A tool name
-is one the index validated.
+`Recorded` holds three streams, each read once by the rule that needs it: the number of tool calls
+of each session, the size of the answer to each tool call, and for each call answered with an error
+the number of words of its text and whether the text names a tool or a parameter. A call that the
+proxy's guard held or refused never reached the server and is in none of the three; `left_out` is
+how many such calls there are, and with one or more the rules say that they are about the calls
+that were passed on. A tool name is one the index validated.
 """
 
 from collections.abc import Iterable
@@ -24,11 +25,14 @@ class Answer(NamedTuple):
 
 
 class ErrorFact(NamedTuple):
-    """One call answered with an error: the tool, and the words of the message the recorder
-    kept (None when it kept none)."""
+    """One call answered with an error: the tool, the number of words of the error's text, and
+    whether the text names a tool and whether it names a parameter of the called one. None is for
+    what the recording does not say."""
 
     tool: str
     words: int | None
+    names_tool: bool | None = None
+    names_param: bool | None = None
 
 
 @dataclass(frozen=True)
