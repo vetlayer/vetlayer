@@ -63,12 +63,18 @@ a client and their answers have a `"#k"` of their own instead (see "Exchanges").
    definition, `fold`: NFKC, then upper-casing and case folding, then removal of every character
    that is not a letter, a digit or an underscore; two keys look alike when their folds are equal.
    A key of more than MAX_FOLDED (256) characters is not folded and looks like every key it is
-   compared with, here and in every rule below; and when the keys of one mapping that are not
-   among those read have more than MAX_FOLDED_KEYS (65,536) characters together, one of them is
-   taken to look like those. A paired response whose `result` has a key that looks like one that
-   chooses how it is read (`tools` in a `tools/list` result; `serverInfo` with its `name` and
-   `version`, `protocolVersion` and `capabilities` in an `initialize` result; `structuredContent`,
-   `content` and `isError` in a `tools/call` result) is written as an unpaired response with
+   compared with, here and in every rule below. For all of one message, with every item of a batch,
+   at most MAX_FOLDED_KEYS (65,536) characters of keys are folded; a key is counted once however
+   often it is in the message, and one the recorder reads (such as `name`) is not. From the first
+   key that does not fit, each that was not folded looks like every key it is compared with. So a
+   mapping that has such a key has a look-alike, and one with only keys the recorder reads, or
+   that were folded before, is read as always. The `params` (and `clientInfo`) of all requests of
+   a client's batch come first, then the other mappings in the order in which they are read.
+
+   A paired response whose `result` has a key that looks like one that chooses how it is read
+   (`tools` in a `tools/list` result; `serverInfo` with its `name` and `version`,
+   `protocolVersion` and `capabilities` in an `initialize` result; `structuredContent`, `content`
+   and `isError` in a `tools/call` result) is written as an unpaired response with
    `"unpaired": "ambiguous"` and nothing is registered from it; it does not stop pairing.
 
    Two requests outstanding on one id make it ambiguous until both are answered. The pending
@@ -172,8 +178,8 @@ a client and their answers have a `"#k"` of their own instead (see "Exchanges").
    `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta` has a key that is
    not exactly an identity key but looks like one; or when the info under it is not an exact
    `dict` or has a key that looks like `name` or `version` without being it. A key of more than
-   MAX_FOLDED characters in any of the three looks like all of these, and so do keys of more than
-   MAX_FOLDED_KEYS characters together in one of them. Ambiguity closes that side's identity for
+   MAX_FOLDED characters in any of the three looks like all of these, and so does one past
+   MAX_FOLDED_KEYS characters of keys in the message. Ambiguity closes that side's identity for
    the session, so it is recorded as absent and a later message cannot supply a different one. It
    does not stop pairing: identity is not used to pair a response or to read a tool call. A
    `_meta` with none of the identity keys and no look-alike of one is not a carrier, and a later
@@ -235,12 +241,13 @@ names.
 
 The token parameter. A recorder that is given `token_param`, the name of the argument a confirming
 call carries its token in, applies one more rule to every `tools/call` of the client, whatever the
-tool: a top-level key of the arguments that is the token parameter or looks like it (`fold`, and
-any key of more than MAX_FOLDED characters, as the guard has it) is never written as a key. It is
-counted under `<redacted:key>` even when the tool declared it, so its value is never looked into
-and nothing under it passes the allowlist, whatever that holds. `args_hash` is computed over the
-arguments without those keys, so it does not come from the value of the token parameter, and a
-call and the call that confirms it have the same hash.
+tool: a top-level key of the arguments that is the token parameter or looks like it (`fold`, and any
+key of more than MAX_FOLDED characters, as the guard has it, or past MAX_FOLDED_KEYS characters of
+keys in the message) is never written as a key. It is counted under `<redacted:key>` even when the
+tool declared it, so its value is never looked into and nothing under it passes the allowlist,
+whatever that holds. `args_hash` is computed over the arguments without those keys, so it does not
+come from the value of the token parameter, and a call and the call that confirms it have the same
+hash.
 
 The value of the token parameter of a call is therefore never written from its arguments. A
 token that a client puts anywhere else goes through the doors as any other text: in another
@@ -356,7 +363,7 @@ MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
 MAX_FOLDED = 256  # a longer key is not folded, and looks like every key it is compared with
-MAX_FOLDED_KEYS = 65_536  # characters of all keys of one mapping that are folded
+MAX_FOLDED_KEYS = 65_536  # characters of all keys of one message that are folded
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
@@ -993,20 +1000,42 @@ def fold(text: str) -> str:
     )
 
 
-def lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
-    """True when a key of `mapping` is not one of `names` but folds to one of them, or is too long
-    to be folded: normalizing takes time by the square of the length for some texts, and holds
-    the interpreter lock. Also when all such keys together are too long, since the time for many
-    short ones adds up."""
-    folded = {fold(name) for name in names}
-    left = MAX_FOLDED_KEYS
+class _Folds:
+    """The folds of the keys of one message, each made once. Normalizing takes time by the square
+    of the length for some texts, and holds the interpreter lock, so a key that is too long is
+    not folded; and since the time for many short ones adds up, no other key is after
+    MAX_FOLDED_KEYS characters. What was folded once is known to the end of the message, and what
+    was refused is refused to the end, so a mapping that is read twice is read the same."""
+
+    def __init__(self) -> None:
+        self._known: dict[str, str] = {}
+        self._left = MAX_FOLDED_KEYS
+
+    def of(self, key: str) -> str | None:
+        """The fold of `key`, None when it is not folded and may look like any other."""
+        if len(key) > MAX_FOLDED:
+            return None
+        found = _READ_FOLDS.get(key) or self._known.get(key)
+        if found is None:
+            self._left -= len(key)
+            if self._left < 0:
+                return None
+            found = self._known[key] = fold(key)
+        return found
+
+
+def lookalike(mapping: dict[Any, Any], names: tuple[str, ...], folds: _Folds | None = None) -> bool:
+    """True when a key of `mapping` is not one of `names` but folds to one of them, or is not
+    folded (see `_Folds`; without `folds` the mapping counts as a message of its own)."""
+    folds = _Folds() if folds is None else folds
+    folded = {_READ_FOLDS.get(name) or fold(name) for name in names}
     for key in mapping:
         if type(key) is not str:
             return True
         if key in names:
             continue
-        left -= len(key)
-        if len(key) > MAX_FOLDED or left < 0 or fold(key) in folded:
+        found = folds.of(key)
+        if found is None or found in folded:
             return True
     return False
 
@@ -1023,7 +1052,7 @@ _RESULT_KEYS = {
 }
 
 
-def _request_params_plain(message: dict[Any, Any]) -> bool:
+def _request_params_plain(message: dict[Any, Any], folds: _Folds) -> bool:
     """False when a client request's `params` is read by the recorder and is of the wrong type
     or has a look-alike of a key it reads."""
     method = message["method"]
@@ -1033,28 +1062,35 @@ def _request_params_plain(message: dict[Any, Any]) -> bool:
     params = message["params"]
     if type(params) is not dict:
         return False
-    if lookalike(params, names):
+    if lookalike(params, names, folds):
         return False
     info = params.get("clientInfo")
     return not (
-        method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS)
+        method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS, folds)
     )
 
 
-def _result_lookalike(method: str, result: dict[Any, Any]) -> bool:
+def _result_lookalike(method: str, result: dict[Any, Any], folds: _Folds) -> bool:
     """True when a result has a key that looks like one that chooses how it is read."""
     names = _RESULT_KEYS.get(method)
     if names is None:
         return False
-    if lookalike(result, names):
+    if lookalike(result, names, folds):
         return True
     info = result.get("serverInfo")
-    return method == "initialize" and type(info) is dict and lookalike(info, _CLIENT_INFO_KEYS)
+    if method != "initialize" or type(info) is not dict:
+        return False
+    return lookalike(info, _CLIENT_INFO_KEYS, folds)
 
 
 CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
 PROTOCOL_META = "io.modelcontextprotocol/protocolVersion"
 SERVER_INFO_META = "io.modelcontextprotocol/serverInfo"
+_READ_KEYS = {"_meta", CLIENT_INFO_META, PROTOCOL_META, SERVER_INFO_META, *_CLIENT_INFO_KEYS}
+# The folds of the keys that are read, which cost a message nothing.
+_READ_FOLDS = {
+    key: fold(key) for key in _READ_KEYS.union(*_REQUEST_KEYS.values(), *_RESULT_KEYS.values())
+}
 _AMBIGUOUS: Any = object()
 
 
@@ -1064,6 +1100,7 @@ def _meta_identity(
     info_field: str,
     protocol_key: str | None,
     guarded: bool,
+    folds: _Folds,
 ) -> dict[str, object] | None:
     """The identity fields that `container["_meta"]` carries, through the identity and
     protocol doors; None when it is not a carrier; `_AMBIGUOUS` when nothing can be read from it.
@@ -1074,7 +1111,7 @@ def _meta_identity(
     an exact `dict` or has a key that looks like `name` or `version` without being it. A
     `_meta` with none of the identity keys and no look-alike of them is not a carrier.
     """
-    if lookalike(container, ("_meta",)):
+    if lookalike(container, ("_meta",), folds):
         return _AMBIGUOUS
     if "_meta" not in container:
         return None
@@ -1082,12 +1119,12 @@ def _meta_identity(
     if type(meta) is not dict:
         return _AMBIGUOUS
     keys = (info_key,) if protocol_key is None else (info_key, protocol_key)
-    if lookalike(meta, keys):
+    if lookalike(meta, keys, folds):
         return _AMBIGUOUS
     fields: dict[str, object] = {}
     if info_key in meta:
         info = meta[info_key]
-        if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS):
+        if type(info) is not dict or lookalike(info, _CLIENT_INFO_KEYS, folds):
             return _AMBIGUOUS
         fields[info_field] = _who(info, guarded)
     if protocol_key is not None and protocol_key in meta:
@@ -1231,6 +1268,7 @@ class Recorder:
         self._torn = False
         self._guard_fields: dict[str, object] = {}
         self._guard_calls = False  # the fields go on the events of `tools/call` requests only
+        self._folds = _Folds()  # of the message that is recorded now
         self._file: Any = None
         directory = Path(directory)
         self.session_id = "s_" + _ulid(self._milliseconds())
@@ -1421,6 +1459,7 @@ class Recorder:
             side = sender if sender in _SIDES else "other"
             if message is BLANK:
                 return
+            self._folds = _Folds()
             self._guard_fields = self._guard_door(sender, guard, cause)
             self._enter(exchange, keep=side == "client")
             if sender == _PROXY:
@@ -1432,6 +1471,12 @@ class Recorder:
                 return
             batch = type(message) is list and bool(message)
             items = message if batch else [message]
+            if batch and side == "client":
+                # First, so that nothing else of the batch has a say in what is plain, and it is
+                # the same whether the shapes are decided at once or one by one.
+                for item in items[:MAX_BATCH]:
+                    if type(item) is dict and type(item.get("method")) is str:
+                        _request_params_plain(item, self._folds)
             shapes: list[_Shape | None] = [None] * len(items[:MAX_BATCH])
             if batch and self._guard_fields:
                 shapes = self._batch_shapes(side, items[:MAX_BATCH])  # type: ignore[assignment]
@@ -1678,7 +1723,7 @@ class Recorder:
                 return None, "id"
             if kind not in (None, this):
                 return None, "kind"
-            if side == "client" and not _request_params_plain(message):
+            if side == "client" and not _request_params_plain(message, self._folds):
                 return None, "lookalike" if type(message.get("params")) is dict else "shape"
             return "request", ""
         if "id" in message and has_result != has_error:
@@ -1775,10 +1820,10 @@ class Recorder:
 
     def _token_key(self, key: object) -> bool:
         """True when a top-level argument key is the token parameter or looks like it. A key
-        that is not exactly a str, or is too long to fold, is taken for a look-alike."""
-        if type(key) is not str or len(key) > MAX_FOLDED:
+        that is not exactly a str, or is not folded (see `_Folds`), is taken for a look-alike."""
+        if type(key) is not str or key == self._token_param:
             return True
-        return key == self._token_param or fold(key) == self._token_fold
+        return self._folds.of(key) in (None, self._token_fold)
 
     def _args_hash(self, arguments: object) -> str | None:
         try:
@@ -1808,10 +1853,9 @@ class Recorder:
                 event["class"] = listed.kind
             declared = listed.declared if listed is not None else frozenset()
             hashed = arguments
-            if self._token_param is not None:
-                declared = frozenset(name for name in declared if not self._token_key(name))
-                if type(arguments) is dict:
-                    hashed = {k: v for k, v in arguments.items() if not self._token_key(k)}
+            if self._token_param is not None and type(arguments) is dict:
+                hashed = {k: v for k, v in arguments.items() if not self._token_key(k)}
+                declared = declared.intersection(hashed)
             event["args"] = _Walk(self._view(tool)).arguments(arguments, declared)
             digest = self._args_hash(hashed)
             if digest is not None:
@@ -1854,7 +1898,7 @@ class Recorder:
         the session; an ambiguous one gives no fields.
         """
         guarded = self._token_param is not None
-        found = _meta_identity(container, info_key, info_field, protocol_key, guarded)
+        found = _meta_identity(container, info_key, info_field, protocol_key, guarded, self._folds)
         if found is None:
             return {}
         self._identified[side] = True
@@ -1928,7 +1972,7 @@ class Recorder:
         if (
             pending is not None
             and type(result) is dict
-            and _result_lookalike(pending.method, result)
+            and _result_lookalike(pending.method, result, self._folds)
         ):
             pending, why = None, "ambiguous"
         call = pending is not None and pending.call

@@ -123,10 +123,12 @@ def test_a_long_key_looks_like_every_key_and_a_shorter_one_is_folded():
     assert lookalike({"\u200b" * 252 + "NAME": 1}, ("name",))
 
 
-def many_keys(characters: int) -> dict[str, int]:
-    """Keys of 200 characters and a last shorter one that have so many together, and like none."""
+def many_keys(characters: int, first: int = 0) -> dict[str, int]:
+    """Keys of 200 characters and a last shorter one that have so many together, and like none.
+    They are others for each `first` that is a thousand more."""
     count, rest = divmod(characters, 200)
-    return {f"{n:06d}".ljust(length, "z"): 1 for n, length in enumerate([200] * count + [rest])}
+    lengths = [200] * count + [rest]
+    return {f"{n:06d}".ljust(length, "z"): 1 for n, length in enumerate(lengths, first)}
 
 
 def test_many_keys_together_look_like_every_key_past_so_many_characters(folded):
@@ -149,6 +151,156 @@ def test_a_request_with_many_keys_beside_its_name_is_not_plain(tmp_path, charact
     session.close()
     stopped = session.last()["pairing_stopped"]["client"]
     assert (stopped is None) == plain and (stopped or {}).get("cause") in (None, "lookalike")
+
+
+@pytest.fixture
+def cost(monkeypatch):
+    """How many characters of keys that are not the recorder's own were folded."""
+    own = {"name", "arguments", "_meta", "confirm_token", "version", "tools", "content"}
+    own |= {"protocolVersion", "clientInfo", "capabilities", "isError", "structuredContent"}
+    own |= {INFO, INFO.replace("clientInfo", "protocolVersion"), INFO.replace("client", "server")}
+    texts = []
+
+    def normalize(form: str, text: str) -> str:
+        texts.append(text)
+        return unicodedata.normalize(form, text)
+
+    monkeypatch.setattr(record, "unicodedata", SimpleNamespace(normalize=normalize))
+    return lambda: sum(len(text) for text in texts if text not in own)
+
+
+HOW = [{}, {"exchange": 1}, {"guard": "refused", "cause": "batch"}]
+
+
+def call_with(number: int, more: dict[str, int]) -> dict:
+    return asks("tools/call", {"name": "get_bike", "arguments": {}} | more, number)[1]
+
+
+def kinds(session: Session) -> list[str]:
+    return [event["kind"] for event in session.events()[1:]]
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_the_keys_of_a_whole_batch_are_folded_up_to_the_one_bound(tmp_path, cost, how):
+    """20 calls with 65,000 characters of keys each, in 4 MB, took seconds."""
+    session = Session(tmp_path)
+    batch = [call_with(n, many_keys(65_100, n * 1000)) for n in range(20)]
+    session.recorder.message("client", batch, **how)
+    assert 65_000 < cost() <= 65_536
+    assert kinds(session) == ["request"] + ["other"] * 19
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_the_ordinary_calls_of_such_a_batch_stay_plain(tmp_path, how):
+    session = Session(tmp_path)
+    for sender, message in listed():
+        session.recorder.message(sender, message, **{k: v for k, v in how.items() if k[0] == "e"})
+    before = len(kinds(session))
+    batch = [call_with(n, {}) for n in range(9)]
+    batch[2:2] = [call_with(20, many_keys(65_100)), call_with(21, many_keys(65_100, 1000))]
+    batch[7:7] = [call_with(22, {"short": 1}), call_with(23, many_keys(65_100))]
+    session.recorder.message("client", batch, **how)
+    after = kinds(session)[before:]
+    # The keys of the last one were folded before, with those of the first.
+    assert after == ["request"] * 3 + ["other"] + ["request"] * 3 + ["other"] + ["request"] * 5
+    calls = [event for event in session.of_kind("request") if event["method"] == "tools/call"]
+    assert {event["tool"] for event in calls} == {"get_bike"}
+
+
+@pytest.mark.parametrize("token", [None, "confirm_token"])
+@pytest.mark.parametrize("how", HOW)
+def test_a_long_batch_of_ordinary_calls_stays_plain(tmp_path, cost, how, token):
+    session = Session(tmp_path, token_param=token)
+    for sender, message in listed():
+        session.recorder.message(sender, message, **{k: v for k, v in how.items() if k[0] == "e"})
+    meta = {"progressToken": 1, INFO: {"name": "rider", "version": "7", "title": "Rider"}}
+    arguments = {"q": "blue", "a_name_that_the_tool_does_not_have": 1}
+    params = {"name": "get_bike", "arguments": arguments, "_meta": meta, "task": {"ttl": 9}}
+    batch = [asks("tools/call", params, n)[1] for n in range(10, 1010)]
+    assert sum(len(key) for key in (*params, *arguments, *meta)) * 1000 > 65_536
+    session.recorder.message("client", batch, **how)
+    calls = session.of_kind("request")[1:]
+    assert len(calls) == 1000 and session.of_kind("other") == []
+    assert calls[0]["client"] == {"name": "rider", "version": "7"}
+    for event in calls:
+        assert event["args"] == {"q": "<redacted:4>", "<redacted:key>": 1}
+    assert len({event["args_hash"] for event in calls}) == 1
+    assert cost() < 200
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_the_count_starts_anew_with_each_message(tmp_path, cost, how):
+    session = Session(tmp_path)
+    for n in range(3):
+        session.recorder.message("client", call_with(n, many_keys(65_536, n * 1000)), **how)
+        session.recorder.message("client", [call_with(9, many_keys(65_536, n * 1000))], **how)
+    assert kinds(session) == ["request"] * 6 and cost() == 6 * 65_536
+
+
+def test_all_mappings_of_one_message_have_the_one_bound(tmp_path, cost):
+    halves = many_keys(40_000 - 1), many_keys(40_000 - 1, 1000)
+    known = {"name": "rider", "version": "7"}
+    session = Session(tmp_path / "a")
+    session.client(asks("initialize", {"clientInfo": known | halves[0]} | halves[1])[1])
+    assert kinds(session) == ["other"] and cost() <= 65_536
+    for more, who in ((halves[0], known), (halves[1], None)):
+        session = Session(tmp_path / "b")
+        meta = {INFO: known} | more
+        session.client(asks("tools/call", {"name": "x", "_meta": meta} | halves[0])[1])
+        (event,) = session.of_kind("request")  # an identity that is not read stops nothing
+        assert event.get("client") == who
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_past_the_bound_the_keys_the_recorder_reads_are_read(tmp_path, how):
+    session = Session(tmp_path)
+    who = {"name": "rider", "version": "7"}
+    batch = [call_with(1, many_keys(70_100)), call_with(2, {"_meta": {INFO: who}})]
+    session.recorder.message("client", batch, **how)
+    assert kinds(session) == ["other", "request"]
+    assert session.of_kind("request")[0]["client"] == who
+
+
+def test_the_answers_of_a_batch_have_the_one_bound_too(tmp_path, cost):
+    session = Session(tmp_path)
+    for n in range(4):
+        session.client(call_with(n, {}))
+    before = cost()
+    more = [many_keys(40_100), many_keys(40_100, 1000), {}, many_keys(40_100)]
+    session.server([says({"content": []} | keys, n)[1] for n, keys in enumerate(more)])
+    answers = session.of_kind("response")
+    assert [event.get("unpaired") for event in answers] == [None, "ambiguous", None, None]
+    assert cost() - before <= 65_536
+
+
+def test_a_batch_is_read_the_same_with_the_word_of_the_guard_and_without(tmp_path):
+    """With it the shapes of all items are decided before the first is written."""
+    found = []
+    for n, how in enumerate(HOW):
+        session = Session(tmp_path / f"{n}")
+        who = {INFO: {"name": "rider"}} | many_keys(40_100)
+        batch = [
+            asks("ping", {"_meta": who}, 1)[1],
+            call_with(2, many_keys(40_100, 1000)),
+            call_with(3, many_keys(40_100, 2000)),
+        ]
+        session.recorder.message("client", batch, **how)
+        found.append([(event["kind"], "client" in event) for event in session.events()[1:]])
+    assert found == [[("request", False), ("request", False), ("other", False)]] * 3
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_past_the_bound_an_argument_is_taken_for_the_token(tmp_path, cost, how):
+    session = Session(tmp_path, token_param="confirm_token")
+    batch = []
+    for n in range(5):
+        batch.append(asks("tools/call", {"name": "x", "arguments": many_keys(40_100, n * 1000)})[1])
+        batch[-1]["id"] = n
+    batch.append(asks("tools/call", {"name": "x", "arguments": {}}, 9)[1])
+    session.recorder.message("client", batch, **how)
+    hashes = [event["args_hash"] for event in session.of_kind("request")]
+    assert len(set(hashes)) == 3 and len(set(hashes[2:])) == 1 and hashes[0] != hashes[1]
+    assert cost() <= 65_536
 
 
 def test_a_long_key_that_is_one_the_recorder_reads_is_none():

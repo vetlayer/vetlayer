@@ -667,7 +667,8 @@ class Trail:
     def drop(self, exchange: _Exchange, side: str, *, request: bool = False) -> None:
         """Remember that something `side` said is missing, with the `request` or without. When
         too many drops are remembered, every open recording is told and, if the server accepted the
-        request, every later one."""
+        request, every later one. What a stop counts as missed has of those only the accepted ones,
+        so it can be too low by the refused requests of who has the session."""
         accepted = exchange.accepted
         what = _Drop(exchange.key, side, accepted, None if accepted else exchange.caller)
         with self._lock:
