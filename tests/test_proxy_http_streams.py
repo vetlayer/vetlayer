@@ -18,6 +18,7 @@ from http_proxy_support import (
     chunk,
     closed_by_peer,
     command,
+    everything,
     layer,
     post,
     read_answer,
@@ -230,3 +231,129 @@ def test_a_request_that_waits_when_the_command_ends_is_told_so_by_the_web_server
         assert upstream.connections == 1
     assert (got.status, got.body) == (500, b"Internal Server Error")
     assert got.all("content-type") == ["text/plain; charset=utf-8"]
+
+
+# What a client sends behind a request that runs
+
+STRAY = {
+    "a line end": b"\r\n",
+    "a second request": request("GET", "/mcp?second"),
+    "no request at all": b"\x00\x01",
+}
+
+
+@pytest.mark.parametrize("last", ["", "Connection: close", "Connection: Upgrade", "HTTP/1.0"])
+@pytest.mark.parametrize("name", STRAY)
+@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("abruptly", [False, True])
+def test_a_client_that_sent_more_and_leaves_is_noticed(name, last, started, abruptly):
+    arrived, left = threading.Event(), threading.Event()
+
+    def answer(seen, connection):
+        if started:
+            connection.sendall(STREAM_HEAD)
+        arrived.set()
+        if closed_by_peer(connection):
+            left.set()
+
+    data = LISTEN
+    if last == "HTTP/1.0":
+        data = data.replace(b"HTTP/1.1", b"HTTP/1.0")
+    elif last:
+        data = request("GET", "/mcp", last, "Upgrade: h2c")
+    with server(answer) as upstream, layer(upstream.url) as port:
+        with sent(port, data) as connection:
+            assert arrived.wait(WAIT)
+            if started:
+                opened(connection)
+            connection.sendall(STRAY[name])
+            if abruptly:
+                linger = struct.pack("ii", 1, 0)
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+        assert left.wait(20), "the request to the server goes on without a client"
+        assert upstream.connections == 1
+
+
+@pytest.mark.parametrize("last", ["Connection: keep-alive", "Connection: close"])
+def test_a_stray_line_end_does_not_touch_the_request_that_runs(last):
+    arrived, gone = threading.Event(), []
+
+    def answer(seen, connection):
+        arrived.set()
+        connection.settimeout(0.5)
+        try:
+            gone.append(connection.recv(1))
+        except TimeoutError:
+            connection.sendall(reply("200 OK", body=b"answer"))
+
+    with server(answer) as upstream, layer(upstream.url) as port:
+        with sent(port, post("/mcp", last)) as connection:
+            assert arrived.wait(WAIT)
+            connection.sendall(b"\r\n")
+            got = read_answer(connection)
+    assert (got.status, got.body, gone) == (200, b"answer", [])
+
+
+def test_a_client_can_pile_up_64_kib_behind_a_request_and_no_more():
+    arrived, go, left = threading.Event(), threading.Event(), threading.Event()
+
+    def answer(seen, connection):
+        if seen.target.endswith("runs"):
+            arrived.set()
+            if not go.wait(0.5) and closed_by_peer(connection):
+                left.set()
+                return
+        connection.sendall(reply("200 OK", body=b"answer"))
+
+    with server(answer) as upstream, layer(upstream.url) as port:
+        go.set()
+        behind = post("/mcp?behind", "Connection: close", body=b"x" * 65_000)
+        got = everything(port, request("GET", "/mcp?runs") + behind)
+        assert got.count(b"HTTP/1.1 200 OK") == 2 and got.endswith(b"answer")
+        assert [len(seen.body) for seen in upstream.requests] == [0, 65_000]
+        go.clear()
+        arrived.clear()
+        with sent(port, request("GET", "/mcp?runs")) as connection:
+            assert arrived.wait(WAIT)
+            try:
+                connection.sendall(b"x" * 65_537)
+            except OSError:
+                pass
+            assert left.wait(20), "the connection was not dropped"
+            assert closed_by_peer(connection)
+        assert upstream.connections == 3
+
+
+# What the relay cannot do; its docstring says so
+
+
+def test_an_answer_given_before_a_large_body_was_read_is_lost():
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def refuse_at_once():
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(1024)
+            connection.sendall(reply("401 Unauthorized", "WWW-Authenticate: Bearer"))
+
+    thread = threading.Thread(target=refuse_at_once)
+    thread.start()
+    with listener, layer(f"http://127.0.0.1:{listener.getsockname()[1]}/mcp") as port:
+        assert ask(port, post("/mcp", body=b"x" * 3_000_000)).status == 502
+        thread.join(WAIT)
+
+
+def test_a_client_that_closes_its_sending_side_counts_as_gone():
+    arrived, left = threading.Event(), threading.Event()
+
+    def answer(seen, connection):
+        arrived.set()
+        if closed_by_peer(connection):
+            left.set()
+
+    with server(answer) as upstream, layer(upstream.url) as port:
+        with sent(port, post("/mcp")) as connection:
+            assert arrived.wait(WAIT)
+            connection.shutdown(socket.SHUT_WR)
+            assert left.wait(WAIT)
+            assert connection.recv(1) == b""

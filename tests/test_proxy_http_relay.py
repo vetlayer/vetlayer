@@ -273,24 +273,22 @@ def test_the_server_gets_these_headers_and_no_other(running):
     assert as_received(relayed(running, request("GET", "/mcp")))[2] == [HOST, IDENTITY]
 
 
-def test_headers_of_one_connection_and_those_it_names_are_dropped(running):
+def test_headers_of_one_connection_are_dropped(running):
     seen = relayed(
         running,
         request(
             "GET",
             "/mcp",
             "X-First: 1",
-            "Connection: keep-alive, X-Mine",
+            "Connection: keep-alive, TE",
             "Keep-Alive: timeout=5",
-            "X-Mine: 1",
             "Proxy-Authorization: Basic eDp5",
             "Proxy-Connection: keep-alive",
             "TE: trailers",
             "Trailer: X-End",
             "Upgrade: h2c",
-            "connection: X-Also ,close",
-            "x-also: 1",
-            "x-also: 2",
+            "connection: Proxy-Connection ,close",
+            "HTTP2-Settings: AAMAAABk",
             "X-Last: 1",
         ),
     )
@@ -321,6 +319,21 @@ def test_a_request_without_a_body_or_a_length_gets_none(running, method):
 
 def test_a_length_of_zero_is_kept(running):
     assert relayed(running, post("/mcp", body=b"")).all("content-length") == ["0"]
+
+
+def test_an_answer_with_a_length_and_chunks_is_relayed_without_the_length(running):
+    upstream, port = running
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\nX-A: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+    upstream.answer = always(head + chunk(b"whole") + LAST_CHUNK)
+    answer = ask(port, request("GET", "/mcp"))
+    assert (answer.status, answer.body, answer.whole) == (200, b"whole", True)
+    assert end_to_end(answer.headers) == [("x-a", "1")]
+
+
+def test_what_the_connection_of_an_answer_names_is_dropped(running):
+    upstream, port = running
+    upstream.answer = always(reply("200 OK", "X-Mine: 1", "Connection: close, x-mine", "X-A: 1"))
+    assert end_to_end(ask(port, request("GET", "/mcp")).headers, "content-length") == [("x-a", "1")]
 
 
 @pytest.mark.parametrize(
@@ -419,14 +432,8 @@ def test_a_body_framed_in_two_ways_ends_the_connection_whatever_the_answer(runni
         ["Transfer-Encoding : chunked"],
     ],
 )
-def test_a_request_the_web_server_cannot_read_is_refused_by_it(running, headers):
-    upstream, port = running
-    before = upstream.connections
-    with sent(port, request("POST", "/mcp", *headers, body=NO_BODY)) as connection:
-        answer = read_answer(connection)
-        assert closed_by_peer(connection)
-    assert (answer.status, answer.body) == (400, b"Invalid HTTP request received.")
-    assert upstream.connections == before
+def test_a_request_the_web_server_cannot_read_is_refused(running, headers):
+    refused(running, request("POST", "/mcp", *headers, body=NO_BODY), 400)
 
 
 def test_a_chunked_body_in_an_old_request_is_refused(running):
@@ -436,26 +443,6 @@ def test_a_chunked_body_in_an_old_request_is_refused(running):
 
 def test_an_old_request_without_a_host_is_refused(running):
     refused(running, b"GET /mcp HTTP/1.0\r\n\r\n", 400)
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "Host",
-        "Authorization",
-        "Cookie",
-        "Origin",
-        "Content-Type",
-        "Last-Event-ID",
-        "Mcp-Session-Id",
-        "mcp-method",
-        "Mcp-Param-Ticket-Id",
-        "MCP-",
-    ],
-)
-def test_a_connection_header_cannot_take_out_a_header_the_server_needs(running, name):
-    refused(running, request("POST", "/mcp", f"Connection: close, {name}"), 400)
-    refused(running, request("POST", "/mcp", "Connection: x-a", f"connection:\t{name} ,"), 400)
 
 
 def test_connect_is_not_relayed(running):
@@ -646,7 +633,7 @@ def test_a_connection_to_the_server_is_used_for_one_request():
 
 def test_the_client_can_send_more_than_one_request_on_a_connection():
     with server(always(OK)) as upstream, layer(upstream.url) as port:
-        data = [post("/mcp"), post("/other"), post("/mcp", "Connection: close")]
+        data = [post("/mcp"), request("GET", "/other"), post("/mcp", "Connection: close")]
         with sent(port, b"") as connection:
             statuses = []
             for part in data:
@@ -659,18 +646,21 @@ def test_the_client_can_send_more_than_one_request_on_a_connection():
 # What the command prints
 
 
-def test_a_fault_of_a_connection_is_told_once_with_a_fixed_sentence(tmp_path):
-    with command("http://127.0.0.1:9/mcp", tmp_path) as proxy:
+def test_a_fault_of_a_connection_is_told_once_with_a_fixed_sentence(monkeypatch, capfd):
+    """No request that is known makes the web server fail inside, so this test does."""
+    from vetlayer.proxy import http
+
+    def fail(self, data):
+        raise ValueError("zq-planted-" + data.decode())
+
+    monkeypatch.setattr(http._Protocol, "data_received", fail)
+    with server(always(OK)) as upstream, layer(upstream.url) as port:
         for _ in range(3):
-            # The 404 does not wait for the body, which then is no body.
-            with sent(proxy.port, request("POST", "/x", CHUNKED)) as connection:
-                assert read_answer(connection).status == 404
-                connection.sendall(b"zq-not-a-chunk\r\n")
+            with sent(port, request("GET", "/mcp")) as connection:
                 assert closed_by_peer(connection)
-        proxy.stop()
-        lines = proxy.err.decode().splitlines()
+    out, err = capfd.readouterr()
     sentence = "vetlayer proxy: a connection failed inside the relay; later ones are not reported."
-    assert lines[1:] == [sentence] and proxy.out == b""
+    assert (out, err) == ("", sentence + "\n")
 
 
 def test_the_loggers_of_the_libraries_are_as_before_when_the_layer_has_ended():

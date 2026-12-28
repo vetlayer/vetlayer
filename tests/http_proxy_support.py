@@ -239,6 +239,15 @@ def ask(port: int, data: bytes) -> Answer:
         return read_answer(connection, data.split(b" ", 1)[0].decode())
 
 
+def everything(port: int, data: bytes) -> bytes:
+    """All the bytes that come back until the layer ends the connection."""
+    with sent(port, data) as connection:
+        got = bytearray()
+        while part := connection.recv(65536):
+            got += part
+        return bytes(got)
+
+
 def end_to_end(headers: Headers, *also: str) -> Headers:
     """The headers, names in small letters, without those that belong to one connection."""
     left_out = HOP_BY_HOP | set(also)

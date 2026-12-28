@@ -7,6 +7,7 @@ sends them to ports of this machine, and refuses every other name."""
 
 import asyncio
 import contextlib
+import json
 import secrets
 import socket
 import threading
@@ -17,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 import uvicorn
-from http_proxy_support import WAIT, layer, server
+from http_proxy_support import WAIT, ask, layer, post, server
 from mcp import Client
 from mcp.client.auth import OAuthClientProvider
 from mcp.client.oauth import BrowserAuth
@@ -35,6 +36,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata, OAuthToken
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
+from starlette.routing import Mount
 from url_servers import BikeshopServer
 
 # The bike shop, with and without the layer
@@ -82,6 +84,38 @@ def test_the_sdk_client_gets_the_same_through_the_layer(mode, in_style):
     assert relayed == direct
     assert len(direct) == 7 and "caf" in str(direct[4]), "the write did not reach the shop"
     assert ("tools/call" in named) == (in_style == "new"), "the client spoke the other style"
+
+
+# A server that does not look at the path
+
+
+def test_a_message_to_a_well_known_path_runs_no_tool():
+    """The SDK's session manager, mounted at `/`, takes a POST to any path for a message."""
+    calls = []
+    made = shop(calls)
+    made.streamable_http_app(transport_security=OPEN, stateless_http=True, json_response=True)
+    manager = made.session_manager
+
+    @contextlib.asynccontextmanager
+    async def running(app):
+        async with manager.run():
+            yield
+
+    app = Starlette(routes=[Mount("/", app=manager.handle_request)], lifespan=running)
+    call = {"name": "get_ticket", "arguments": {"ticket_id": 7}}
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}).encode()
+    headers = [
+        "Content-Type: application/json",
+        "Accept: application/json, text/event-stream",
+        "Mcp-Protocol-Version: 2025-11-25",
+    ]
+    with served(app) as shop_port, layer(f"http://127.0.0.1:{shop_port}/mcp") as port:
+        told = []
+        for path in ("/.well-known/x", "/mcp"):
+            told.append((ask(port, post(path, *headers, body=body)).status, list(calls)))
+        assert ask(shop_port, post("/.well-known/x", *headers, body=body)).status == 200
+    assert told == [(404, []), (200, [7])]
+    assert calls == [7, 7], "the server looks at the path, so this test shows nothing"
 
 
 # Sign-in

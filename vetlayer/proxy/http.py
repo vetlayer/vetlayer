@@ -6,16 +6,24 @@ when a guard is asked for. It is not an MCP server and reads no message.
 - Where it connects is fixed at start. No path, header or environment variable of a proxy
   changes it. Redirects are relayed, never followed.
 - Two places are relayed: the path of the upstream address, compared as the bytes that were
-  sent, and plain paths under `/.well-known/`. Everything else is a 404 of the layer.
+  sent, and plain paths under `/.well-known/`, for GET, HEAD and OPTIONS without a body.
+  Everything else is a 404 of the layer.
+- Where two readers could disagree, the layer does not guess. A head with a bare LF or a folded
+  line is refused, and so is a body framed in two ways. A connection ends after a body in
+  chunks, and after an answer that did not wait for the body.
 - A request is read whole, up to a cap, and then sent once, on a connection of its own; it is
   never sent again. The answer goes on part by part as it arrives, as fast as the client reads.
 - A header goes on as it came, with these exceptions. Those that belong to one connection are
-  dropped, with those that `Connection` names; `Accept-Encoding` becomes `identity`; the body
-  is sent with `Content-Length`; `Host` changes only with `--rewrite-host`. Header names reach
-  the server in small letters, and the reason phrase of an answer is the web server's.
-- When the client leaves, the request to the server is canceled. An answer that breaks off
+  dropped, and a request whose `Connection` names any other is refused; `Accept-Encoding`
+  becomes `identity`; the body is sent with `Content-Length`; `Host` changes only with
+  `--rewrite-host`. Header names reach the server in small letters, and the reason phrase of an
+  answer is the web server's.
+- When the client leaves, the request to the server is canceled. A client that closes its
+  sending side after the request counts as having left. An answer that breaks off
   breaks off for the client too; an HTTP/1.0 client can take that for the end of a body whose
   length it was not given.
+- An answer that the server gives before it has read a large body, such as a 401 right after the
+  head, can be lost: the client then gets a 502, or waits as long as the server does not read.
 - On a loopback address a request that names an origin must name one of this machine or an
   allowed one. That is against web pages, which name theirs with every POST; a request without
   an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
@@ -23,8 +31,8 @@ when a guard is asked for. It is not an MCP server and reads no message.
 
 The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the
 fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an
-exception. The web server answers by itself, also with fixed text, a request it cannot read
-(400) and one that still waits for the server's status line when the command ends (500).
+exception. A request that still waits for the server's status line when the command ends gets a
+500 of the web server, also with fixed text.
 """
 
 import asyncio
@@ -41,8 +49,10 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
+import h11
 import httpx2
 import uvicorn
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.surface import _check_url
 
@@ -61,6 +71,8 @@ Headers = list[tuple[bytes, bytes]]
 
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
+MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
+MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
 
 _PREFIX = "vetlayer proxy: "
 
@@ -101,9 +113,13 @@ ANSWERS: Final = {
 _LISTEN = re.compile(r"(?:\[([0-9A-Fa-f:.]+)\]|([0-9.]+)):([0-9]{1,5})")
 _ORIGIN = re.compile(r"https?://(?:[A-Za-z0-9._~-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?")
 _MEGABYTES = re.compile(r"[0-9]{1,4}")
+_CLOSE = (b"connection", b"close")  # makes the web server end the connection after an answer
 _WELL_KNOWN = b"/.well-known/"
 _SEGMENT = re.compile(rb"[A-Za-z0-9._~-]+")
 _LOOPBACK_ORIGIN = re.compile(rb"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?")
+_READS = frozenset({"GET", "HEAD", "OPTIONS"})
+# A line end without a CR, or a line that goes on with the one before it.
+_ODD_LINE = re.compile(rb"(?<!\r)\n|\n[ \t]")
 # The headers of one connection; `Content-Length` is handled on its own.
 _HOP_BY_HOP = frozenset(
     {
@@ -117,10 +133,8 @@ _HOP_BY_HOP = frozenset(
         b"upgrade",
     }
 )
-# What a client's `Connection` header may not take out of its request, nor `mcp-*`.
-_NEEDED = frozenset(
-    {b"host", b"authorization", b"cookie", b"origin", b"content-type", b"last-event-id"}
-)
+# `HTTP2-Settings` offers HTTP/2, which is not taken up.
+_HOP_BY_HOP_REQUEST = _HOP_BY_HOP | {b"http2-settings"}
 # Loggers of the libraries below: some lines hold a traceback, a header or an address.
 _LOGGERS = ("uvicorn", "asyncio", "httpcore2", "httpx2")
 
@@ -238,14 +252,19 @@ def _silent_libraries() -> Iterator[None]:
             logger.propagate = propagate
 
 
+def _own_headers(status: int, close: bool) -> Headers:
+    headers = [
+        (b"content-type", b"text/plain"),
+        (b"content-length", b"%d" % len(ANSWERS[status])),
+    ]
+    return headers + ([_CLOSE] if close else [])
+
+
 async def _answer(send: Any, status: int, *, close: bool = False) -> None:
     """Send one of the layer's own answers; with `close`, the connection ends after it."""
-    body = ANSWERS[status]
-    headers = [(b"content-type", b"text/plain"), (b"content-length", b"%d" % len(body))]
-    if close:
-        headers.append((b"connection", b"close"))
+    headers = _own_headers(status, close)
     await send({"type": "http.response.start", "status": status, "headers": headers})
-    await send({"type": "http.response.body", "body": body, "more_body": False})
+    await send({"type": "http.response.body", "body": ANSWERS[status], "more_body": False})
 
 
 class _Refused(Exception):
@@ -260,10 +279,15 @@ def _values(headers: Headers, name: bytes) -> list[bytes]:
     return [value for key, value in headers if key.lower() == name]
 
 
-def _dropped(headers: Headers) -> frozenset[bytes]:
-    """The names of the headers that belong to the connection these headers came on."""
+def _named(headers: Headers) -> frozenset[bytes]:
+    """What `Connection` names, in small letters."""
     named = b",".join(_values(headers, b"connection")).split(b",")
-    return _HOP_BY_HOP | {name.strip().lower() for name in named}
+    return frozenset(name.strip().lower() for name in named) - {b""}
+
+
+def _length(headers: Headers) -> int:
+    """The `Content-Length`, which the web server has checked, or 0."""
+    return max((int(length) for length in _values(headers, b"content-length")), default=0)
 
 
 class _Relay:
@@ -279,62 +303,70 @@ class _Relay:
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
             return
-        framed = self._framed_one_way(scope)
+        headers = scope["headers"]
+        # The end of a body in chunks is a place where readers disagree, on line ends and on
+        # trailers: nothing is read behind one.
+        in_chunks = bool(_values(headers, b"transfer-encoding"))
         try:
-            self._check(scope, framed)
-            body = await self._read_body(scope["headers"], receive)
+            self._check(scope, in_chunks)
+            body = await self._read_body(headers, receive)
         except _Refused as refused:
-            # Where a body framed in two ways ends is unclear, so nothing after it is read.
-            close = refused.status in (400, 413) or not framed
+            close = refused.status in (400, 413) or in_chunks or _length(headers) > 0
             await _answer(send, refused.status, close=close)
             return
         if body is not None:
-            await self._until_the_client_leaves(self._exchange(scope, body, send), receive)
+            exchange = self._exchange(scope, body, send, close=in_chunks)
+            await self._until_the_client_leaves(exchange, receive)
 
     # What is relayed
 
-    @staticmethod
-    def _framed_one_way(scope: Any) -> bool:
-        """Whether every reader finds the same end of the body. The web server has refused a
-        length that is not one number and a coding that is not `chunked` in any letters."""
-        coded = _values(scope["headers"], b"transfer-encoding")
-        return not coded or (
-            coded == [b"chunked"]
-            and not _values(scope["headers"], b"content-length")
-            and scope["http_version"] == "1.1"
-        )
-
-    def _check(self, scope: Any, framed: bool) -> None:
+    def _check(self, scope: Any, in_chunks: bool) -> None:
         headers = scope["headers"]
-        # The target of CONNECT is a server, never a path.
-        if not self._relays(scope["raw_path"]) or scope["method"] == "CONNECT":
+        at_upstream = scope["raw_path"] == self.settings.upstream.raw_path
+        if not at_upstream and not self._reads_well_known(scope):
+            raise _Refused(404)
+        if scope["method"] == "CONNECT":  # its target is a server, never a path
             raise _Refused(404)
         if self.settings.address.is_loopback and not all(
             _LOOPBACK_ORIGIN.fullmatch(origin) or origin in self.settings.origins
             for origin in _values(headers, b"origin")
         ):
             raise _Refused(403)
-        taken = _dropped(headers)
         if (
-            not framed
-            or taken & _NEEDED
-            or any(name.startswith(b"mcp-") for name in taken)
+            (in_chunks and not self._chunks_are_clear(scope))
+            or not _named(headers) <= _HOP_BY_HOP_REQUEST | {b"close"}
             or not _values(headers, b"host")
+            or (not at_upstream and (in_chunks or _length(headers) > 0))
         ):
             raise _Refused(400)
 
-    def _relays(self, path: bytes) -> bool:
-        if path == self.settings.upstream.raw_path:
-            return True
-        # A server that tidies paths reads `/mcp` in `/.well-known/../mcp` and its many forms.
-        return path.startswith(_WELL_KNOWN) and all(
-            _SEGMENT.fullmatch(part) and part not in (b".", b"..")
-            for part in path.removeprefix(_WELL_KNOWN).split(b"/")
+    @staticmethod
+    def _chunks_are_clear(scope: Any) -> bool:
+        """Whether nothing else also says where a body in chunks ends. The web server has
+        refused a coding that is not `chunked`, in any letters."""
+        return (
+            _values(scope["headers"], b"transfer-encoding") == [b"chunked"]
+            and not _values(scope["headers"], b"content-length")
+            and scope["http_version"] == "1.1"
+        )
+
+    @staticmethod
+    def _reads_well_known(scope: Any) -> bool:
+        """A server that does not look at the path takes a POST to any for a message, and one
+        that tidies paths reads `/mcp` in `/.well-known/../mcp` and its many forms."""
+        path = scope["raw_path"]
+        return (
+            scope["method"] in _READS
+            and path.startswith(_WELL_KNOWN)
+            and all(
+                _SEGMENT.fullmatch(part) and part not in (b".", b"..")
+                for part in path.removeprefix(_WELL_KNOWN).split(b"/")
+            )
         )
 
     async def _read_body(self, headers: Headers, receive: Any) -> bytes | None:
         """The whole body, or None when the client left before its end."""
-        if any(int(length) > self.limits.body for length in _values(headers, b"content-length")):
+        if _length(headers) > self.limits.body:
             raise _Refused(413)
         body = bytearray()
         more = True
@@ -366,7 +398,6 @@ class _Relay:
         return request
 
     def _request_headers(self, headers: Headers, length: int) -> Headers:
-        dropped = _dropped(headers)
         # The headers of the layer's own, each put where the client's stands or at the end.
         own = {b"accept-encoding": b"identity"}
         if _values(headers, b"content-length") or _values(headers, b"transfer-encoding"):
@@ -380,11 +411,11 @@ class _Relay:
                 if name not in written:
                     sent.append((name, own[name]))
                     written.add(name)
-            elif name not in dropped:
+            elif name not in _HOP_BY_HOP_REQUEST:
                 sent.append((name, value))
         return sent + [(name, value) for name, value in own.items() if name not in written]
 
-    async def _exchange(self, scope: Any, body: bytes, send: Any) -> None:
+    async def _exchange(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
         """Send the request and relay the answer. Returning in the middle of an answer makes the
         web server break off the connection."""
         started = False
@@ -397,7 +428,7 @@ class _Relay:
                     response = await transport.handle_async_request(self._request(scope, body))
                 if not 200 <= response.status_code <= 599:
                     raise _Refused(502)
-                headers = self._answer_headers(response.headers.raw)
+                headers = self._answer_headers(response.headers.raw) + ([_CLOSE] if close else [])
                 started = True
                 await send(
                     {
@@ -416,11 +447,11 @@ class _Relay:
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
         if not started:
-            await _answer(send, status)
+            await _answer(send, status, close=close)
 
     @staticmethod
     def _answer_headers(headers: Headers) -> Headers:
-        dropped = _dropped(headers)
+        dropped = _HOP_BY_HOP | _named(headers)
         if _values(headers, b"transfer-encoding"):
             dropped |= {b"content-length"}
         return [(name, value) for name, value in headers if name.lower() not in dropped]
@@ -440,6 +471,56 @@ class _Relay:
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
+class _Connection(h11.Connection):
+    """h11, but no head reaches it in which two readers could find different lines: it takes a
+    bare LF for a line end, and joins folded lines."""
+
+    _judged = 0  # how much of a head that is not complete was looked at
+
+    def next_event(self) -> Any:
+        waiting = self.trailing_data[0]
+        if self.their_state is h11.IDLE:
+            end = waiting.find(b"\r\n\r\n", max(0, self._judged - 3))
+            if _ODD_LINE.search(
+                waiting, max(0, self._judged - 1), len(waiting) if end < 0 else end
+            ):
+                raise h11.RemoteProtocolError("a head that can be read in two ways")
+            self._judged = len(waiting) if end < 0 else 0
+        elif self.their_state is h11.MUST_CLOSE and waiting:
+            return h11.PAUSED  # it follows the last request of the connection: never read
+        return super().next_event()
+
+
+class _Protocol(H11Protocol):
+    """uvicorn's side of one connection, with the layer's own 400, and without its pause: it
+    stops reading when a client sends more behind a request that runs, and then cannot see
+    that the client leaves."""
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **options)
+        self.conn = _Connection(h11.SERVER, self.config.h11_max_incomplete_event_size)
+
+    def handle_events(self) -> None:
+        super().handle_events()
+        if self.conn.their_state in (h11.DONE, h11.MUST_CLOSE, h11.MIGHT_SWITCH_PROTOCOL):
+            if len(self.conn.trailing_data[0]) > MAX_WAITING:
+                self.transport.abort()
+            else:
+                self.flow.resume_reading()
+
+    def send_400_response(self, msg: str) -> None:
+        if self.conn.our_state in (h11.IDLE, h11.SEND_RESPONSE):
+            for event in (
+                h11.Response(
+                    status_code=400, headers=_own_headers(400, close=True), reason=b"Bad Request"
+                ),
+                h11.Data(data=ANSWERS[400]),
+                h11.EndOfMessage(),
+            ):
+                self.transport.write(self.conn.send(event))
+        self.transport.close()
+
+
 class _Server(uvicorn.Server):
     """uvicorn's server without its signal handlers, which end the process by the signal."""
 
@@ -457,7 +538,7 @@ class HttpProxy:
         self._server = _Server(
             uvicorn.Config(
                 _Relay(settings),
-                http="h11",
+                http=_Protocol,
                 ws="none",
                 lifespan="off",
                 access_log=False,
@@ -465,6 +546,7 @@ class HttpProxy:
                 date_header=False,
                 proxy_headers=False,
                 log_config=None,
+                h11_max_incomplete_event_size=MAX_HEAD,
                 timeout_keep_alive=75,  # longer than the 60 s many load balancers keep one
                 timeout_graceful_shutdown=settings.limits.shutdown,
             )

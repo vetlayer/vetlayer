@@ -108,6 +108,45 @@ def test_these_paths_are_relayed_as_they_came(running, target):
     assert [seen.target for seen in upstream.requests] == [target]
 
 
+WELL_KNOWN = "/.well-known/oauth-protected-resource/mcp"
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
+def test_a_well_known_path_is_relayed_for_what_reads_it(running, method):
+    upstream, _, port = running
+    upstream.requests.clear()
+    assert ask(port, request(method, WELL_KNOWN, "Content-Length: 0")).status == 200
+    assert [(seen.method, seen.target) for seen in upstream.requests] == [(method, WELL_KNOWN)]
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "get", "GETS", "QUERY"])
+def test_a_well_known_path_carries_no_message(running, method):
+    """A server that does not look at the path would take one for a message to its MCP address."""
+    upstream, _, port = running
+    before = upstream.connections
+    for headers in ([], ["Content-Length: 2"], ["Transfer-Encoding: chunked"]):
+        assert ask(port, request(method, WELL_KNOWN, *headers)).status == 404
+    assert upstream.connections == before
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS"])
+@pytest.mark.parametrize("framing", ["Content-Length: 2", "Transfer-Encoding: chunked"])
+def test_a_body_to_a_well_known_path_is_a_400(running, method, framing):
+    upstream, _, port = running
+    before = upstream.connections
+    assert ask(port, request(method, WELL_KNOWN, framing)).status == 400
+    assert upstream.connections == before
+
+
+def test_an_upstream_path_that_is_well_known_carries_messages():
+    with server(always(OK)) as upstream:
+        with layer(f"http://127.0.0.1:{upstream.port}/.well-known/mcp") as port:
+            data = request("POST", "/.well-known/mcp", "Content-Length: 2", body=b"{}")
+            assert ask(port, data).status == 200
+            assert ask(port, data.replace(b"/mcp", b"/other", 1)).status == 404
+    assert [seen.body for seen in upstream.requests] == [b"{}"]
+
+
 @pytest.mark.parametrize("scheme", ["http", "https", "HTTP", "ftp"])
 @pytest.mark.parametrize("path", ["/mcp", "/.well-known/x", ""])
 def test_a_request_line_that_names_a_server_is_a_404(running, scheme, path):

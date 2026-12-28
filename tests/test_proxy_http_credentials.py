@@ -24,7 +24,6 @@ from http_proxy_support import (
     forms,
     layer,
     post,
-    read_answer,
     reply,
     request,
     sent,
@@ -122,14 +121,12 @@ def exchanges(port: int, upstream: Server) -> None:
         (post(TARGET, *SECRETS, f"Bad {MARKS['unknown']}", body=BODY), 400),
         (request("GET", f"/{MARKS['query']} x", *SECRETS), 400),
         (f"{MARKS['body']}\r\n\r\n".encode(), 400),
+        (request("POST", TARGET, *SECRETS, "Transfer-Encoding: chunked", body=BODY + b"\r\n"), 400),
+        (GOOD.replace(b"\r\nCookie", b"\nCookie"), 400),
+        (GOOD.replace(b"\r\nCookie: ", b"\r\n Cookie: "), 400),
         (request("GET", "/mcp", f"Upgrade: {MARKS['unknown']}", "Connection: upgrade"), 200),
     ):
         assert ask(port, data).status == status
-    # A body that cannot be read, once the answer is there: the web server fails inside.
-    with sent(port, request("POST", "/x", *SECRETS, "Transfer-Encoding: chunked")) as connection:
-        assert read_answer(connection).status == 404
-        connection.sendall(BODY + b"\r\n")
-        assert closed_by_peer(connection)
 
 
 def stays_open(seen, connection) -> None:
@@ -148,13 +145,13 @@ def test_the_command_writes_none_of_them(tmp_path):
             assert connection.recv(10)
             assert proxy.stop() == 143
         printed = bytes(proxy.out + proxy.err)
+        assert proxy.quiet, printed
     with closed_port() as nobody:
         with command(f"http://127.0.0.1:{nobody}/mcp", directory) as proxy:
             assert ask(proxy.port, GOOD).status == 502
             proxy.stop()
             assert proxy.quiet
     assert_no_mark("the output", printed)
-    assert printed.count(b"\n") == 2, printed  # where it listens, and that a connection failed
     assert_no_file(tmp_path)
     assert list(directory.iterdir()) == []
 

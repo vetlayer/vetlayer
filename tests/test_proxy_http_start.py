@@ -358,7 +358,23 @@ def test_an_address_that_is_not_loopback_gets_one_more_line(tmp_path, listen, ho
         running.stop()
         lines = running.err.decode().splitlines()
     first = EXPECTED["listening"].format(running.port)
-    assert lines == [first, EXPECTED["not_loopback"]] if warns else [first]
+    assert lines == ([first, EXPECTED["not_loopback"]] if warns else [first])
+
+
+def test_every_ipv6_address_is_not_every_ipv4_address_too():
+    if not has_ipv6():
+        pytest.skip("this machine has no IPv6 loopback address")
+    proxy = http.HttpProxy(http.read_settings(URL, "[::]:0"))
+    proxy.bind()
+    with proxy._socket as listener:
+        assert listener.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY)
+
+
+def test_a_connection_is_kept_longer_than_a_load_balancer_keeps_it():
+    """Many keep one for 60 seconds; one that VetLayer closed first would lose a request. Read
+    from the web server's settings, because the only other way is to wait."""
+    proxy = http.HttpProxy(http.read_settings(URL, LISTEN))
+    assert proxy._server.config.timeout_keep_alive == 75
 
 
 def test_the_command_can_listen_again_on_the_port_it_had(tmp_path):
