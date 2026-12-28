@@ -1,0 +1,730 @@
+"""What is recorded of the requests over HTTP, and in which recording: the trail alone, handed
+what the relay hands it."""
+
+import json
+import threading
+
+import pytest
+from http_trail_support import (
+    NOTED,
+    NOTICE,
+    answer,
+    desk,
+    event,
+    message,
+    ping,
+    pong,
+    refusal,
+    said,
+)
+from proxy_support import wait_until
+
+from vetlayer.proxy import http_trail
+from vetlayer.record import Recorder
+
+LOST = ("other", "server", "lost")
+LOST_REQUEST = ("other", "client", "lost")
+
+
+def test_the_limits():
+    limits = http_trail.TrailLimits()
+    assert (limits.recordings, limits.idle, limits.spare) == (100, 30 * 60, 60)
+    assert (limits.message, limits.finish) == (16 * 1024 * 1024, 3)
+
+
+# Which recording
+
+
+def test_a_session_id_the_server_gave_has_a_recording_of_its_own(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), gives="s-1", caller="a")
+        at.ask(message(1), answer(1), gives="s-2", caller="a")
+        at.ask(message(2), answer(2), session="s-1", caller="b")
+        at.ask(message(3), answer(3), session="s-2")
+        assert at.said() == [
+            [ping(1), pong(1), ping(2), pong(2)],
+            [ping(1), pong(1), ping(3), pong(3)],
+        ]
+    assert all("shared" not in events[0] for events in at.files())
+    assert all(events[0]["transport"] == "http" for events in at.files())
+
+
+def test_a_session_id_the_server_accepts_opens_a_recording(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(7), answer(7), session="s-1")
+        assert at.said() == [[ping(7), pong(7)]]
+
+
+def test_a_new_id_in_the_answer_counts_more_than_the_one_in_the_request(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), session="old", gives="new")
+        at.ask(message(2), answer(2), session="new")
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+
+
+def test_two_callers_do_not_share_a_recording(tmp_path):
+    with desk(tmp_path) as at:
+        for number in (1, 2):
+            for caller in ("Bearer a", "Bearer b"):
+                at.ask(message(number), answer(number), caller=caller)
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]] * 2
+    assert all("shared" not in events[0] for events in at.files())
+
+
+def test_a_key_is_of_all_values_and_of_where_they_stood(tmp_path):
+    with desk(tmp_path) as at, desk(tmp_path / "other") as other:
+        keys = [
+            at.key("caller", "ab"),
+            at.key("caller", "a", "b"),
+            at.key("caller", "b", "a"),
+            at.key("caller", "ab", ""),
+            at.key("session", "ab"),
+            other.key("caller", "ab"),
+        ]
+        assert len(set(keys)) == len(keys)
+        assert at.key("caller", "ab") == keys[0] and at.key("caller") is None
+
+
+def test_requests_with_neither_share_one_recording_that_says_so(tmp_path):
+    with desk(tmp_path) as at:
+        for number in (1, 2):
+            at.ask(message(number), answer(number))
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+        assert at.files()[0][0]["shared"] is True
+
+
+def test_in_a_shared_recording_an_id_that_two_use_at_once_is_not_paired(tmp_path):
+    with desk(tmp_path) as at:
+        one, two = at.begin(message(1)), at.begin(message(1))
+        for exchange in (one, two):
+            exchange.answered(200, "json")
+        for exchange in (one, two):
+            exchange.part(answer(1))
+            exchange.ended(whole=True)
+        unpaired = ("response", "server", 1, "ambiguous")
+        assert at.said() == [[ping(1), ping(1), unpaired, unpaired]]
+
+
+# What opens a recording
+
+
+@pytest.mark.parametrize("status", [None, 199, 300, 307, 400, 401, 403, 404, 429, 500, 502])
+@pytest.mark.parametrize("who", [{"session": "s"}, {"caller": "a"}, {}, {"gives": "s"}])
+def test_only_a_request_the_server_accepted_opens_a_recording(tmp_path, status, who):
+    with desk(tmp_path) as at:
+        at.ask(message(1), refusal(1), status=status, **who)
+        at.settle()
+        assert at.said() == []
+        assert not (tmp_path / "sessions").exists()
+
+
+@pytest.mark.parametrize("status", [200, 202, 299])
+def test_every_2xx_opens_one(tmp_path, status):
+    with desk(tmp_path) as at:
+        at.ask(message(1), status=status, form=None)
+        assert at.said() == [[ping(1)]]
+
+
+@pytest.mark.parametrize("who", [{"session": "s"}, {"caller": "a"}, {}])
+@pytest.mark.parametrize("status", [None, 307, 400, 429, 500])
+def test_an_open_recording_has_the_requests_that_were_not_accepted_too(tmp_path, who, status):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **who)
+        at.ask(message(2), refusal(2), status=status, **who)
+        at.ask(message(3), answer(3), **who)
+        middle = [ping(2)] if status is None else [ping(2), pong(2)]
+        assert at.said() == [[ping(1), pong(1), *middle, ping(3), pong(3)]]
+
+
+def test_a_message_on_a_standing_stream_opens_one_and_the_stream_alone_does_not(tmp_path):
+    with desk(tmp_path) as at:
+        listening = at.begin(method="GET", session="s")
+        listening.answered(200, "events")
+        listening.part(b": hello\n\n")
+        at.settle()
+        assert at.files() == []
+        listening.part(event(NOTICE))
+        assert at.said() == [[NOTED]]
+
+
+def test_a_request_that_is_not_recorded_is_not_parsed(tmp_path, monkeypatch):
+    """Who has no access could otherwise keep the machine busy with large bodies."""
+    parsed = []
+    real = http_trail.parse_message
+    monkeypatch.setattr(
+        http_trail, "parse_message", lambda text, **how: parsed.append(text) or real(text, **how)
+    )
+    with desk(tmp_path) as at:
+        for status in (None, 400, 401, 403, 404, 500):
+            at.ask(message(1), status=status, form=None, caller="a")
+        at.ask(message(1), answer(1), status=500, caller="a")
+        assert at.said() == []
+    assert parsed == []
+
+
+# Before the client has signed in
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b'{"error":"invalid_token"}',
+        b"not json",
+        b"[]",
+        b"5",
+        NOTICE,
+        message(1),
+        b'{"id":1,"error":{}}',
+        b'{"jsonrpc":"2.0","error":{"code":1}}',
+        b'{"jsonrpc":"2.0","id":1,"error":{"code":1},"result":{}}',
+    ],
+)
+def test_a_request_that_is_repeated_after_signing_in_is_recorded_once(tmp_path, status, body):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), session="s")
+        for form in ("json", "events", None):
+            data = event(body) if form == "events" else body
+            at.ask(message(2), data, status=status, form=form, session="s")
+        at.ask(message(2), answer(2), session="s")
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("form", ["json", "events"])
+def test_a_refusal_in_the_protocol_is_an_answer(tmp_path, status, form):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        data = event(refusal(2)) if form == "events" else refusal(2)
+        at.ask(message(2), data[:9], data[9:], status=status, form=form, caller="a")
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+
+
+@pytest.mark.parametrize("how", [{"encoded": True}, {"whole": False}])
+def test_a_refusal_that_cannot_be_read_is_not_recorded(tmp_path, how):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(2), refusal(2), status=403, caller="a", **how)
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+# What is read
+
+
+def test_a_body_is_one_message_whatever_its_line_breaks(tmp_path):
+    spread = json.dumps(json.loads(answer(1)), indent=2).encode()
+    with desk(tmp_path) as at:
+        at.ask(message(1).replace(b",", b",\r\n"), spread[:7], spread[7:], b"\n")
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_the_events_of_an_answer_are_messages(tmp_path):
+    data = event(NOTICE) + b": wait\n\n" + b"event: ping\ndata: {}\n\n" + event(answer(1))
+    with desk(tmp_path) as at:
+        at.ask(message(1), *(data[n : n + 5] for n in range(0, len(data), 5)), form="events")
+        assert at.said() == [[ping(1), NOTED, pong(1)]]
+
+
+def test_an_answer_that_broke_off_leaves_what_was_complete(tmp_path):
+    with desk(tmp_path) as at:
+        data = event(NOTICE) + event(answer(1))[:-1]
+        at.ask(message(1), data, form="events", whole=False)
+        at.ask(message(2), answer(2)[:-1], whole=False)
+        at.ask(message(3), answer(3), whole=False)
+        assert at.said() == [[ping(1), NOTED, ping(2), ping(3)]]
+
+
+def test_an_answer_of_another_type_is_not_read(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), form=None)
+        assert at.said() == [[ping(1)]]
+
+
+def test_a_standing_stream_goes_to_the_recording_of_its_session(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), gives="s", caller="a")
+        listening = at.begin(method="GET", session="s", caller="a")
+        listening.answered(200, "events")
+        listening.part(event(NOTICE)[:10])
+        at.ask(message(2), answer(2), session="s", caller="a")
+        listening.part(event(NOTICE)[10:])
+        at.settle()
+        assert said(at.files()[0])[-1] == NOTED
+        listening.ended(whole=False)
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2), NOTED]]
+
+
+@pytest.mark.parametrize(
+    ("method", "form", "body"),
+    [
+        ("GET", "json", refusal(1)),
+        ("DELETE", "json", refusal(1)),
+        ("DELETE", "events", event(refusal(1))),
+        ("HEAD", "json", refusal(1)),
+        ("PUT", "json", refusal(1)),
+        ("post", "json", refusal(1)),
+    ],
+)
+def test_nothing_else_is_read(tmp_path, method, form, body):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(2), body, method=method, form=form, caller="a")
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_a_get_the_server_refused_is_not_read(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(b"", event(NOTICE), method="GET", form="events", status=400, caller="a")
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_a_compressed_answer_is_told_as_lost(tmp_path):
+    with desk(tmp_path) as at:
+        for number, form in ((1, "json"), (2, "events")):
+            at.ask(message(number), b"\x1f\x8b", b"\x08", form=form, encoded=True, caller="a")
+        at.ask(message(3), encoded=True, caller="a")  # an answer without a byte is no message
+        at.ask(message(4), b"\x1f", form=None, encoded=True, caller="a")
+        at.ask(message(5), answer(5), caller="a")
+        assert at.said() == [[ping(1), LOST, ping(2), ping(3), ping(4), ping(5), pong(5)]]
+        assert at.files()[0][-1]["lost"] == {"client": 0, "server": 2}
+
+
+def test_a_message_over_the_cap_is_told_as_lost_and_the_next_is_read(tmp_path):
+    big = answer(1, text="x" * 500)
+    with desk(tmp_path, message=400) as at:
+        at.ask(message(1), big[:300], big[300:], b" ", caller="a")
+        at.ask(message(2), event(big, NOTICE, answer(2)), form="events", caller="a")
+        at.ask(message(3, text="x" * 500), answer(3), caller="a")
+        at.ask(message(4), answer(4), caller="a")
+        shown = at.said()[0]
+        assert at.files()[0][-1]["lost"] == {"client": 1, "server": 2}
+    assert shown == [
+        ping(1),
+        LOST,
+        ping(2),
+        NOTED,
+        pong(2),
+        LOST_REQUEST,
+        ("response", "server", 3, "gap"),
+        ping(4),
+        ("response", "server", 4, "gap"),
+    ]
+
+
+def test_a_message_at_the_cap_is_read(tmp_path):
+    data = answer(1, text="x" * 99)
+    with desk(tmp_path, message=len(data)) as at:
+        at.ask(message(1), data)
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_all_that_is_held_at_once_is_bounded(tmp_path):
+    with desk(tmp_path, held=1000) as at:
+        begun = [at.begin(message(n), caller="a") for n in range(5)]
+        for exchange in begun:
+            exchange.answered(200, "json")
+        for n, exchange in enumerate(begun):
+            exchange.part(answer(n, text="x" * 250)[:-1])
+        at.settle()
+        assert at.trail._held <= 1000
+        for exchange in begun:
+            exchange.part(b"}")
+            exchange.ended(whole=True)
+        at.settle()
+        assert at.trail._held == 0
+        shown = at.said()[0]
+        assert at.files()[0][-1]["lost"]["server"] == 2
+    assert [row[-1] for row in shown if row[0] == "response"] == [0, 1, 2]
+
+
+# The times
+
+
+def test_a_request_has_the_time_it_came_and_an_answer_the_time_it_was_sent(tmp_path):
+    with desk(tmp_path) as at:
+        exchange = at.begin(message(1), caller="a")
+        came = at.clock.now
+        at.clock()
+        at.mono.value += 2.5
+        exchange.answered(200, "json")
+        exchange.part(answer(1))
+        at.clock()
+        exchange.ended(whole=True)
+        at.trail.close()
+        start, asked, answered, _ = at.files()[0]
+    stamp = came.strftime("%Y-%m-%dT%H:%M:%S.") + f"{came.microsecond // 1000:03d}Z"
+    assert start["t"] == asked["t"] == stamp
+    assert answered["t"] > stamp and answered["ms"] == 2500
+
+
+def test_a_refusal_that_was_waited_for_does_not_move_the_time_of_its_request(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        exchange = at.begin(message(2), caller="a")
+        at.mono.value += 1
+        exchange.answered(403, "json")
+        exchange.part(refusal(2))
+        exchange.ended(whole=True)
+        at.trail.close()
+        assert at.files()[0][-2]["ms"] == 1000
+
+
+# When a recording ends
+
+
+def ended(events) -> bool:
+    return events[-1]["kind"] == "session_end"
+
+
+@pytest.mark.parametrize(("method", "status"), [("DELETE", 200), ("DELETE", 204), ("POST", 404)])
+def test_a_session_that_ended_ends_its_recording(tmp_path, method, status):
+    with desk(tmp_path) as at:
+        for session in ("s", "t"):
+            at.ask(message(1), answer(1), gives=session, caller="a")
+        listening = at.begin(method="GET", session="s")
+        listening.answered(200, "events")
+        at.ask(message(2), refusal(2), method=method, status=status, session="s")
+        at.settle()
+        ends = [ended(events) for events in at.files()]
+        assert ends == [True, False]
+        # What a stream of the ended session still brings opens no other recording.
+        listening.part(event(NOTICE))
+        listening.ended(whole=True)
+        at.ask(message(3), answer(3), session="t")
+        last = [ping(2), pong(2)] if method == "POST" else []
+        assert at.said() == [[ping(1), pong(1), *last], [ping(1), pong(1), ping(3), pong(3)]]
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "who"),
+    [
+        ("DELETE", 405, {"session": "s"}),
+        ("DELETE", None, {"session": "s"}),
+        ("GET", 405, {"session": "s"}),
+        ("DELETE", 200, {"caller": "a"}),
+        ("POST", 404, {"caller": "a"}),
+        ("POST", 404, {}),
+    ],
+)
+def test_nothing_else_ends_a_recording(tmp_path, method, status, who):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **who)
+        at.ask(message(2), method=method, status=status, **who)
+        at.ask(message(3), answer(3), **who)
+        (only,) = at.said()
+        assert only[-2:] == [ping(3), pong(3)]
+
+
+def test_every_recording_is_closed_at_the_end(tmp_path):
+    with desk(tmp_path) as at:
+        for who in ({"gives": "s"}, {"caller": "a"}, {}):
+            at.ask(message(1), answer(1), **who)
+        at.trail.close()
+        files = at.files()
+    assert [events[-1]["kind"] for events in files] == ["session_end"] * 3
+    assert {events[-1]["reason"] for events in files} == {"close"}
+
+
+@pytest.mark.parametrize("who", [{"caller": "a"}, {}])
+def test_after_30_minutes_without_a_request_the_next_one_starts_another(tmp_path, who):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **who)
+        at.ask(message(1), answer(1), gives="s")
+        at.settle()
+        at.mono.value += 1799
+        at.ask(message(2), answer(2), **who)
+        at.settle()
+        at.mono.value += 1801
+        wait_until(lambda: ended(at.files()[0]), what="the idle recording to end")
+        assert [ended(events) for events in at.files()] == [True, False]
+        at.ask(message(3), answer(3), **who)
+        # The recording of a session has no such limit.
+        at.ask(message(4), answer(4), session="s")
+        assert at.said() == [
+            [ping(1), pong(1), ping(2), pong(2)],
+            [ping(1), pong(1), ping(4), pong(4)],
+            [ping(3), pong(3)],
+        ]
+
+
+@pytest.mark.parametrize("waits", [True, False])
+def test_a_recording_stays_while_an_exchange_of_its_caller_runs(tmp_path, waits):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(1), answer(1), caller="b")
+        running = at.begin(message(2), caller="a")
+        if not waits:
+            running.answered(200, "events")
+        at.settle()
+        at.mono.value += 5000
+        wait_until(lambda: ended(at.files()[1]), what="the other caller's recording to end")
+        assert not ended(at.files()[0])
+        if waits:
+            running.answered(200, "events")
+        running.part(event(answer(2)))
+        running.ended(whole=True)
+        at.settle()
+        assert said(at.files()[0]) == [ping(1), pong(1), ping(2), pong(2)]
+        at.mono.value += 1000
+        at.ask(message(3), answer(3), caller="a")
+        assert len(at.said()) == 2
+
+
+# At most so many
+
+
+def test_when_all_places_are_taken_the_one_idle_longest_goes(tmp_path):
+    with desk(tmp_path, recordings=3) as at:
+        for session in ("s1", "s2", "s3"):
+            at.ask(message(1), answer(1), gives=session)
+            at.mono.value += 10
+        listening = at.begin(method="GET", session="s1")  # s1 is idle longest, but is in use
+        listening.answered(200, "events")
+        at.ask(message(2), answer(2), caller="too early")
+        at.settle()
+        assert len(at.files()) == 3
+        assert at.told == ["recordings_full"]
+        at.ask(message(2), answer(2), caller="too early")
+        at.settle()
+        at.mono.value += 41  # s2 has been idle for 61 seconds, s3 for 51
+        at.ask(message(3), answer(3), caller="in time")
+        at.settle()
+        assert [ended(events) for events in at.files()] == [False, True, False, False]
+        at.ask(message(4), answer(4), session="s1")
+        at.ask(message(4), answer(4), session="s3")
+        assert at.told == ["recordings_full"]
+        listening.ended(whole=False)
+        assert at.said() == [
+            [ping(1), pong(1), ping(4), pong(4)],
+            [ping(1), pong(1)],
+            [ping(1), pong(1), ping(4), pong(4)],
+            [ping(3), pong(3)],
+        ]
+
+
+def test_an_exchange_whose_request_was_not_recorded_has_no_answer_in_a_recording(tmp_path):
+    with desk(tmp_path, recordings=1) as at:
+        at.ask(message(1), answer(1), gives="s")
+        late = at.begin(message(2), caller="a")
+        late.answered(200, "events")
+        at.settle()
+        at.ask(b"", method="DELETE", session="s", status=200)
+        at.settle()
+        late.part(event(answer(2)))
+        late.ended(whole=True)
+        assert at.said() == [[ping(1), pong(1)]]
+
+
+def test_a_full_recording_is_closed_and_the_next_message_opens_another(tmp_path):
+    with desk(tmp_path, {"max_file_bytes": 3000}) as at:
+        for number in range(40):
+            at.ask(message(number), answer(number), session="s")
+        at.trail.close()
+        files = at.files()
+    assert len(files) > 2
+    kinds = [[event["kind"] for event in events] for events in files]
+    for some in kinds[:-1]:
+        assert some[0] == "session_start" and some[-2:] == ["truncated", "session_end"]
+    assert sum(some.count("request") for some in kinds) > 30
+    assert all((path.stat().st_size <= 3000) for path in (tmp_path / "sessions").iterdir())
+
+
+# When something fails
+
+
+class Fails(Recorder):
+    """A recorder that raises from the call named in `at`."""
+
+    at = "message"
+
+    def __init__(self, *args, **options) -> None:
+        if Fails.at == "make":
+            raise RuntimeError("zq")
+        super().__init__(*args, **options)
+
+
+for name in ("message", "lost", "close"):
+
+    def call(self, *args, _name=name, **options):
+        if Fails.at == _name:
+            raise RuntimeError("zq")
+        return getattr(super(Fails, self), _name)(*args, **options)
+
+    setattr(Fails, name, call)
+
+
+@pytest.mark.parametrize("where", ["make", "message", "lost", "close"])
+def test_a_recorder_that_raises_stops_nothing(tmp_path, monkeypatch, where):
+    monkeypatch.setattr(http_trail, "Recorder", Fails)
+    monkeypatch.setattr(Fails, "at", where)
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), gives="s")
+        at.ask(message(2), b"x", session="s", encoded=True)
+        at.ask(b"", method="DELETE", session="s")
+        at.settle()
+        assert at.trail.failures > 0
+        monkeypatch.setattr(Fails, "at", "")
+        at.ask(message(3), answer(3), gives="t")
+        assert at.said()[-1] == [ping(3), pong(3)]
+    assert at.told == []
+
+
+def test_a_clock_that_fails_is_not_the_relays_trouble(tmp_path):
+    def broken():
+        raise RuntimeError("zq")
+
+    with desk(tmp_path, {"clock": broken, "monotonic": broken}) as at:
+        at.ask(message(1), answer(1), gives="s")
+        at.ask(b"", method="DELETE", session="s")
+        assert at.trail.exchange("POST", b"").ended(whole=True) is None
+
+
+@pytest.mark.parametrize("key", ["recording_off", "salt_unusable"])
+def test_a_folder_that_cannot_be_used_is_told_once_and_nothing_is_written(tmp_path, key):
+    folder = tmp_path / "folder"
+    if key == "recording_off":
+        folder.write_text("a file")
+    else:
+        folder.mkdir()
+        (folder / "salt").write_text("short")
+    before = sorted(tmp_path.rglob("*"))
+    with desk(folder) as at:
+        wait_until(lambda: at.told, what="the sentence")
+        for number in range(3):
+            at.ask(message(number), answer(number))
+        at.trail.close()
+        assert at.told == [key]
+        assert at.trail._put == 0, "jobs pile up although nobody takes them"
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+# A worker that cannot keep up
+
+
+class Held(Recorder):
+    """A recorder that waits inside `message` while `gate` is closed."""
+
+    gate = threading.Event()
+    entered = threading.Event()
+    calls = 0
+
+    def message(self, *args, **options) -> None:
+        Held.calls += 1
+        Held.entered.set()
+        assert Held.gate.wait(60)
+        super().message(*args, **options)
+
+
+@pytest.fixture
+def held(monkeypatch):
+    monkeypatch.setattr(http_trail, "Recorder", Held)
+    monkeypatch.setattr(Held, "gate", threading.Event())
+    monkeypatch.setattr(Held, "entered", threading.Event())
+    monkeypatch.setattr(Held, "calls", 0)
+    yield Held
+    Held.gate.set()
+
+
+def test_what_a_full_queue_does_not_take_is_told_as_lost_where_it_belongs(tmp_path, held):
+    with desk(tmp_path, jobs=8) as at:
+        at.ask(message(1), answer(1), caller="a")  # three jobs
+        assert held.entered.wait(60)
+        at.ask(message(1), answer(1), caller="b")  # three jobs
+        open_answer = at.begin(message(2), caller="b")
+        open_answer.answered(200, "events")
+        open_answer.part(event(NOTICE) + event(answer(2))[:9])
+        open_answer.part(event(answer(2))[9:])  # not taken: eight are waiting
+        at.ask(message(3), answer(3), caller="b")  # not taken
+        held.gate.set()
+        at.settle()
+        open_answer.part(b"data: {}\n\n" + event(NOTICE))
+        open_answer.ended(whole=True)
+        at.ask(message(4), answer(4), caller="a")
+        at.ask(message(5), answer(5), caller="b")
+        first, second = at.said()
+    assert first == [ping(1), pong(1), ping(4), pong(4)]
+    assert second[:4] == [ping(1), pong(1), ping(2), NOTED]
+    assert sorted(second[4:6]) == [LOST_REQUEST, LOST]
+    assert second[6:] == [NOTED, ping(5), ("response", "server", 5, "gap")]
+
+
+def test_a_drop_is_told_when_nothing_more_comes(tmp_path, held):
+    with desk(tmp_path, jobs=3) as at:
+        at.ask(message(1), answer(1), caller="a")
+        assert held.entered.wait(60)
+        at.ask(message(2), answer(2), caller="a")
+        held.gate.set()
+        wait_until(lambda: said(at.files()[0])[-1:] in ([LOST], [LOST_REQUEST]), what="the loss")
+        assert not ended(at.files()[0])
+
+
+def test_the_bytes_that_wait_are_bounded_and_one_job_always_fits(tmp_path, held):
+    big = answer(1, text="x" * 5000)
+    with desk(tmp_path, bytes=2000) as at:
+        begun = at.begin(message(1), caller="a")
+        begun.answered(200, "events")
+        assert held.entered.wait(60)
+        for _ in range(100):
+            begun.part(big)
+        assert at.trail._put == 1
+        held.gate.set()
+        at.settle()
+        begun.part(event(big))
+        begun.part(event(big))
+        begun.ended(whole=True)
+        assert at.said()[0][:2] == [ping(1), LOST]
+
+
+def test_drops_of_many_callers_do_not_pile_up(tmp_path, held):
+    with desk(tmp_path, jobs=4) as at:
+        at.ask(message(1), answer(1), caller="a")
+        assert held.entered.wait(60)
+        for number in range(500):
+            at.ask(message(number), answer(number), caller=f"{number}")
+        at.ask(message(2), answer(2), caller="a")
+        assert len(at.trail._dropped) <= 6
+        held.gate.set()
+        assert {LOST, LOST_REQUEST} <= set(at.said()[0]), "a loss was not told"
+
+
+def test_a_worker_that_hangs_is_left_behind_and_calls_nothing_more(tmp_path, held):
+    with desk(tmp_path, finish=0.1) as at:
+        for number in range(5):
+            at.ask(message(number), answer(number), caller="a")
+        assert held.entered.wait(60)
+        at.trail.close()
+        assert held.calls == 1
+        held.gate.set()
+        at.trail._worker.join(60)
+        assert not at.trail._worker.is_alive()
+        assert held.calls == 1
+    assert not ended(at.files()[0])
+
+
+def test_what_waits_when_the_run_ends_is_still_written(tmp_path, held):
+    with desk(tmp_path) as at:
+        for number in range(50):
+            at.ask(message(number), answer(number), caller="a")
+        threading.Timer(0.2, held.gate.set).start()
+        assert len(at.said()[0]) == 100
+        assert ended(at.files()[0])
+
+
+# What is never written
+
+
+def test_no_value_and_no_key_of_a_caller_is_in_a_file(tmp_path):
+    with desk(tmp_path) as at:
+        for who in ({"gives": "zqSession"}, {"session": "zqSession"}, {"caller": "zqBearer"}):
+            at.ask(message(1), answer(1), **who)
+        keys = [at.key("session", "zqSession"), at.key("caller", "zqBearer")]
+        secret = at.trail._key
+        at.trail.close()
+    written = b"".join(p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
+    assert len(at.files()) == 2 and b"zq" not in written
+    for key in [*keys, secret]:
+        tail = key[-32:]
+        assert tail not in written
+        assert tail.hex()[:16].encode() not in written.lower()
