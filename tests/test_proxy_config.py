@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from proxy_support import UPSTREAM, WAIT, kill_pid_file, read_line
+from proxy_support import UPSTREAM, WAIT, Ended, ProxyHere, kill_pid_file, read_line
 from test_config import REFUSED, SECRET, SENTENCES
 
 USAGE = (
@@ -43,13 +43,36 @@ def command_for(mode: str, *extra: str) -> str:
 
 
 class Ran:
-    def __init__(self, done: subprocess.CompletedProcess[bytes], directory: Path, pid: Path):
+    def __init__(
+        self, done: subprocess.CompletedProcess[bytes] | Ended, directory: Path, started: bool
+    ):
         self.done = done
         self.directory = directory
-        self.started = pid.exists()
+        self.started = started
         self.code = done.returncode
         self.out = done.stdout
         self.err = done.stderr
+
+
+def recording_folder(tmp_path: Path, config: str | bytes | None) -> Path:
+    """The folder of `--dir`, its name marked, holding `config` if given."""
+    directory = tmp_path / f"dir-{SECRET}"
+    directory.mkdir(exist_ok=True)
+    if config is not None:
+        (directory / "config.toml").write_bytes(
+            config if isinstance(config, bytes) else config.encode()
+        )
+    return directory
+
+
+def run_in_process(
+    proxy_here: ProxyHere, tmp_path: Path, config: str | bytes | None, *args: str
+) -> Ran:
+    """`run` without a process of its own, for a command line that is refused; a server that is
+    started is seen at the call that starts it."""
+    directory = recording_folder(tmp_path, config)
+    done = proxy_here("--dir", str(directory), *args)
+    return Ran(done, directory, bool(proxy_here.starts))
 
 
 def run(
@@ -60,12 +83,7 @@ def run(
     timeout: float = WAIT,
 ) -> Ran:
     """Run `vetlayer proxy` in a directory holding `config` (if given), with the pid file."""
-    directory = tmp_path / f"dir-{SECRET}"
-    directory.mkdir(exist_ok=True)
-    if config is not None:
-        (directory / "config.toml").write_bytes(
-            config if isinstance(config, bytes) else config.encode()
-        )
+    directory = recording_folder(tmp_path, config)
     pid = tmp_path / "upstream.pid"
     try:
         done = subprocess.run(
@@ -77,7 +95,7 @@ def run(
         )
     finally:
         kill_pid_file(pid)
-    return Ran(done, directory, pid)
+    return Ran(done, directory, pid.exists())
 
 
 def assert_refused(ran: Ran, sentence: str) -> None:
@@ -97,10 +115,19 @@ def assert_refused(ran: Ran, sentence: str) -> None:
 @pytest.mark.parametrize(("text", "key"), REFUSED)
 @pytest.mark.parametrize("with_stdio", [True, False])
 def test_a_config_that_refuses_stops_the_proxy_before_anything_starts(
-    tmp_path, text, key, with_stdio
+    tmp_path, proxy_here, text, key, with_stdio
 ):
     args = ["--stdio", command_for("silent", SECRET)] if with_stdio else []
-    ran = run(tmp_path, text, *args)
+    ran = run_in_process(proxy_here, tmp_path, text, *args)
+    assert_refused(ran, SENTENCES[key])
+
+
+ONE_FOR_EACH_SENTENCE = list({key: (text, key) for text, key in reversed(REFUSED)}.values())
+
+
+@pytest.mark.parametrize(("text", "key"), ONE_FOR_EACH_SENTENCE)
+def test_one_file_for_each_sentence_stops_a_proxy_started_as_a_command(tmp_path, text, key):
+    ran = run(tmp_path, text, "--stdio", command_for("silent", SECRET))
     assert_refused(ran, SENTENCES[key])
 
 
