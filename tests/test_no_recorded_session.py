@@ -1,6 +1,6 @@
-"""A directory with no recorded session is an error of `lint --from-recording`: one fixed
-sentence on stderr, nothing on stdout and exit 2. `vetlayer report` gives its empty report for
-the same directories."""
+"""A directory with no recorded session is an error of `lint --from-recording` and of `playbook
+test --dir`: one fixed sentence on stderr, nothing on stdout and exit 2. `vetlayer report` gives
+its empty report for the same directories."""
 
 import shutil
 import sqlite3
@@ -15,12 +15,14 @@ from test_cli import invoke
 import vetlayer.cli as cli_module
 import vetlayer.report as report_module
 from vetlayer.index import CANNOT_READ, LOCKED, UNUSABLE, reindex
+from vetlayer.playbook import PLAYBOOK_ERRORS
 from vetlayer.report import NO_SESSION, ReportError, open_recordings_counted
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 COMMITTED = FIXTURES / "sessions" / "bikeshop"
 BIKESHOP = FIXTURES / "bikeshop.json"
 CLEAN = FIXTURES / "bikeshop_clean.json"
+PLAYBOOK = FIXTURES.parent.parent / "examples/bikeshop/playbooks/triage-a-ticket.md"
 FORMATS = ("text", "json", "markdown", "html")
 REFUSED = (2, "", f"vetlayer: {NO_SESSION}\n")
 
@@ -78,8 +80,15 @@ def lint(directory, *args):
     return invoke("lint", "--from-recording", str(directory), *args)
 
 
+def playbook(directory, *args, file=PLAYBOOK, source=("--file", str(BIKESHOP))):
+    return invoke("playbook", "test", str(file), *source, "--dir", str(directory), *args)
+
+
 def outcome(result):
     return result.exit_code, result.stdout, result.stderr
+
+
+each_command = pytest.mark.parametrize("command", [lint, playbook], ids=["lint", "playbook"])
 
 
 def test_the_sentence_is_pinned():
@@ -146,6 +155,46 @@ def test_lint_takes_a_session_whose_row_cannot_be_used_for_a_session(tmp_path):
     assert result.exit_code == 0 and NO_SESSION not in result.stderr
 
 
+# playbook test --dir
+
+
+@each_kind
+@pytest.mark.parametrize("args", [[], ["--json"]], ids=["text", "json"])
+def test_playbook_test_refuses_a_directory_with_no_recorded_session(tmp_path, kind, args):
+    assert outcome(playbook(kind(tmp_path / "rec"), *args)) == REFUSED
+
+
+def test_playbook_test_that_refuses_it_writes_nothing_into_an_empty_directory(tmp_path):
+    directory = empty(tmp_path / "rec")
+    assert outcome(playbook(directory)) == REFUSED
+    assert list(directory.iterdir()) == []
+
+
+def test_playbook_test_refuses_it_when_the_playbook_has_a_critical_finding(tmp_path):
+    book = tmp_path / "p.md"
+    book.write_text("---\ntools: [close_ticket]\n---\n")
+    assert outcome(playbook(empty(tmp_path / "rec"), file=book)) == REFUSED
+
+
+def test_playbook_test_reads_the_playbook_and_the_server_before_the_directory(tmp_path):
+    directory = empty(tmp_path / "rec")
+    book = tmp_path / "p.md"
+    book.write_text("no front matter\n")
+    refused = playbook(directory, file=book)
+    assert outcome(refused) == (2, "", PLAYBOOK_ERRORS["no_front_matter"] + "\n")
+    no_server = playbook(directory, source=("--file", str(tmp_path / "absent.json")))
+    alone = invoke("lint", "--file", str(tmp_path / "absent.json"))
+    assert no_server.exit_code == 2 and NO_SESSION not in no_server.stderr
+    assert outcome(no_server) == outcome(alone)
+
+
+def test_playbook_test_takes_a_session_with_no_tool_call_for_a_session(tmp_path):
+    started(tmp_path, day(5)).close("close")
+    result = playbook(tmp_path)
+    assert result.exit_code == 0 and result.stderr == ""
+    assert "0 of 1 recorded session called the listed tools" in result.stdout
+
+
 # The other refusals come first
 
 
@@ -161,10 +210,11 @@ def damaged(directory):
 @pytest.mark.parametrize(
     ("kind", "sentence"), [(absent, CANNOT_READ), (damaged, UNUSABLE)], ids=["absent", "damaged"]
 )
-def test_lint_keeps_the_sentences_of_a_directory_and_an_index_that_cannot_be_used(
-    tmp_path, kind, sentence
+@each_command
+def test_the_sentences_of_a_directory_and_an_index_that_cannot_be_used_come_first(
+    tmp_path, command, kind, sentence
 ):
-    assert outcome(lint(kind(tmp_path / "rec"))) == (2, "", f"vetlayer: {sentence}\n")
+    assert outcome(command(kind(tmp_path / "rec"))) == (2, "", f"vetlayer: {sentence}\n")
 
 
 @pytest.fixture
@@ -178,8 +228,9 @@ def locked(tmp_path, monkeypatch):
     holder.close()
 
 
-def test_lint_keeps_the_sentence_of_a_locked_index(locked):
-    assert outcome(lint(locked)) == (2, "", f"vetlayer: {LOCKED}\n")
+@each_command
+def test_the_sentence_of_a_locked_index_comes_first(locked, command):
+    assert outcome(command(locked)) == (2, "", f"vetlayer: {LOCKED}\n")
 
 
 # The connection

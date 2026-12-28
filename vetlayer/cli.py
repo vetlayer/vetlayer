@@ -870,8 +870,6 @@ def _playbook_summary(findings: list[Finding], fail_on: str) -> str:
 
 
 def _sessions_sentence(following: int, total: int, left_out: int) -> str:
-    if total == 0:
-        return "No recorded sessions were found."
     noun = "session" if total == 1 else "sessions"
     rest = "; calls that the guard held or refused are not counted" if left_out else ""
     return (

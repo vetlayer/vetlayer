@@ -1031,15 +1031,9 @@ def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
     return connection, files
 
 
-def open_recordings(directory: Path) -> sqlite3.Connection | None:
-    """The index of the recordings in `directory`, opened read-only, for the caller to close.
-
-    The index is rebuilt first when it is missing, stale or unusable while session files exist,
-    as `make_report` does. Returns None, writing nothing, when the directory has no index and
-    no sessions folder. Raises `ReportError` with a fixed sentence when the directory cannot be
-    read, the index cannot be rebuilt or used, or it is locked.
-    """
-    return _open(Path(directory))[0]
+def open_recordings(directory: Path) -> sqlite3.Connection:
+    """The index that `open_recordings_counted` gives, without the number of session files."""
+    return open_recordings_counted(directory)[0]
 
 
 def make_report(

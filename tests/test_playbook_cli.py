@@ -185,17 +185,6 @@ def test_no_session_following_is_not_a_failure(tmp_path, shop):
     assert "0 of 4 recorded sessions called the listed tools" in done.stdout
 
 
-def test_a_directory_with_no_recordings_says_so_and_exits_zero(tmp_path):
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    done = check_file(playbook(tmp_path, CLEAN), "--dir", str(empty))
-    assert done.exit_code == 0
-    assert "No recorded sessions were found." in done.stdout
-    assert json.loads(check_file(playbook(tmp_path, CLEAN), "--dir", str(empty), "--json").stdout)[
-        "sessions"
-    ] == {"following": 0, "total": 0}
-
-
 def test_a_missing_recording_directory_exits_two_with_the_report_sentence(tmp_path):
     done = check_file(playbook(tmp_path, CLEAN), "--dir", str(tmp_path / "gone"))
     assert done.exit_code == 2
@@ -448,6 +437,20 @@ def test_the_directory_error_is_checked_for_a_repeated_header_value(tmp_path, mo
         "--header", "Authorization: cannot be read", "--dir", str(tmp_path / "gone"),
     )  # fmt: skip
     assert done.exit_code == 2
+    assert done.stderr == cli_module.ECHOED_HEADER_MESSAGE + "\n"
+
+
+def test_the_refusal_of_no_recorded_session_is_checked_for_a_repeated_header_value(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(cli_module, "load_url", lambda *a, **k: surface_named("get_tickets"))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    done = invoke(
+        "playbook", "test", str(playbook(tmp_path, CLEAN)), "--url", "https://example.invalid/m",
+        "--header", "Authorization: Bearer folder", "--dir", str(empty),
+    )  # fmt: skip
+    assert done.exit_code == 2 and done.stdout == ""
     assert done.stderr == cli_module.ECHOED_HEADER_MESSAGE + "\n"
 
 
