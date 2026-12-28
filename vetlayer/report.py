@@ -972,8 +972,9 @@ def _connect(path: Path) -> sqlite3.Connection:
         raise ReportError(str(exc)) from None
 
 
-# The `built_from` row of an index, with a value of the wrong type read as NULL and a text cut to
-# one character more than a digest has; two rows are fetched to tell one from several.
+# The `built_from` row of an index, with a value of the wrong type read as NULL. A text reaches
+# Python cut to one character more than a digest has, though SQLite loads the whole value before
+# it cuts it. Two rows are fetched to tell one from several.
 _BUILT_FROM = (
     "SELECT CASE WHEN typeof(files) = 'integer' THEN files END, "
     "CASE WHEN typeof(digest) = 'text' THEN substr(digest, 1, 65) END FROM built_from LIMIT 2"
@@ -1084,13 +1085,19 @@ def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
     how many session files the sessions folder holds (the index reads at most MAX_FILES of them).
 
     The index is rebuilt first when it is missing, stale or unusable while session files exist,
-    or does not match the files of the sessions folder, as `make_report` does. Raises
+    or does not match the files of the sessions folder, as `make_report` does. An index with no
+    session row is rebuilt once more when the folder holds session files: a file made readable
+    keeps its time and size, and its name and permission bits may not be what changed. Raises
     `ReportError` with a fixed sentence when the directory cannot be read, the index cannot be
     rebuilt or used, or it is locked, and with `NO_SESSION` when the index has no session row or
     the directory has no index and no sessions folder; nothing is written in the last case.
     """
-    opened, files = _open(Path(directory))
+    directory = Path(directory)
+    opened, files = _open(directory)
     connection = None if opened is None else _with_a_session(opened)
+    if connection is None and files > 0:
+        _rebuild(directory)
+        connection = _with_a_session(_connect(directory / "index.db"))
     if connection is None:
         raise ReportError(NO_SESSION)
     return connection, files

@@ -366,10 +366,10 @@ def test_one_session_older_than_an_index_with_no_rows_is_found(tmp_path, command
 
 
 @each_command
-def test_junk_older_than_the_index_is_refused_and_not_rebuilt(tmp_path, command, rebuilds):
+def test_junk_older_than_the_index_is_refused_after_one_rebuild(tmp_path, command, rebuilds):
     directory = junk_older_than_the_index(tmp_path / "rec")
     assert outcome(command(directory)) == REFUSED
-    assert rebuilds == []
+    assert rebuilds == [directory]
 
 
 @each_command
@@ -422,15 +422,13 @@ def test_an_index_locked_at_the_second_look_gives_its_sentence(tmp_path, command
     assert len(holders) == 1
 
 
-def test_the_connection_is_closed_when_junk_older_than_the_index_gives_no_session(
-    tmp_path, monkeypatch
-):
+def test_both_connections_are_closed_when_the_second_look_finds_no_session(tmp_path, monkeypatch):
     directory = junk_older_than_the_index(tmp_path / "rec")
     spies = spy_on(monkeypatch)
     with pytest.raises(ReportError) as refused:
         open_recordings_counted(directory)
     assert str(refused.value) == NO_SESSION
-    assert [spy.closed for spy in spies] == [True]
+    assert [spy.closed for spy in spies] == [True, True]
 
 
 def test_the_first_connection_is_closed_when_the_second_look_finds_a_session(tmp_path, monkeypatch):

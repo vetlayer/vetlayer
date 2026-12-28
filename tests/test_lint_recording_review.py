@@ -12,6 +12,7 @@ from index_sessions import OK, initialize, make_session_rows_unusable
 from recording import Session, tool, without_facts
 from test_cli import invoke
 
+from vetlayer.index import built_from
 from vetlayer.record import Allowlist
 from vetlayer.recorded import SENTENCES
 from vetlayer.render import Report, to_markdown
@@ -41,6 +42,15 @@ def recordings(tmp_path):
     shutil.copy(COMMITTED / "config.toml", directory / "config.toml")
     without_facts(directory)
     return directory
+
+
+def built_by_a_reader(directory):
+    """Make the index one built by a process that could read every session file as the folder
+    now stands: its rows stay, and its `built_from` row matches the folder."""
+    database = sqlite3.connect(directory / "index.db")
+    database.execute("UPDATE built_from SET files = ?, digest = ?", built_from(directory))
+    database.commit()
+    database.close()
 
 
 def lint(directory, *args):
@@ -106,6 +116,7 @@ def test_one_of_two_unreadable_files_runs_r8_on_the_other_and_says_so(tmp_path):
     invoke("report", "--dir", str(tmp_path))
     path = first.recorder.path
     path.chmod(0)
+    built_by_a_reader(tmp_path)
     try:
         if os.access(path, os.R_OK):
             pytest.skip("files are readable whatever their mode here")
@@ -134,6 +145,7 @@ def test_one_of_two_unreadable_files_without_a_word_count_is_not_checked(tmp_pat
     invoke("report", "--dir", str(tmp_path))
     path = second.recorder.path
     path.chmod(0)
+    built_by_a_reader(tmp_path)
     try:
         if os.access(path, os.R_OK):
             pytest.skip("files are readable whatever their mode here")
@@ -336,6 +348,7 @@ def test_r8_not_checked_sentence_in_text_and_json(tmp_path):
 def test_r8_ran_sentence_in_text_and_json(tmp_path):
     path = _one_unreadable(tmp_path)
     path.chmod(0)
+    built_by_a_reader(tmp_path)
     try:
         if os.access(path, os.R_OK):
             pytest.skip("files are readable whatever their mode here")

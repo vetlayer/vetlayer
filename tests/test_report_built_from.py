@@ -11,7 +11,8 @@ from report_sessions import day, run, started
 from test_cli import invoke
 
 import vetlayer.report as report_module
-from vetlayer.index import UNUSABLE, reindex
+from vetlayer.index import CANNOT_READ, UNUSABLE, reindex
+from vetlayer.report import NO_SESSION
 
 ROOT = Path(__file__).resolve().parent.parent
 BIKESHOP = ROOT / "tests" / "fixtures" / "bikeshop.json"
@@ -315,5 +316,82 @@ def test_the_help_of_report_says_when_the_index_is_rebuilt():
     out = invoke("report", "--help").stdout.replace("\u2502", " ")
     assert (
         "Rebuilds <PATH>/index.db first when it is missing, older than the session files, or "
-        "built from other session files than the folder holds."
+        "built from session files of other names, sizes or permissions."
     ) in " ".join(out.split())
+
+
+def test_the_paragraph_of_the_help_of_report_has_no_short_line():
+    from vetlayer.cli import report as command
+
+    lines = [line for line in command.__doc__.split("\n\n")[1].splitlines() if line.strip()]
+    assert all(len(line) >= 85 for line in lines[:-1]), lines
+
+
+# Permissions
+
+
+def made_unreadable(paths):
+    """Take the read bit from each path; False, with the bits put back, when the process can
+    read the first one anyway."""
+    for path in paths:
+        path.chmod(0)
+    if os.access(paths[0], os.R_OK):
+        for path in paths:
+            path.chmod(0o600)
+        return False
+    return True
+
+
+@pytest.mark.parametrize("command", [lint, playbook], ids=["lint", "playbook"])
+def test_session_files_made_readable_after_a_refusal_are_read(tmp_path, command):
+    directory = tmp_path / "rec"
+    second(directory)
+    triage(directory)
+    paths = sorted((directory / "sessions").iterdir())
+    if not made_unreadable(paths):
+        pytest.skip("files are readable whatever their mode here")
+    try:
+        refused = shown(command, directory)
+    finally:
+        for path in paths:
+            path.chmod(0o600)
+    assert refused == (2, "", f"vetlayer: {NO_SESSION}\n")
+    read = shown(command, directory)
+    assert read[0] == 0 and read == fresh(command, directory, tmp_path)
+    assert shown(command, directory) == read
+
+
+def test_report_reads_a_session_file_made_readable(tmp_path):
+    directory = tmp_path / "rec"
+    second(directory)
+    other = triage(directory)
+    if not made_unreadable([other.recorder.path]):
+        pytest.skip("files are readable whatever their mode here")
+    try:
+        one = report(directory)
+    finally:
+        other.recorder.path.chmod(0o600)
+    assert one.exit_code == 0 and "Sessions: 1\n" in one.stdout
+    two = report(directory)
+    assert two.exit_code == 0 and "Sessions: 2\n" in two.stdout
+
+
+@each_command
+def test_a_sessions_folder_that_cannot_be_listed_leaves_a_matching_index_as_it_is(
+    shop, command, rebuilds
+):
+    before = shown(command, shop)
+    rebuilds.clear()
+    folder = shop / "sessions"
+    folder.chmod(0)
+    try:
+        if os.access(folder, os.R_OK):
+            pytest.skip("folders can be listed whatever their mode here")
+        result = shown(command, shop)
+    finally:
+        folder.chmod(0o700)
+    assert rebuilds == []
+    if command is lint:
+        assert result == (2, "", f"vetlayer: {CANNOT_READ}\n")
+    else:
+        assert result == before and result[0] == 0

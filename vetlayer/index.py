@@ -103,10 +103,12 @@ Tables (a `NULL` is an unknown):
 - `built_from`: one row `(files, digest)` that says which files the index was built from, as
   `built_from` gives it when `reindex` lists the folder: `files` is the number of session files
   in the sessions folder (those past MAX_FILES too), `digest` the SHA-256, in lowercase hex, of
-  the names of the MAX_FILES session files that are read, in sorted order, each with its size.
-  A size comes from `lstat` (a symlink is not followed) and a file that cannot be stat'ed has a
-  fixed marker instead. No time and nothing inside a file enters the row. A reader compares it
-  with the folder to find files that the index has not read, whatever their times.
+  the names of the MAX_FILES session files that are read, in sorted order, each with its size
+  and its permission bits. Both come from `lstat` (a symlink is not followed) and a file that
+  cannot be stat'ed has a fixed marker instead. No time and nothing inside a file enters the row.
+  A reader compares it with the folder to find files that the index has not read, whatever their
+  times; a file replaced, under its old time, by other content of the same name, size and
+  permission bits is not found that way.
 
 A timestamp (`started`, `ended`, `last_event`, `calls.t`, `first_seen`, `last_seen`) is stored
 only in the recorder's format (`YYYY-MM-DDTHH:MM:SS.mmmZ`), else NULL, so that it compares and
@@ -820,36 +822,43 @@ def _session_files(directory: Path) -> tuple[list[str], int]:
     return chosen, total - len(chosen)
 
 
-def _digest(entries: Iterable[tuple[str, int | None]]) -> str:
-    """The SHA-256, in hex, of names and sizes in the order given. A name is its bytes from
-    `os.fsencode` after their length; a size is a flag byte and eight bytes, or the flag alone
-    for the marker (None), so no two lists give the same bytes."""
+def _digest(entries: Iterable[tuple[str, tuple[int, int] | None]]) -> str:
+    """The SHA-256, in hex, of names, each with its size and permission bits, in the order given.
+    A name is its bytes from `os.fsencode` after their length; a size and its bits are a flag
+    byte, eight bytes and four bytes, or the flag alone for the marker (None), so no two lists
+    give the same bytes."""
     digest = hashlib.sha256()
-    for name, size in entries:
+    for name, measured in entries:
         encoded = os.fsencode(name)
         digest.update(len(encoded).to_bytes(8, "big"))
         digest.update(encoded)
-        digest.update(b"\x00" if size is None else b"\x01" + size.to_bytes(8, "big"))
+        if measured is None:
+            digest.update(b"\x00")
+        else:
+            size, bits = measured
+            digest.update(b"\x01" + size.to_bytes(8, "big") + bits.to_bytes(4, "big"))
     return digest.hexdigest()
 
 
-def _size(path: Path) -> int | None:
+def _measured(path: Path) -> tuple[int, int] | None:
+    """The size and permission bits of a file by `lstat`; None when it cannot be stat'ed."""
     try:
-        return os.lstat(path).st_size
+        found = os.lstat(path)
     except OSError:
         return None
+    return found.st_size, stat.S_IMODE(found.st_mode)
 
 
 def _built_from(directory: Path, names: list[str], over: int) -> tuple[int, str]:
     sessions = directory / "sessions"
-    return len(names) + over, _digest((name, _size(sessions / name)) for name in names)
+    return len(names) + over, _digest((name, _measured(sessions / name)) for name in names)
 
 
 def built_from(directory: Path) -> tuple[int, str]:
     """The row of the table `built_from` for the sessions folder of `directory` as it is now:
-    how many session files it holds and the digest of the names and sizes of those the index
-    reads. No sessions folder is a folder with no file. Raises `OSError` when the folder cannot
-    be listed."""
+    how many session files it holds and the digest of the names, sizes and permission bits of
+    those the index reads. No sessions folder is a folder with no file. Raises `OSError` when
+    the folder cannot be listed."""
     directory = Path(directory)
     return _built_from(directory, *_session_files(directory))
 

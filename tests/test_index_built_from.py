@@ -11,7 +11,7 @@ from index_sessions import dump
 from report_sessions import shop_sessions
 
 import vetlayer.index as index_module
-from vetlayer.index import TABLE_NAMES, built_from, open_index, reindex
+from vetlayer.index import TABLE_NAMES, built_from, is_session_file, open_index, reindex
 
 
 def files(directory, **contents):
@@ -85,28 +85,68 @@ def test_the_order_of_listing_does_not_matter(tmp_path, monkeypatch):
 
 def test_the_encoding_cannot_confuse_two_sets_of_names_and_sizes():
     digest = index_module._digest
+
+    def sized(*entries):
+        return digest([(name, None if size is None else (size, 0o600)) for name, size in entries])
+
     # Written one after the other without a length, these two are the same bytes.
-    assert digest([("a.jsonl", 1), ("1b.jsonl", 2)]) != digest([("a.jsonl", 11), ("b.jsonl", 2)])
-    assert digest([("ab.jsonl", 1)]) != digest([("a", 1), ("b.jsonl", 1)])
-    assert digest([("a.jsonl", None)]) != digest([("a.jsonl", 0)])
-    # Without the length of a name, a name that holds the bytes of a size reads as two entries.
+    assert sized(("a.jsonl", 1), ("1b.jsonl", 2)) != sized(("a.jsonl", 11), ("b.jsonl", 2))
+    assert sized(("ab.jsonl", 1)) != sized(("a", 1), ("b.jsonl", 1))
+    assert sized(("a.jsonl", None)) != sized(("a.jsonl", 0))
+    assert sized() != sized(("a.jsonl", None))
+    # Without the length of a name, a name that holds the bytes of a size and of permission bits
+    # reads as two entries.
     size = int.from_bytes(b"\x01" * 8, "big")
-    joined = "x" + "\x01" * 9 + "y"
-    assert digest([("x", size), ("y", None)]) != digest([(joined, None)])
-    assert digest([]) != digest([("a.jsonl", None)])
+    bits = int.from_bytes(b"\x01" * 4, "big")
+    joined = "x" + "\x01" * 13 + "y"
+    assert digest([("x", (size, bits)), ("y", None)]) != digest([(joined, None)])
+    assert digest([("a.jsonl", (1, 0o600))]) != digest([("a.jsonl", (1, 0o644))])
+
+
+@pytest.mark.parametrize(
+    ("name", "one"),
+    [
+        ("s_1.jsonl", True),
+        (".x.jsonl", True),
+        ("x.jsonl", True),
+        ("ajsonl", False),
+        (".jsonl", False),
+        ("x.jsonl.tmp", False),
+        ("x.JSONL", False),
+    ],
+)
+def test_what_a_session_file_is_by_its_name(name, one):
+    assert is_session_file(name) is one
+
+
+def test_the_permission_bits_change_the_digest_and_a_copy_keeps_them(tmp_path):
+    directory = files(tmp_path / "a", s="one")
+    path = directory / "sessions" / "s.jsonl"
+    path.chmod(0o600)
+    private = built_from(directory)
+    path.chmod(0o644)
+    assert built_from(directory)[1] != private[1]
+    path.chmod(0o600)
+    assert built_from(directory) == private
+    shutil.copytree(directory, tmp_path / "copy")
+    assert built_from(tmp_path / "copy") == private
 
 
 def test_a_name_that_cannot_be_encoded_as_utf8_has_a_digest(tmp_path):
     name = "s_\udcff.jsonl"
-    assert len(index_module._digest([(name, 3)])) == 64
-    assert index_module._digest([(name, 3)]) != index_module._digest([("s_\ufffd.jsonl", 3)])
+    assert len(index_module._digest([(name, (3, 0o600))])) == 64
+    assert index_module._digest([(name, (3, 0o600))]) != index_module._digest(
+        [("s_\ufffd.jsonl", (3, 0o600))]
+    )
     (tmp_path / "sessions").mkdir()
     try:
-        with open(os.fsencode(tmp_path / "sessions") + b"/" + os.fsencode(name), "wb") as made:
+        path = os.fsencode(tmp_path / "sessions") + b"/" + os.fsencode(name)
+        with open(path, "wb") as made:
             made.write(b"abc")
+        os.chmod(path, 0o600)
     except OSError:
         pytest.skip("this file system takes no such name")
-    assert built_from(tmp_path) == (1, index_module._digest([(name, 3)]))
+    assert built_from(tmp_path) == (1, index_module._digest([(name, (3, 0o600))]))
 
 
 def test_a_symlink_is_not_followed(tmp_path):
@@ -134,7 +174,8 @@ def test_a_file_that_vanishes_after_the_listing_has_the_marker(tmp_path, monkeyp
     monkeypatch.setattr(index_module.os, "lstat", vanished)
     count, digest = built_from(directory)
     assert count == 2 and digest != present[1]
-    assert digest == index_module._digest([("a.jsonl", 1), ("b.jsonl", None)])
+    mode = (directory / "sessions" / "a.jsonl").lstat().st_mode & 0o7777
+    assert digest == index_module._digest([("a.jsonl", (1, mode)), ("b.jsonl", None)])
 
 
 def test_files_past_the_cap_change_the_count_and_not_the_digest(tmp_path, monkeypatch):
