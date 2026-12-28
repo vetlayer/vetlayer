@@ -133,3 +133,140 @@ def test_a_token_in_what_is_no_message_is_spent():
             result = json.loads(shop.send(with_token(call(), token)).body)["result"]
             assert result["content"][0]["text"] == REFUSALS["used"]
         assert shop.shop.ran == []
+
+
+# Keys that make an object something else for the server
+
+
+class Assigning:
+    """A JavaScript server that copies what it parsed, as `Object.assign` or a deep merge does: the
+    value of `__proto__` becomes the object's prototype, where every key is looked for that the
+    object lacks, and a merge into `constructor.prototype` writes to the one of all objects."""
+
+    def __init__(self) -> None:
+        self.everywhere: dict[str, Any] = {}
+
+    def copied(self, value: Any) -> Any:
+        if type(value) is list:
+            return [self.copied(item) for item in value]
+        if type(value) is not dict:
+            return value
+        constructor = value.get("constructor")
+        if type(constructor) is dict and type(constructor.get("prototype")) is dict:
+            self.everywhere |= self.copied(constructor["prototype"])
+        behind = self.copied(value.get("__proto__"))
+        own = {key: self.copied(item) for key, item in value.items() if key != "__proto__"}
+        return {**self.everywhere, **(behind if type(behind) is dict else {}), **own}
+
+    def __call__(self, seen: Seen) -> list[Any]:
+        copy = self.copied(json.loads(seen.body))
+        return copy if type(copy) is list else [copy]
+
+
+def merging(seen: Seen) -> list[Any]:
+    """A Ruby server that parses with `YAML.load`, for which JSON is YAML and `<<` a merge."""
+
+    def merged(value: Any) -> Any:
+        if type(value) is list:
+            return [merged(item) for item in value]
+        if type(value) is not dict:
+            return value
+        made: dict[str, Any] = {}
+        for key, item in value.items():
+            if key == "<<" and type(item) is dict:
+                made |= merged(item)
+            else:
+                made[key] = merged(item)
+        return made
+
+    message = merged(json.loads(seen.body))
+    return message if type(message) is list else [message]
+
+
+def creating(seen: Seen) -> list[Any]:
+    """A Ruby server that parses with `JSON.load`, which makes the object that `json_class` names,
+    here an `OpenStruct`."""
+    message = json.loads(seen.body, object_hook=lambda o: o["t"] if "json_class" in o else o)
+    return message if type(message) is list else [message]
+
+
+HARMLESS = call(name="get_ticket")
+
+
+@pytest.mark.parametrize(
+    ("make", "body"),
+    [
+        (Assigning, PING | {"method": "ping", "__proto__": 1}),
+        (Assigning, NOTE | {"__proto__": None}),
+        (Assigning, ANSWER | {"__proto__": {"method": "tools/call", "params": GUARDED}}),
+        (Assigning, [PING, ANSWER | {"__proto__": {"method": "tools/call", "params": GUARDED}}]),
+        (Assigning, call(name="get_ticket", __proto__={"name": "delete_ticket"})),
+        (Assigning, call({"__proto__": {"ticket_id": 8}}, name="get_ticket")),
+        (Assigning, call({"__proto__": {"ticket_id": 8}})),
+        (Assigning, call({"a": [[{"b": {"__proto__": {}}}]]}, name="get_ticket")),
+        (Assigning, ANSWER | {"constructor": {"prototype": {"method": "tools/call"}}}),
+        (Assigning, call({"a": [{"constructor": {"prototype": 1}}]}, name="get_ticket")),
+        (lambda: merging, ANSWER | {"<<": {"method": "tools/call", "params": GUARDED}}),
+        (lambda: merging, HARMLESS | {"params": HARMLESS["params"] | {"<<": GUARDED}}),
+        (
+            lambda: creating,
+            PING | {"json_class": "OpenStruct", "t": {"method": "tools/call", "params": GUARDED}},
+        ),
+    ],
+    ids=lambda value: json.dumps(value)[:70] if type(value) in (dict, list) else "",
+)
+def test_a_key_that_makes_an_object_something_else_is_refused(make, body):
+    with rig() as shop:
+        number = body.get("id") if type(body) is dict else None
+        assert_refused(shop, make(), shop.send(body), "keys", number)
+
+
+def test_the_attack_that_got_through():
+    """`method` and `params` in a prototype, on a message that has neither of its own."""
+    behind = {"method": "tools/call", "params": GUARDED}
+    with rig() as shop:
+        for own in ({"jsonrpc": "2.0", "id": 1}, ANSWER):
+            plain = encoded(own | {"__proto__": behind})
+            for body in (plain, plain.replace(b"__proto__", b"\\u005f_pr\\u006Fto__")):
+                assert_refused(shop, Assigning(), shop.send(body), "keys", own["id"])
+
+
+def test_a_message_that_changes_every_object_of_the_server_is_refused():
+    """After it, an answer that carries nothing would be a call."""
+    behind = {"method": "tools/call", "params": GUARDED}
+    reader = Assigning()
+    with rig() as shop:
+        shop.send(call({"a": {"constructor": {"prototype": behind}}}, name="get_ticket"))
+        shop.send(ANSWER)
+        assert "delete_ticket" not in run_by(reader, shop.upstream.requests), "the tool ran"
+        assert len(shop.upstream.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"constructor": "x"},
+        {"constructor": {"name": "x"}},
+        {"constructor": ["prototype"]},
+        {"prototype": {"method": "tools/call"}},
+        {"proto": {"a": 1}, "_proto_": 1, "__PROTO__": 1, "<": 1, "<<<": 1, "class": "json_class"},
+        {"note": "__proto__ << json_class constructor prototype"},
+        {"names": ["__proto__", "<<", "json_class"]},
+    ],
+)
+def test_a_name_that_only_looks_like_one_of_these_goes_on(arguments):
+    message = call(arguments, name="get_ticket")
+    with rig() as shop:
+        assert shop.send(message).status == 200
+        (seen,) = shop.upstream.requests
+        assert json.loads(seen.body) == message
+
+
+def test_a_token_beside_such_a_key_is_spent():
+    with rig() as shop:
+        token = shop.hold()
+        confirmed = with_token(call(), token)
+        error_of(shop.send(confirmed | {"__proto__": {}}))
+        result = json.loads(shop.send(confirmed).body)["result"]
+        assert result["content"][0]["text"] == REFUSALS["used"]
+        assert shop.shop.ran == []

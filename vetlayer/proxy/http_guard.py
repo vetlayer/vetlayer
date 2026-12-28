@@ -131,6 +131,9 @@ SENTENCES: Final = {
     "message": _NOTHING + "The body has to be one JSON-RPC message, or a list of them that is not "
     "empty: a request or a notification, which has a method, or an answer, which has an id and "
     "either a result or an error.",
+    "keys": _NOTHING + "This message has a key that some servers do not read as a name but as a "
+    "change to the object it is in: __proto__, <<, json_class, or constructor with a prototype in "
+    "it. Send it without that key.",
     "values": _NOTHING + "This message has too many values: a list or an object in it may hold "
     "many, but together they may be about 200000.",
     "headers": _NOTHING + "A header that repeats a part of the message does not fit it: "
@@ -357,6 +360,30 @@ def _routing_fits(headers: Headers, message: object) -> bool:
         value = params.get(key) if type(params) is dict else None
         return type(value) is str and decode_header_value(names[0].decode("latin-1")) == value
     return True
+
+
+# Keys that are no names for some servers. Copied with `Object.assign` or a merge in JavaScript,
+# `__proto__` becomes what the object inherits from; `YAML.load` of Ruby, for which JSON is YAML,
+# merges `<<`; its `JSON.load` makes the object that `json_class` names.
+_CHANGING = frozenset({"__proto__", "<<", "json_class"})
+
+
+def _changes_objects(message: object) -> bool:
+    """Some object of the message, at any depth, has a key of `_CHANGING`, or `constructor` with a
+    `prototype` in it, through which a merge in JavaScript writes to every object there is."""
+    stack = [message]
+    while stack:
+        item = stack.pop()
+        if type(item) is list:
+            stack.extend(item)
+        elif type(item) is dict:
+            constructor = item.get("constructor")
+            if not _CHANGING.isdisjoint(item) or (
+                type(constructor) is dict and "prototype" in constructor
+            ):
+                return True
+            stack.extend(item.values())
+    return False
 
 
 def _is_message(item: object) -> bool:
@@ -834,6 +861,8 @@ class HttpGuard:
         message = parse_message(body, line=False)
         if _names(message) > self.limits.names:
             return _error(None, INVALID_REQUEST, SENTENCES["names"])
+        if _changes_objects(message):
+            return self._unclear(message, caller, "keys")
         if not _routing_fits(headers, message):
             return self._mismatch(message, caller)
         tool = _guarded_tool(self.config, message)
@@ -855,6 +884,12 @@ class HttpGuard:
         if decision.guard != "held":
             return self._refused(decision)
         return _Unasked(message, tool, *_question(message), len(body))
+
+    def _unclear(self, message: object, caller: _Caller | None, sentence: str) -> Reply:
+        """For a request in which some server could read another message."""
+        if caller is not None:
+            caller.spend(message)
+        return _error(message, INVALID_REQUEST, SENTENCES[sentence])
 
     def _mismatch(self, message: object, caller: _Caller | None) -> Reply:
         if caller is not None:
