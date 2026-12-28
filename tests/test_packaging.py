@@ -4,6 +4,7 @@ import ast
 import re
 import sys
 import tomllib
+from importlib.metadata import requires
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,9 +54,23 @@ def _imported_third_party() -> set[str]:
     return third_party
 
 
+# The web server of `vetlayer proxy` over HTTP. It is not declared, because `mcp` requires it.
+_COMES_WITH_MCP = {"uvicorn"}
+
+
 def test_third_party_imports_are_declared():
-    declared = set(_requirements())
+    declared = set(_requirements()) | _COMES_WITH_MCP
     assert {m.replace("_", "-") for m in _imported_third_party()} <= declared
+
+
+def test_what_comes_with_mcp_is_required_by_it_on_every_system_the_proxy_runs_on():
+    lines = [line.partition(";") for line in requires("mcp") or []]
+    found = {
+        re.split(r"[^A-Za-z0-9._-]", line)[0]: marker.strip().replace('"', "'")
+        for line, _, marker in lines
+    }
+    for name in _COMES_WITH_MCP:
+        assert name in found and found[name] in ("", "sys_platform != 'emscripten'")
 
 
 def test_every_declared_dependency_is_imported():
