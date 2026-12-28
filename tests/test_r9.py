@@ -246,7 +246,7 @@ def r9_clean() -> Surface:
     return load_file(FIXTURES / "r9" / "clean.json")
 
 
-def test_judgement_confirm_order_is_not_flagged():
+def test_judgment_confirm_order_is_not_flagged():
     surf = r9_clean()
     by_name = {t.name: t for t in surf.tools}
     assert "confirm_order" in by_name
@@ -255,7 +255,7 @@ def test_judgement_confirm_order_is_not_flagged():
     assert "confirm_order" not in flagged(surf)
 
 
-def test_judgement_boolean_confirm_parameter_counts():
+def test_judgment_boolean_confirm_parameter_counts():
     surf = r9_clean()
     by_name = {t.name: t for t in surf.tools}
     assert by_name["pay_invoice"].input_schema["properties"]["confirm"]["type"] == "boolean"
@@ -263,7 +263,7 @@ def test_judgement_boolean_confirm_parameter_counts():
     assert flagged(without(surf, drop_property=("confirm", {"pay_invoice"}))) == ["pay_invoice"]
 
 
-def test_judgement_one_general_confirm_tool_clears_every_write():
+def test_judgment_one_general_confirm_tool_clears_every_write():
     stripped = []
     for t in r9_clean().tools:
         if is_protocol_tool(t.name):

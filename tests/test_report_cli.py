@@ -43,7 +43,7 @@ def report(directory, *args):
     return invoke("report", "--dir", str(directory), *args)
 
 
-def normalised(stdout, folder):
+def normalized(stdout, folder):
     """The JSON with the folder and the recorder's random session ids replaced by placeholders."""
     stdout = stdout.replace(json.dumps(str((folder / "sessions").resolve())), '"<directory>"')
     for number, row in enumerate(json.loads(stdout)["pairing"]["stopped"], 1):
@@ -60,7 +60,7 @@ def test_the_text_report_matches_its_golden_byte_for_byte(shop):
 def test_the_json_report_matches_its_golden_byte_for_byte(shop):
     result = report(shop, "--json")
     assert result.exit_code == 0 and result.stderr == ""
-    assert normalised(result.stdout, shop) == (GOLDEN / "expected.json").read_text()
+    assert normalized(result.stdout, shop) == (GOLDEN / "expected.json").read_text()
 
 
 def test_the_windowed_text_report_matches_its_golden(shop):

@@ -96,7 +96,7 @@ If the child closes its stdin but keeps running, a write to it fails. The proxy 
 its own descriptor `client_in`, so the client gets the same broken pipe it would get on a
 direct connection; the child's output is still relayed and the session ends by the rules
 above. This is the one case in which `relay_stdio` closes `client_in`; the thread that polls
-it closes it, and client EOF cannot be observed afterwards.
+it closes it, and client EOF cannot be observed afterward.
 
 With the guard on (`relay_stdio` given a `GuardConfig`), one `vetlayer.guard.Guard` is made
 for the session and both directions are relayed in lines, cut on `\\n` only. A `tools/call`
@@ -125,10 +125,10 @@ when the session starts.
   a JSON-RPC error with the code -32600 for a request of another method); to the client, a
   tool list the guard extended.
   The first two are the bytes of `Decision.line`, which the guard made once, from the values
-  it checked; the proxy writes them as they are and neither reads nor serialises the
-  decision's message. The third the proxy makes itself, with `serialise`, from the message
+  it checked; the proxy writes them as they are and neither reads nor serializes the
+  decision's message. The third the proxy makes itself, with `serialize`, from the message
   `Guard.tool_list_answer` gave it, before it reads anything else. So each of the three is
-  what `serialise` gives for a message: `json.dumps(message, ensure_ascii=True,
+  what `serialize` gives for a message: `json.dumps(message, ensure_ascii=True,
   separators=(",", ":"), allow_nan=False).encode("ascii") + b"\\n"`. The keys stand in the
   order of the parsed message, there is no white space between tokens, a number is written
   from its parsed value and not as the sender spelled it, every character outside ASCII is a
@@ -177,7 +177,7 @@ when the session starts.
   whose schema it can extend safely, and marks a guarded tool whose own schema has a
   parameter that is the token parameter or looks like it: every later call of that tool is
   refused. A changed answer is made of the same parsed values, in dicts and a list the guard
-  made, written by `serialise`; an answer in which no entry changed, one that cannot be read
+  made, written by `serialize`; an answer in which no entry changed, one that cannot be read
   and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
   the rule above: a call of a guarded tool is forwarded only when it is confirmed, whatever
   the tool's schema says and whatever the server answered.
@@ -266,7 +266,7 @@ from typing import Any, Final, Literal
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
-from vetlayer.guard import Decision, FirstToolList, Guard, GuardConfig, serialise
+from vetlayer.guard import Decision, FirstToolList, Guard, GuardConfig, serialize
 from vetlayer.record import (
     Allowlist,
     Recorder,
@@ -1088,7 +1088,7 @@ class _Relay:
 
 def _own_line(decision: Decision) -> bytes:
     """The bytes of a line the proxy writes itself for a decision: the decision's `line`, which
-    the guard made as what `serialise` gives for the decision's message. The message is not
+    the guard made as what `serialize` gives for the decision's message. The message is not
     read. Anything but one line raises `ValueError`: `line` must be exactly `bytes` that end
     in a newline and hold no other."""
     line = decision.line
@@ -1710,7 +1710,7 @@ class _GuardedRelay(_Relay):
     def _server_line(self, line: bytes) -> bytes:
         """What the client gets for one whole line of the server, newline included: the line
         as the server sent it or, for the answer to a remembered `tools/list` that the guard
-        extends, what `serialise` gives for the extended message.
+        extends, what `serialize` gives for the extended message.
 
         No line is parsed while no request is remembered. A dict without a `method` key whose
         id is remembered, by kind and by value, is the answer to that request, whatever else it
@@ -1739,7 +1739,7 @@ class _GuardedRelay(_Relay):
                 changed = self.guard.tool_list_answer(message)
             if changed is None:
                 return line
-            return serialise(changed)
+            return serialize(changed)
         except Exception:
             return line
 

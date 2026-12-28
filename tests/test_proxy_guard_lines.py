@@ -21,7 +21,7 @@ from test_guard import Clock
 from test_proxy_guard_ending import answer_waits
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
-from vetlayer.guard import Decision, Guard, serialise
+from vetlayer.guard import Decision, Guard, serialize
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import NO_KEEP, GuardCounts, Timings
 
@@ -144,8 +144,8 @@ REWRITTEN = (
 )
 
 
-def test_the_rewritten_line_is_what_serialise_gives():
-    assert REWRITTEN == serialise(
+def test_the_rewritten_line_is_what_serialize_gives():
+    assert REWRITTEN == serialize(
         {
             "id": "c-2",
             "params": {
@@ -172,7 +172,7 @@ def test_used_a_token_that_confirmed_a_call_confirms_no_second_one(tmp_path):
     assert outcome.guard == GuardCounts(held=1, confirmed=1, refused=2)
 
 
-def test_a_confirmed_call_arrives_once_as_the_serialised_message_without_its_token(tmp_path):
+def test_a_confirmed_call_arrives_once_as_the_serialized_message_without_its_token(tmp_path):
     with Session(tmp_path, config()) as session:
         session.works(100)
         token = session.held(FIRST, 1)
@@ -203,14 +203,14 @@ def test_the_idempotency_parameter_is_filled_from_the_token_when_configured(tmp_
     with Session(tmp_path, guard) as session:
         token = session.held(line(call("post_tickets", arguments, 1)), 1)
         key = hashlib.sha256(token.encode()).hexdigest()[:32]
-        expected = serialise(call("post_tickets", {**arguments, "idempotency_key": key}, 2))
+        expected = serialize(call("post_tickets", {**arguments, "idempotency_key": key}, 2))
         confirm = line(call("post_tickets", {"confirm_token": token, **arguments}, 2))
         session.passes_rewritten(confirm, expected, stub_line(2, "tools/call"))
         # A tool without the setting gets no such argument.
         other = session.held(line(call("delete_ticket", ARGS, 3)), 3)
         session.passes_rewritten(
             line(call("delete_ticket", {**ARGS, "confirm_token": other}, 4)),
-            serialise(call("delete_ticket", ARGS, 4)),
+            serialize(call("delete_ticket", ARGS, 4)),
             stub_line(4, "tools/call"),
         )
         outcome = session.finish()
@@ -223,7 +223,7 @@ def test_a_rewritten_line_may_be_longer_than_the_clients_and_than_the_cap(tmp_pa
     first = line(call("post_ticket_comments", arguments, 1)).replace(b"\\u00e9", b"\xc3\xa9")
     raw = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"post_ticket_comments",'
     raw += '"arguments":{"comment":"' + "\u00e9" * 300 + '","ticket_id":1,"confirm_token":"%s"}}}'
-    expected = serialise(call("post_ticket_comments", arguments, 2))
+    expected = serialize(call("post_ticket_comments", arguments, 2))
     cap = len((raw % ("t" * 43)).encode())  # a token of the default factory has 43 characters
     monkeypatch.setattr(stdio, "MAX_LINE", cap)
     with Session(tmp_path, config()) as session:
@@ -251,7 +251,7 @@ OTHER_MESSAGES = {
 def test_the_proxys_own_line_is_the_decisions_line_whatever_its_message_holds(
     tmp_path, monkeypatch, what
 ):
-    """A guard stand-in whose decisions carry a line that is not what `serialise` gives for
+    """A guard stand-in whose decisions carry a line that is not what `serialize` gives for
     their message: each side gets the line, byte for byte."""
     to_upstream, to_client = OTHER_MESSAGES[what]
     decisions = iter(

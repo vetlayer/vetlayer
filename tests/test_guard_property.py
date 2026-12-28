@@ -30,7 +30,7 @@ answers the client received. Its rules:
   other keys of `params` (`_meta` aside, which is free), before its expiry, never presented
   before, not pushed out by 32 newer ones; and the upstream got
   exactly the client's message without the token (an idempotency value filled in aside), in the
-  stated serialisation;
+  stated serialization;
 - a token was presented before when any earlier line that a strict reader read carried it as
   the token argument of a message, or of a message at the top of a batch, whatever that
   message was and whatever became of it: under `params`, then `arguments`, then the token
@@ -70,7 +70,7 @@ from typing import Any
 import pytest
 from test_record_property import PIECES
 
-from vetlayer.guard import CAUSES, REFUSALS, Decision, Guard, GuardConfig, serialise
+from vetlayer.guard import CAUSES, REFUSALS, Decision, Guard, GuardConfig, serialize
 
 
 def seeds_from_environment(default: range) -> range:
@@ -1730,7 +1730,7 @@ class Client:
         rng = self.rng
         roll = rng.random()
         if roll < 0.5:
-            return rng.choice(["open", "flat tyre", "", "x", "caf\u00e9", "{0.__class__}"])
+            return rng.choice(["open", "flat tire", "", "x", "caf\u00e9", "{0.__class__}"])
         if roll < 0.9:
             return "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 2)))
         return "w" * rng.randint(150, 400)
@@ -2575,7 +2575,7 @@ def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
             if decision.kind in ("forward", "drop"):
                 assert decision.message is None and decision.line is None
             else:
-                assert decision.line == serialise(decision.message)  # type: ignore[arg-type]
+                assert decision.line == serialize(decision.message)  # type: ignore[arg-type]
             if step.answer is not None:
                 text = answer_text(step.answer) or error_text(step.answer)
                 assert text is not None

@@ -116,7 +116,7 @@ def test_a_call_without_headers_sends_none_of_them(bikeshop):
 
 # (mode, fragments the message must contain). The last three messages are fixed text that does
 # not name the server.
-UNLABELLED = {"rpc-error", "invalid-result", "endless"}
+UNLABELED = {"rpc-error", "invalid-result", "endless"}
 FAILURES = [
     ("401", ["HTTP 401", '--header "Name: value"']),
     ("403", ["HTTP 403", '--header "Name: value"']),
@@ -170,7 +170,7 @@ def test_every_failure_is_one_clean_line(mode, fragments):
     assert 0 < len(message) <= 300
     for text in [*MARKERS, *HEADER_NAMES, REFLECTED, "other.invalid", "Location"]:
         assert text.lower() not in message.lower()
-    assert (origin in message) == (mode not in UNLABELLED)
+    assert (origin in message) == (mode not in UNLABELED)
     assert "127.0.0.1" not in message.replace(origin, "")
     assert "/mcp" not in message
     for fragment in fragments:

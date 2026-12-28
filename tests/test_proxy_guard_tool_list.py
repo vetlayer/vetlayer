@@ -19,7 +19,7 @@ from guard_proxy_support import (
 from proxy_support import wait_until
 from test_guard_tool_list import LEFT, A, B
 
-from vetlayer.guard import Guard, serialise
+from vetlayer.guard import Guard, serialize
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import GuardCounts
 
@@ -65,7 +65,7 @@ def extended(message: dict) -> bytes:
             entry["description"] = (
                 entry["description"] + " " if "description" in entry else ""
             ) + B
-    return serialise(changed)
+    return serialize(changed)
 
 
 def as_sent(message: object) -> bytes:

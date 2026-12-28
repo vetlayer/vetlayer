@@ -18,7 +18,7 @@ from test_guard import (
 )
 
 import vetlayer.guard as guard_module
-from vetlayer.guard import GUARDED_TOOL_SENTENCE, TOKEN_PARAM_SENTENCE, Guard, serialise
+from vetlayer.guard import GUARDED_TOOL_SENTENCE, TOKEN_PARAM_SENTENCE, Guard, serialize
 from vetlayer.record import AMBIGUOUS, BLANK
 
 A = "The confirmation token from the proposal for this call. Leave it out on the first call."
@@ -153,7 +153,7 @@ def test_an_answer_the_guard_fails_on_is_left_and_counted(monkeypatch):
     def boom(message):
         raise RuntimeError(MARK)
 
-    monkeypatch.setattr(guard_module, "serialise", boom)
+    monkeypatch.setattr(guard_module, "serialize", boom)
     made = make()
     assert made.tool_list_answer(answer([copy.deepcopy(DELETE)])) is None
     assert counts(made) == (0, 0, 1)
@@ -480,11 +480,11 @@ def test_the_counts_add_up_over_the_answers_of_a_session():
     assert counts(made) == (3, 1, 1)
 
 
-def test_an_extended_answer_is_one_that_serialise_writes():
+def test_an_extended_answer_is_one_that_serialize_writes():
     made = make()
     entry = tool("delete_ticket", schema(note={"default": "caf\u00e9", "maximum": 1.10}))
     result = made.tool_list_answer(answer([entry]))
-    line = serialise(result)
+    line = serialize(result)
     assert line.endswith(b"\n") and line.count(b"\n") == 1
     assert json.loads(line) == result
     assert b"caf\\u00e9" in line and b"1.1}" in line

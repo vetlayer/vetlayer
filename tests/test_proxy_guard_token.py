@@ -1,7 +1,7 @@
 """A confirmation token is in the held answer and nowhere else the proxy writes.
 
 One session holds calls, confirms one and gets every refusal, each with a token whose text the
-test chose; afterwards no file of the recording directory, the index included, and nothing on
+test chose; afterward no file of the recording directory, the index included, and nothing on
 stderr or in an exception holds a token, plain or encoded.
 """
 
@@ -15,7 +15,7 @@ from guard_proxy_support import Session, call, config, line, stub_line
 from test_guard import MARK, Clock
 
 import vetlayer.guard as guard_module
-from vetlayer.guard import Guard, serialise
+from vetlayer.guard import Guard, serialize
 from vetlayer.index import reindex
 from vetlayer.proxy.stdio import DIAGNOSTICS, GuardCounts
 
@@ -107,7 +107,7 @@ def test_no_token_reaches_a_file_the_index_stderr_or_an_exception(tmp_path, monk
         # Held, confirmed, used.
         token = hold(1)
         key = guard_module.hashlib.sha256(token.encode()).hexdigest()[:32]
-        rewritten = serialise(call("delete_ticket", {**ARGS, "idempotency_key": key}, 2))
+        rewritten = serialize(call("delete_ticket", {**ARGS, "idempotency_key": key}, 2))
         session.passes_rewritten(
             confirming("delete_ticket", ARGS, token, 2), rewritten, stub_line(2, "tools/call")
         )

@@ -80,7 +80,7 @@ def step_of(result, rule_id: str):
 # ---------------------------------------------------------------- the catalog
 
 
-def test_the_catalogue_is_fourteen_rules_in_four_groups_in_order():
+def test_the_catalog_is_fourteen_rules_in_four_groups_in_order():
     result = summarize(rep([], []))
     assert [g.title for g in result.groups] == [
         "The surface",
@@ -151,7 +151,7 @@ def test_a_finding_for_a_rule_that_needs_a_session_gives_that_rule_a_result():
     assert by_id(result, "R8").where == "1 tool"
 
 
-def test_a_finding_for_a_rule_outside_the_catalogue_has_no_tile_and_is_not_lost():
+def test_a_finding_for_a_rule_outside_the_catalog_has_no_tile_and_is_not_lost():
     result = summarize(rep(["a"], [fnd("R99", "warning", "a", seen="odd thing")]))
     assert all(r.id != "R99" for g in result.groups for r in g.rules)
     assert sum(len(g.rules) for g in result.groups) == 14
@@ -446,7 +446,7 @@ def test_the_fallback_step_sentence_is_the_first_findings_seen_as_a_sentence():
     assert result.lead == "Start with R99."
 
 
-def test_a_finding_for_r8_is_a_step_with_the_catalogue_title_and_the_fallback_wording():
+def test_a_finding_for_r8_is_a_step_with_the_catalog_title_and_the_fallback_wording():
     result = summarize(rep(["a"], [fnd("R8", "critical", "a", seen="an error says nothing")]))
     [step] = result.steps
     assert step.heading == "Errors are instructions"

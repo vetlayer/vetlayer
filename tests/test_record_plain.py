@@ -408,7 +408,7 @@ def test_an_unknown_extra_key_in_tools_call_params_keeps_pairing(tmp_path, key):
     assert session.last()["pairing_stopped"]["client"] is None
 
 
-def test_the_normalisation_is_one_definition():
+def test_the_normalization_is_one_definition():
     assert record.fold("NA-me\u200b ") == "name"
     assert record.fold("\uff4e\uff41\uff4d\uff45") == "name"
     assert record.fold("_Meta") == "_meta"

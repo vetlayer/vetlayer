@@ -224,7 +224,7 @@ def test_a_url_here_cannot_carry_userinfo_a_query_or_a_fragment(tmp_path, url):
         "HTTPS://a.example/mcp",
     ],
 )
-def test_duplicates_are_found_after_normalising_scheme_host_and_default_port(tmp_path, second):
+def test_duplicates_are_found_after_normalizing_scheme_host_and_default_port(tmp_path, second):
     text = two("https://a.example/mcp", second)
     message = refused(tmp_path, text)
     assert "Entries 1 and 2" in message

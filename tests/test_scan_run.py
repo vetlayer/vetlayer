@@ -102,13 +102,13 @@ def shops():
         server.stop()
 
 
-def fake_read_url(monkeypatch, behaviour):
-    """Replace the network step: `behaviour(url, calls)` returns a Surface or raises."""
+def fake_read_url(monkeypatch, behavior):
+    """Replace the network step: `behavior(url, calls)` returns a Surface or raises."""
     calls: list[tuple[str, list[tuple[str, str]]]] = []
 
     async def fake(url, *, headers=(), timeout_s=30.0):
         calls.append((url, list(headers)))
-        return await behaviour(url, len(calls))
+        return await behavior(url, len(calls))
 
     monkeypatch.setattr(scan_module, "read_url", fake)
     return calls
@@ -261,12 +261,12 @@ def test_the_exception_text_of_an_unexpected_failure_is_not_recorded(monkeypatch
 
 
 def test_an_unexpected_failure_does_not_stop_the_scan(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         if "bad" in url:
             raise ValueError(TOKEN_MARK)
         return one_tool_surface()
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     results = go(
         entries_for(
             "https://good1.example/mcp", "https://bad.example/mcp", "https://good2.example/mcp"
@@ -748,10 +748,10 @@ def test_the_directory_column_is_the_name_that_told_two_entries_apart(tmp_path):
 
 
 def test_names_that_start_like_formulas_are_written_with_a_quote(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         raise SurfaceError("fixed")
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     names = ["=HYPERLINK(1)", "+1", "-1", "@A1", "two\nlines", "fine"]
     entries = [Entry(n, name, f"https://h{n}.example/mcp") for n, name in enumerate(names, 1)]
     go(entries, tmp_path)
@@ -765,10 +765,10 @@ def test_names_that_start_like_formulas_are_written_with_a_quote(monkeypatch, tm
 def test_the_clock_is_read_when_a_servers_result_is_complete(monkeypatch, tmp_path):
     ticks = iter(datetime(2026, 12, 23, 18, 4, s, tzinfo=UTC) for s in range(10, 40))
 
-    async def behaviour(url, call):
+    async def behavior(url, call):
         return one_tool_surface()
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     go(
         entries_for("https://a.example/m", "https://b.example/m"),
         tmp_path,
@@ -790,14 +790,14 @@ def test_the_constants_are_the_documented_ones():
 def test_never_more_than_four_servers_are_in_flight(monkeypatch, tmp_path):
     state = {"now": 0, "peak": 0}
 
-    async def behaviour(url, call):
+    async def behavior(url, call):
         state["now"] += 1
         state["peak"] = max(state["peak"], state["now"])
         await anyio.sleep(0.03)
         state["now"] -= 1
         return one_tool_surface()
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     urls = [f"https://h{n}.example/mcp" for n in range(12)]
     go(entries_for(*urls), tmp_path)
     assert state["peak"] == 4
@@ -805,22 +805,22 @@ def test_never_more_than_four_servers_are_in_flight(monkeypatch, tmp_path):
 
 
 def test_an_unreachable_server_is_tried_twice_then_recorded(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         raise SurfaceError("Could not connect.", kind="unreachable")
 
-    calls = fake_read_url(monkeypatch, behaviour)
+    calls = fake_read_url(monkeypatch, behavior)
     go(entries_for("https://a.example/mcp"), tmp_path)
     assert len(calls) == 2
     assert rows(tmp_path)[0]["status"] == "unreachable"
 
 
 def test_a_server_that_fails_once_then_answers_is_ok(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         if call <= 1:
             raise SurfaceError("Could not connect.", kind="unreachable")
         return one_tool_surface()
 
-    calls = fake_read_url(monkeypatch, behaviour)
+    calls = fake_read_url(monkeypatch, behavior)
     go(entries_for("https://a.example/mcp"), tmp_path)
     assert len(calls) == 2
     [row] = rows(tmp_path)
@@ -837,10 +837,10 @@ def test_a_server_that_fails_once_then_answers_is_ok(monkeypatch, tmp_path):
     ],
 )
 def test_only_an_unreachable_server_is_retried(kind, status, monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         raise SurfaceError("Refused.", kind=kind)
 
-    calls = fake_read_url(monkeypatch, behaviour)
+    calls = fake_read_url(monkeypatch, behavior)
     go(entries_for("https://a.example/mcp"), tmp_path)
     assert len(calls) == 1
     assert rows(tmp_path)[0]["status"] == status
@@ -946,10 +946,10 @@ def test_a_silent_server_gets_one_timeout_and_is_recorded_unreachable(tmp_path):
 
 
 def test_a_timeout_is_tried_once_and_recorded_unreachable(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         raise SurfaceError("No answer.", kind="timeout")
 
-    calls = fake_read_url(monkeypatch, behaviour)
+    calls = fake_read_url(monkeypatch, behavior)
     go(entries_for("https://a.example/mcp"), tmp_path, pause_s=5)
     assert len(calls) == 1
     [row] = rows(tmp_path)
@@ -982,12 +982,12 @@ def test_without_a_timeout_argument_every_attempt_gets_the_documented_one(monkey
 
 
 def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         if call <= 1:
             raise SurfaceError("Could not connect.", kind="unreachable")
         return one_tool_surface()
 
-    calls = fake_read_url(monkeypatch, behaviour)
+    calls = fake_read_url(monkeypatch, behavior)
     go(
         entries_for("https://a.example/mcp", header_env="TOKEN_VAR"),
         tmp_path,
@@ -1000,19 +1000,19 @@ def test_every_attempt_of_a_retried_server_carries_the_user_agent(monkeypatch, t
 
 
 def test_a_directory_is_not_made_for_a_server_that_was_never_ok(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         raise SurfaceError("x", kind="error")
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     go(entries_for("https://a.example/mcp"), tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
 
 
 def test_two_entries_on_one_host_get_two_directories(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         return one_tool_surface()
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     go(entries_for("https://a.example/one", "https://a.example/two"), tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_dir()) == [
         "a.example_one",
@@ -1021,11 +1021,11 @@ def test_two_entries_on_one_host_get_two_directories(monkeypatch, tmp_path):
 
 
 def test_a_result_is_reported_as_each_server_finishes(monkeypatch, tmp_path):
-    async def behaviour(url, call):
+    async def behavior(url, call):
         await anyio.sleep(0.05 if "slow" in url else 0)
         return one_tool_surface()
 
-    fake_read_url(monkeypatch, behaviour)
+    fake_read_url(monkeypatch, behavior)
     seen = []
     go(
         entries_for("https://slow.example/m", "https://fast.example/m"),
@@ -1150,7 +1150,7 @@ def test_a_server_that_is_not_ok_gets_no_saved_list(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["summary.csv"]
 
 
-def test_a_failure_to_serialise_is_an_error_row_and_the_scan_goes_on(tmp_path, monkeypatch):
+def test_a_failure_to_serialize_is_an_error_row_and_the_scan_goes_on(tmp_path, monkeypatch):
     real = scan_module.surface_json
     calls = []
 

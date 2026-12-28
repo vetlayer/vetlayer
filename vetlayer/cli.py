@@ -731,7 +731,7 @@ def proxy(
             raise _refuse("require_guard_in_stdio")
         where = Path(directory[0]) if directory else Path(".vetlayer")
         # The config is read before the upstream is started and before anything is recorded,
-        # and a config the proxy cannot honour stops it even when --stdio is given. A file with
+        # and a config the proxy cannot honor stops it even when --stdio is given. A file with
         # a [guard] table gives `config.guard`, and the relay below then guards the session.
         try:
             config = load_config(where, require_guard=require_guard)

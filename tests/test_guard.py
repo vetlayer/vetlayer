@@ -40,7 +40,7 @@ from vetlayer.guard import (
     fold_shown,
     looks_like,
     names_token_param,
-    serialise,
+    serialize,
 )
 from vetlayer.record import AMBIGUOUS, BLANK
 
@@ -108,7 +108,7 @@ def assert_refused(decision: Decision, cause: str, request_id: object = 1) -> No
     assert decision.guard == "refused"
     assert decision.cause == cause
     assert decision.message == refusal(request_id, cause)
-    assert decision.line == serialise(decision.message)
+    assert decision.line == serialize(decision.message)
 
 
 def error(request_id: object, cause: str) -> dict:
@@ -126,7 +126,7 @@ def assert_refused_with_an_error(decision: Decision, cause: str, request_id: obj
     assert decision.cause == cause
     assert decision.message == error(request_id, cause)
     assert list(decision.message) == ["jsonrpc", "id", "error"]
-    assert decision.line == serialise(decision.message)
+    assert decision.line == serialize(decision.message)
 
 
 def assert_dropped(decision: Decision, cause: str) -> None:
@@ -1242,7 +1242,7 @@ def test_no_character_that_cannot_be_shown_makes_a_name_another_one(place, spot,
     def decided(char: str) -> tuple[Decision, Guard]:
         made = make()
         message = dressed(place, tool, dressing(spot, char))
-        return made.decide_line(serialise(message), 65536), made
+        return made.decide_line(serialize(message), 65536), made
 
     expected, _ = decided("\u200b")
     for code in UNSEEN:
@@ -1260,7 +1260,7 @@ def test_a_token_under_a_key_with_a_character_that_cannot_be_shown_is_spent(plac
         made = make(tokens=tokens)
         hold(made, arguments={"ticket_id": 7})
         message = dressed(place, "delete_ticket", dressing("end", chr(code)))
-        line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+        line = serialize(message).replace(MARK.encode(), tokens.token(0).encode())
         assert_refused(made.decide_line(line, 65536), "lookalike")
         again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
         assert_refused(again, "used", 2)
@@ -1396,9 +1396,9 @@ def test_a_guarded_name_with_a_character_outside_printable_ascii_is_refused(char
     for more in (char, char + "x", char * 2):
         made = make()
         name = SPOTS[spot]("delete_ticket", more)
-        line = serialise(call(name, ARGS))
+        line = serialize(call(name, ARGS))
         assert_refused(made.decide_line(line, 65536), "lookalike")
-        batch = made.decide_line(serialise([call(name, ARGS)]), 65536)
+        batch = made.decide_line(serialize([call(name, ARGS)]), 65536)
         assert (batch.kind, batch.cause) == ("drop", "unreadable")
         assert made.forwarded_calls == 0
 
@@ -1457,7 +1457,7 @@ def test_a_name_of_the_protocol_with_such_a_character_is_a_lookalike(char, place
     dresses = [*(dressing(spot, char) for spot in SPOTS), lambda name: name + char + "x"]
     for dress in (*dresses, lambda _: char, lambda _: "k" * 255 + char):
         made = make()
-        decision = made.decide_line(serialise(dressed(place, "delete_ticket", dress)), 65536)
+        decision = made.decide_line(serialize(dressed(place, "delete_ticket", dress)), 65536)
         assert decision.kind in ("answer", "drop"), place
         assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
         assert made.forwarded_calls == 0
@@ -1471,7 +1471,7 @@ def test_a_token_under_a_key_of_the_protocol_with_such_a_character_is_spent(char
         made = make(tokens=tokens)
         hold(made, arguments={"ticket_id": 7})
         message = dressed(place, "delete_ticket", dress)
-        line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+        line = serialize(message).replace(MARK.encode(), tokens.token(0).encode())
         assert_refused(made.decide_line(line, 65536), "lookalike")
         again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
         assert_refused(again, "used", 2)
@@ -1589,7 +1589,7 @@ def test_a_name_with_a_character_not_known_here_is_taken_for_a_lookalike(place, 
             continue  # known to a later Python
         for dress in (*(dressing(spot, char) for spot in SPOTS), lambda _, char=char: char):
             made = make()
-            decision = made.decide_line(serialise(dressed(place, tool, dress)), 65536)
+            decision = made.decide_line(serialize(dressed(place, tool, dress)), 65536)
             assert decision.kind in ("answer", "drop"), (place, hex(ord(char)))
             assert decision.cause == ("unreadable" if "batch" in place else "lookalike")
             assert made.forwarded_calls == 0
@@ -1601,7 +1601,7 @@ def test_a_token_under_a_key_with_a_character_not_known_here_is_spent(place):
     made = make(tokens=tokens)
     hold(made, arguments={"ticket_id": 7})
     message = dressed(place, "delete_ticket", lambda name: NEWER)
-    line = serialise(message).replace(MARK.encode(), tokens.token(0).encode())
+    line = serialize(message).replace(MARK.encode(), tokens.token(0).encode())
     assert_refused(made.decide_line(line, 65536), "lookalike")
     again = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0)))
     assert_refused(again, "used", 2)
@@ -1655,11 +1655,11 @@ def test_a_name_of_nothing_but_such_characters_is_none_of_the_known_names():
                 call(name, arguments),
                 call("get_tickets", arguments, **{name: 1}),
             ):
-                refused = made.decide_line(serialise(message), 65536)
+                refused = made.decide_line(serialize(message), 65536)
                 assert refused.kind in ("answer", "drop") and refused.guard == "refused"
-            assert_forwarded(made.decide_line(serialise(call("get_tickets", arguments)), 65536))
+            assert_forwarded(made.decide_line(serialize(call("get_tickets", arguments)), 65536))
             assert made.forwarded_calls == 1
-            made.decide_line(serialise(call("delete_ticket", arguments)), 65536)
+            made.decide_line(serialize(call("delete_ticket", arguments)), 65536)
             confirmed = made.decide(confirming("delete_ticket", arguments, tokens.token(0)))
             assert confirmed.kind == "rewrite"
             assert confirmed.message["params"]["arguments"] == arguments
@@ -1859,7 +1859,7 @@ def assert_held(decision: Decision, tool: str, request_id: object, text: str) ->
     assert decision.cause is None
     assert decision.tool == tool
     assert decision.message == held(request_id, text)
-    assert decision.line == serialise(decision.message)
+    assert decision.line == serialize(decision.message)
 
 
 def hold(made: Guard, name: str = "delete_ticket", arguments: object = None, **more) -> Decision:
@@ -1899,8 +1899,8 @@ def test_a_held_call_shows_the_template_of_its_tool():
     decision = made.decide(call("delete_ticket", {"ticket_id": 7, "force": True}))
     shown = 'Delete ticket 7\nfor good.\nArguments not shown above:\n"force": true'
     assert_held(decision, "delete_ticket", 1, held_text(shown, tokens.token(0)))
-    other = made.decide(call("post_tickets", {"title": "flat tyre"}))
-    shown = 'Tool: post_tickets\n"title": "flat tyre"'
+    other = made.decide(call("post_tickets", {"title": "flat tire"}))
+    shown = 'Tool: post_tickets\n"title": "flat tire"'
     assert_held(other, "post_tickets", 1, held_text(shown, tokens.token(1)))
 
 
@@ -2595,7 +2595,7 @@ def test_a_line_no_strict_reader_read_spends_nothing():
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
-    good = serialise(confirming("delete_ticket", ARGS, tokens.token(0)))[:-1]
+    good = serialize(confirming("delete_ticket", ARGS, tokens.token(0)))[:-1]
     assert_dropped(made.decide_line(good + b" " * 300 + b"\n", 300), "unreadable")
     assert_dropped(made.decide_line(good[:-1] + b',"x":1,"x":2}\n', 65536), "unreadable")
     assert_dropped(made.decide_line(good + b" trailing\n", 65536), "unreadable")
@@ -2775,7 +2775,7 @@ def assert_confirmed(decision: Decision, tool: str, message: dict) -> None:
     assert decision.cause is None
     assert decision.tool == tool
     assert decision.message == message
-    assert decision.line == serialise(message)
+    assert decision.line == serialize(message)
 
 
 def test_the_kinds_of_a_decision():
@@ -2790,7 +2790,7 @@ def test_happy_path_a_held_call_is_confirmed_and_forwarded_once_without_its_toke
     assert made.forwarded_calls == 0
     second = made.decide(confirming("delete_ticket", {"ticket_id": 7}, tokens.token(0), 2))
     assert_confirmed(second, "delete_ticket", call("delete_ticket", {"ticket_id": 7}, 2))
-    assert serialise(second.message) == (
+    assert serialize(second.message) == (
         b'{"jsonrpc":"2.0","id":2,"method":"tools/call",'
         b'"params":{"name":"delete_ticket","arguments":{"ticket_id":7}}}\n'
     )
@@ -2825,7 +2825,7 @@ def test_reused_a_token_confirms_one_call():
     assert made.forwarded_calls == 1
 
 
-def test_another_tools_token_confirms_nothing_not_even_its_own_tool_afterwards():
+def test_another_tools_token_confirms_nothing_not_even_its_own_tool_afterward():
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made, "delete_ticket", ARGS)
@@ -3142,7 +3142,7 @@ def test_arguments_stay_in_the_rewritten_call_when_only_the_token_was_in_them():
     for number in range(2):
         decision = made.decide(call("post_tickets", {"confirm_token": tokens.token(number)}, 2))
         assert_confirmed(decision, "post_tickets", call("post_tickets", {}, 2))
-        assert serialise(decision.message) == (
+        assert serialize(decision.message) == (
             b'{"jsonrpc":"2.0","id":2,"method":"tools/call",'
             b'"params":{"name":"post_tickets","arguments":{}}}\n'
         )
@@ -3164,20 +3164,20 @@ def test_numbers_reach_the_upstream_as_the_values_the_proposal_showed():
     arguments = {"a": 1, "b": 1.0, "c": 10**30, "d": -0.0, "e": 1e100, "f": True}
     hold(made, "post_tickets", arguments)
     decision = made.decide(confirming("post_tickets", arguments, tokens.token(0)))
-    assert serialise(decision.message) == (
+    assert serialize(decision.message) == (
         b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"post_tickets",'
         b'"arguments":{"a":1,"b":1.0,"c":1000000000000000000000000000000,"d":-0.0,'
         b'"e":1e+100,"f":true}}}\n'
     )
 
 
-def test_serialise_is_one_line_of_ascii_compact_in_the_order_held():
+def test_serialize_is_one_line_of_ascii_compact_in_the_order_held():
     message = {"b": "caf\u00e9 \u4e2d \U0001f6b2", "a": [1, 2.5, None, True, {"z": 0, "y": ""}]}
-    assert serialise(message) == (
+    assert serialize(message) == (
         b'{"b":"caf\\u00e9 \\u4e2d \\ud83d\\udeb2","a":[1,2.5,null,true,{"z":0,"y":""}]}\n'
     )
     hostile = {"k\n\u2028": 'a\r\nb\u2029\x85\x00\x7f"\\'}
-    line = serialise(hostile)
+    line = serialize(hostile)
     assert line == b'{"k\\n\\u2028":"a\\r\\nb\\u2029\\u0085\\u0000\\u007f\\"\\\\"}\n'
     assert line.count(b"\n") == 1 and b"\r" not in line
     assert all(0x20 <= byte <= 0x7E for byte in line[:-1])
@@ -3185,9 +3185,9 @@ def test_serialise_is_one_line_of_ascii_compact_in_the_order_held():
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
-def test_serialise_refuses_a_number_json_cannot_say(value):
+def test_serialize_refuses_a_number_json_cannot_say(value):
     with pytest.raises(ValueError):
-        serialise({"x": value})
+        serialize({"x": value})
 
 
 def test_a_confirmed_line_is_read_from_bytes_and_written_as_bytes():
@@ -3206,7 +3206,7 @@ def test_a_confirmed_line_is_read_from_bytes_and_written_as_bytes():
     )
     decision = made.decide_line(second, 65536)
     assert decision.kind == "rewrite"
-    assert serialise(decision.message) == (
+    assert serialize(decision.message) == (
         b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_ticket",'
         b'"arguments":{"note":"caf\\u00e9\\u2028","ticket_id":7}}}\n'
     )
@@ -3243,8 +3243,8 @@ def test_the_token_is_in_the_held_answer_and_nowhere_else():
         assert tokens.token(0) not in shown
 
 
-def test_a_rewrite_carries_the_bytes_of_the_one_serialisation_the_guard_made(monkeypatch):
-    """The caller writes `decision.line`. It never serialises `decision.message` again, so a
+def test_a_rewrite_carries_the_bytes_of_the_one_serialization_the_guard_made(monkeypatch):
+    """The caller writes `decision.line`. It never serializes `decision.message` again, so a
     change to the message it parsed cannot change what the upstream gets."""
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -3252,18 +3252,18 @@ def test_a_rewrite_carries_the_bytes_of_the_one_serialisation_the_guard_made(mon
     hold(made, "delete_ticket", copy.deepcopy(arguments))
     message = confirming("delete_ticket", arguments, tokens.token(0))
     message["params"]["_meta"] = {"k": [1]}
-    serialised = []
-    real = guard_module.serialise
+    serialized = []
+    real = guard_module.serialize
 
     def counting(value: dict) -> bytes:
-        serialised.append(value)
+        serialized.append(value)
         return real(value)
 
-    monkeypatch.setattr(guard_module, "serialise", counting)
+    monkeypatch.setattr(guard_module, "serialize", counting)
     decision = made.decide(message)
     monkeypatch.undo()
     assert decision.kind == "rewrite"
-    assert len(serialised) == 1 and serialised[0] is decision.message
+    assert len(serialized) == 1 and serialized[0] is decision.message
     expected = (
         b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_ticket",'
         b'"arguments":{"ticket_id":7,"nested":{"who":"alice"},"list":[1]},"_meta":{"k":[1]}}}\n'
@@ -3276,32 +3276,32 @@ def test_a_rewrite_carries_the_bytes_of_the_one_serialisation_the_guard_made(mon
     message["params"]["_meta"]["k"].append("x")
     message["id"] = 99
     assert decision.line == expected
-    assert serialise(decision.message) != expected  # which is why the caller writes the line
+    assert serialize(decision.message) != expected  # which is why the caller writes the line
 
 
-def test_an_answer_carries_its_line_and_is_serialised_once(monkeypatch):
+def test_an_answer_carries_its_line_and_is_serialized_once(monkeypatch):
     tokens = Tokens()
     made = make(tokens=tokens)
-    serialised = []
-    real = guard_module.serialise
+    serialized = []
+    real = guard_module.serialize
 
     def counting(value: dict) -> bytes:
-        serialised.append(value)
+        serialized.append(value)
         return real(value)
 
-    monkeypatch.setattr(guard_module, "serialise", counting)
+    monkeypatch.setattr(guard_module, "serialize", counting)
     held_decision = made.decide(call("delete_ticket", {"ticket_id": 7}, "r-1"))
     refused = made.decide(confirming("delete_ticket", {"ticket_id": 8}, tokens.token(0)))
     dropped = made.decide(call("delete_ticket", {"ticket_id": 7}, None))
     forwarded = made.decide(call("get_tickets"))
     monkeypatch.undo()
-    assert len(serialised) == 2
-    assert held_decision.line == serialise(held_decision.message)
+    assert len(serialized) == 2
+    assert held_decision.line == serialize(held_decision.message)
     assert held_decision.line.startswith(b'{"jsonrpc":"2.0","id":"r-1","result":{"content":[{')
     assert tokens.token(0).encode() in held_decision.line
     assert held_decision.line.endswith(b'"isError":true,"resultType":"complete"}}\n')
     assert held_decision.line.count(b"\n") == 1
-    assert refused.line == serialise(refusal(2, "other_arguments"))
+    assert refused.line == serialize(refusal(2, "other_arguments"))
     assert dropped.line is None and forwarded.line is None
     for decision in (held_decision, refused):
         assert tokens.token(0) not in repr(decision)
@@ -3349,7 +3349,7 @@ def test_what_is_not_an_exception_leaves_the_guard_and_nothing_was_decided():
     with pytest.raises(Interrupt):
         made.decide(confirming("delete_ticket", ARGS, tokens.token(0)))
     with pytest.raises(Interrupt):
-        made.decide_line(serialise(call("delete_ticket", {"ticket_id": 9})), 65536)
+        made.decide_line(serialize(call("delete_ticket", {"ticket_id": 9})), 65536)
     clock.now = 1000.0
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
@@ -3484,12 +3484,12 @@ def filled(token: str) -> str:
 def test_a_confirmed_call_without_an_idempotency_value_gets_one_made_from_the_token():
     tokens = Tokens()
     made = make(tokens=tokens, idempotency=IDEMPOTENT)
-    hold(made, "post_tickets", {"title": "flat tyre"})
-    sent = {"confirm_token": tokens.token(0), "title": "flat tyre"}
+    hold(made, "post_tickets", {"title": "flat tire"})
+    sent = {"confirm_token": tokens.token(0), "title": "flat tire"}
     decision = made.decide(call("post_tickets", sent, 2))
     key = filled(tokens.token(0))
     assert len(key) == 32 and set(key) <= set("0123456789abcdef")
-    expected = call("post_tickets", {"title": "flat tyre", "idempotency_key": key}, 2)
+    expected = call("post_tickets", {"title": "flat tire", "idempotency_key": key}, 2)
     assert_confirmed(decision, "post_tickets", expected)
     assert list(decision.message["params"]["arguments"]) == ["title", "idempotency_key"]
     assert "idempotency_key" not in sent
@@ -3500,9 +3500,9 @@ def test_two_proposals_for_the_same_call_get_different_idempotency_values():
     made = make(tokens=tokens, idempotency=IDEMPOTENT)
     keys = []
     for number in range(2):
-        hold(made, "post_tickets", {"title": "flat tyre"})
+        hold(made, "post_tickets", {"title": "flat tire"})
         decision = made.decide(
-            confirming("post_tickets", {"title": "flat tyre"}, tokens.token(number))
+            confirming("post_tickets", {"title": "flat tire"}, tokens.token(number))
         )
         keys.append(decision.message["params"]["arguments"]["idempotency_key"])
     assert keys == [filled(tokens.token(0)), filled(tokens.token(1))]
@@ -3521,7 +3521,7 @@ def test_a_tool_without_an_idempotency_parameter_gets_none():
 def test_an_idempotency_value_the_client_sent_is_left_alone_and_is_part_of_what_is_bound(sent):
     tokens = Tokens()
     made = make(tokens=tokens, idempotency=IDEMPOTENT)
-    arguments = {"idempotency_key": sent, "title": "flat tyre"}
+    arguments = {"idempotency_key": sent, "title": "flat tire"}
     held_decision = hold(made, "post_tickets", arguments)
     assert (
         '"idempotency_key": ' + json.dumps(sent, separators=(",", ":"))
@@ -3534,8 +3534,8 @@ def test_an_idempotency_value_the_client_sent_is_left_alone_and_is_part_of_what_
 def test_an_idempotency_value_cannot_be_added_changed_or_dropped_at_the_confirmation():
     tokens = Tokens()
     made = make(tokens=tokens, idempotency=IDEMPOTENT)
-    plain = {"title": "flat tyre"}
-    keyed = {"title": "flat tyre", "idempotency_key": "k1"}
+    plain = {"title": "flat tire"}
+    keyed = {"title": "flat tire", "idempotency_key": "k1"}
     hold(made, "post_tickets", plain)
     added = made.decide(confirming("post_tickets", keyed, tokens.token(0)))
     assert_refused(added, "other_arguments", 2)
@@ -3543,7 +3543,7 @@ def test_an_idempotency_value_cannot_be_added_changed_or_dropped_at_the_confirma
     dropped = made.decide(confirming("post_tickets", plain, tokens.token(1)))
     assert_refused(dropped, "other_arguments", 2)
     hold(made, "post_tickets", keyed)
-    changed = {"title": "flat tyre", "idempotency_key": "k2"}
+    changed = {"title": "flat tire", "idempotency_key": "k2"}
     assert_refused(
         made.decide(confirming("post_tickets", changed, tokens.token(2))), "other_arguments", 2
     )
@@ -3803,7 +3803,7 @@ def every_answer() -> dict[str, Decision]:
     found["lookalike"] = made.decide(call("Delete_Ticket", ARGS))
     found["unreadable"] = made.decide(call("delete_ticket", [7]))
     made.mark_token_param_taken("post_tickets")
-    found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tyre"}))
+    found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tire"}))
 
     clock = Clock()
     tokens = Tokens()
@@ -3839,7 +3839,7 @@ def test_the_result_of_an_answer_ends_with_the_result_type_in_the_message_and_on
     assert list(result) == RESULT_KEYS
     assert result["isError"] is True
     assert type(result["resultType"]) is str and result["resultType"] == "complete"
-    assert decision.line == serialise(decision.message)
+    assert decision.line == serialize(decision.message)
     assert decision.line.endswith(b'"isError":true,"resultType":"complete"}}\n')
     assert decision.line.count(b'"resultType"') == 1
     assert list(json.loads(decision.line)["result"]) == RESULT_KEYS
@@ -4016,7 +4016,7 @@ async def through_the_guard(version: str, method: str, guard: Guard) -> tuple[ob
         async for sent in from_client:
             written = json.loads(sent.message.model_dump_json(by_alias=True, exclude_unset=True))
             assert written["method"] == method
-            decision = guard.decide_line(serialise({**written, "Params": {}}), 1 << 20)
+            decision = guard.decide_line(serialize({**written, "Params": {}}), 1 << 20)
             decisions.append(decision)
             read = sdk.jsonrpc_message_adapter.validate_json(decision.line, by_name=False)
             await to_client.send(SessionMessage(read))

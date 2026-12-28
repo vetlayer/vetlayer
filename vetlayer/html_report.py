@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from vetlayer.report_css import REPORT_CSS
 from vetlayer.rules import DOC_BASE, SEVERITY_ORDER
 from vetlayer.summary import (
-    CATALOGUE_IDS,
+    CATALOG_IDS,
     FIX_LABEL,
     NO_DESCRIPTION,
     R1_MATCHING,
@@ -423,7 +423,7 @@ def _rows(rule: RuleSection) -> str:
         # A row for the whole surface, or two rows for one tool name, is not "a tool" either.
         several = (
             rule.id in _SEVERAL_ROWS_A_TOOL
-            or rule.id not in CATALOGUE_IDS
+            or rule.id not in CATALOG_IDS
             or any(row.whole for row in rest)
             or len({row.tool.plain for row in rest}) < len(rest)
         )
