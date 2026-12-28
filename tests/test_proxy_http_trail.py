@@ -1278,6 +1278,23 @@ def test_losses_that_wait_for_a_recording_are_bounded_and_past_that_every_new_on
         assert at.said()[-2:] == [[*FIRST, ping(1), pong(1)]] * 2
 
 
+def test_losses_of_many_times_that_wait_for_a_recording_are_bounded_too(tmp_path, held):
+    with desk(tmp_path, jobs=4) as at:
+        for time in range(5):
+            held.gate.clear()
+            held.entered.clear()
+            at.ask(message(1), answer(1), caller="mallory")
+            assert held.entered.wait(60)
+            for number in range(3):
+                at.ask(message(2), answer(2), caller=f"{time}-{number}")
+            held.gate.set()
+            at.settle()
+            wait_until(lambda: not at.trail._dropped, what="the losses to be kept")
+        assert len(at.trail._untold) <= 5
+        at.ask(message(3), answer(3), caller="4-2")
+        assert at.said()[-1] == [*FIRST, ping(3), pong(3)]
+
+
 def test_many_refused_requests_that_were_dropped_say_nothing_of_later_recordings(tmp_path, held):
     with desk(tmp_path, jobs=4) as at:
         at.ask(message(1), answer(1), caller="mallory")

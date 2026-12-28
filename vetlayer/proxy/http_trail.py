@@ -786,9 +786,6 @@ class Trail:
         )
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
         self._groups[key] = group
-        if recorder.failed:
-            self._give_up(group)
-            return None
         for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
             self._lose(group, side)
         return self._groups.get(key)
