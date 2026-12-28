@@ -519,7 +519,7 @@ def test_the_single_response_clause_covers_all_three_ways_a_response_goes_unpair
     assert (
         "A response it did not pair is recorded as unpaired. While pairing runs, a single response "
         "is unpaired too when it matches no single outstanding request, or when its result has a "
-        "key that looks like one the recorder reads."
+        "key that looks like one the recorder reads or is too long to be compared."
     ) in section
 
 
@@ -538,7 +538,8 @@ def test_the_meanings_of_id_and_lookalike_say_what_the_recorder_refuses(tmp_path
     ) in text
     assert (
         "lookalike: a client tools/call or initialize request had a key in params or clientInfo "
-        "that looks like one the recorder reads, without being exactly it"
+        "that looks like one the recorder reads, without being exactly it, or is too long to be "
+        "compared"
     ) in text
     assert (
         "other: a cause this version does not know, or a record of pairing in the session end "

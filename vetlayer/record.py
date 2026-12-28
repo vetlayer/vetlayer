@@ -53,19 +53,20 @@ The doors:
    canonical is plain and pairs with nothing. A request beyond MAX_PENDING outstanding ids is
    plain, is written, and is not tracked: it stops pairing with cause `limit`.
 
-   Plain, by nested keys: a client's `tools/call` request has an exact `dict` for `params`
-   (when it has `params`), and no key in `params` that is not `name`, `arguments` or `_meta`
-   but looks like one of them; likewise a client's `initialize` request against
-   `protocolVersion`, `clientInfo` and `capabilities`, and its `clientInfo` against `name` and
-   `version`. Other unknown keys are ignored, so newer protocol fields cost nothing. "Looks
-   like" has one definition, `fold`: NFKC, then upper-casing and case folding, then removal of
-   every character
-   that is not a letter, a digit or an underscore; two keys look alike when their folds are
-   equal. A paired response whose `result` has a key that looks like one that chooses how it
-   is read (`tools` in a `tools/list` result; `serverInfo` with its `name` and `version`,
-   `protocolVersion` and `capabilities` in an `initialize` result; `structuredContent`,
-   `content` and `isError` in a `tools/call` result) is written as an unpaired response with
-   `"unpaired": "ambiguous"` and nothing is registered from it; it does not stop pairing.
+   Plain, by nested keys: a client's `tools/call` request has an exact `dict` for `params` (when
+   it has `params`), and no key in `params` that is not `name`, `arguments` or `_meta` but looks
+   like one of them; likewise a client's `initialize` request against `protocolVersion`,
+   `clientInfo` and `capabilities`, and its `clientInfo` against `name` and `version`. Other
+   unknown keys are ignored, so newer protocol fields cost nothing. "Looks like" has one
+   definition, `fold`: NFKC, then upper-casing and case folding, then removal of every character
+   that is not a letter, a digit or an underscore; two keys look alike when their folds are equal.
+   A key of more than MAX_FOLDED (256) characters is not folded and looks like every key it is
+   compared with, here and in every rule below. A paired response whose `result` has a key that
+   looks like one that chooses how it is read (`tools` in a `tools/list` result; `serverInfo` with
+   its `name` and `version`, `protocolVersion` and `capabilities` in an `initialize` result;
+   `structuredContent`, `content` and `isError` in a `tools/call` result) is written as an
+   unpaired response with `"unpaired": "ambiguous"` and nothing is registered from it; it does not
+   stop pairing.
 
    Two requests outstanding on one id make it ambiguous until both are answered. The pending
    key is the pair of the side and the raw canonical id. After a gap a side's requests are
@@ -149,7 +150,8 @@ The doors:
    carrier is ambiguous, and nothing is read from it, when `params` (or `result`) has a key
    that is not `_meta` but looks like it; when `_meta` is not an exact `dict`; when `_meta`
    has a key that is not exactly an identity key but looks like one; or when the info under it
-   is not an exact `dict` or has a key that looks like `name` or `version` without being it.
+   is not an exact `dict` or has a key that looks like `name` or `version` without being it. A key
+   of more than MAX_FOLDED characters in any of the three looks like all of these.
    Ambiguity closes that side's identity for the session, so it is recorded as absent and a
    later message cannot supply a different one. It does not stop pairing: identity is not used
    to pair a response or to read a tool call. A `_meta` with none of the identity keys and no
@@ -206,13 +208,12 @@ lengths of its content blocks and nothing else of it, and the allowlist does not
 a value of its `structuredContent` or of an error object is a marker whatever the allowlist
 names.
 
-The token parameter. A recorder that is given `token_param`, the name of the argument a
-confirming call carries its token in, applies one more rule to every `tools/call` of the
-client, whatever the tool: a top-level key of the arguments that is the token parameter or
-looks like it (`fold`; a key of more than MAX_FOLDED characters is not folded and is taken for
-a look-alike, as the guard takes it) is never written as a key. It is counted under
-`<redacted:key>` even when the tool declared it, so its value is never looked into and nothing
-under it passes the allowlist, whatever the allowlist holds. `args_hash` is computed over the
+The token parameter. A recorder that is given `token_param`, the name of the argument a confirming
+call carries its token in, applies one more rule to every `tools/call` of the client, whatever the
+tool: a top-level key of the arguments that is the token parameter or looks like it (`fold`, and
+any key of more than MAX_FOLDED characters, as the guard has it) is never written as a key. It is
+counted under `<redacted:key>` even when the tool declared it, so its value is never looked into
+and nothing under it passes the allowlist, whatever that holds. `args_hash` is computed over the
 arguments without those keys, so it does not come from the value of the token parameter, and a
 call and the call that confirms it have the same hash.
 
@@ -321,7 +322,7 @@ MAX_NODES = 200
 MAX_DEPTH = 8
 MAX_KEPT_STRING = 256
 MAX_IDENTITY = 64
-MAX_FOLDED = 256  # a longer argument key is not folded when it is compared with the token parameter
+MAX_FOLDED = 256  # a longer key is not folded, and looks like every key it is compared with
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
@@ -957,12 +958,14 @@ def fold(text: str) -> str:
 
 
 def lookalike(mapping: dict[Any, Any], names: tuple[str, ...]) -> bool:
-    """True when a key of `mapping` is not one of `names` but folds to one of them."""
+    """True when a key of `mapping` is not one of `names` but folds to one of them, or is too long
+    to be folded: normalizing takes time by the square of the length for some texts, and holds
+    the interpreter lock."""
     folded = {fold(name) for name in names}
     for key in mapping:
         if type(key) is not str:
             return True
-        if key not in names and fold(key) in folded:
+        if key not in names and (len(key) > MAX_FOLDED or fold(key) in folded):
             return True
     return False
 
