@@ -234,7 +234,8 @@ when the session starts.
   cannot be made starts nothing: the `internal` sentence, exit code 1.
 
 Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text from the client,
-the upstream, the command line or an exception. No `Exception` reaches the thread excepthook.
+the upstream, the command line or an exception. One that cannot be written does not change the
+exit code. No `Exception` reaches the thread excepthook.
 A `BaseException` that is not an `Exception`, out of the clock a caller gives `relay_stdio`,
 does, and it ends the thread it was raised in. When that is the thread that reads the client,
 the line it was deciding and all that follow are not forwarded, and the child's stdin is closed.
@@ -451,12 +452,27 @@ class LineSplitter:
             self._buffer += tail
 
 
-def _say(key: str) -> None:
+def say(sentence: str) -> bool:
+    """Write one line to stderr; False when it cannot be written. It never raises, and leaves
+    nothing in the buffer of `sys.stderr`: what is left there fails again when the interpreter
+    exits, which then exits with 120 in place of the code it was given."""
+    data = memoryview(sentence.encode("utf-8", "replace") + b"\n")
     try:
-        sys.stderr.write(DIAGNOSTICS[key] + "\n")
-        sys.stderr.flush()
+        try:
+            descriptor = sys.stderr.fileno()
+        except Exception:  # a stream of a caller that is no file
+            sys.stderr.write(sentence + "\n")
+            sys.stderr.flush()
+            return True
+        while data:
+            data = data[os.write(descriptor, data) :]
+        return True
     except Exception:
-        pass
+        return False
+
+
+def _say(key: str) -> bool:
+    return say(DIAGNOSTICS[key])
 
 
 def _stderr_waits() -> bool:
