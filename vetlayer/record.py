@@ -196,7 +196,8 @@ The doors:
    `names_param` when the called tool is not. Either is null when no name was found and the text
    goes on after the part read, or a name was left out: a tool that is not registered, or a
    property that is unclean or beyond the first 50 (door 3). `words` counts the part read, and is
-   null when the text goes on and that part has fewer words than rule R8 asks for.
+   null when the text goes on and that part has fewer than MIN_CUT_WORDS (15) words: so few words
+   in the part read say little of how many the whole text has.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
 `responses` (counts of plain requests and responses seen), `dropped` (events not written
@@ -300,7 +301,6 @@ import mcp.types as mcp_types
 from pydantic import BaseModel
 
 from vetlayer import __version__
-from vetlayer.rules.r8 import MIN_WORDS
 from vetlayer.rules.words import tool_class
 from vetlayer.surface import Tool, one_line
 
@@ -332,6 +332,7 @@ MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_ERROR_TEXT = 4096  # characters of an error's text that are read, of all its blocks together
+MIN_CUT_WORDS = 15  # fewer words in the part read of a text that goes on are not written
 MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its two facts
 MAX_PENDING = 10_000
 NOTES = frozenset({"upstream_stdin_closed"})
@@ -918,7 +919,7 @@ def _text_facts(
         return False if whole and all_known else None
 
     return {
-        "words": words if whole or words >= MIN_WORDS else None,
+        "words": words if whole or words >= MIN_CUT_WORDS else None,
         "names_tool": named(tools, tools_whole) if tools else None,
         "names_param": None if called is None else named(_Names(called.declared), called.whole),
     }

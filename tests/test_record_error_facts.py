@@ -20,6 +20,7 @@ from vetlayer.record import (
     TOO_LARGE,
     Allowlist,
 )
+from vetlayer.rules import r8
 
 FACTS = ("words", "names_tool", "names_param")
 MARK = "plantedmark6620"
@@ -236,6 +237,12 @@ def test_a_name_that_goes_on_past_the_part_read_is_not_known(tmp_path):
     assert facts(tmp_path, lead + "list-bikes")[1:] == (None, None)
 
 
+def test_the_count_of_a_cut_text_is_written_only_where_r8_does_not_call_it_short():
+    """The count of the part read is a floor: R8 must not call short what may go on for long."""
+    assert r8.MIN_WORDS <= record.MIN_CUT_WORDS
+    assert "MIN_CUT_WORDS (15)" in " ".join(record.__doc__.split())
+
+
 def test_the_part_read_is_of_all_blocks_together(tmp_path):
     half = "w " * (MAX_ERROR_TEXT // 4)
     assert facts(tmp_path / "a", half, half) == (MAX_ERROR_TEXT // 2, False, False)
@@ -254,8 +261,8 @@ def test_the_words_of_a_part_that_say_too_little_are_not_written(tmp_path):
     assert facts(tmp_path / "a", long) == (1, False, False)
     assert facts(tmp_path / "b", long + " " + ENOUGH) == (None, None, None)
     assert facts(tmp_path / "c", ENOUGH + " " + long) == (16, None, None)
-    fourteen = " ".join(["word"] * 14)
-    assert facts(tmp_path / "d", fourteen + " " + long) == (15, None, None)
+    fourteen = " ".join(["word"] * (record.MIN_CUT_WORDS - 1))
+    assert facts(tmp_path / "d", fourteen + " " + long) == (record.MIN_CUT_WORDS, None, None)
 
 
 # What goes wrong
