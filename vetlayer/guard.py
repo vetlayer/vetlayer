@@ -1055,6 +1055,25 @@ def names_token_param(config: GuardConfig, property_name: object) -> bool:
     return type(property_name) is not str or looks_like(property_name, config.token_param)
 
 
+def _may_name_token_param(config: GuardConfig, schema: object) -> bool:
+    """True when a schema without `properties` names the token parameter, or a look-alike, in
+    `required`, `dependentRequired` or `dependencies`, or when that cannot be told: `required` is
+    not a list of str, or one of the other two is not a dict of such lists."""
+    required = _member(schema, "required")
+    named = [] if required is _ABSENT else [required]
+    for key in ("dependentRequired", "dependencies"):
+        dependents = _member(schema, key)
+        if dependents is _ABSENT:
+            continue
+        if type(dependents) is not dict:
+            return True
+        named += [list(dependents), *dependents.values()]
+    return any(
+        type(names) is not list or any(names_token_param(config, name) for name in names)
+        for names in named
+    )
+
+
 def is_template(text: object) -> bool:
     """True when `text` is exactly a str that `GuardConfig` takes as a template: text and
     `{name}` placeholders, a name being 1 to 64 of `[A-Za-z0-9_]`, and no other brace."""
@@ -1268,12 +1287,18 @@ class Guard:
           `tools_left`.
         - Otherwise the entry is left as it is and counted in `tools_left` unless `inputSchema`
           is exactly a dict, its `type` is exactly `"object"`, its `properties` is exactly a
-          dict, it has none of the keys `oneOf`, `anyOf`, `allOf`, `not`, `$ref`, `if`, `then`,
-          `else`, `patternProperties`, `propertyNames`, `maxProperties`,
+          dict or absent, it has none of the keys `oneOf`, `anyOf`, `allOf`, `not`, `$ref`,
+          `if`, `then`, `else`, `patternProperties`, `propertyNames`, `maxProperties`,
           `unevaluatedProperties` and `dependentSchemas`, and `description` is absent or
           exactly a str. A tool whose entry is left is held all the same.
+        - A schema without `properties` is left too when it names the token parameter or a
+          look-alike in `required`, or as a key or a name in `dependentRequired` or
+          `dependencies`: the server then takes an argument of that name that it does not
+          declare. So is one in which that cannot be told, because `required` is not a list of
+          str or one of the other two is not a dict of such lists. The tool is not marked.
         - Otherwise the entry is extended: `properties` gets the token parameter, last, with
-          the value `{"type": "string", "description": TOKEN_PARAM_SENTENCE}`, and
+          the value `{"type": "string", "description": TOKEN_PARAM_SENTENCE}`; a schema without
+          `properties` gets them as its last key, with nothing else in them; and
           `description` becomes the server's text, one space and `GUARDED_TOOL_SENTENCE`, or
           that sentence alone when the server gave no text. `required` is not touched.
 
@@ -1330,6 +1355,8 @@ class Guard:
                 if names_token_param(self._config, key):
                     self.mark_token_param_taken(name)
                     return entry, 1
+        elif properties is _ABSENT and not _may_name_token_param(self._config, schema):
+            properties = {}
         kind = _member(schema, "type")
         description = _member(entry, "description")
         if not (
@@ -1342,9 +1369,7 @@ class Guard:
             return entry, 1
         token_property = {"type": "string", "description": TOKEN_PARAM_SENTENCE}
         new_properties = {**properties, self._config.token_param: token_property}
-        new_schema = {
-            key: (new_properties if key == "properties" else value) for key, value in schema.items()
-        }
+        new_schema = {**schema, "properties": new_properties}
         extended = {
             key: (new_schema if key == "inputSchema" else value) for key, value in entry.items()
         }

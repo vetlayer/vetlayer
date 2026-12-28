@@ -13,6 +13,7 @@ from guard_proxy_support import (
     config,
     line,
     ping,
+    recorded,
     refusal_line,
     stub_line,
 )
@@ -81,7 +82,15 @@ def asks(session: Session, request: dict, expected: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    "shape", ["the key oneOf", "no type", "no properties", "no inputSchema", "description null"]
+    "shape",
+    [
+        "the key oneOf",
+        "no type",
+        "properties null",
+        "required has the token parameter",
+        "no inputSchema",
+        "description null",
+    ],
 )
 def test_an_entry_that_cannot_be_extended_safely_reaches_the_client_as_the_server_sent_it(
     tmp_path, shape
@@ -417,6 +426,39 @@ def test_a_guarded_tool_gets_the_token_parameter_and_the_sentence_and_the_rest_i
     assert got == expected
     assert session.out.isascii() and b"caf\\u00e9" in session.out
     assert outcome.guard == GuardCounts(lists_extended=1)
+
+
+@pytest.mark.parametrize("arguments", [None, {}, {"ticket_id": 7}])
+def test_a_tool_without_properties_is_called_held_and_confirmed_with_the_parameter_it_got(
+    tmp_path, arguments
+):
+    """The upstream gets the call without the token. The recording has the server's own list: what
+    it says of the tools is what it says of them without a guard."""
+    schema = {"type": "object", "additionalProperties": False}
+    given = {"name": "delete_ticket", "description": "Delete ticket.", "inputSchema": schema}
+    message = answer([READ, given])
+    changed = copy.deepcopy(message)
+    entry = changed["result"]["tools"][1]
+    entry["inputSchema"]["properties"] = {"confirm_token": TOKEN_PROPERTY}
+    entry["description"] = "Delete ticket. " + B
+    recordings = []
+    for name, guard in (("guarded", config()), ("plain", None)):
+        (tmp_path / name).mkdir()
+        with Session(tmp_path / name, guard, answers={"1": as_server(message)}) as session:
+            asks(session, listing(1), as_sent(message) if guard is None else serialize(changed))
+            if guard is not None:
+                token = session.held(line(call("delete_ticket", arguments, 2)), 2)
+                session.passes_rewritten(
+                    line(call("delete_ticket", {**(arguments or {}), "confirm_token": token}, 3)),
+                    line(call("delete_ticket", arguments or {}, 3)),
+                    stub_line(3, "tools/call"),
+                )
+            outcome = session.finish()
+        (tools,) = [event for event in recorded(session) if event["kind"] == "tools"]
+        recordings.append({key: tools[key] for key in tools if key not in ("t", "session", "seq")})
+        if guard is not None:
+            assert outcome.guard == GuardCounts(held=1, confirmed=1, lists_extended=1)
+    assert recordings[0] == recordings[1]
 
 
 def test_two_pages_are_each_extended(tmp_path):
