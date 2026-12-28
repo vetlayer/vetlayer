@@ -1,48 +1,45 @@
-"""The recording beside the HTTP proxy: what clients and server say to each other, in the files
-that the stdio proxy writes too.
+"""The recording beside the HTTP proxy: what clients and server say to each other, in files like
+those of the stdio proxy.
 
-**What is recorded.** The body of each POST to the server's path, and what comes back: a JSON body
-whole, or the events of an event stream, those of a standing GET too. All of it goes through
-`vetlayer.record`, which decides what is written. An exchange that breaks off leaves its request
-and the events that were complete.
+**What is recorded.** The body of each POST to the server's path and what comes back: a JSON body
+whole, or the events of an event stream, those of a standing GET too. `vetlayer.record` decides
+what is written of them. An exchange that breaks off leaves its request and its complete events.
 
 **In which recording.**
 
-1. A request with a session id: the id the server gave in its answer, or else the one in the
-   request. One recording for each. It ends when the server accepts a DELETE of the session, or
-   answers its id with a 404.
-2. Without one, a request with an `Authorization` header: one recording for each caller. It ends
-   after 30 minutes without a request while none runs; the next request starts another.
-3. Every other request: one recording, marked `shared`, with the same 30 minutes.
+1. With a session id, the one in the server's answer or else the one in the request: one recording
+   for each. It ends when the server accepts a DELETE of the session or answers its id with a 404.
+2. Without one, but with an `Authorization` header: one recording for each caller. It ends after
+   30 minutes without a request while none runs; the next request starts another.
+3. With neither: one recording for all, marked `shared`, with the same 30 minutes.
 
-Only a request that the server answered with a 2xx opens a recording. In an open one every request
-is recorded, answered or not. The end of the run closes all of them. At most 100 are open: when
-another is needed, the one idle longest is closed if that is at least 60 seconds, and otherwise the
-new one is not recorded, which is told once. A file that reached its cap is closed, and the next
-message opens another.
+Only a request that the server answered with a 2xx opens a recording; an open one has every
+request, answered or not. The end of the run closes them. At most 100 are open: when another is
+needed, the one idle longest is closed if that is at least 60 seconds; otherwise the new one is not
+recorded, and a sentence says so once. A file that is full is closed, and the next message opens
+another.
 
-**What is not recorded.** The layer's own answers. A request that was answered with a 401 or 403,
-unless the answer is a JSON-RPC response: the client sends it again after it has signed in. An
-answer of another type. A message over 16 MiB, one that is compressed and one the queue had no
-room for are told as `lost`. No header is recorded. A session id and an `Authorization` value are
-used to tell callers apart, as a keyed hash; the key is made at start and never leaves the memory,
-and neither does a hash.
+**What is not recorded.** The layer's own answers, and answers of another type. A request answered
+with a 401 or 403, unless that answer is a JSON-RPC response: the client sends it again after it
+has signed in. A message that is over 16 MiB, compressed or left out for want of room is told as
+`lost`. Session ids and `Authorization` values only tell callers apart, as a keyed hash: the key is
+made at start, and neither it nor a hash leaves the memory. No other header is looked at but the
+two that say how a body is read.
 
 **What it cannot tell.**
 
-- Clients that share a recording can use the same id at the same time. Their answers are then
-  written as unpaired. So it is in a shared recording, and for one caller with two clients.
-- A new recording knows no tools. When the client does not list them again, its calls are written
+- Clients that share a recording can use the same id at the same time, and the answers are then
+  written as unpaired. One caller with two clients shares one too.
+- A new recording knows no tools: when the client does not list them again, its calls are written
   as `<unlisted>`.
-- A client that gets a new token is another caller, and has another recording.
-- Requests that run at the same time are written in the order in which their answers began. An
-  event's time is when the request came or the answer was sent, but never earlier than that of the
-  event before it.
-- After a write failed, such as on a full disk, the rest of that recording is only counted.
+- A client with a new token is a new caller.
+- Requests that run at the same time stand in the order in which their answers began. An event has
+  the time its request came or its answer was sent, but never one before that of the event above.
+- After a write failed, as on a full disk, the rest of that recording is only counted.
 
-**It never holds up the relay.** The relay hands over a copy after a part was sent, and does not
-wait: the queue has a limit, and what does not fit is lost. One thread owns every recorder. At the
-end it gets 3 seconds; what is not written by then is not, and those files have no end.
+**It never holds up the relay.** The relay hands over a copy after a part was sent and does not
+wait. One thread owns every recorder. At the end it gets 3 seconds; what is not written by then is
+missing, and the files it did not close have no `session_end`.
 """
 
 import hashlib
@@ -560,8 +557,8 @@ class Trail:
         self._at = at
         if kind == "request":
             if exchange.signs_in:
+                # Not counted as held: the relay keeps the same bytes while the exchange runs.
                 exchange.withheld = (data, at)
-                self._held += len(data or b"")
             else:
                 self._request(exchange, data)
         elif kind == "unreadable":
@@ -606,7 +603,7 @@ class Trail:
                 continue
             if exchange.withheld is not None:
                 body, came = exchange.withheld
-                self._release(exchange)
+                exchange.withheld = None
                 exchange.signs_in = False
                 sent, self._at = self._at, came
                 self._request(exchange, body)
@@ -623,18 +620,13 @@ class Trail:
             exchange.reader = None
             if whole and isinstance(reader, _Body):
                 self._answer(exchange, reader.finish())
-        self._release(exchange)
+        exchange.withheld = None
         group = self._groups.get(exchange.key)
         if group is not None:
             group.used = max(group.used, self._at[1])
             if exchange.ends_session:
                 self._close(group)
         exchange.flight.over = exchange.flight.over or exchange.ends_session
-
-    def _release(self, exchange: _Exchange) -> None:
-        if exchange.withheld is not None:
-            self._held -= len(exchange.withheld[0] or b"")
-            exchange.withheld = None
 
     # The recordings
 
@@ -696,11 +688,14 @@ class Trail:
         self._groups.pop(group.key, None)
         if self._abandoned:
             return
+        before = self._at
         try:
             self._at = self.now()
             group.recorder.close(self._reason)
         except Exception:
             self.failures += 1
+        finally:
+            self._at = before
 
 
 def _is_response(message: object) -> bool:

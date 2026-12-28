@@ -18,6 +18,7 @@ from http_trail_support import (
     said,
 )
 from proxy_support import wait_until
+from recording import Mono
 
 from vetlayer.proxy import http_trail
 from vetlayer.record import Recorder
@@ -160,6 +161,13 @@ def test_a_request_that_is_not_recorded_is_not_parsed(tmp_path, monkeypatch):
         at.ask(message(1), answer(1), status=500, caller="a")
         assert at.said() == []
     assert parsed == []
+
+
+def test_an_id_in_an_answer_that_is_no_2xx_names_no_recording(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.ask(message(2), refusal(2), status=500, gives="s", caller="a")
+        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
 
 
 # Before the client has signed in
@@ -371,6 +379,25 @@ def test_a_refusal_that_was_waited_for_does_not_move_the_time_of_its_request(tmp
         assert at.files()[0][-2]["ms"] == 1000
 
 
+def test_a_recording_that_makes_room_does_not_move_the_time_of_the_request(tmp_path):
+    with desk(tmp_path, recordings=1) as at:
+        at.ask(message(1), answer(1), caller="a")
+        at.settle()
+        at.mono.value += 100
+        exchange = at.begin(message(2), caller="b")
+        came = at.clock.now
+        at.mono.value += 3
+        for _ in range(500):
+            at.clock()
+        exchange.answered(200, "json")
+        exchange.part(answer(2))
+        exchange.ended(whole=True)
+        at.trail.close()
+        start, asked, answered, _ = at.files()[1]
+    assert start["t"] == asked["t"] < answered["t"]
+    assert start["t"].endswith(f".{came.microsecond // 1000:03d}Z") and answered["ms"] == 3000
+
+
 # When a recording ends
 
 
@@ -470,6 +497,37 @@ def test_a_recording_stays_while_an_exchange_of_its_caller_runs(tmp_path, waits)
         at.mono.value += 1000
         at.ask(message(3), answer(3), caller="a")
         assert len(at.said()) == 2
+
+
+def test_the_30_minutes_begin_when_the_last_exchange_has_ended(tmp_path):
+    with desk(tmp_path) as at:
+        for caller in ("a", "b"):
+            at.ask(message(1), answer(1), caller=caller)
+        running = at.begin(method="GET", caller="a")
+        running.answered(200, "events")
+        at.settle()
+        at.mono.value += 3500
+        at.ask(message(2), answer(2), caller="b")  # starts another, or is in the one before
+        at.settle()
+        at.mono.value += 1500
+        running.part(b": wait\n\n")
+        running.ended(whole=True)
+        at.settle()
+        at.mono.value += 400
+        wait_until(lambda: all(ended(e) for e in at.files() if said(e)[-1] == pong(2)), what="b")
+        assert not ended(at.files()[0])
+
+
+def test_an_id_can_come_again_while_a_stream_of_the_ended_session_runs(tmp_path):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), gives="s")
+        listening = at.begin(method="GET", session="s")
+        listening.answered(200, "events")
+        at.ask(b"", method="DELETE", session="s")
+        at.ask(message(2), answer(2), gives="s")
+        listening.part(event(NOTICE))
+        at.ask(message(3), answer(3), session="s")
+        assert at.said() == [[ping(1), pong(1)], [ping(2), pong(2), ping(3), pong(3)]]
 
 
 # At most so many
@@ -581,6 +639,32 @@ def test_a_clock_that_fails_is_not_the_relays_trouble(tmp_path):
         assert at.trail.exchange("POST", b"").ended(whole=True) is None
 
 
+def test_a_fault_in_the_middle_of_an_exchange_does_not_reach_the_relay(tmp_path):
+    good = Mono()
+
+    def sometimes() -> float:
+        if broken:
+            raise RuntimeError("zq")
+        return good()
+
+    broken: list[bool] = []
+    with desk(tmp_path, {"monotonic": sometimes}) as at:
+        for steps in range(4):
+            broken.clear()
+            exchange = at.begin(message(1), session="s")
+            calls = [
+                lambda one=exchange: one.answered(200, "events"),
+                lambda one=exchange: one.part(event(answer(1))),
+                lambda one=exchange: one.ended(whole=True),
+            ]
+            for number, step in enumerate(calls):
+                if number == steps:
+                    broken.append(True)
+                step()
+        assert at.trail.failures >= 3
+        assert at.trail.flying == {}
+
+
 @pytest.mark.parametrize("key", ["recording_off", "salt_unusable"])
 def test_a_folder_that_cannot_be_used_is_told_once_and_nothing_is_written(tmp_path, key):
     folder = tmp_path / "folder"
@@ -634,12 +718,12 @@ def test_what_a_full_queue_does_not_take_is_told_as_lost_where_it_belongs(tmp_pa
         at.ask(message(1), answer(1), caller="b")  # three jobs
         open_answer = at.begin(message(2), caller="b")
         open_answer.answered(200, "events")
-        open_answer.part(event(NOTICE) + event(answer(2))[:9])
-        open_answer.part(event(answer(2))[9:])  # not taken: eight are waiting
+        open_answer.part(event(NOTICE) + event(answer(2))[:40])
+        open_answer.part(event(answer(2))[40:])  # not taken: eight are waiting
         at.ask(message(3), answer(3), caller="b")  # not taken
         held.gate.set()
         at.settle()
-        open_answer.part(b"data: {}\n\n" + event(NOTICE))
+        open_answer.part(b"the rest of a line\n\n" + event(NOTICE))
         open_answer.ended(whole=True)
         at.ask(message(4), answer(4), caller="a")
         at.ask(message(5), answer(5), caller="b")
@@ -648,6 +732,30 @@ def test_what_a_full_queue_does_not_take_is_told_as_lost_where_it_belongs(tmp_pa
     assert second[:4] == [ping(1), pong(1), ping(2), NOTED]
     assert sorted(second[4:6]) == [LOST_REQUEST, LOST]
     assert second[6:] == [NOTED, ping(5), ("response", "server", 5, "gap")]
+
+
+def test_a_body_with_a_part_missing_is_not_put_together(tmp_path, held):
+    """What is left of this one is a message again, and not the one the client got."""
+    first, missing, last = b'{"jsonrpc":"2.0","id":1,', b'"result":1,"error"', b'"result":{}}'
+    with desk(tmp_path, jobs=2) as at:
+        exchange = at.begin(message(1))
+        exchange.answered(200, "json")
+        assert held.entered.wait(60)
+        exchange.part(first)
+        exchange.part(missing)  # not taken: two are waiting
+        held.gate.set()
+        at.settle()
+        exchange.part(last)
+        exchange.ended(whole=True)
+        assert at.said() == [[ping(1), LOST]]
+
+
+def test_the_end_of_an_exchange_the_worker_knows_is_always_taken(tmp_path, held):
+    with desk(tmp_path, jobs=2) as at:
+        at.ask(message(1), answer(1))
+        held.gate.set()
+        assert at.said() == [[ping(1), pong(1)]]
+        assert at.files()[0][-1]["lost"] == {"client": 0, "server": 0}
 
 
 def test_a_drop_is_told_when_nothing_more_comes(tmp_path, held):
@@ -677,6 +785,14 @@ def test_the_bytes_that_wait_are_bounded_and_one_job_always_fits(tmp_path, held)
         assert at.said()[0][:2] == [ping(1), LOST]
 
 
+def test_the_room_of_what_was_done_can_be_used_again(tmp_path):
+    with desk(tmp_path, bytes=2000) as at:
+        for number in range(10):
+            at.ask(message(number), answer(number, text="x" * 1000))
+            at.settle()
+        assert at.said() == [[row for n in range(10) for row in (ping(n), pong(n))]]
+
+
 def test_drops_of_many_callers_do_not_pile_up(tmp_path, held):
     with desk(tmp_path, jobs=4) as at:
         at.ask(message(1), answer(1), caller="a")
@@ -701,6 +817,21 @@ def test_a_worker_that_hangs_is_left_behind_and_calls_nothing_more(tmp_path, hel
         assert not at.trail._worker.is_alive()
         assert held.calls == 1
     assert not ended(at.files()[0])
+
+
+def test_a_worker_left_behind_among_the_events_of_a_part_stops_there(tmp_path, held):
+    with desk(tmp_path, finish=0.1) as at:
+        held.gate.set()
+        exchange = at.begin(message(1))
+        exchange.answered(200, "events")
+        at.settle()
+        held.gate.clear()
+        exchange.part(event(NOTICE) * 5)
+        wait_until(lambda: held.calls == 2, what="the first event")
+        at.trail.close()
+        held.gate.set()
+        at.trail._worker.join(60)
+        assert held.calls == 2
 
 
 def test_what_waits_when_the_run_ends_is_still_written(tmp_path, held):

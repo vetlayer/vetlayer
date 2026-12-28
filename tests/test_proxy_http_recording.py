@@ -1,6 +1,7 @@
 """The relay over HTTP with its recording on: what is in the files, and that nothing the
 recording does or fails to do can be seen by the client."""
 
+import asyncio
 import json
 import os
 import shlex
@@ -39,7 +40,7 @@ from recording import BIKESHOP_TOOLS
 from test_cli import invoke
 from test_proxy_http_start import EXPECTED
 
-from vetlayer.proxy import http_trail
+from vetlayer.proxy import http, http_trail
 from vetlayer.record import Recorder
 
 JSON = "Content-Type: application/json"
@@ -250,8 +251,9 @@ def test_all_authorization_headers_together_are_the_caller(tmp_path, first, seco
 
 def test_only_the_path_of_the_server_is_recorded(tmp_path):
     with server(echo) as upstream, layer(upstream.url, tmp_path) as port:
-        upstream.answer = always(reply("200 OK", JSON, body=answer(1)))
+        upstream.answer = always(STREAM_HEAD + chunk(event(NOTICE)) + LAST_CHUNK)
         assert ask(port, request("GET", "/.well-known/x")).status == 200
+        upstream.answer = always(reply("200 OK", JSON, body=answer(1)))
         assert ask(port, post("/other", body=message(1))).status == 404
         assert ask(port, post("/mcp", "Origin: null", body=message(1))).status == 403
         assert ask(port, request("HEAD", "/mcp")).status == 200
@@ -582,8 +584,6 @@ def test_the_reports_read_a_recording_over_http(tmp_path, who):
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
 def test_the_sdk_client_and_the_bike_shop_leave_a_whole_recording(tmp_path, mode):
-    import asyncio
-
     from test_proxy_http_clients import visit
 
     with shop_of_the_sdk() as shop, layer(shop.url, tmp_path) as port:
@@ -641,3 +641,46 @@ def test_no_value_of_a_caller_and_no_hash_of_one_is_in_a_file(tmp_path, monkeypa
     for path in tmp_path.rglob("*"):
         data = path.name.encode() + (path.read_bytes() if path.is_file() else b"")
         assert not [form for form in looked_for if form in data], path.name
+
+
+# The order of sending and copying
+
+
+def test_a_part_is_copied_after_it_was_sent_and_the_end_before_the_last_word(tmp_path):
+    """The client can only answer what it has: its next request comes after the copy."""
+    steps = []
+
+    class Watched(http_trail.Unrecorded):
+        def answered(self, status, form=None, **more):
+            steps.append(("answered", status))
+
+        def part(self, data):
+            steps.append(("copied", data))
+
+        def ended(self, *, whole):
+            steps.append(("ended", whole))
+
+    trail = http_trail.Trail(tmp_path, say=steps.append)
+    trail.exchange = lambda *args, **more: Watched()
+
+    async def send(told):
+        steps.append((told["type"].removeprefix("http.response."), told.get("body")))
+
+    with server(always(reply("200 OK", JSON, body=b"{}"))) as upstream:
+        relay = http._Relay(http.read_settings(upstream.url, "127.0.0.1:0"), trail)
+        scope = {
+            "method": "POST",
+            "headers": [(b"host", b"bikeshop.example"), (b"content-length", b"2")],
+            "query_string": b"",
+            "raw_path": b"/mcp",
+        }
+        asyncio.run(relay._exchange(scope, b"{}", send, close=False))
+    assert steps == [
+        ("start", None),
+        ("answered", 200),
+        ("body", b"{}"),
+        ("copied", b"{}"),
+        ("ended", True),
+        ("body", b""),
+        ("ended", False),
+    ]
