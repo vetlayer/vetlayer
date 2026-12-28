@@ -214,11 +214,8 @@ def read_answer(connection: socket.socket, method: str = "GET") -> Answer:
     try:
         while part := answer.read1(65536):
             body += part
-        # `read1` tells a body cut short of its length, or of its last chunk, as its end.
-        whole = answer.isclosed()
+        whole = not answer.length  # what is missing of a body with a length
     except (HTTPException, OSError):
-        whole = False
-    if answer.length:
         whole = False
     return Answer(answer.status, headers, bytes(body), whole)
 
@@ -338,7 +335,7 @@ def layer(url: str, *, listen: str = "127.0.0.1:0", **changed) -> Iterator[int]:
 def forms(value: str) -> set[bytes]:
     """`value` as it is, percent-encoded, and as the middle of any base64 text that holds it."""
     raw = value.encode()
-    found = {raw, quote(value, safe="").encode(), quote(value, safe="").lower().encode()}
+    found = {raw, quote(value).encode(), quote(value, safe="").encode()}
     found.add("".join(f"%{byte:02X}" for byte in raw).encode())
     found.add("".join(f"%{byte:02x}" for byte in raw).encode())
     for offset in range(3):

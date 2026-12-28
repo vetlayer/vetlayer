@@ -1,6 +1,28 @@
-"""The HTTP proxy: stands in front of one MCP server reached over HTTP.
+"""The HTTP proxy: a relay in front of one MCP server that is reached over HTTP.
 
-It relays nothing yet: every request is answered 404.
+It relays and records nothing, and it has no guard: `vetlayer proxy` refuses to start it when a
+guard is asked for. It is not an MCP server and reads no message.
+
+- Where it connects is fixed at start. No path, header or environment variable of a proxy
+  changes it. Redirects are relayed, never followed.
+- Two places are relayed: the path of the upstream address, compared as the bytes that were
+  sent, and plain paths under `/.well-known/`. Everything else is a 404 of the layer.
+- A request is read whole, up to a cap, and then sent once, on a connection of its own; it is
+  never sent again. The answer goes on part by part as it arrives, as fast as the client reads.
+- A header goes on as it came, with these exceptions. Those that belong to one connection are
+  dropped, with those that `Connection` names; `Accept-Encoding` becomes `identity`; the body
+  is sent with `Content-Length`; `Host` changes only with `--rewrite-host`. Header names reach
+  the server in small letters, and the reason phrase of an answer is the web server's.
+- When the client leaves, the request to the server is canceled. An answer that breaks off
+  breaks off for the client too; an HTTP/1.0 client can take that for the end of a body whose
+  length it was not given.
+- On a loopback address a request that names an origin must name one of this machine or an
+  allowed one, which keeps web pages out. It does not ask who the client is: on any address,
+  who can reach the port can reach the server.
+
+The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the
+fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an
+exception. A request that is not HTTP is answered by the web server, also with fixed text.
 """
 
 import asyncio
@@ -33,6 +55,8 @@ __all__ = [
     "relay_http",
 ]
 
+Headers = list[tuple[bytes, bytes]]
+
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
 
@@ -64,12 +88,37 @@ DIAGNOSTICS: Final = {
 
 # The whole body of each answer the layer makes itself.
 ANSWERS: Final = {
+    400: b"VetLayer could not relay this request.\n",
+    403: b"VetLayer does not accept this origin.\n",
     404: b"VetLayer does not relay this path.\n",
+    413: b"VetLayer does not relay a body of this size.\n",
+    502: b"VetLayer got no answer from the server.\n",
+    504: b"VetLayer got no answer from the server in time.\n",
 }
 
 _LISTEN = re.compile(r"(?:\[([0-9A-Fa-f:.]+)\]|([0-9.]+)):([0-9]{1,5})")
 _ORIGIN = re.compile(r"https?://(?:[A-Za-z0-9._~-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?")
 _MEGABYTES = re.compile(r"[0-9]{1,4}")
+_WELL_KNOWN = b"/.well-known/"
+_SEGMENT = re.compile(rb"[A-Za-z0-9._~-]+")
+_LOOPBACK_ORIGIN = re.compile(rb"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?")
+# The headers of one connection; `Content-Length` is handled on its own.
+_HOP_BY_HOP = frozenset(
+    {
+        b"connection",
+        b"keep-alive",
+        b"proxy-authorization",
+        b"proxy-connection",
+        b"te",
+        b"trailer",
+        b"transfer-encoding",
+        b"upgrade",
+    }
+)
+# What a client's `Connection` header may not take out of its request, nor `mcp-*`.
+_NEEDED = frozenset(
+    {b"host", b"authorization", b"cookie", b"origin", b"content-type", b"last-event-id"}
+)
 # Loggers of the libraries below: some lines hold a traceback, a header or an address.
 _LOGGERS = ("uvicorn", "asyncio", "httpcore2", "httpx2")
 
@@ -197,15 +246,196 @@ async def _answer(send: Any, status: int, *, close: bool = False) -> None:
     await send({"type": "http.response.body", "body": body, "more_body": False})
 
 
+class _Refused(Exception):
+    """The layer answers a request itself, with `status`."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__()
+        self.status = status
+
+
+def _values(headers: Headers, name: bytes) -> list[bytes]:
+    return [value for key, value in headers if key.lower() == name]
+
+
+def _dropped(headers: Headers) -> frozenset[bytes]:
+    """The names of the headers that belong to the connection these headers came on."""
+    named = b",".join(_values(headers, b"connection")).split(b",")
+    return _HOP_BY_HOP | {name.strip().lower() for name in named}
+
+
 class _Relay:
-    """The application the web server runs for each request."""
+    """The application the web server runs for each request; it gives header names in small
+    letters, and the path before any decoding in `scope["raw_path"]`."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.limits = settings.limits
+        # Made once, because it reads the certificates; without TLS it is not used.
+        self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            await _answer(send, 404)
+        if scope["type"] != "http":
+            return
+        framed = self._framed_one_way(scope)
+        try:
+            self._check(scope, framed)
+            body = await self._read_body(scope["headers"], receive)
+        except _Refused as refused:
+            # Where a body framed in two ways ends is unclear, so nothing after it is read.
+            close = refused.status in (400, 413) or not framed
+            await _answer(send, refused.status, close=close)
+            return
+        if body is not None:
+            await self._until_the_client_leaves(self._exchange(scope, body, send), receive)
+
+    # What is relayed
+
+    @staticmethod
+    def _framed_one_way(scope: Any) -> bool:
+        """Whether every reader finds the same end of the body. The web server has refused a
+        length that is not one number and a coding that is not `chunked` in any letters."""
+        coded = _values(scope["headers"], b"transfer-encoding")
+        return not coded or (
+            coded == [b"chunked"]
+            and not _values(scope["headers"], b"content-length")
+            and scope["http_version"] == "1.1"
+        )
+
+    def _check(self, scope: Any, framed: bool) -> None:
+        headers = scope["headers"]
+        # The target of CONNECT is a server, never a path.
+        if not self._relays(scope["raw_path"]) or scope["method"] == "CONNECT":
+            raise _Refused(404)
+        if self.settings.address.is_loopback and not all(
+            _LOOPBACK_ORIGIN.fullmatch(origin) or origin in self.settings.origins
+            for origin in _values(headers, b"origin")
+        ):
+            raise _Refused(403)
+        taken = _dropped(headers)
+        if (
+            not framed
+            or taken & _NEEDED
+            or any(name.startswith(b"mcp-") for name in taken)
+            or not _values(headers, b"host")
+        ):
+            raise _Refused(400)
+
+    def _relays(self, path: bytes) -> bool:
+        if path == self.settings.upstream.raw_path:
+            return True
+        # A server that tidies paths reads `/mcp` in `/.well-known/../mcp` and its many forms.
+        return path.startswith(_WELL_KNOWN) and all(
+            _SEGMENT.fullmatch(part) and part not in (b".", b"..")
+            for part in path.removeprefix(_WELL_KNOWN).split(b"/")
+        )
+
+    async def _read_body(self, headers: Headers, receive: Any) -> bytes | None:
+        """The whole body, or None when the client left before its end."""
+        if any(int(length) > self.limits.body for length in _values(headers, b"content-length")):
+            raise _Refused(413)
+        body = bytearray()
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return None
+            body += message.get("body", b"")
+            if len(body) > self.limits.body:
+                raise _Refused(413)
+            more = message.get("more_body", False)
+        return bytes(body)
+
+    # The exchange with the server
+
+    def _request(self, scope: Any, body: bytes) -> httpx2.Request:
+        query = scope["query_string"]
+        request = httpx2.Request(
+            scope["method"],
+            self.settings.upstream,
+            headers=self._request_headers(scope["headers"], len(body)),
+            stream=httpx2.ByteStream(body),
+            extensions={
+                "target": scope["raw_path"] + (b"?" + query if query else b""),
+                "timeout": {"connect": self.limits.connect},
+            },
+        )
+        request.method = scope["method"]  # `Request` has put it in capital letters
+        return request
+
+    def _request_headers(self, headers: Headers, length: int) -> Headers:
+        dropped = _dropped(headers)
+        # The headers of the layer's own, each put where the client's stands or at the end.
+        own = {b"accept-encoding": b"identity"}
+        if _values(headers, b"content-length") or _values(headers, b"transfer-encoding"):
+            own[b"content-length"] = b"%d" % length
+        if self.settings.host is not None:
+            own[b"host"] = self.settings.host
+        written = set()
+        sent = []
+        for name, value in headers:
+            if name in own:
+                if name not in written:
+                    sent.append((name, own[name]))
+                    written.add(name)
+            elif name not in dropped:
+                sent.append((name, value))
+        return sent + [(name, value) for name, value in own.items() if name not in written]
+
+    async def _exchange(self, scope: Any, body: bytes, send: Any) -> None:
+        """Send the request and relay the answer. Returning in the middle of an answer makes the
+        web server break off the connection."""
+        started = False
+        status = 502
+        try:
+            # A transport, and so a connection, for this request alone: a server can close one
+            # that is kept while a POST is on its way, and nobody can tell whether it ran.
+            async with httpx2.AsyncHTTPTransport(verify=self.tls) as transport:
+                async with asyncio.timeout(self.limits.first_byte):
+                    response = await transport.handle_async_request(self._request(scope, body))
+                if not 200 <= response.status_code <= 599:
+                    raise _Refused(502)
+                headers = self._answer_headers(response.headers.raw)
+                started = True
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": response.status_code,
+                        "headers": headers,
+                    }
+                )
+                async for part in response.stream:
+                    await send({"type": "http.response.body", "body": part, "more_body": True})
+        except (TimeoutError, httpx2.TimeoutException):
+            status = 504
+        except Exception:
+            pass
+        else:
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
+        if not started:
+            await _answer(send, status)
+
+    @staticmethod
+    def _answer_headers(headers: Headers) -> Headers:
+        dropped = _dropped(headers)
+        if _values(headers, b"transfer-encoding"):
+            dropped |= {b"content-length"}
+        return [(name, value) for name, value in headers if name.lower() not in dropped]
+
+    @staticmethod
+    async def _until_the_client_leaves(exchange: Any, receive: Any) -> None:
+        async def left() -> None:
+            while (await receive())["type"] != "http.disconnect":
+                pass
+
+        tasks = [asyncio.create_task(exchange), asyncio.create_task(left())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class _Server(uvicorn.Server):
