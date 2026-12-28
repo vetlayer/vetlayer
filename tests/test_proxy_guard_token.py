@@ -172,7 +172,9 @@ def test_no_token_reaches_a_file_the_index_stderr_or_an_exception(tmp_path, monk
     assert any(b"tools/call" in path.read_bytes() for path in files)  # it was recorded
 
     err = capfd.readouterr().err
-    assert err == DIAGNOSTICS["guard_dropped"] + "\n"
+    # The one list the server gave has none of the other guarded tools.
+    said = [DIAGNOSTICS["guarded_not_listed"], DIAGNOSTICS["guard_dropped"]]
+    assert err == "".join(sentence + "\n" for sentence in said)
     shown = "\n".join([err, repr(outcome), repr(session.error), *caught]).encode()
     assert len(caught) == 1 and MARK in caught[0]
     assert not any(mark in shown for mark in marks)

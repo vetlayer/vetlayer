@@ -181,6 +181,13 @@ when the session starts.
   and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
   the rule above: a call of a guarded tool is forwarded only when it is confirmed, whatever
   the tool's schema says and whatever the server answered.
+- A guarded name the server does not have. When the server's first complete tool list, which can
+  come in pages, lacks a guarded name, the `guarded_not_listed` sentence goes to stderr, once in
+  a session, after the client has been given the list and with no lock held. What counts as that
+  list, and which answers do not decide, is in `vetlayer.guard.FirstToolList`; an answer that is
+  not looked at above, such as one over `MAX_LINE`, does not decide either. The sentence is left
+  out when stderr takes nothing at that moment, so that the relay does not wait for it. It changes
+  no decision, no byte that is relayed, no count and nothing that is recorded.
 - The recorder is given the client's side in lines, each with what was decided about it.
   After the guard has decided a line and before anything the decision causes is written, the
   line is queued for the worker with a word and a cause: `held` or `refused` for a line the
@@ -255,7 +262,7 @@ from typing import Any, Final, Literal
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
-from vetlayer.guard import Decision, Guard, GuardConfig, serialise
+from vetlayer.guard import Decision, FirstToolList, Guard, GuardConfig, serialise
 from vetlayer.record import (
     Allowlist,
     Recorder,
@@ -315,6 +322,10 @@ DIAGNOSTICS: Final = {
     "guard_dropped": (
         "vetlayer proxy: the guard did not forward a line from the client and could not answer "
         "it; further such lines in this session are counted and not reported."
+    ),
+    "guarded_not_listed": (
+        "vetlayer proxy: at least one name in the guard's list is not in the server's first tool "
+        "list; check the names in config.toml."
     ),
 }
 
@@ -446,6 +457,16 @@ def _say(key: str) -> None:
         sys.stderr.flush()
     except Exception:
         pass
+
+
+def _stderr_waits() -> bool:
+    """True when stderr is known to take nothing now, as a full pipe that nobody reads."""
+    try:
+        poller = select.poll()
+        poller.register(sys.stderr, select.POLLOUT)
+        return not poller.poll(0)
+    except Exception:
+        return False
 
 
 def _exit_code(returncode: int) -> int:
@@ -1145,9 +1166,14 @@ class _GuardedRelay(_Relay):
         # held to use it. The pieces of a line over the cap do not set it while they succeed.
         self.cut = False
         # The ids of the forwarded `tools/list` requests that have not been answered, oldest
-        # first, each as `(id_kind(id), id)`; `listing` is held for every use of it.
-        self.lists: dict[tuple[str, object], None] = {}
+        # first, each as `(id_kind(id), id)` with its place in `first_list`; `listing` is held
+        # for every use of the two.
+        self.lists: dict[tuple[str, object], int | None] = {}
+        self.first_list = FirstToolList(guard.tools)
         self.listing = threading.Lock()
+        # The first tool list lacks a guarded name, which is to be said when the client has the
+        # list; of the thread that relays the server only.
+        self.not_listed = False
         self.held = 0
         self.confirmed = 0
         self.refused = 0
@@ -1506,7 +1532,10 @@ class _GuardedRelay(_Relay):
         key = (kind, message["id"])
         with self.listing:
             self.lists.pop(key, None)
-            self.lists[key] = None
+            try:
+                self.lists[key] = self.first_list.asked(message)
+            except Exception:
+                self.lists[key] = None
             while len(self.lists) > MAX_LISTS:
                 del self.lists[next(iter(self.lists))]
 
@@ -1565,9 +1594,13 @@ class _GuardedRelay(_Relay):
             self.cut = True  # until all of `data` is written, also when the write raises
             result = self._to_client(data)
             self.cut = result != "ok" or not data.endswith(b"\n")
-            return result
         finally:
             self.writing.release()
+        if result == "ok" and self.not_listed:
+            self.not_listed = False
+            if not _stderr_waits():
+                _say("guarded_not_listed")
+        return result
 
     def _pump_out(self) -> None:
         stdout = self.child.stdout
@@ -1680,7 +1713,8 @@ class _GuardedRelay(_Relay):
             with self.listing:
                 if key not in self.lists:
                     return line
-                del self.lists[key]
+                place = self.lists.pop(key)
+            self._look_for_the_guarded(place, message)
             with self.deciding:
                 changed = self.guard.tool_list_answer(message)
             if changed is None:
@@ -1688,6 +1722,16 @@ class _GuardedRelay(_Relay):
             return serialise(changed)
         except Exception:
             return line
+
+    def _look_for_the_guarded(self, place: int | None, message: object) -> None:
+        """Set `not_listed` when this answer completes the server's first tool list and a
+        guarded name is not in it. It never raises: after a fault nothing is said."""
+        try:
+            with self.listing:
+                if self.first_list.answered(place, message):
+                    self.not_listed = True
+        except Exception:
+            pass
 
 
 def relay_stdio(
