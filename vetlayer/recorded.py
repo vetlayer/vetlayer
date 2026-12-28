@@ -2,7 +2,7 @@
 
 The recordings are opened as `vetlayer report` opens them: the index is rebuilt when it is
 stale, and a directory or index that cannot be used raises `ReportError` with one of the fixed
-sentences of the index. A directory with no sessions gives empty streams.
+sentences of the index. A directory with no recorded session raises it with `NO_SESSION`.
 
 With the guard on, a call the proxy held or refused never reached the server and its answer is the
 proxy's own, so all three rules are given the calls that were passed on and nothing of the others,
@@ -150,13 +150,11 @@ def read_recordings(directory: Path) -> Iterator[Loaded]:
     """The recordings in `directory` as `Recorded`, valid inside the `with` block.
 
     Each stream is read once, lazily. Raises `ReportError` with a fixed sentence, on entry or
-    while a stream is read, when the directory or the index cannot be used.
+    while a stream is read, when the directory or the index cannot be used, and on entry when
+    the directory has no recorded session.
     """
     directory = Path(directory)
     connection, files = open_recordings_counted(directory)
-    if connection is None:
-        yield Loaded(Recorded([], [], []), lambda: 0, 0)
-        return
     try:
         source = Source(connection)
         recorded = Recorded(
@@ -186,9 +184,9 @@ class RecordingRun(NamedTuple):
 
 def run_recording_rules(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
     """R12 with a limit of `max_calls`, R14 with a limit of `max_result_bytes` and R8 over the
-    recordings in `directory`. With no session read, none of them is checked. A folder with more
-    session files than the index reads says so in the notes. Raises `ReportError` as
-    `read_recordings` does."""
+    recordings in `directory`. With no session row that can be used, none of them is checked. A
+    folder with more session files than the index reads says so in the notes. Raises `ReportError`
+    as `read_recordings` does."""
     with read_recordings(directory) as loaded:
         read = min(loaded.files, MAX_FILES)
         notes: list[str] = []

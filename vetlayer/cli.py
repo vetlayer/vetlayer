@@ -183,8 +183,8 @@ def _recording_directory(
 
 
 def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
-    """R8, R12 and R14 over the recordings; a directory or index that cannot be used prints the
-    report's fixed sentence and exits 2."""
+    """R8, R12 and R14 over the recordings; a directory or index that cannot be used, or
+    a directory with no recorded session, prints its fixed sentence and exits 2."""
     try:
         result = run_recording_rules(directory, max_calls, max_result_bytes)
     except ReportError as exc:

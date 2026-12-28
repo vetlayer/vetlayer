@@ -7,6 +7,8 @@ from typing import Any
 
 from recording import Session, tool
 
+from vetlayer.index import reindex
+
 TABLES = {
     "sessions": "id",
     "calls": "session, seq",
@@ -110,3 +112,14 @@ def table(path: Path, name: str) -> list[dict[str, Any]]:
 
 def dump(path: Path) -> dict[str, list[dict[str, Any]]]:
     return {name: table(path, name) for name in TABLES}
+
+
+def make_session_rows_unusable(directory: Path) -> int:
+    """Index the sessions of `directory`, then give every session row a count of calls that is
+    not a number, so that the rows are there and no rule can use one. The number of rows."""
+    reindex(directory)
+    connection = sqlite3.connect(directory / "index.db")
+    changed = connection.execute("UPDATE sessions SET tool_calls = 'many'").rowcount
+    connection.commit()
+    connection.close()
+    return changed

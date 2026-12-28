@@ -64,6 +64,7 @@ from vetlayer.record import GUARD_CAUSES, GUARD_WORDS, UNLISTED, is_plain_identi
 
 __all__ = [
     "LOCKED",
+    "NO_SESSION",
     "Report",
     "ReportError",
     "SinceError",
@@ -98,6 +99,11 @@ SINCE_USAGE = (
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _MOMENT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _SPAN = re.compile(r"([0-9]{1,5})([dh])")
+
+
+# What a command that needs a recorded session says of a directory without one. `make_report` gives
+# the empty report for it.
+NO_SESSION = "no recorded session was found; give the directory that has the sessions folder in it."
 
 
 class ReportError(Exception):
@@ -158,6 +164,7 @@ _IN_WINDOW = (
     "(? IS NULL OR last_event >= ?) AND "
     "(? IS NULL OR (typeof(client) = 'text' AND client = ? COLLATE BINARY))"
 )
+_ANY_SESSION = "SELECT EXISTS (SELECT 1 FROM sessions)"
 _SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
 # Sessions of the window with no recorded client name (NULL: the recording holds no name the
 # recorder kept), and those with a client that is not text.
@@ -1000,10 +1007,28 @@ def over_cap_line(files: int, read: int) -> str:
     return f"vetlayer: {OVER_CAP} ({files} in the folder, {read} read)"
 
 
-def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection | None, int]:
-    """`open_recordings`, and how many session files the sessions folder holds (0 when it was
-    not counted). The index reads at most MAX_FILES of them."""
-    return _open(Path(directory))
+def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
+    """The index of the recordings in `directory`, opened read-only, for the caller to close, and
+    how many session files the sessions folder holds (the index reads at most MAX_FILES of them).
+
+    The index is rebuilt first when it is missing, stale or unusable while session files exist,
+    as `make_report` does. Raises `ReportError` with a fixed sentence when the directory cannot
+    be read, the index cannot be rebuilt or used, or it is locked, and with `NO_SESSION` when the
+    index has no session row or the directory has no index and no sessions folder; nothing is
+    written in the last case.
+    """
+    connection, files = _open(Path(directory))
+    if connection is None:
+        raise ReportError(NO_SESSION)
+    try:
+        (found,) = connection.execute(_ANY_SESSION).fetchone()
+    except sqlite3.Error:
+        connection.close()
+        raise ReportError(UNUSABLE) from None
+    if not found:
+        connection.close()
+        raise ReportError(NO_SESSION)
+    return connection, files
 
 
 def open_recordings(directory: Path) -> sqlite3.Connection | None:
