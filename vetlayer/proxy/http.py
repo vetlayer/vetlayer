@@ -10,7 +10,9 @@ when a guard is asked for. It is not an MCP server and reads no message.
   Everything else is a 404 of the layer.
 - Where two readers could disagree, the layer does not guess. A head with a bare LF or a folded
   line is refused, and so is a body framed in two ways. A connection ends after a body in
-  chunks, and after an answer that did not wait for the body.
+  chunks, and after an answer that did not wait for the body. After such an answer the layer
+  reads on for up to 2 seconds and keeps nothing of it, so that the client gets the answer; one
+  that still sends then can lose it.
 - A request is read whole, up to a cap, and then sent once, on a connection of its own; it is
   never sent again. The answer goes on part by part as it arrives, as fast as the client reads.
 - A header goes on as it came, with these exceptions. Those that belong to one connection are
@@ -46,6 +48,7 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
@@ -155,6 +158,7 @@ class Limits:
     connect: float = 5.0  # to reach the server
     first_byte: float = 300.0  # from the start of the exchange to the server's status line
     shutdown: int = 2  # what an open stream gets after a signal
+    discard: float = 2.0  # to read on after an answer that did not wait for the body
 
 
 @dataclass(frozen=True)
@@ -260,11 +264,24 @@ def _own_headers(status: int, close: bool) -> Headers:
     return headers + ([_CLOSE] if close else [])
 
 
-async def _answer(send: Any, status: int, *, close: bool = False) -> None:
-    """Send one of the layer's own answers; with `close`, the connection ends after it."""
+async def _answer(send: Any, status: int, *, close: bool = False, rest: Any = None) -> None:
+    """Send one of the layer's own answers; with `close`, the connection ends after it. `rest`
+    runs between the last byte of the answer and its end."""
     headers = _own_headers(status, close)
     await send({"type": "http.response.start", "status": status, "headers": headers})
-    await send({"type": "http.response.body", "body": ANSWERS[status], "more_body": False})
+    await send({"type": "http.response.body", "body": ANSWERS[status], "more_body": True})
+    if rest is not None:
+        await rest()
+    await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+async def _discard(receive: Any, seconds: float) -> None:
+    """Read what is left of a body and keep nothing of it. A connection that is closed with
+    bytes unread is reset, and a reset can take the answer from the client."""
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(seconds):
+            while (await receive()).get("more_body", False):
+                pass
 
 
 class _Refused(Exception):
@@ -307,12 +324,19 @@ class _Relay:
         # The end of a body in chunks is a place where readers disagree, on line ends and on
         # trailers: nothing is read behind one.
         in_chunks = bool(_values(headers, b"transfer-encoding"))
+        # A client that waits for a 100 has sent no body, and `receive` would ask for it.
+        waits = any(b"100-continue" in value.lower() for value in _values(headers, b"expect"))
         try:
             self._check(scope, in_chunks)
-            body = await self._read_body(headers, receive)
+            if _length(headers) > self.limits.body:
+                raise _Refused(413)
+            waits = False
+            body = await self._read_body(receive)
         except _Refused as refused:
             close = refused.status in (400, 413) or in_chunks or _length(headers) > 0
-            await _answer(send, refused.status, close=close)
+            discard = partial(_discard, receive, self.limits.discard)
+            rest = discard if close and not waits else None
+            await _answer(send, refused.status, close=close, rest=rest)
             return
         if body is not None:
             exchange = self._exchange(scope, body, send, close=in_chunks)
@@ -364,10 +388,8 @@ class _Relay:
             )
         )
 
-    async def _read_body(self, headers: Headers, receive: Any) -> bytes | None:
+    async def _read_body(self, receive: Any) -> bytes | None:
         """The whole body, or None when the client left before its end."""
-        if _length(headers) > self.limits.body:
-            raise _Refused(413)
         body = bytearray()
         more = True
         while more:
