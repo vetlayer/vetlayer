@@ -47,13 +47,14 @@ GOOD = ["--upstream-url", URL, "--listen", LISTEN]
 
 @pytest.fixture
 def bound(monkeypatch) -> list:
-    """Every address a socket is bound to while the test runs."""
+    """Every address a socket was to be bound to while the test runs. None is: a command that
+    is not refused would relay until a signal comes."""
     seen = []
 
     class Watched(socket.socket):
         def bind(self, address):
             seen.append(address)
-            return super().bind(address)
+            raise OSError
 
     monkeypatch.setattr(socket, "socket", Watched)
     return seen

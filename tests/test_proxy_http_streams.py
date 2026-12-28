@@ -5,6 +5,7 @@ import signal
 import socket
 import struct
 import threading
+import time
 from http.client import HTTPResponse
 
 import pytest
@@ -185,7 +186,9 @@ def test_a_signal_ends_a_stream_that_is_open_without_a_clean_end(tmp_path, numbe
         with sent(proxy.port, LISTEN) as connection:
             stream = opened(connection)
             assert stream.read1(100) == b"data: 1\n\n"
+            before = time.monotonic()
             assert proxy.stop(number) == code
+            assert time.monotonic() - before < 30  # 2 seconds, and a machine that is busy
             assert left.wait(WAIT)
             assert proxy.quiet
             with pytest.raises(Exception, match="IncompleteRead"):
@@ -209,3 +212,21 @@ def test_an_answer_that_ends_soon_after_the_signal_is_whole(tmp_path):
             assert stream.read1(100) == b"two" and stream.read1(100) == b""
             assert proxy.stop() == 143
             assert proxy.quiet
+
+
+def test_a_request_that_waits_when_the_command_ends_is_told_so_by_the_web_server(tmp_path):
+    arrived = threading.Event()
+
+    def answer(seen, connection):
+        arrived.set()
+        closed_by_peer(connection)
+
+    with server(answer) as upstream, command(upstream.url, tmp_path) as proxy:
+        with sent(proxy.port, post("/mcp")) as connection:
+            assert arrived.wait(WAIT)
+            assert proxy.stop() == 143
+            got = read_answer(connection)
+        assert proxy.quiet
+        assert upstream.connections == 1
+    assert (got.status, got.body) == (500, b"Internal Server Error")
+    assert got.all("content-type") == ["text/plain; charset=utf-8"]

@@ -10,6 +10,7 @@ import base64
 import re
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -77,8 +78,13 @@ class Server:
     whole answer itself, bytes as it likes; the connection is then closed. `requests` holds what
     came, and `connections` how many connections were accepted."""
 
-    def __init__(self, answer: Callable[[Seen, socket.socket], None]) -> None:
+    def __init__(
+        self,
+        answer: Callable[[Seen, socket.socket], None],
+        tls: ssl.SSLContext | None = None,
+    ) -> None:
         self.answer = answer
+        self.tls = tls
         self.requests: list[Seen] = []
         self.connections = 0
         self.stopping = threading.Event()
@@ -104,8 +110,14 @@ class Server:
             threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
 
     def _serve(self, connection: socket.socket) -> None:
+        connection.settimeout(WAIT)
+        if self.tls is not None:
+            try:
+                connection = self.tls.wrap_socket(connection, server_side=True)
+            except OSError:
+                connection.close()
+                return
         with connection, connection.makefile("rb") as stream:
-            connection.settimeout(WAIT)
             try:
                 seen = _read_request(stream)
                 if seen is not None:
@@ -123,8 +135,10 @@ class Server:
 
 
 @contextmanager
-def server(answer: Callable[[Seen, socket.socket], None]) -> Iterator[Server]:
-    running = Server(answer)
+def server(
+    answer: Callable[[Seen, socket.socket], None], tls: ssl.SSLContext | None = None
+) -> Iterator[Server]:
+    running = Server(answer, tls)
     try:
         yield running
     finally:

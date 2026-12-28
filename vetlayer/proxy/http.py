@@ -1,7 +1,7 @@
 """The HTTP proxy: a relay in front of one MCP server that is reached over HTTP.
 
-It relays and records nothing, and it has no guard: `vetlayer proxy` refuses to start it when a
-guard is asked for. It is not an MCP server and reads no message.
+It only relays. Nothing is recorded, and there is no guard: `vetlayer proxy` refuses to start it
+when a guard is asked for. It is not an MCP server and reads no message.
 
 - Where it connects is fixed at start. No path, header or environment variable of a proxy
   changes it. Redirects are relayed, never followed.
@@ -17,12 +17,14 @@ guard is asked for. It is not an MCP server and reads no message.
   breaks off for the client too; an HTTP/1.0 client can take that for the end of a body whose
   length it was not given.
 - On a loopback address a request that names an origin must name one of this machine or an
-  allowed one, which keeps web pages out. It does not ask who the client is: on any address,
-  who can reach the port can reach the server.
+  allowed one. That is against web pages, which name theirs with every POST; a request without
+  an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
+  can reach the server.
 
 The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the
 fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an
-exception. A request that is not HTTP is answered by the web server, also with fixed text.
+exception. The web server answers by itself, also with fixed text, a request it cannot read
+(400) and one that still waits for the server's status line when the command ends (500).
 """
 
 import asyncio
