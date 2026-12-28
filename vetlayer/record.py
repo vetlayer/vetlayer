@@ -187,8 +187,10 @@ The doors:
 
    At most the first MAX_ERROR_TEXT (4096) characters of the text are read, of all blocks together,
    and the first MAX_CONTENT_BLOCKS (20) blocks. The text is never folded or normalized, and the
-   names are looked up by what stands in the text, not searched for one by one, so the time has a
-   bound however long the text and the tool list are.
+   names are looked up by what stands in the text, not searched for one by one: each fact tries at
+   most MAX_LOOKUPS (16384) names at places of the text, so the time has a bound however long the
+   text and the tool list are. A name found before that stands; a fact that runs out of tries
+   before it finds one is null.
 
    What is not known is null, never false. `names_tool` is null when no tool is registered, and
    `names_param` when the called tool is not. Either is null when no name was found and the text
@@ -330,6 +332,7 @@ MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_ERROR_TEXT = 4096  # characters of an error's text that are read, of all its blocks together
+MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its two facts
 MAX_PENDING = 10_000
 NOTES = frozenset({"upstream_stdin_closed"})
 GUARD_WORDS = ("held", "confirmed", "refused")
@@ -834,7 +837,8 @@ class _Names:
 
     A name can only begin where the text has the same run or sign, and there the text is compared
     by one look into a set for each length that a name with that beginning has. The time depends
-    on the text and on MAX_NAME, not on how many names there are.
+    on the text and on MAX_NAME, not on how many names there are, and is cut off by a number of
+    such looks.
     """
 
     def __init__(self, names: Iterable[str] = ()) -> None:
@@ -852,20 +856,24 @@ class _Names:
             self._names.add(name)
             self._lengths.setdefault(first[0], set()).add(len(name))
 
-    def stand_in(self, text: str, end: int) -> bool:
-        """Whether a name stands as a whole in the first `end` characters of `text`.
+    def stand_in(self, text: str, end: int, left: int) -> tuple[bool | None, int]:
+        """Whether a name stands as a whole in the first `end` characters of `text`, with at most
+        `left` looks, and how many looks are left. None when the looks ran out first.
 
         The character after them is looked at too: a name that goes on there is a longer one.
         """
         for piece in _WORD_OR_SIGN.finditer(text, 0, end):
             start = piece.start()
             for length in self._lengths.get(piece[0], ()):
+                if left <= 0:
+                    return None, 0
+                left -= 1
                 stop = start + length
                 if stop > end or text[start:stop] not in self._names:
                     continue
                 if not (_in_word(text[stop - 1]) and _in_word(text[stop : stop + 1])):
-                    return True
-        return False
+                    return True, left
+        return False, left
 
 
 def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], bool]:
@@ -902,8 +910,11 @@ def _text_facts(
     words = sum(len(text[:end].split()) for text, end in pieces)
 
     def named(names: _Names, all_known: bool) -> bool | None:
-        if any(names.stand_in(text, end) for text, end in pieces):
-            return True
+        left = MAX_LOOKUPS
+        for text, end in pieces:
+            found, left = names.stand_in(text, end, left)
+            if found is not False:
+                return found
         return False if whole and all_known else None
 
     return {

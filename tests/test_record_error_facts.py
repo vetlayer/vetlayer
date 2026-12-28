@@ -5,13 +5,21 @@ goes wrong here costs no event."""
 
 import itertools
 import json
+import math
 import time
 
 import pytest
 from recording import Session, tool
 
 import vetlayer.record as record
-from vetlayer.record import MAX_CONTENT_BLOCKS, MAX_ERROR_TEXT, MAX_TOOLS, TOO_LARGE, Allowlist
+from vetlayer.record import (
+    MAX_CONTENT_BLOCKS,
+    MAX_ERROR_TEXT,
+    MAX_NAME,
+    MAX_TOOLS,
+    TOO_LARGE,
+    Allowlist,
+)
 
 FACTS = ("words", "names_tool", "names_param")
 MARK = "plantedmark6620"
@@ -152,6 +160,33 @@ def test_the_time_to_read_a_text_is_bounded_whatever_it_holds_and_however_many_t
     seconds, error = spent(tmp_path, tools, BIG[kind], name=tools[0]["name"])
     assert seconds < 3
     assert error["names_tool"] is None and error["names_param"] is None  # not read to its end
+
+
+def test_the_lookups_for_the_names_in_one_text_are_bounded(tmp_path):
+    """Names that all begin as every place of the text does, one of each length: past the bound
+    on lookups a fact is not known, and an event costs a few milliseconds, best of several runs."""
+    names = ["!" * size + "?" for size in range(1, MAX_NAME)]
+    params = ["!" * size + "#" for size in range(1, record.MAX_PARAMS)]
+    session = Session(tmp_path)
+    session.list_tools([tool(name, params) for name in names])
+    best = math.inf
+    for _ in range(5):
+        started = time.perf_counter()
+        for _ in range(20):
+            request = session.call(names[0], {})
+            session.result(request, error={"code": 1, "message": "!" * MAX_ERROR_TEXT})
+        best = min(best, (time.perf_counter() - started) / 20)
+    error = session.last()["error"]
+    assert (error["words"], error["names_tool"], error["names_param"]) == (1, None, None)
+    assert best < 0.015
+
+
+def test_a_name_found_before_the_lookups_run_out_stands(tmp_path):
+    tools = [tool("!" * size + "?") for size in range(1, MAX_NAME)]
+    first = tools[0]["name"]
+    rest = "!" * (MAX_ERROR_TEXT - 2)
+    assert facts(tmp_path / "a", "!?" + rest, tools=tools, name=first)[1] is True
+    assert facts(tmp_path / "b", rest + "!?", tools=tools, name=first)[1] is None
 
 
 def test_a_text_is_not_folded_or_normalized(tmp_path, monkeypatch):
