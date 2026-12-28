@@ -8,7 +8,7 @@ import sys
 
 import pytest
 from guard_proxy_support import held_token
-from proxy_support import WAIT, kill_pid_file
+from proxy_support import WAIT, kill_pid_file, unstyled
 from test_cli import plain_env
 from test_config import PREFIX, REFUSED, SECRET, put
 from test_config_guard import ALL_SENTENCES, BIKE_SHOP, GUARD_REFUSED, guard, marked
@@ -451,14 +451,14 @@ def with_server(args: list[str]) -> list[str]:
 def give(tmp_path, args: list[str]):
     """Run the command in an empty folder."""
     done, started = run_here(tmp_path, *with_server(args), data=LINE)
-    assert SECRET.encode() not in done.stdout + done.stderr
+    assert SECRET.encode() not in unstyled(done.stdout + done.stderr)
     return done, started
 
 
 def give_in_process(proxy_here, args: list[str]):
     """`give` without a process of its own, for a command line that is refused."""
     done = proxy_here(*with_server(args))
-    assert SECRET.encode() not in done.stdout + done.stderr
+    assert SECRET.encode() not in unstyled(done.stdout + done.stderr)
     return done, bool(proxy_here.starts)
 
 
@@ -483,7 +483,7 @@ def test_some_of_each_refusal_stop_a_proxy_started_as_a_command(tmp_path, args, 
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
     if expected is None:  # the parser's own words
-        assert OPTION.encode() in done.stderr
+        assert OPTION.encode() in unstyled(done.stderr)
     else:
         assert done.stderr.decode() == expected
     assert list(tmp_path.iterdir()) == []
@@ -583,7 +583,8 @@ def test_an_option_the_parser_refuses_starts_nothing_and_repeats_no_value(
     done, started = give_in_process(proxy_here, args)
     assert not started
     assert (done.returncode, done.stdout) == (2, b"")
-    assert b"false" not in done.stderr and b"true" not in done.stderr
+    said = unstyled(done.stderr)
+    assert b"false" not in said and b"true" not in said
     assert list(tmp_path.iterdir()) == []
 
 

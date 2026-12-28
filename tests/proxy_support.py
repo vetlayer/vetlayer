@@ -6,6 +6,7 @@ helpers saw; the session fixture in `conftest.py` checks that none of them is al
 """
 
 import os
+import re
 import resource
 import select
 import shlex
@@ -187,6 +188,11 @@ def argv_for(mode: str) -> list[str]:
     return [sys.executable, str(UPSTREAM), mode]
 
 
+def unstyled(output: bytes) -> bytes:
+    """`output` without the color codes, which Typer writes into a pipe too in GitHub Actions."""
+    return re.sub(rb"\x1b\[[0-9;]*m", b"", output)
+
+
 class Ended(NamedTuple):
     """What a run of the command left: the fields of `CompletedProcess` the tests look at."""
 
@@ -199,18 +205,21 @@ class ProxyHere:
     """`vetlayer proxy WORDS` in this process, by the call that `python -m vetlayer` makes.
 
     stdout and stderr are read from the descriptors, where the proxy writes them. No server
-    runs: `starts` holds the command of each process that is started, and each is not found.
+    runs: `starts` holds the command of each process that is started, by `subprocess` or by one
+    of the calls of `os`, and each is not found.
     """
 
     def __init__(self, monkeypatch, capfdbinary) -> None:
-        self.starts: list[list[str]] = []
+        self.starts: list[object] = []
         self._captured = capfdbinary
 
-        def popen(argv, *args, **options):
-            self.starts.append(argv)
+        def start(command="fork", *args, **options):
+            self.starts.append(command)
             raise FileNotFoundError
 
-        monkeypatch.setattr(subprocess, "Popen", popen)
+        monkeypatch.setattr(subprocess, "Popen", start)
+        for name in ("posix_spawn", "posix_spawnp", "fork", "system"):
+            monkeypatch.setattr(os, name, start)
         # Typer puts its own in place when the application is called.
         monkeypatch.setattr(sys, "excepthook", sys.excepthook)
 

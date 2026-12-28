@@ -246,6 +246,16 @@ def test_a_blank_stdio_is_refused_and_nothing_starts(tmp_path, blank):
     assert not (ran.directory / "salt").exists()
 
 
+def test_an_empty_dir_is_the_usage_refusal_and_the_working_directory_is_not_used(
+    tmp_path, proxy_here
+):
+    for given in (["--dir", ""], ["--dir="]):
+        done = proxy_here(*given, "--stdio", command_for("silent", SECRET))
+        assert done == (2, b"", USAGE.encode())
+        assert proxy_here.starts == []
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_config_with_only_record_works_with_stdio(tmp_path):
     ran = run(tmp_path, "[record]\nmax_file_mb = 8\n", "--stdio", command_for("echo"), data=LINE)
     assert ran.code == 0 and ran.out == LINE
