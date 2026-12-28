@@ -6,7 +6,7 @@ import shlex
 import sys
 
 import pytest
-from guard_proxy_support import SHOP_UPSTREAM, Session, config, line
+from guard_proxy_support import SHOP_UPSTREAM, Session, config, line, ping, stub_line
 from proxy_support import WAIT, read_line, running_proxy, wait_until
 from test_proxy_guard_tool_list import (
     DELETE,
@@ -24,8 +24,8 @@ from vetlayer.guard import FirstToolList
 from vetlayer.proxy import stdio
 
 SENTENCE = (
-    "vetlayer proxy: at least one name in the guard's list is not in the server's first tool "
-    "list; check the names in config.toml.\n"
+    "vetlayer proxy: at least one name in the guard's list is not in the server's tool list, so "
+    "the tool you meant may not be guarded; check the names in config.toml.\n"
 )
 GUARDED = config(tools=frozenset({"delete_ticket", "post_tickets"}))
 LOOKALIKE = tool("p\u043est_tickets", "Post.")  # the second letter is Cyrillic
@@ -177,11 +177,12 @@ def test_it_is_said_after_the_client_has_the_list_and_with_no_lock_held(
     given = answer([READ, DELETE])
     long = "x" * 2 * CAP
 
-    def say(key):
+    def say(key) -> bool:
         (relay,) = session.relays
         locks = [relay.writing, relay.deciding, relay.listing]
         said.append((key, [lock.locked() for lock in locks]))
         wait_until(lambda: session.out == extended(given), 10, "the list to reach the client")
+        return True
 
     monkeypatch.setattr(stdio, "_say", say)
     answers = {"1": {"pieces": [as_server(given) + "\n" + long, "\n"], "gates": str(tmp_path)}}
@@ -194,14 +195,27 @@ def test_it_is_said_after_the_client_has_the_list_and_with_no_lock_held(
     assert said == [("guarded_not_listed", [False, False, False])]
 
 
-def test_a_stderr_that_nobody_reads_does_not_hold_the_relay(tmp_path, monkeypatch):
+def test_a_stderr_that_is_full_does_not_hold_the_relay_and_gets_the_sentence_later(
+    tmp_path, monkeypatch
+):
     source, sink = os.pipe()
+    os.set_blocking(source, False)
     os.set_blocking(sink, False)
     try:
         while os.write(sink, b"x" * 256):
             pass
     except BlockingIOError:
         os.set_blocking(sink, True)
+
+    def empty() -> bytes:
+        data = b""
+        try:
+            while found := os.read(source, 65536):
+                data += found
+        except BlockingIOError:
+            pass
+        return data
+
     given = answer([READ])
     try:
         with os.fdopen(sink, "w") as stderr:
@@ -209,16 +223,53 @@ def test_a_stderr_that_nobody_reads_does_not_hold_the_relay(tmp_path, monkeypatc
             with Session(tmp_path, GUARDED, answers={"1": as_server(given)}) as session:
                 try:
                     session.passes(line(listing(1)), as_sent(given))
-                    session.send(line(listing(2)))
-                    session.forwarded.append(line(listing(2)))
+                    session.send(line(ping(2)))
+                    session.forwarded.append(line(ping(2)))
                     session.shown.append(session.read_line(timeout=10))
                 finally:
-                    monkeypatch.undo()
-                    os.close(source)
-                    source = -1
+                    held_back = empty()
+                session.works(3)
+                session.works(4)
+                session.finish()
+        # The look after the second answer can come once the pipe has been emptied.
+        assert (held_back + empty()).lstrip(b"x").decode() == SENTENCE
     finally:
-        if source >= 0:
-            os.close(source)
+        monkeypatch.undo()
+        os.close(source)
+
+
+def test_nothing_is_said_when_the_list_did_not_reach_the_client(tmp_path, capsys):
+    pieces = {"pieces": ["", as_server(answer([READ])) + "\n"], "gates": str(tmp_path)}
+    with Session(tmp_path, GUARDED, answers={"1": pieces}) as session:
+        session.send(line(listing(1)))
+        session.forwarded.append(line(listing(1)))
+        wait_until((tmp_path / "wrote-0").exists, WAIT, "the server to have the request")
+        session.stop_reading()
+        (tmp_path / "go-0").touch()
+        session.finish(compare_out=False)
+    assert capsys.readouterr().err == ""
+
+
+def test_an_answer_to_an_id_that_was_used_twice_does_not_decide(tmp_path, capsys):
+    """The answer is the one to the first request with the id, the last page of a list that has
+    every name; as the answer to the second it would be a whole list that lacks one."""
+    first, last = answer([DELETE], 5, nextCursor="a"), answer([POST])
+    pong = stub_line(9, "ping")
+    lacking = answer([READ], 10)
+    answers = {"5": first, "10": lacking}
+    answers = {key: as_server(given) for key, given in answers.items()}
+    answers |= {"1": [], "9": [as_server(last), pong.decode().rstrip("\n")]}
+    with Session(tmp_path, GUARDED, answers=answers) as session:
+        session.passes(line(listing(5)), extended(first))
+        sent = [listing(1, cursor="a"), listing(1), ping(9)]
+        session.send(b"".join(map(line, sent)))
+        session.forwarded += map(line, sent)
+        session.shown += [extended(last), pong]
+        assert [session.read_line(), session.read_line()] == session.shown[-2:]
+        session.works(6)
+        assert capsys.readouterr().err == ""
+        session.passes(line(listing(10)), as_sent(lacking))
+    assert capsys.readouterr().err == SENTENCE
 
 
 @pytest.mark.parametrize(

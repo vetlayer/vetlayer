@@ -185,9 +185,12 @@ when the session starts.
   come in pages, lacks a guarded name, the `guarded_not_listed` sentence goes to stderr, once in
   a session, after the client has been given the list and with no lock held. What counts as that
   list, and which answers do not decide, is in `vetlayer.guard.FirstToolList`; an answer that is
-  not looked at above, such as one over `MAX_LINE`, does not decide either. The sentence is left
-  out when stderr takes nothing at that moment, so that the relay does not wait for it. It changes
-  no decision, no byte that is relayed, no count and nothing that is recorded.
+  not looked at above, such as one over `MAX_LINE`, does not decide either, nor does the answer
+  to a request whose id was that of a remembered one. While stderr takes nothing, or the write to
+  it fails, the sentence is not said, and it is tried again after the next lines of the server
+  have been written to the client; so the relay does not wait for stderr, unless the child, which
+  shares it, fills it between the look and the write. It changes no decision, no byte that is
+  relayed, no count and nothing that is recorded.
 - The recorder is given the client's side in lines, each with what was decided about it.
   After the guard has decided a line and before anything the decision causes is written, the
   line is queued for the worker with a word and a cause: `held` or `refused` for a line the
@@ -325,8 +328,8 @@ DIAGNOSTICS: Final = {
         "it; further such lines in this session are counted and not reported."
     ),
     "guarded_not_listed": (
-        "vetlayer proxy: at least one name in the guard's list is not in the server's first tool "
-        "list; check the names in config.toml."
+        "vetlayer proxy: at least one name in the guard's list is not in the server's tool list, "
+        "so the tool you meant may not be guarded; check the names in config.toml."
     ),
 }
 
@@ -1187,8 +1190,8 @@ class _GuardedRelay(_Relay):
         self.lists: dict[tuple[str, object], int | None] = {}
         self.first_list = FirstToolList(guard.tools)
         self.listing = threading.Lock()
-        # The first tool list lacks a guarded name, which is to be said when the client has the
-        # list; of the thread that relays the server only.
+        # The first tool list lacks a guarded name, which is to be said once the client has the
+        # list and has not been said yet; of the thread that relays the server only.
         self.not_listed = False
         self.held = 0
         self.confirmed = 0
@@ -1535,7 +1538,9 @@ class _GuardedRelay(_Relay):
 
     def _remember_list(self, line: bytes) -> None:
         """Remember the id of a `tools/list` request that is about to be forwarded: a dict
-        whose `method` is exactly `"tools/list"`, with an id that pairing accepts."""
+        whose `method` is exactly `"tools/list"`, with an id that pairing accepts. One whose id
+        is remembered already has no place in the first tool list, because it cannot be told
+        which of the two requests an answer is for."""
         message = parse_message(line)
         if type(message) is not dict or "id" not in message:
             return
@@ -1547,9 +1552,10 @@ class _GuardedRelay(_Relay):
             return
         key = (kind, message["id"])
         with self.listing:
+            repeated = key in self.lists
             self.lists.pop(key, None)
             try:
-                self.lists[key] = self.first_list.asked(message)
+                self.lists[key] = None if repeated else self.first_list.asked(message)
             except Exception:
                 self.lists[key] = None
             while len(self.lists) > MAX_LISTS:
@@ -1613,9 +1619,7 @@ class _GuardedRelay(_Relay):
         finally:
             self.writing.release()
         if result == "ok" and self.not_listed:
-            self.not_listed = False
-            if not _stderr_waits():
-                _say("guarded_not_listed")
+            self.not_listed = _stderr_waits() or not _say("guarded_not_listed")
         return result
 
     def _pump_out(self) -> None:

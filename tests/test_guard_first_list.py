@@ -102,6 +102,11 @@ def test_a_page_of_another_cursor_does_not_go_on_with_the_chain(first, cursor):
     assert ask(first, page([])) is False  # it was decided
 
 
+def test_an_empty_cursor_is_a_cursor_and_not_the_end(first):
+    assert ask(first, page(ONE, nextCursor="")) is False
+    assert ask(first, page([]), "") is True
+
+
 def test_a_cursor_before_any_list_is_of_no_chain(first):
     assert ask(first, page([]), "a") is False
     assert_undecided(first)
