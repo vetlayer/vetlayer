@@ -254,6 +254,8 @@ def test_the_words_of_a_part_that_say_too_little_are_not_written(tmp_path):
     assert facts(tmp_path / "a", long) == (1, False, False)
     assert facts(tmp_path / "b", long + " " + ENOUGH) == (None, None, None)
     assert facts(tmp_path / "c", ENOUGH + " " + long) == (16, None, None)
+    fourteen = " ".join(["word"] * 14)
+    assert facts(tmp_path / "d", fourteen + " " + long) == (15, None, None)
 
 
 # What goes wrong
@@ -375,6 +377,7 @@ def test_the_door_of_the_message_is_as_it_was(tmp_path):
         ("use list-bikes", (2, True, False)),
         ("use list-bikes.", (2, True, False)),
         ("use my_list-bikes or list-bikes2", (4, False, False)),
+        ("list-bikes_v2 failed", (2, False, False)),
         ("list bikes, list - bikes", (5, False, False)),
         ("tools/shop/close: gone", (2, True, False)),
         ("shop/closed", (1, False, False)),
