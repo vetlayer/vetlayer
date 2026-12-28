@@ -94,7 +94,10 @@ def test_no_method_of_the_sdk_but_tools_call_is_taken_for_it(method):
     assert made.dropped == 0
 
 
-@pytest.mark.parametrize("method", ["tools%2Fcall", "tools/call?x=1", "tools/call#a"])
+DECODED = ("tools%2Fcall", "tools/call?x=1", "tools/call#a", "tools/call;v=1", "tools/call/1")
+
+
+@pytest.mark.parametrize("method", DECODED)
 def test_a_method_a_server_may_decode_as_a_path_is_another_method(method):
     """A server that decodes percent signs or paths is a documented limit, as for names."""
     assert_forwarded(make().decide(request(method)))
@@ -104,8 +107,18 @@ def test_the_limit_is_documented():
     import vetlayer.guard as guard_module
 
     text = " ".join((guard_module.__doc__ or "").split())
-    for method in ("tools%2Fcall", "tools/call?x=1", "tools/call#a"):
+    for method in DECODED:
         assert f"`{method}`" in text, method
+
+
+def test_looks_like_names_the_helper_each_part_of_a_message_goes_through():
+    from vetlayer.guard import Guard, looks_like
+
+    text = " ".join((looks_like.__doc__ or "").split())
+    assert "`Guard._looks_like_method` (the method)" in text
+    assert "`Guard._looks_like_protocol` (a key)" in text
+    for helper in ("_looks_like", "_looks_like_method", "_looks_like_protocol"):
+        assert hasattr(Guard, helper), helper
 
 
 def test_a_method_with_another_connector_is_still_a_look_alike():

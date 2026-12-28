@@ -618,28 +618,42 @@ def nested_strings(size: int) -> bytes:
     written with \\u0022 and \\u005c escapes, so that each decode is barely shorter."""
     text = "x"
     while True:
-        escaped = "".join("\\u0022" if c == '"' else "\\u005c" if c == "\\" else c for c in text)
-        wrapped = '"' + escaped + '"'
+        wrapped = '"' + text.replace("\\", "\\u005c").replace('"', "\\u0022") + '"'
         if len(wrapped) > size:
             return as_line(text)
         text = wrapped
 
 
-def test_a_line_of_nested_strings_is_decided_in_time_in_proportion_to_its_length():
-    """The guard reads a line that is a JSON string once; it does not decode what it holds."""
+def test_the_nested_strings_are_escaped_one_character_at_a_time_as_written():
+    def by_character(size: int) -> bytes:
+        text = "x"
+        while True:
+            escaped = "".join(
+                "\\u0022" if c == '"' else "\\u005c" if c == "\\" else c for c in text
+            )
+            wrapped = '"' + escaped + '"'
+            if len(wrapped) > size:
+                return as_line(text)
+            text = wrapped
+
+    for size in (1, 10, 100, 1000, 5000, 1 << 16):
+        assert nested_strings(size) == by_character(size), size
+
+
+def test_a_line_of_nested_strings_is_decided_without_decoding_what_it_holds():
+    """The guard reads a line that is a JSON string once. For this line of 4 MiB, a guard that
+    decodes the string it holds again and again, as long as that is a string, took 1.0 s with
+    `json.loads` and 8.4 s with `parse_message`; one that reads it once took 0.03 s. The bound
+    lies between."""
     import time
 
-    timings = {}
-    for size in (1 << 18, 1 << 20):
-        data = nested_strings(size)
-        assert data.startswith(b'"') and b"\\u005c" in data
-        made = make()
-        made.decide(None)
-        start = time.process_time()
-        assert_dropped(made.decide_line(data, 1 << 24), "not_a_message")
-        timings[size] = time.process_time() - start
-    assert timings[1 << 20] < 0.5
-    assert timings[1 << 20] < 8 * timings[1 << 18] + 0.05
+    data = nested_strings(1 << 22)
+    assert data.startswith(b'"') and b"\\u005c" in data
+    made = make()
+    made.decide(None)
+    start = time.process_time()
+    assert_dropped(made.decide_line(data, 1 << 24), "not_a_message")
+    assert time.process_time() - start < 0.3
 
 
 # Honest traffic

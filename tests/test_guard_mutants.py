@@ -522,6 +522,90 @@ def test_the_check_that_backs_up_the_ambiguous_line_check_drops_its_lines_by_ano
     assert repr(made).endswith("dropped=2)")
 
 
+class _Text(str):
+    """A str that is not exactly a str, as no parser makes it."""
+
+
+_CALL_PARAMS = {"name": "delete_ticket", "arguments": {"ticket_id": 7}}
+_CALL = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": _CALL_PARAMS}
+
+
+def _holding_itself() -> list:
+    batch: list = [{"jsonrpc": "2.0", "method": "notifications/initialized"}]
+    batch.append(batch)
+    return batch
+
+
+# With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`.
+BACKED_UP = [
+    ("batch", [[_CALL]]),
+    ("batch", _holding_itself()),
+    ("batch", [{"jsonrpc": "2.0", "method": "ping"}, object()]),
+    ("batch", [[object()]]),
+    ("batch", [dict(_CALL, method=_Text("tools/call"))]),
+    ("batch", [dict(_CALL, method=object())]),
+    ("batch", [{"jsonrpc": "2.0", "id": 1, "Method": "tools/call", "params": _CALL_PARAMS}]),
+    ("lookalike_method", dict(_CALL, method=_Text("tools/call"))),
+    ("lookalike_method", dict(_CALL, method=object())),
+    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "Method": "tools/call"}),
+    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}),
+    ("unsafe_keys", [{"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}]),
+]
+
+# With one check alone off, these lines pass `_check_message`: only that check stops them.
+NOT_BACKED_UP = [
+    ("batch", [_CALL]),
+    ("batch", [dict(_CALL, method="Tools/Call")]),
+    ("batch", [dict(_CALL, method="ping", Method="tools/call")]),
+    ("lookalike_method", dict(_CALL, method="Tools/Call")),
+    ("lookalike_method", dict(_CALL, method="tools_call")),
+    ("lookalike_message_key", dict(_CALL, method="ping", Method="tools/call")),
+    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "result": {}, "Method": "tools/call"}),
+    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "method": "ping", "__proto__": {"a": 1}}),
+]
+
+
+def _alone_off(name: str) -> Guard:
+    alone = type(f"GuardWithout_{name}_alone", (Guard,), {"_check_" + name: passes})
+    return alone(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
+
+
+@pytest.mark.parametrize(("name", "message"), BACKED_UP)
+def test_the_message_check_backs_up_these_lines_of_a_check_that_is_off(name, message):
+    assert Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0).decide(
+        message
+    ).cause != ("not_a_message")
+    decision = _alone_off(name).decide(message)
+    assert (decision.kind, decision.guard, decision.cause) == ("drop", "refused", "not_a_message")
+
+
+@pytest.mark.parametrize(("name", "message"), NOT_BACKED_UP)
+def test_the_message_check_does_not_back_up_these_lines_of_a_check_that_is_off(name, message):
+    assert Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0).decide(
+        message
+    ).guard in ("refused", "held")
+    decision = _alone_off(name).decide(message)
+    assert decision.cause != "not_a_message"
+    assert decision.guard in (None, "held")
+
+
+def test_the_rows_of_these_checks_name_no_backup_since_it_covers_only_some_of_their_lines():
+    """`also_off` is for a check backed up on every line it refuses; these are not, and each
+    of their scenarios is caught with the check alone off (the test of the table above)."""
+    for name in {name for name, _ in BACKED_UP}:
+        assert TABLE[name].also_off == ()
+
+
+def test_the_decision_says_which_checks_the_message_check_backs_up():
+    text = " ".join((guard_module.__doc__ or "").split())
+    start = text.index("The decision is a relay")
+    paragraph = text[start : text.index(" 0. ", start)]
+    for name in ("ambiguous_line", "batch", "lookalike_method", "lookalike_message_key"):
+        assert f"`_check_{name}`" in paragraph, name
+    assert "`_check_unsafe_keys`" in paragraph
+    assert "`Tools/Call`" in paragraph
+
+
 def test_a_mutant_changes_one_method_and_nothing_else():
     for name in TABLE:
         mutant = without(name)

@@ -384,12 +384,13 @@ IDEMPOTENCY_TOKEN_MESSAGE = (
     "guard: an idempotency parameter must not be the token parameter or look like it"
 )
 CHANGING_TOKEN_MESSAGE = (
-    "guard: token_param must not be a key that some servers read as a change to an object: "
-    "__proto__, << or json_class"
+    "guard: token_param must not be __proto__ or json_class: some servers read such a key as a "
+    "change to an object, not as a name; give it another name"
 )
 CHANGING_PARAMETER_MESSAGE = (
-    "guard: an idempotency parameter must not be a key that some servers read as a change to "
-    "an object: __proto__, << or json_class"
+    "guard: an idempotency parameter must not be __proto__, << or json_class: some servers read "
+    "such a key as a change to an object, not as a name; leave the tool out of idempotency or "
+    "name another parameter"
 )
 
 

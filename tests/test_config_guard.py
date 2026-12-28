@@ -60,8 +60,8 @@ GUARD_SENTENCES = {
     "token_param": FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
     "token_param_changing": FILE
-    + "[guard] token_param is a name that some servers read as a change to an object rather "
-    "than as a name: __proto__, << or json_class.",
+    + "[guard] token_param must not be __proto__ or json_class: some servers read such a key as "
+    "a change to an object, not as a name. Give it another name.",
     "proposal_not_table": FILE + "[guard] proposal must be a table.",
     "proposal_tool": FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
     "proposal_template": FILE
@@ -76,8 +76,9 @@ GUARD_SENTENCES = {
     "idempotency_token_param": FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "idempotency_changing": FILE
-    + "[guard.idempotency] has a value that some servers read as a change to an object rather "
-    "than as a name: __proto__, << or json_class.",
+    + "[guard.idempotency] has a value that is __proto__, << or json_class: some servers read "
+    "such a key as a change to an object, not as a name. Remove that entry or name another "
+    "parameter.",
     "keep_token_param": FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     "like it, is longer than 256 characters, or has a character VetLayer does not know.",
@@ -1210,6 +1211,28 @@ def test_an_idempotency_parameter_that_changes_objects_is_refused(tmp_path, name
     error = refusal(put(tmp_path, under("idempotency", f"delete_ticket = {q(name)}")))
     assert str(error) == sentence("idempotency_changing")
     assert error.key == "idempotency_changing"
+
+
+def test_each_sentence_lists_exactly_the_names_that_reach_it_and_says_what_to_change(tmp_path):
+    """`<<` is not a token parameter name, so the token sentences cannot name it."""
+    reach: dict[str, set[str]] = {"token_param_changing": set(), "idempotency_changing": set()}
+    for name in ("__proto__", "<<", "json_class"):
+        for text in (
+            guard('tools = ["delete_ticket"]', f"token_param = {q(name)}"),
+            under("idempotency", f"delete_ticket = {q(name)}"),
+        ):
+            key = refusal(put(tmp_path, text)).key
+            reach.setdefault(key, set()).add(name)
+    assert reach["token_param_changing"] == {"__proto__", "json_class"}
+    assert reach["idempotency_changing"] == {"__proto__", "<<", "json_class"}
+    assert " be __proto__ or json_class:" in sentence("token_param_changing")
+    assert "<<" not in sentence("token_param_changing")
+    assert " __proto__, << or json_class:" in sentence("idempotency_changing")
+    assert sentence("token_param_changing").endswith(" Give it another name.")
+    assert sentence("idempotency_changing").endswith(
+        " Remove that entry or name another parameter."
+    )
+    assert "<<" not in CHANGING_TOKEN_MESSAGE and "<<" in CHANGING_PARAMETER_MESSAGE
 
 
 @pytest.mark.parametrize(

@@ -29,11 +29,18 @@ The decision
 
 The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
 refuses one thing and passes whatever it is not about, and a call is forwarded only when every
-check on its way passed. One check backs up another: `_check_message` refuses every value that
-is neither exactly a dict nor exactly a list, so it refuses all that `_check_ambiguous_line`
-refuses too, which comes first and names the cause `unreadable` for it. One check,
-`_check_single_use`, refuses nothing itself: it is the step that spends a presented token. No
-flag, option or setting turns a check off. The rows, in order:
+check on its way passed. `_check_message` runs after five checks that name a cause of their own,
+and refuses, as `not_a_message`, some of the lines they refuse: all that `_check_ambiguous_line`
+refuses, since no such value is exactly a dict or a list; of what `_check_batch` refuses, an
+element at the top of a batch that is not exactly a dict (a batch inside a batch, a list that
+holds itself, a value of a type JSON does not have) and a `method` that is not exactly a str; of
+what `_check_lookalike_method` refuses, a `method` that is not exactly a str; and of what
+`_check_lookalike_message_key` and `_check_unsafe_keys` refuse, a dict with no `method` that is
+not an answer. It does not refuse a `method` that is a str, so a look-alike such as
+`Tools/Call`, a call at the top of a batch, and such a key beside a `method` or in an answer are
+stopped by their own check alone. One check, `_check_single_use`, refuses nothing itself: it is
+the step that spends a presented token. No flag, option or setting turns a check off. The rows,
+in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
@@ -345,7 +352,8 @@ What the guard does not do
   `delete_tickets` and `ticket_delete` are names of other tools.
 - It does not follow a server that decodes percent signs or paths in a name or in the method:
   `delete%5Fticket` and `x/../delete_ticket` are names of other tools to the guard, and
-  `tools%2Fcall`, `tools/call?x=1` and `tools/call#a` are other methods.
+  `tools%2Fcall`, `tools/call?x=1`, `tools/call#a`, `tools/call;v=1` and `tools/call/1` are
+  other methods.
 - A guarded name that is itself outside printable ASCII, on a server that drops or replaces such
   characters, can be reached by what is left of the name: `caf_run` or `caf?_run` when
   `caf\u00e9_run` is guarded.
@@ -615,8 +623,8 @@ def looks_like(text: str, name: str) -> bool:
 
     This is for the places that have no session: a property of a tool, a name of the config and
     an entry of the config file. What a client sends goes through `Guard._looks_like` (an argument
-    name), `Guard._looks_like_protocol` (the method or a key) or `Guard._check_lookalike_name` (a
-    tool name), where the rules are checks of the guard.
+    name), `Guard._looks_like_method` (the method), `Guard._looks_like_protocol` (a key) or
+    `Guard._check_lookalike_name` (a tool name), where the rules are checks of the guard.
     """
     return not (_short(text) and _known(text)) or fold_shown(text) == fold_shown(name)
 
@@ -809,8 +817,8 @@ class GuardConfig:
             raise ValueError("guard: token_param must be 1 to 64 letters, digits or underscores")
         if self.token_param in _CHANGING_KEYS:
             raise ValueError(
-                "guard: token_param must not be a key that some servers read as a change to an "
-                "object: __proto__, << or json_class"
+                "guard: token_param must not be __proto__ or json_class: some servers read such "
+                "a key as a change to an object, not as a name; give it another name"
             )
         proposals = _text_mapping(
             self.proposals, "guard: proposals must map tool names to templates, all strings"
@@ -823,8 +831,9 @@ class GuardConfig:
         )
         if any(name in _CHANGING_KEYS for name in idempotency.values()):
             raise ValueError(
-                "guard: an idempotency parameter must not be a key that some servers read as a "
-                "change to an object: __proto__, << or json_class"
+                "guard: an idempotency parameter must not be __proto__, << or json_class: some "
+                "servers read such a key as a change to an object, not as a name; leave the tool "
+                "out of idempotency or name another parameter"
             )
         if any(looks_like(name, self.token_param) for name in idempotency.values()):
             raise ValueError(

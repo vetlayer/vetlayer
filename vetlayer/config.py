@@ -251,8 +251,8 @@ GUARD_CONFIG_ERRORS: Final = {
     "token_param": _FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
     "token_param_changing": _FILE
-    + "[guard] token_param is a name that some servers read as a change to an object rather "
-    "than as a name: __proto__, << or json_class.",
+    + "[guard] token_param must not be __proto__ or json_class: some servers read such a key as "
+    "a change to an object, not as a name. Give it another name.",
     "proposal_not_table": _FILE + "[guard] proposal must be a table.",
     "proposal_tool": _FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
     "proposal_template": _FILE
@@ -268,8 +268,9 @@ GUARD_CONFIG_ERRORS: Final = {
     "idempotency_token_param": _FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
     "idempotency_changing": _FILE
-    + "[guard.idempotency] has a value that some servers read as a change to an object rather "
-    "than as a name: __proto__, << or json_class.",
+    + "[guard.idempotency] has a value that is __proto__, << or json_class: some servers read "
+    "such a key as a change to an object, not as a name. Remove that entry or name another "
+    "parameter.",
     "keep_token_param": _FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     f"like it, is longer than {MAX_FOLDED} characters, or has a character VetLayer does not "
