@@ -6,7 +6,10 @@ goes wrong here costs no event."""
 import itertools
 import json
 import math
+import random
+import re
 import time
+from collections import Counter
 
 import pytest
 from recording import Session, tool
@@ -163,23 +166,112 @@ def test_the_time_to_read_a_text_is_bounded_whatever_it_holds_and_however_many_t
     assert error["names_tool"] is None and error["names_param"] is None  # not read to its end
 
 
-def test_the_lookups_for_the_names_in_one_text_are_bounded(tmp_path):
+HOSTILE_NAMES = ["!" * size + "?" for size in range(1, MAX_NAME)]
+HOSTILE_PARAMS = ["!" * size + "#" for size in range(1, record.MAX_PARAMS)]
+# Members of an answer whose text starts a name at every place, in one piece and in 20 blocks.
+HOSTILE_ANSWERS = {
+    "one message": ({"error": {"code": 1, "message": "!" * MAX_ERROR_TEXT}}, 1),
+    "20 blocks": ({"result": text_of(*["!" * (MAX_ERROR_TEXT // 20)] * 20)}, 20),
+}
+
+
+@pytest.mark.parametrize("answer", HOSTILE_ANSWERS)
+def test_the_lookups_for_the_names_in_one_text_are_bounded(tmp_path, answer):
     """Names that all begin as every place of the text does, one of each length: past the bound
     on lookups a fact is not known, and an event costs a few milliseconds, best of several runs."""
-    names = ["!" * size + "?" for size in range(1, MAX_NAME)]
-    params = ["!" * size + "#" for size in range(1, record.MAX_PARAMS)]
+    members, words = HOSTILE_ANSWERS[answer]
     session = Session(tmp_path)
-    session.list_tools([tool(name, params) for name in names])
+    session.list_tools([tool(name, HOSTILE_PARAMS) for name in HOSTILE_NAMES])
     best = math.inf
     for _ in range(5):
         started = time.perf_counter()
         for _ in range(20):
-            request = session.call(names[0], {})
-            session.result(request, error={"code": 1, "message": "!" * MAX_ERROR_TEXT})
+            session.result(session.call(HOSTILE_NAMES[0], {}), **members)
         best = min(best, (time.perf_counter() - started) / 20)
     error = session.last()["error"]
-    assert (error["words"], error["names_tool"], error["names_param"]) == (1, None, None)
+    assert (error["words"], error["names_tool"], error["names_param"]) == (words, None, None)
     assert best < 0.015
+
+
+class Tries(set):
+    """A set of names that counts how often it is asked whether it holds a text."""
+
+    tries = 0
+
+    def __contains__(self, item: object) -> bool:
+        self.tries += 1
+        return super().__contains__(item)
+
+
+def tries_per_fact(directory, monkeypatch, tools, name, members) -> tuple[dict, list[int]]:
+    """The error written for one answer, and how many names each fact tried for it."""
+    counted = []
+
+    class Counted(record._Names):
+        def __init__(self, names=()):
+            super().__init__(names)
+            self._names = Tries(self._names)
+            counted.append(self)
+
+    monkeypatch.setattr(record, "_Names", Counted)
+    session = Session(directory)
+    session.list_tools(tools)
+    session.result(session.call(name, {}), **members)
+    return session.last()["error"], [names._names.tries for names in counted]
+
+
+@pytest.mark.parametrize("answer", HOSTILE_ANSWERS)
+def test_no_fact_tries_more_names_than_the_bound_over_all_blocks(tmp_path, monkeypatch, answer):
+    tools = [tool(name, HOSTILE_PARAMS) for name in HOSTILE_NAMES]
+    members, _ = HOSTILE_ANSWERS[answer]
+    error, tries = tries_per_fact(tmp_path, monkeypatch, tools, HOSTILE_NAMES[0], members)
+    assert error["names_tool"] is None and error["names_param"] is None
+    assert len(tries) == 2 and max(tries) <= record.MAX_LOOKUPS
+
+
+SHOP_WORDS = {
+    "first": ["bikeshop", "workshop", "rental", "parts"],
+    "verb": ["get", "list", "create", "update", "delete", "search", "close", "add", "remove"],
+    "noun": [
+        "bike", "ticket", "customer", "order", "invoice", "part", "wheel", "frame", "brake",
+        "chain", "booking", "mechanic", "repair", "stock", "supplier", "delivery", "payment",
+    ],
+}  # fmt: skip
+
+
+def shop_names() -> list[str]:
+    """MAX_TOOLS names of an invented bike shop that share their first words, joined by `_`,
+    `-`, `.` and `/`."""
+    pick = random.Random(7)
+    names: set[str] = set()
+    while len(names) < MAX_TOOLS:
+        words = [pick.choice(SHOP_WORDS[part]) for part in ("first", "verb", "noun")]
+        words += [pick.choice(SHOP_WORDS["noun"])] * (pick.random() < 0.5)
+        names.add(pick.choice("_-./").join(words))
+    return sorted(names)
+
+
+def shop_texts() -> dict[str, str]:
+    """Texts of MAX_ERROR_TEXT characters made of the words of the names, which name no tool as a
+    whole: one of all the words, one of the commonest first word alone."""
+    words = [word for name in shop_names() for word in re.split(r"[_./-]", name)]
+    pick = random.Random(8)
+    prose = " ".join(pick.choice(words) for _ in range(MAX_ERROR_TEXT))
+    first = Counter(re.split(r"[_./-]", name)[0] for name in shop_names()).most_common(1)[0][0]
+    return {"words": prose[:MAX_ERROR_TEXT], "first": (first + " ") * MAX_ERROR_TEXT}
+
+
+@pytest.mark.parametrize("text", ["words", "first"])
+def test_a_long_list_of_names_that_share_words_stays_within_the_bound(tmp_path, monkeypatch, text):
+    """With a realistic tool list and a text of its words, the names are read to the end."""
+    names = shop_names()
+    message = shop_texts()[text][:MAX_ERROR_TEXT]
+    members = {"error": {"code": 1, "message": message}}
+    error, tries = tries_per_fact(
+        tmp_path, monkeypatch, [tool(n) for n in names], names[0], members
+    )
+    assert (error["names_tool"], error["names_param"]) == (False, False)
+    assert max(tries) > record.MAX_LOOKUPS // 10  # the list costs a real part of the bound
 
 
 def test_a_name_found_before_the_lookups_run_out_stands(tmp_path):
@@ -240,7 +332,10 @@ def test_a_name_that_goes_on_past_the_part_read_is_not_known(tmp_path):
 def test_the_count_of_a_cut_text_is_written_only_where_r8_does_not_call_it_short():
     """The count of the part read is a floor: R8 must not call short what may go on for long."""
     assert r8.MIN_WORDS <= record.MIN_CUT_WORDS
-    assert "MIN_CUT_WORDS (15)" in " ".join(record.__doc__.split())
+    said = " ".join(record.__doc__.split())
+    assert f"MIN_CUT_WORDS ({record.MIN_CUT_WORDS})" in said
+    assert f"MAX_LOOKUPS ({record.MAX_LOOKUPS})" in said
+    assert f"MAX_ERROR_TEXT ({record.MAX_ERROR_TEXT})" in said
 
 
 def test_the_part_read_is_of_all_blocks_together(tmp_path):
