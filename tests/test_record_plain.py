@@ -508,7 +508,7 @@ def test_lost_after_a_write_failure_never_raises_and_still_stops_pairing(tmp_pat
     session.client({"jsonrpc": "2.0", "id": 2, "method": "ping"})
     session.recorder.lost("client")
     session.server(answer_message(1, PLANTED))
-    assert session.recorder._gap["client"]["cause"] == "lost"
+    assert session.recorder._requested["client"].gap["cause"] == "lost"
 
 
 # Exact types

@@ -5,6 +5,7 @@ The format has two tables, and nothing else is accepted:
     [record]
     keep = ["list_products:args.status", "*:args.limit"]   # allowlist entries, see below
     max_file_mb = 64                                       # the size cap of one session file
+    # max_total_mb = 10240                                 # of all of them; over HTTP only
 
     [guard]
     tools = ["delete_ticket", "post_tickets"]       # the guarded tools, by their exact names
@@ -18,18 +19,27 @@ The format has two tables, and nothing else is accepted:
     [guard.idempotency]
     post_tickets = "idempotency_key"                # tool = a parameter a confirmed call gets
 
-The file decides what is kept in the recording, the size cap, and what is guarded. It does not
+The file decides what is kept in the recording, the size caps, and what is guarded. It does not
 name the upstream: the upstream command comes from `--stdio` alone, and a file with an
 `[upstream]` table, whatever it holds, is refused.
 
-Defaults. Without the file, or for a table or key the file leaves out: an empty allowlist
-(every value is redacted), a cap of 64 MiB per session file, and no guard. A `[guard]` table
-that leaves a key out has no guarded tools, tokens that last 300 seconds, no cap on calls, the
-token parameter `confirm_token`, no templates and no idempotency parameters.
+Defaults. Without the file, or for a table or key the file leaves out: an empty allowlist (every
+value is redacted), a cap of 64 MiB per session file, over HTTP one of 10240 MiB for all of them,
+and no guard. A `[guard]` table that leaves a key out has no guarded tools, tokens that last 300
+seconds, no cap on calls, the token parameter `confirm_token`, no templates and no idempotency
+parameters.
 
 `keep` holds at most 1,000 entries of the form `<tool>:<path>`, the form `Allowlist.parse`
 reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key>...` or
 `error.message`. `max_file_mb` is an integer from 1 to 1024 (a boolean or a float is refused).
+
+Room. Recordings grow with use, and VetLayer deletes none of them: whoever runs it needs a plan
+for how long to keep them, and removes old ones themselves. `max_total_mb`, an integer from 1 to
+1048576, is the most that the files in `<dir>/sessions` may have together, those of earlier runs
+and of other proxies too, for a proxy over HTTP to record: at that size it stops recording and
+goes on relaying (see "Room" in `vetlayer.proxy.http_trail`). The stdio proxy does not keep to
+such a total yet, so it does not start with a file that sets one. Files of recordings that have
+ended can be removed from `sessions` at any time.
 
 The guard. The guard is on when the file has a `[guard]` table, also when `tools` is empty or
 left out; it is off without the table, and nothing but the table turns it on. What the
@@ -104,7 +114,7 @@ for a reader and inside a comment for TOML: such a file cannot be read one way. 
 escape inside a string (`"\\u2028"`), each is a character of that string like any other.
 
 Whoever can write `<dir>/config.toml` chooses the keep list, which decides which values are
-kept in the local recording, the size cap, and what is guarded: removing the `[guard]` table,
+kept in the local recording, the size caps, and what is guarded: removing the `[guard]` table,
 or the file, turns the guard off, unless `--require-guard` is given (see "Requiring the guard").
 `<dir>` defaults to `.vetlayer` in the working directory, so a proxy started in another folder
 reads another file, and one started in a folder someone else prepared reads their file; it never
@@ -148,6 +158,7 @@ from vetlayer.record import Allowlist
 __all__ = [
     "CONFIG_ERRORS",
     "DEFAULT_MAX_FILE_BYTES",
+    "DEFAULT_MAX_TOTAL_BYTES",
     "GUARD_CONFIG_ERRORS",
     "MAX_CONFIG_BYTES",
     "MAX_KEEP",
@@ -165,6 +176,7 @@ MAX_CONFIG_BYTES = 64 * 1024
 MAX_KEEP = 1000
 MIB = 1024 * 1024
 DEFAULT_MAX_FILE_BYTES = 64 * MIB
+DEFAULT_MAX_TOTAL_BYTES = 10240 * MIB  # over HTTP; `Config` has None for it
 
 MAX_GUARD_TOOLS = 1000
 MAX_TOOL_NAME = 200
@@ -199,12 +211,19 @@ CONFIG_ERRORS: Final = {
     "this file.",
     "record_not_table": _PREFIX + "config.toml: record must be a table.",
     "unknown_record_key": _PREFIX
-    + "config.toml: [record] has a key that is not known; the keys are keep and max_file_mb.",
+    + "config.toml: [record] has a key that is not known; the keys are keep, max_file_mb "
+    "and max_total_mb.",
     "keep_type": _PREFIX + "config.toml: [record] keep must be an array of strings.",
     "keep_many": _PREFIX + f"config.toml: [record] keep holds more than {MAX_KEEP} entries.",
     "keep_entry": _PREFIX + "config.toml: [record] keep entry {0} " + _KEEP_FORM,
     "max_file_mb": _PREFIX
     + "config.toml: [record] max_file_mb must be a whole number from 1 to 1024.",
+    "max_total_mb": _PREFIX
+    + "config.toml: [record] max_total_mb must be a whole number from 1 to 1048576.",
+    # For the command: `load_config` does not know which form of the proxy asks.
+    "max_total_mb_stdio": _PREFIX
+    + "config.toml: [record] max_total_mb works over HTTP only, not yet with --stdio; nothing "
+    "was started.",
 }
 
 _FILE = _PREFIX + "config.toml: "
@@ -276,12 +295,14 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Config:
-    """What the proxy reads at start-up: the allowlist, the cap, and what the guard is set up
-    with. `guard` is None when the file has no `[guard]` table: the guard is off."""
+    """What the proxy reads at start-up: the allowlist, the caps, and what the guard is set up
+    with. `guard` is None when the file has no `[guard]` table: the guard is off.
+    `max_total_bytes` is None when the file does not set it."""
 
     allowlist: Allowlist = Allowlist.empty()
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     guard: GuardConfig | None = None
+    max_total_bytes: int | None = None
 
 
 def load_config(directory: Path, *, require_guard: bool = False) -> Config:
@@ -361,7 +382,8 @@ def _build(text: str) -> Config:
     record = _record(document)
     return Config(
         allowlist=_keep(record),
-        max_file_bytes=_max_file_bytes(record),
+        max_file_bytes=_megabytes(record, "max_file_mb", 1024) or DEFAULT_MAX_FILE_BYTES,
+        max_total_bytes=_megabytes(record, "max_total_mb", 1024 * 1024),
         guard=_guard(document, record),
     )
 
@@ -370,7 +392,7 @@ def _record(document: dict) -> dict:
     table = document.get("record", {})
     if type(table) is not dict:
         raise ConfigError("record_not_table")
-    if not set(table) <= {"keep", "max_file_mb"}:
+    if not set(table) <= {"keep", "max_file_mb", "max_total_mb"}:
         raise ConfigError("unknown_record_key")
     return table
 
@@ -395,12 +417,13 @@ def _keep(record: dict) -> Allowlist:
     return Allowlist.parse(keep)
 
 
-def _max_file_bytes(record: dict) -> int:
-    if "max_file_mb" not in record:
-        return DEFAULT_MAX_FILE_BYTES
-    megabytes = record["max_file_mb"]
-    if type(megabytes) is not int or not 1 <= megabytes <= 1024:
-        raise ConfigError("max_file_mb")
+def _megabytes(record: dict, key: str, most: int) -> int | None:
+    """The bytes that a key sets, or None when the file does not set it."""
+    if key not in record:
+        return None
+    megabytes = record[key]
+    if type(megabytes) is not int or not 1 <= megabytes <= most:
+        raise ConfigError(key)
     return megabytes * MIB
 
 

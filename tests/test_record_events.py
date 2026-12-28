@@ -339,6 +339,8 @@ def test_the_api_has_no_parameter_for_headers_tokens_or_commands():
         "transport",
         "token_param",
         "guarded_tools",
+        "shared",
+        "room",
     }
     assert set(inspect.signature(Recorder.message).parameters) == {
         "self",
@@ -346,7 +348,11 @@ def test_the_api_has_no_parameter_for_headers_tokens_or_commands():
         "message",
         "guard",
         "cause",
+        "exchange",
     }
+    assert set(inspect.signature(Recorder.lost).parameters) == {"self", "side", "exchange"}
+    assert set(inspect.signature(Recorder.finish).parameters) == {"self", "exchange"}
+    assert set(inspect.signature(Recorder.note).parameters) == {"self", "what", "stopped", "missed"}
     assert set(inspect.signature(Recorder.close).parameters) == {"self", "reason"}
 
 
