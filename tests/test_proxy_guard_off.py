@@ -27,7 +27,7 @@ def forbidden(*args, **kwargs):
 def test_without_a_guard_nothing_of_the_guard_is_made_or_asked(tmp_path, monkeypatch, capfd):
     monkeypatch.setattr(stdio, "_GuardedRelay", forbidden)
     monkeypatch.setattr(stdio, "Guard", forbidden)
-    monkeypatch.setattr(stdio, "serialise", forbidden)
+    monkeypatch.setattr(stdio, "serialize", forbidden)
     monkeypatch.setattr(stdio, "_own_line", forbidden)
     for options in ({}, {"guard": None}, {"guard": None, "clock": forbidden}):
         driven = drive_full(
@@ -56,7 +56,7 @@ def test_the_unguarded_relay_knows_nothing_of_the_guard():
     lines that were not recorded, catches a fault of the queue, and changes nothing else of a
     session."""
     source = inspect.getsource(stdio._Relay)
-    for word in ("guard", "Guard", "decide", "serialise"):
+    for word in ("guard", "Guard", "decide", "serialize"):
         assert word not in source, word
     own = {name for name, value in vars(stdio._GuardedRelay).items() if inspect.isfunction(value)}
     assert own & set(vars(stdio._Relay)) == {

@@ -178,7 +178,7 @@ while True:
 
 
 @pytest.mark.parametrize("stubborn", [False, True])
-def test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signalled(stubborn, tmp_path):
+def test_a_server_started_by_a_wrapper_is_gone_when_the_proxy_is_signaled(stubborn, tmp_path):
     script = tmp_path / "server.py"
     script.write_text(SERVER)
     grandchild_file = tmp_path / "gpid"

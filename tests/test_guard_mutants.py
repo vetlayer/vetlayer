@@ -44,7 +44,7 @@ from vetlayer.guard import (
     cannot_be_shown,
     names_token_param,
     proposal,
-    serialise,
+    serialize,
 )
 from vetlayer.record import fold
 
@@ -283,7 +283,7 @@ class PassesNamesThatFoldToNothing(Guard):
 
 def answered(decision: Decision, body: dict) -> Decision:
     message = {"jsonrpc": "2.0", "id": decision.message["id"], **body}
-    return dataclasses.replace(decision, message=message, line=serialise(message))
+    return dataclasses.replace(decision, message=message, line=serialize(message))
 
 
 class AnswersEveryRefusalWithAToolResult(Guard):

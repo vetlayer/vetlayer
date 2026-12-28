@@ -21,7 +21,7 @@ from pathlib import Path
 from proxy_support import WAIT, assert_dead, kill_pid_file, read_pid, wait_until
 from test_guard import error, refusal
 
-from vetlayer.guard import Guard, GuardConfig, serialise
+from vetlayer.guard import Guard, GuardConfig, serialize
 from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import Outcome, Timings, relay_stdio
 
@@ -64,7 +64,7 @@ def refusal_line(request_id: object, cause: str, method: str = "tools/call") -> 
     """The exact bytes of the refusal the proxy writes for `cause`: a tool result for a
     `tools/call`, a JSON-RPC error for a request of another `method`."""
     form = refusal if method == "tools/call" else error
-    return serialise(form(request_id, cause))
+    return serialize(form(request_id, cause))
 
 
 def held_token(answer: bytes, request_id: object) -> str:

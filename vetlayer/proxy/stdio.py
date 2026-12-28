@@ -96,7 +96,7 @@ If the child closes its stdin but keeps running, a write to it fails. The proxy 
 its own descriptor `client_in`, so the client gets the same broken pipe it would get on a
 direct connection; the child's output is still relayed and the session ends by the rules
 above. This is the one case in which `relay_stdio` closes `client_in`; the thread that polls
-it closes it, and client EOF cannot be observed afterwards.
+it closes it, and client EOF cannot be observed afterward.
 
 With the guard on (`relay_stdio` given a `GuardConfig`), one `vetlayer.guard.Guard` is made
 for the session and both directions are relayed in lines, cut on `\\n` only. A `tools/call`
@@ -125,10 +125,10 @@ when the session starts.
   a JSON-RPC error with the code -32600 for a request of another method); to the client, a
   tool list the guard extended.
   The first two are the bytes of `Decision.line`, which the guard made once, from the values
-  it checked; the proxy writes them as they are and neither reads nor serialises the
-  decision's message. The third the proxy makes itself, with `serialise`, from the message
+  it checked; the proxy writes them as they are and neither reads nor serializes the
+  decision's message. The third the proxy makes itself, with `serialize`, from the message
   `Guard.tool_list_answer` gave it, before it reads anything else. So each of the three is
-  what `serialise` gives for a message: `json.dumps(message, ensure_ascii=True,
+  what `serialize` gives for a message: `json.dumps(message, ensure_ascii=True,
   separators=(",", ":"), allow_nan=False).encode("ascii") + b"\\n"`. The keys stand in the
   order of the parsed message, there is no white space between tokens, a number is written
   from its parsed value and not as the sender spelled it, every character outside ASCII is a
@@ -177,10 +177,20 @@ when the session starts.
   whose schema it can extend safely, and marks a guarded tool whose own schema has a
   parameter that is the token parameter or looks like it: every later call of that tool is
   refused. A changed answer is made of the same parsed values, in dicts and a list the guard
-  made, written by `serialise`; an answer in which no entry changed, one that cannot be read
+  made, written by `serialize`; an answer in which no entry changed, one that cannot be read
   and one over `MAX_LINE` are relayed as the server's own bytes. None of this is needed for
   the rule above: a call of a guarded tool is forwarded only when it is confirmed, whatever
   the tool's schema says and whatever the server answered.
+- A guarded name the server does not have. When the server's first complete tool list, which can
+  come in pages, lacks a guarded name, the `guarded_not_listed` sentence goes to stderr, once in
+  a session, after the client has been given the list and with no lock held. What counts as that
+  list, and which answers do not decide, is in `vetlayer.guard.FirstToolList`; an answer that is
+  not looked at above, such as one over `MAX_LINE`, does not decide either, nor does the answer
+  to a request whose id was that of a remembered one. While stderr takes nothing, or the write to
+  it fails, the sentence is not said, and it is tried again after the next lines of the server
+  have been written to the client; so the relay does not wait for stderr, unless the child, which
+  shares it, fills it between the look and the write. It changes no decision, no byte that is
+  relayed, no count and nothing that is recorded.
 - The recorder is given the client's side in lines, each with what was decided about it.
   After the guard has decided a line and before anything the decision causes is written, the
   line is queued for the worker with a word and a cause: `held` or `refused` for a line the
@@ -227,7 +237,8 @@ when the session starts.
   cannot be made starts nothing: the `internal` sentence, exit code 1.
 
 Diagnostics on stderr are the fixed sentences of `DIAGNOSTICS`, never text from the client,
-the upstream, the command line or an exception. No `Exception` reaches the thread excepthook.
+the upstream, the command line or an exception. One that cannot be written does not change the
+exit code. No `Exception` reaches the thread excepthook.
 A `BaseException` that is not an `Exception`, out of the clock a caller gives `relay_stdio`,
 does, and it ends the thread it was raised in. When that is the thread that reads the client,
 the line it was deciding and all that follow are not forwarded, and the child's stdin is closed.
@@ -255,7 +266,7 @@ from typing import Any, Final, Literal
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
-from vetlayer.guard import Decision, Guard, GuardConfig, serialise
+from vetlayer.guard import Decision, FirstToolList, Guard, GuardConfig, serialize
 from vetlayer.record import (
     Allowlist,
     Recorder,
@@ -315,6 +326,10 @@ DIAGNOSTICS: Final = {
     "guard_dropped": (
         "vetlayer proxy: the guard did not forward a line from the client and could not answer "
         "it; further such lines in this session are counted and not reported."
+    ),
+    "guarded_not_listed": (
+        "vetlayer proxy: at least one name in the guard's list is not in the server's tool list, "
+        "so the tool you meant may not be guarded; check the names in config.toml."
     ),
 }
 
@@ -440,12 +455,37 @@ class LineSplitter:
             self._buffer += tail
 
 
-def _say(key: str) -> None:
+def say(sentence: str) -> bool:
+    """Write one line to stderr; False when it cannot be written. It never raises, and leaves
+    nothing in the buffer of `sys.stderr`: what is left there fails again when the interpreter
+    exits, which then exits with 120 in place of the code it was given."""
+    data = memoryview(sentence.encode("utf-8", "replace") + b"\n")
     try:
-        sys.stderr.write(DIAGNOSTICS[key] + "\n")
-        sys.stderr.flush()
+        try:
+            descriptor = sys.stderr.fileno()
+        except Exception:  # a stream of a caller that is no file
+            sys.stderr.write(sentence + "\n")
+            sys.stderr.flush()
+            return True
+        while data:
+            data = data[os.write(descriptor, data) :]
+        return True
     except Exception:
-        pass
+        return False
+
+
+def _say(key: str) -> bool:
+    return say(DIAGNOSTICS[key])
+
+
+def _stderr_waits() -> bool:
+    """True when stderr is known to take nothing now, as a full pipe that nobody reads."""
+    try:
+        poller = select.poll()
+        poller.register(sys.stderr, select.POLLOUT)
+        return not poller.poll(0)
+    except Exception:
+        return False
 
 
 def _exit_code(returncode: int) -> int:
@@ -959,7 +999,7 @@ class _Relay:
     def _supervise(self) -> int:
         while True:
             if self.signals:
-                return self._signalled()
+                return self._signaled()
             self.child.poll()
             if self.client_gone.is_set() or self.out_done.is_set():
                 return self._conclude(stop_reading=True)
@@ -979,7 +1019,7 @@ class _Relay:
         deadline = time.monotonic() + (self.timings.grace if grace is None else grace)
         while self.child.poll() is None:
             if self.signals:
-                return self._signalled()
+                return self._signaled()
             if time.monotonic() >= deadline:
                 self.reason = "timeout"
                 self._end_group()
@@ -989,10 +1029,10 @@ class _Relay:
         self._end_group()
         while not self.out_done.wait(POLL):
             if self.signals:
-                return self._signalled()
+                return self._signaled()
         return _exit_code(self.child.returncode)
 
-    def _signalled(self) -> int:
+    def _signaled(self) -> int:
         number = self.signals[0]
         self._end_group()
         self.out_done.wait(self.timings.drain)
@@ -1048,7 +1088,7 @@ class _Relay:
 
 def _own_line(decision: Decision) -> bytes:
     """The bytes of a line the proxy writes itself for a decision: the decision's `line`, which
-    the guard made as what `serialise` gives for the decision's message. The message is not
+    the guard made as what `serialize` gives for the decision's message. The message is not
     read. Anything but one line raises `ValueError`: `line` must be exactly `bytes` that end
     in a newline and hold no other."""
     line = decision.line
@@ -1145,9 +1185,14 @@ class _GuardedRelay(_Relay):
         # held to use it. The pieces of a line over the cap do not set it while they succeed.
         self.cut = False
         # The ids of the forwarded `tools/list` requests that have not been answered, oldest
-        # first, each as `(id_kind(id), id)`; `listing` is held for every use of it.
-        self.lists: dict[tuple[str, object], None] = {}
+        # first, each as `(id_kind(id), id)` with its place in `first_list`; `listing` is held
+        # for every use of the two.
+        self.lists: dict[tuple[str, object], int | None] = {}
+        self.first_list = FirstToolList(guard.tools)
         self.listing = threading.Lock()
+        # The first tool list lacks a guarded name, which is to be said once the client has the
+        # list and has not been said yet; of the thread that relays the server only.
+        self.not_listed = False
         self.held = 0
         self.confirmed = 0
         self.refused = 0
@@ -1493,7 +1538,9 @@ class _GuardedRelay(_Relay):
 
     def _remember_list(self, line: bytes) -> None:
         """Remember the id of a `tools/list` request that is about to be forwarded: a dict
-        whose `method` is exactly `"tools/list"`, with an id that pairing accepts."""
+        whose `method` is exactly `"tools/list"`, with an id that pairing accepts. One whose id
+        is remembered already has no place in the first tool list, because it cannot be told
+        which of the two requests an answer is for."""
         message = parse_message(line)
         if type(message) is not dict or "id" not in message:
             return
@@ -1505,8 +1552,12 @@ class _GuardedRelay(_Relay):
             return
         key = (kind, message["id"])
         with self.listing:
+            repeated = key in self.lists
             self.lists.pop(key, None)
-            self.lists[key] = None
+            try:
+                self.lists[key] = None if repeated else self.first_list.asked(message)
+            except Exception:
+                self.lists[key] = None
             while len(self.lists) > MAX_LISTS:
                 del self.lists[next(iter(self.lists))]
 
@@ -1565,9 +1616,11 @@ class _GuardedRelay(_Relay):
             self.cut = True  # until all of `data` is written, also when the write raises
             result = self._to_client(data)
             self.cut = result != "ok" or not data.endswith(b"\n")
-            return result
         finally:
             self.writing.release()
+        if result == "ok" and self.not_listed:
+            self.not_listed = _stderr_waits() or not _say("guarded_not_listed")
+        return result
 
     def _pump_out(self) -> None:
         stdout = self.child.stdout
@@ -1657,7 +1710,7 @@ class _GuardedRelay(_Relay):
     def _server_line(self, line: bytes) -> bytes:
         """What the client gets for one whole line of the server, newline included: the line
         as the server sent it or, for the answer to a remembered `tools/list` that the guard
-        extends, what `serialise` gives for the extended message.
+        extends, what `serialize` gives for the extended message.
 
         No line is parsed while no request is remembered. A dict without a `method` key whose
         id is remembered, by kind and by value, is the answer to that request, whatever else it
@@ -1680,14 +1733,25 @@ class _GuardedRelay(_Relay):
             with self.listing:
                 if key not in self.lists:
                     return line
-                del self.lists[key]
+                place = self.lists.pop(key)
+            self._look_for_the_guarded(place, message)
             with self.deciding:
                 changed = self.guard.tool_list_answer(message)
             if changed is None:
                 return line
-            return serialise(changed)
+            return serialize(changed)
         except Exception:
             return line
+
+    def _look_for_the_guarded(self, place: int | None, message: object) -> None:
+        """Set `not_listed` when this answer completes the server's first tool list and a
+        guarded name is not in it. It never raises: after a fault nothing is said."""
+        try:
+            with self.listing:
+                if self.first_list.answered(place, message):
+                    self.not_listed = True
+        except Exception:
+            pass
 
 
 def relay_stdio(

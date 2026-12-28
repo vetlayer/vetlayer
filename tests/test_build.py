@@ -144,7 +144,7 @@ def test_the_sdist_leaves_out_tooling_and_local_output(built_dist):
         assert not (base.startswith("registry-") and base.endswith(".json")), name
 
 
-def test_the_sdist_holds_the_licence_readme_and_project_file(built_dist):
+def test_the_sdist_holds_the_license_readme_and_project_file(built_dist):
     names = set(_sdist_names(built_dist.sdist))
     assert {"LICENSE", "NOTICE", "README.md", "pyproject.toml"} <= names
 

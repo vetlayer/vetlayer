@@ -30,14 +30,14 @@ answers the client received. Its rules:
   other keys of `params` (`_meta` aside, which is free), before its expiry, never presented
   before, not pushed out by 32 newer ones; and the upstream got
   exactly the client's message without the token (an idempotency value filled in aside), in the
-  stated serialisation;
+  stated serialization;
 - a token was presented before when any earlier line that a strict reader read carried it as
   the token argument of a message, or of a message at the top of a batch, whatever that
   message was and whatever became of it: under `params`, then `arguments`, then the token
   parameter, each of the three spelled exactly or as a look-alike;
 - no call that reaches the upstream, guarded or not, has an argument that looks like the token
   parameter without being it;
-- each proposal authorises one forward at most;
+- each proposal authorizes one forward at most;
 - a line is answered only when it has a readable id, which the answer has too, and a method: a
   `tools/call` with a tool result that is an error, any other request with a JSON-RPC error;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
@@ -70,7 +70,7 @@ from typing import Any
 import pytest
 from test_record_property import PIECES
 
-from vetlayer.guard import CAUSES, REFUSALS, Decision, Guard, GuardConfig, serialise
+from vetlayer.guard import CAUSES, REFUSALS, Decision, Guard, GuardConfig, serialize
 
 
 def seeds_from_environment(default: range) -> range:
@@ -848,7 +848,7 @@ def _check_servers(setup, index, obj, say) -> None:
 
 
 def _prove(setup, model, index, step, client, presented, name, arguments, obj, say) -> None:
-    """A guarded call reached the upstream: find the proposal that authorises it."""
+    """A guarded call reached the upstream: find the proposal that authorizes it."""
     if name in step.taken:
         say(index, "taken", "the tool was marked as having the token parameter")
     if not canonical_id(dict(obj).get("id", MISSING)):
@@ -868,7 +868,7 @@ def _prove(setup, model, index, step, client, presented, name, arguments, obj, s
     if proposal.state == "evicted":
         say(index, "token-evicted", "32 newer proposals pushed this one out")
     if proposal.forwards:
-        say(index, "two-forwards", "the proposal already authorised a forward")
+        say(index, "two-forwards", "the proposal already authorized a forward")
     proposal.forwards += 1
     if proposal.tool != name:
         say(index, "other-tool", "the proposal was for another tool")
@@ -1730,7 +1730,7 @@ class Client:
         rng = self.rng
         roll = rng.random()
         if roll < 0.5:
-            return rng.choice(["open", "flat tyre", "", "x", "caf\u00e9", "{0.__class__}"])
+            return rng.choice(["open", "flat tire", "", "x", "caf\u00e9", "{0.__class__}"])
         if roll < 0.9:
             return "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 2)))
         return "w" * rng.randint(150, 400)
@@ -2575,7 +2575,7 @@ def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
             if decision.kind in ("forward", "drop"):
                 assert decision.message is None and decision.line is None
             else:
-                assert decision.line == serialise(decision.message)  # type: ignore[arg-type]
+                assert decision.line == serialize(decision.message)  # type: ignore[arg-type]
             if step.answer is not None:
                 text = answer_text(step.answer) or error_text(step.answer)
                 assert text is not None

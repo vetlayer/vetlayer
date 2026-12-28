@@ -1,11 +1,14 @@
 """The `proxy` command's own refusals: what it accepts, and that it never echoes argv."""
 
+import json
 import os
+import shlex
 import subprocess
 import sys
 
 import pytest
-from proxy_support import UPSTREAM, WAIT
+from guard_proxy_support import SHOP_UPSTREAM
+from proxy_support import UPSTREAM, WAIT, kill_pid_file, proxy_argv
 from test_cli import plain_env
 from typer.testing import CliRunner
 
@@ -107,3 +110,50 @@ def test_an_interrupt_before_the_relay_exits_130_without_output(monkeypatch):
     result = CliRunner().invoke(app, ["proxy", "--stdio", f"{sys.executable} {UPSTREAM} echo"])
     assert result.exit_code == 130
     assert result.output == ""
+
+
+# A stderr that nobody can read any more
+
+LIST = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+TOOLS = '{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}'
+REPEATED_KEY = b'{"jsonrpc":"2.0","id":1,"id":1,"method":"ping"}\n'
+GUARD = '[guard]\ntools = ["delete_ticket"]\n'
+
+
+@pytest.mark.parametrize(
+    ("config", "extra", "sent", "answered", "code"),
+    [
+        pytest.param(GUARD, [], LIST, TOOLS + "\n", 0, id="a name that is not listed"),
+        pytest.param(GUARD, [], REPEATED_KEY, "", 0, id="a line that is dropped"),
+        pytest.param("", ["extra"], b"", "", 2, id="refused for its words"),
+        pytest.param("[guard\n", [], b"", "", 2, id="refused for its config"),
+        pytest.param("", ["--stdio", "'"], b"", "", 2, id="refused for its command"),
+    ],
+)
+def test_a_sentence_that_cannot_be_written_does_not_change_the_exit_code(
+    tmp_path, config, extra, sent, answered, code
+):
+    directory = tmp_path / "d"
+    directory.mkdir()
+    (directory / "config.toml").write_text(config)
+    (tmp_path / "answers.json").write_text(json.dumps({"1": TOOLS}))
+    server = [sys.executable, SHOP_UPSTREAM, tmp_path / "log", tmp_path / "answers.json"]
+    argv = proxy_argv(shlex.join(map(str, server)), directory)
+    if "--stdio" in extra:
+        argv[argv.index("--stdio") + 1] = extra[1]
+        extra = []
+    source, sink = os.pipe()
+    os.close(source)
+    try:
+        done = subprocess.run(
+            [*argv, *extra],
+            input=sent,
+            stdout=subprocess.PIPE,
+            stderr=sink,
+            timeout=WAIT,
+            env={**plain_env(), "PROXY_PID_FILE": str(tmp_path / "pid")},
+        )
+    finally:
+        os.close(sink)
+        kill_pid_file(tmp_path / "pid")
+    assert (done.returncode, done.stdout.decode()) == (code, answered)

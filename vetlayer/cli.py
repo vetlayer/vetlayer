@@ -642,7 +642,12 @@ def scan(
 
 
 def _refuse(key: str, sentences: Mapping[str, str] = proxy_stdio.DIAGNOSTICS) -> typer.Exit:
-    typer.echo(sentences[key], err=True)
+    return _refuse_with(sentences[key])
+
+
+def _refuse_with(sentence: str) -> typer.Exit:
+    """The exit code is 2 also when nobody can read stderr."""
+    proxy_stdio.say(sentence)
     return typer.Exit(2)
 
 
@@ -691,8 +696,7 @@ def _over_http(
     try:
         config = load_config(where)
     except ConfigError as exc:
-        typer.echo(str(exc), err=True)
-        return typer.Exit(2)
+        return _refuse_with(str(exc))
     try:
         if config.guard is not None or require_guard:
             raise proxy_http.StartRefused("guard")
@@ -816,22 +820,20 @@ def proxy(
                 require_guard,
             )
         # The config is read before the upstream is started and before anything is recorded,
-        # and a config the proxy cannot honour stops it even when --stdio is given. A file with
+        # and a config the proxy cannot honor stops it even when --stdio is given. A file with
         # a [guard] table gives `config.guard`, and the relay below then guards the session.
         try:
             config = load_config(where, require_guard=require_guard)
             if config.max_total_bytes is not None:
                 raise ConfigError("max_total_mb_stdio")
         except ConfigError as exc:
-            typer.echo(str(exc), err=True)
-            raise typer.Exit(2) from None
+            raise _refuse_with(str(exc)) from None
         if not stdio:
             raise _refuse("usage")
         try:
             argv = parse_command(stdio[0])
         except SurfaceError as exc:
-            typer.echo(f"vetlayer proxy: {exc}", err=True)
-            raise typer.Exit(2) from None
+            raise _refuse_with(f"vetlayer proxy: {exc}") from None
         if not (_open(0) and _open(1)):
             raise _refuse("streams_closed")
         outcome = proxy_stdio.relay_stdio(

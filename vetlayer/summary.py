@@ -5,7 +5,7 @@ fixed wording below. It is pure: no HTML, no Markdown, no I/O. A renderer takes 
 works nothing out again; it only escapes and lays out.
 
 Two kinds of string come back. Our own wording (headings, sentences, leads, chips, the rule
-catalogue) holds no character that needs escaping in HTML or Markdown; a test checks the whole
+catalog) holds no character that needs escaping in HTML or Markdown; a test checks the whole
 table (`ALL_WORDING`). Text that came from the server (tool names, descriptions, messages,
 fixes, parameter names) is cleaned here (one line, printable characters only, cut to a length)
 but never escaped: a renderer escapes it, always, with its own helper. The fields that can
@@ -35,7 +35,7 @@ MAX_STEPS = 3
 COUNT_LIMIT = 2**63 - 1
 ELLIPSIS = "\u2026"
 
-# ---------------------------------------------------------------- the catalogue
+# ---------------------------------------------------------------- the catalog
 
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("The surface", ("R1", "R2", "R3", "R4")),
@@ -45,7 +45,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 TITLES: dict[str, str] = {rule.id: rule.title for rule in (*RULES, *NOT_RUN)}
 REGISTERED = frozenset(rule.id for rule in RULES)
-CATALOGUE_IDS = tuple(rule_id for _, ids in GROUPS for rule_id in ids)
+CATALOG_IDS = tuple(rule_id for _, ids in GROUPS for rule_id in ids)
 
 RESULT_WORDS = {
     "critical": "Critical",
@@ -1383,8 +1383,8 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
         return Row(found.severity, name, seen, fix, _served(found, held, defined, flat))
 
     sections: list[RuleSection] = []
-    ids = [r for r in CATALOGUE_IDS if r in facts]
-    ids += sorted((r for r in facts if r not in CATALOGUE_IDS), key=_order)
+    ids = [r for r in CATALOG_IDS if r in facts]
+    ids += sorted((r for r in facts if r not in CATALOG_IDS), key=_order)
     for rule_id in ids:
         f = facts[rule_id]
         sentence_text, served = _section_sentence(f)

@@ -28,7 +28,7 @@ from test_session_fixtures import (
     SERVER_PATH,
     SESSIONS,
     load_module,
-    normalised,
+    normalized,
     read_events,
 )
 
@@ -232,7 +232,7 @@ def test_a_new_recording_equals_the_committed_one_but_for_the_varying_fields(rec
     committed = by_script(committed_paths())
     assert sorted(fresh) == sorted(committed) == sorted(EXPECTED)
     for name in EXPECTED:
-        assert normalised(fresh[name]) == normalised(committed[name]), name
+        assert normalized(fresh[name]) == normalized(committed[name]), name
 
 
 @pytest.mark.parametrize("path", committed_paths(), ids=lambda p: "session")

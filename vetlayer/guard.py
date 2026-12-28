@@ -255,11 +255,11 @@ the message and of `params` is kept, in the client's order, and `arguments` is p
 when it is then empty. The client's message is not changed; the rewritten one is made of new
 dicts, and shares its nested values with the client's.
 
-The bytes are `serialise(message)`: `json.dumps(message, ensure_ascii=True, separators=(",",
+The bytes are `serialize(message)`: `json.dumps(message, ensure_ascii=True, separators=(",",
 ":"), allow_nan=False).encode("ascii") + b"\\n"`. One line of printable ASCII, keys in the order
 held, no white space between tokens, every other character as a `\\uXXXX` escape. The guard
-serialises once and hands the bytes over as `Decision.line`; the caller writes those bytes and
-does not serialise again. What the upstream receives is made from the same parsed values the
+serializes once and hands the bytes over as `Decision.line`; the caller writes those bytes and
+does not serialize again. What the upstream receives is made from the same parsed values the
 digest covers, so a number is written as Python writes the parsed value (`1.10` arrives as
 `1.1`).
 
@@ -332,7 +332,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from vetlayer.record import AMBIGUOUS, BLANK, fold, id_kind, parse_message
 
@@ -342,6 +342,7 @@ __all__ = [
     "OVERSIZE",
     "REFUSALS",
     "Decision",
+    "FirstToolList",
     "Guard",
     "GuardConfig",
     "cannot_be_shown",
@@ -350,7 +351,7 @@ __all__ = [
     "looks_like",
     "names_token_param",
     "proposal",
-    "serialise",
+    "serialize",
 ]
 
 KINDS = ("forward", "rewrite", "answer", "drop")
@@ -667,7 +668,7 @@ class GuardConfig:
     that looks like the token parameter (`looks_like`), a tool name or an idempotency parameter
     with a character that `cannot_be_shown` or with white space at either end, an `expires_s`
     outside 30..3600 and a `max_calls` below 1. The two mappings are copied and cannot be
-    changed afterwards.
+    changed afterward.
 
     A person who reads a name does not see such a character or such white space, and takes it
     for the name without it. Under that name every call would be refused as a look-alike, so the
@@ -939,8 +940,8 @@ class Decision:
     An `answer` is a tool result for a `tools/call` and a JSON-RPC error for any other request.
 
     `line` is the bytes to write for a `rewrite` or an `answer`, and None otherwise. It is
-    `serialise(message)`, made once, by the guard, from the values it checked. The caller
-    writes `line` and never serialises `message` again: the `message` of a rewrite shares its
+    `serialize(message)`, made once, by the guard, from the values it checked. The caller
+    writes `line` and never serializes `message` again: the `message` of a rewrite shares its
     nested values with the message the caller parsed, so it can change after the decision,
     and `line` cannot.
 
@@ -1034,7 +1035,7 @@ def _digest(params: dict[str, Any], arguments: dict[str, Any], token_param: str)
     return hashlib.sha256(canonical.encode("ascii")).digest()
 
 
-def serialise(message: dict[str, Any]) -> bytes:
+def serialize(message: dict[str, Any]) -> bytes:
     """The exact bytes of a rewritten call or of an answer: one line of ASCII that ends in a
     line feed.
 
@@ -1106,6 +1107,79 @@ _UNSAFE_SCHEMA_KEYS = (
     "unevaluatedProperties",
     "dependentSchemas",
 )
+
+
+class FirstToolList:
+    """Whether the server's first complete tool list names every guarded tool, so that a name
+    with a typo or a look-alike letter can be told of when a session starts.
+
+    It decides nothing about a line of the client and is not needed by `Guard`. A list can come
+    in pages. A chain of pages starts with the answer to a `tools/list` request without a cursor
+    and goes on with the answer to a request whose cursor is exactly the `nextCursor` of the
+    chain's last page; the list is complete with a page that has none. A cursor that is null is
+    none. There is one chain: a new first page takes the place of the chain before it. The first
+    list that is complete decides, and nothing is looked at after it.
+
+    What it keeps is one chain: the names not met yet and one cursor, which is no longer than the
+    line it came in. It is not thread-safe.
+    """
+
+    FIRST: Final = 0  # the place of a first page; the pages after it count up and never repeat
+
+    def __init__(self, tools: frozenset[str]) -> None:
+        self._tools = tools
+        self._missing = tools  # the guarded names on no page of the chain
+        self._cursor: str | None = None  # of the chain's last page; None while there is no chain
+        self._next = self.FIRST  # the place of the page that would go on with the chain
+        self._decided = False
+
+    def asked(self, message: object) -> int | None:
+        """The place in the chain of the answer to a `tools/list` request that is about to be
+        forwarded, for `answered`; None when it has none."""
+        if self._decided:
+            return None
+        params = _member(message, "params")
+        if params is _ABSENT or params is None:
+            return self.FIRST
+        if type(params) is not dict:
+            return None
+        cursor = _member(params, "cursor")
+        if cursor is _ABSENT or cursor is None:
+            return self.FIRST
+        if type(cursor) is str and self._cursor is not None and cursor == self._cursor:
+            return self._next
+        return None
+
+    def answered(self, place: int | None, message: object) -> bool:
+        """Take the server's answer to the request that was given `place`. True, at most once,
+        when it completes the first list and a guarded name is on none of its pages.
+
+        A name is on a page when an element of `tools` is exactly a dict whose `name` is exactly
+        a str and that name, as for `Guard.tool_list_answer`. An answer that cannot be read
+        changes nothing: one with an `error`, one whose `result` is not exactly a dict with a
+        `tools` that is exactly a list, and one whose `nextCursor` is neither null nor exactly a
+        str. Nor does one that the chain has gone on without.
+        """
+        if self._decided or place is None or place not in (self.FIRST, self._next):
+            return False
+        result = _member(message, "result")
+        tools = _member(result, "tools")
+        if type(tools) is not list or "error" in message:  # type: ignore[operator]
+            return False
+        cursor = _member(result, "nextCursor")
+        whole = cursor is _ABSENT or cursor is None
+        if not whole and type(cursor) is not str:
+            return False
+        missing = set(self._tools if place == self.FIRST else self._missing)
+        for entry in tools:
+            name = _member(entry, "name")
+            if type(name) is str:
+                missing.discard(name)
+        self._decided = whole
+        self._missing = frozenset(missing)
+        self._cursor = None if whole else cursor
+        self._next += 1
+        return whole and bool(missing)
 
 
 class Guard:
@@ -1207,7 +1281,7 @@ class Guard:
         with the extended entries in place of the server's, counted in `lists_extended`:
         every other key and value is the server's, in the server's order, and the message
         given is not changed, because what differs is made of new dicts and a new list. The
-        result is one `serialise` can write.
+        result is one `serialize` can write.
         """
         try:
             result = _member(message, "result")
@@ -1232,7 +1306,7 @@ class Guard:
                 answer = {
                     key: (changed if key == "result" else value) for key, value in message.items()
                 }
-                serialise(answer)
+                serialize(answer)
         except Exception:
             self._lists_unreadable += 1
             return None
@@ -1450,7 +1524,7 @@ class Guard:
         if not self._check_expiry(entry):
             return self._refuse("expired", message, tool)
         rewritten = self._rewritten(message, params, arguments, value, tool)
-        line = serialise(rewritten)
+        line = serialize(rewritten)
         self._forwarded_calls += 1
         return Decision("rewrite", rewritten, "confirmed", None, tool, line)
 
@@ -1492,7 +1566,7 @@ class Guard:
         shown = proposal(self._config, tool, arguments, beside=_beside(params))
         text = _held_text(shown, token, self._config.expires_s, self._config.token_param)
         answer = _result(_member(message, "id"), text)
-        line = serialise(answer)
+        line = serialize(answer)
         self._serial += 1
         self._outstanding[self._serial] = _Entry(
             self._serial, token.encode("ascii"), tool, digest, issued
@@ -1761,7 +1835,7 @@ class Guard:
         if _readable_id(message) and type(method) is str:
             form = _result if method == _CALL else _error
             answer = form(_member(message, "id"), REFUSALS[cause])
-            return Decision("answer", answer, "refused", cause, tool, serialise(answer))
+            return Decision("answer", answer, "refused", cause, tool, serialize(answer))
         return self._drop(cause, tool)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:

@@ -336,7 +336,7 @@ def test_prose_leads_with_the_definitions_sentence():
 
 
 @pytest.mark.parametrize("phrase", BANNED_PHRASES)
-def test_prose_does_not_claim_runtime_behaviour(phrase):
+def test_prose_does_not_claim_runtime_behavior(phrase):
     for text in (_section(_read(ROOT / "README.md")), _read(EXAMPLES / "README.md")):
         assert phrase not in text.lower()
 

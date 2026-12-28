@@ -43,7 +43,7 @@ def report(directory, *args):
     return invoke("report", "--dir", str(directory), *args)
 
 
-def normalised(stdout, folder):
+def normalized(stdout, folder):
     """The JSON with the folder and the recorder's random session ids replaced by placeholders."""
     stdout = stdout.replace(json.dumps(str((folder / "sessions").resolve())), '"<directory>"')
     for number, row in enumerate(json.loads(stdout)["pairing"]["stopped"], 1):
@@ -60,7 +60,7 @@ def test_the_text_report_matches_its_golden_byte_for_byte(shop):
 def test_the_json_report_matches_its_golden_byte_for_byte(shop):
     result = report(shop, "--json")
     assert result.exit_code == 0 and result.stderr == ""
-    assert normalised(result.stdout, shop) == (GOLDEN / "expected.json").read_text()
+    assert normalized(result.stdout, shop) == (GOLDEN / "expected.json").read_text()
 
 
 def test_the_windowed_text_report_matches_its_golden(shop):
@@ -519,7 +519,7 @@ def test_the_single_response_clause_covers_all_three_ways_a_response_goes_unpair
     assert (
         "A response it did not pair is recorded as unpaired. While pairing runs, a single response "
         "is unpaired too when it matches no single outstanding request, or when its result has a "
-        "key that looks like one the recorder reads."
+        "key that looks like one the recorder reads or is too long to be compared."
     ) in section
 
 
@@ -538,7 +538,8 @@ def test_the_meanings_of_id_and_lookalike_say_what_the_recorder_refuses(tmp_path
     ) in text
     assert (
         "lookalike: a client tools/call or initialize request had a key in params or clientInfo "
-        "that looks like one the recorder reads, without being exactly it"
+        "that looks like one the recorder reads, without being exactly it, or is too long to be "
+        "compared"
     ) in text
     assert (
         "other: a cause this version does not know, or a record of pairing in the session end "
