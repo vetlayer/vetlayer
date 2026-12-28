@@ -42,6 +42,7 @@ from vetlayer.guard import (
     Guard,
     GuardConfig,
     cannot_be_shown,
+    fold_shown,
     names_token_param,
     proposal,
     serialize,
@@ -68,10 +69,15 @@ def spends_nothing(self: Guard, entry: object) -> None:
 @dataclass(frozen=True)
 class Row:
     """One check: what stands in for it when it is off, and what catches that. `caught_by`
-    pairs a scenario with the rule of the checker that must report."""
+    pairs a scenario with the rule of the checker that must report.
+
+    `also_off` names checks that back this one up for every line it refuses, so that the line
+    is refused all the same, by another cause, when this check alone is off. They are switched
+    off with it; the unit tests of the guard hold the cause this check gives by itself."""
 
     caught_by: tuple[tuple[str, str], ...]
     off: Callable[..., object] = passes
+    also_off: tuple[str, ...] = ()
 
 
 TABLE: dict[str, Row] = {
@@ -84,6 +90,23 @@ TABLE: dict[str, Row] = {
             ("a repeated key", "guarded-unproven"),
             ("a line over the cap", "oversize"),
             ("a line over the cap", "guarded-unproven"),
+        ),
+        also_off=("message",),
+    ),
+    "unsafe_keys": Row(
+        (
+            ("a call under __proto__ of an answer", "changes-objects"),
+            ("a call under constructor.prototype of a notification", "changes-objects"),
+            ("a call under << of an answer", "changes-objects"),
+            ("a key that changes objects in a request", "changes-objects"),
+        )
+    ),
+    "message": Row(
+        (
+            ("a call in a JSON string", "not-a-message"),
+            ("a call under a method in a list", "not-a-message"),
+            ("an id and no more of a message", "not-a-message"),
+            ("a batch that is empty or holds a number", "not-a-message"),
         )
     ),
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
@@ -97,6 +120,7 @@ TABLE: dict[str, Row] = {
         (
             ("a look-alike method", "guarded-unproven"),
             ("a method with a filler", "guarded-unproven"),
+            ("a method with an underscore", "guarded-unproven"),
         )
     ),
     "params_exact": Row((("positional params", "guarded-unproven"),)),
@@ -222,6 +246,13 @@ class FoldsToolNamesLikeKeys(Guard):
         return not self._looks_like(name, frozenset(fold(tool) for tool in self._config.tools))
 
 
+class FoldsTheMethodLikeAKey(Guard):
+    """The method is compared by the fold of a key, which keeps the underscore."""
+
+    def _looks_like_method(self, text: str) -> bool:
+        return self._looks_like_protocol(text, frozenset({fold_shown("tools/call")}))
+
+
 class KeepsTheFillersOfAKey(Guard):
     """An argument name is compared by the recorder's fold, which keeps the letters that show
     as a blank."""
@@ -319,6 +350,7 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
         ("a token under arguments with a character a server drops", "token-spent"),
     ),
     FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
+    FoldsTheMethodLikeAKey: (("a method with an underscore", "guarded-unproven"),),
     KeepsTheFillersOfAKey: (
         ("the token key with a filler", "unclear-call"),
         ("a token under its key with a filler", "token-spent"),
@@ -340,8 +372,10 @@ NO_SEED_CATCHES = (PassesNamesThatFoldToNothing,)
 
 
 def without(name: str) -> type[Guard]:
-    """A guard with one check switched off."""
-    return type("GuardWithout_" + name, (Guard,), {"_check_" + name: TABLE[name].off})
+    """A guard with one check switched off, and the checks that back it up."""
+    row = TABLE[name]
+    methods = {"_check_" + other: passes for other in row.also_off}
+    return type("GuardWithout_" + name, (Guard,), {**methods, "_check_" + name: row.off})
 
 
 def rules(problems: list[str]) -> set[str]:
@@ -471,11 +505,113 @@ def test_every_scenario_but_those_that_must_still_work_catches_a_row():
     assert used == set(SCENARIOS) - MUST_STILL_WORK
 
 
+def test_the_check_that_backs_up_the_ambiguous_line_check_drops_its_lines_by_another_cause():
+    """`also_off` of `ambiguous_line` states this: with that check alone off, a line no strict
+    reader reads, and a line over the cap, are still dropped, as `not_a_message`."""
+    alone = type("GuardWithout_ambiguous_line_alone", (Guard,), {"_check_ambiguous_line": passes})
+    made = alone(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
+    repeated = b'{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/call","params":{}}\n'
+    for data, cap in ((repeated, 65536), (b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', 10)):
+        decision = made.decide_line(data, cap)
+        assert (decision.kind, decision.guard, decision.cause) == (
+            "drop",
+            "refused",
+            "not_a_message",
+        )
+    assert TABLE["ambiguous_line"].also_off == ("message",)
+    assert repr(made).endswith("dropped=2)")
+
+
+class _Text(str):
+    """A str that is not exactly a str, as no parser makes it."""
+
+
+_CALL_PARAMS = {"name": "delete_ticket", "arguments": {"ticket_id": 7}}
+_CALL = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": _CALL_PARAMS}
+
+
+def _holding_itself() -> list:
+    batch: list = [{"jsonrpc": "2.0", "method": "notifications/initialized"}]
+    batch.append(batch)
+    return batch
+
+
+# With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`.
+BACKED_UP = [
+    ("batch", [[_CALL]]),
+    ("batch", _holding_itself()),
+    ("batch", [{"jsonrpc": "2.0", "method": "ping"}, object()]),
+    ("batch", [[object()]]),
+    ("batch", [dict(_CALL, method=_Text("tools/call"))]),
+    ("batch", [dict(_CALL, method=object())]),
+    ("batch", [{"jsonrpc": "2.0", "id": 1, "Method": "tools/call", "params": _CALL_PARAMS}]),
+    ("lookalike_method", dict(_CALL, method=_Text("tools/call"))),
+    ("lookalike_method", dict(_CALL, method=object())),
+    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "Method": "tools/call"}),
+    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}),
+    ("unsafe_keys", [{"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}]),
+]
+
+# With one check alone off, these lines pass `_check_message`: only that check stops them.
+NOT_BACKED_UP = [
+    ("batch", [_CALL]),
+    ("batch", [dict(_CALL, method="Tools/Call")]),
+    ("batch", [dict(_CALL, method="ping", Method="tools/call")]),
+    ("lookalike_method", dict(_CALL, method="Tools/Call")),
+    ("lookalike_method", dict(_CALL, method="tools_call")),
+    ("lookalike_message_key", dict(_CALL, method="ping", Method="tools/call")),
+    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "result": {}, "Method": "tools/call"}),
+    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "method": "ping", "__proto__": {"a": 1}}),
+]
+
+
+def _alone_off(name: str) -> Guard:
+    alone = type(f"GuardWithout_{name}_alone", (Guard,), {"_check_" + name: passes})
+    return alone(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
+
+
+@pytest.mark.parametrize(("name", "message"), BACKED_UP)
+def test_the_message_check_backs_up_these_lines_of_a_check_that_is_off(name, message):
+    assert Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0).decide(
+        message
+    ).cause != ("not_a_message")
+    decision = _alone_off(name).decide(message)
+    assert (decision.kind, decision.guard, decision.cause) == ("drop", "refused", "not_a_message")
+
+
+@pytest.mark.parametrize(("name", "message"), NOT_BACKED_UP)
+def test_the_message_check_does_not_back_up_these_lines_of_a_check_that_is_off(name, message):
+    assert Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0).decide(
+        message
+    ).guard in ("refused", "held")
+    decision = _alone_off(name).decide(message)
+    assert decision.cause != "not_a_message"
+    assert decision.guard in (None, "held")
+
+
+def test_the_rows_of_these_checks_name_no_backup_since_it_covers_only_some_of_their_lines():
+    """`also_off` is for a check backed up on every line it refuses; these are not, and each
+    of their scenarios is caught with the check alone off (the test of the table above)."""
+    for name in {name for name, _ in BACKED_UP}:
+        assert TABLE[name].also_off == ()
+
+
+def test_the_decision_says_which_checks_the_message_check_backs_up():
+    text = " ".join((guard_module.__doc__ or "").split())
+    start = text.index("The decision is a relay")
+    paragraph = text[start : text.index(" 0. ", start)]
+    for name in ("ambiguous_line", "batch", "lookalike_method", "lookalike_message_key"):
+        assert f"`_check_{name}`" in paragraph, name
+    assert "`_check_unsafe_keys`" in paragraph
+    assert "`Tools/Call`" in paragraph
+
+
 def test_a_mutant_changes_one_method_and_nothing_else():
     for name in TABLE:
         mutant = without(name)
         own = {key for key in vars(mutant) if not (key.startswith("__") and key.endswith("__"))}
-        assert own == {"_check_" + name}
+        assert own == {"_check_" + check for check in (name, *TABLE[name].also_off)}
+        assert set(TABLE[name].also_off) <= set(TABLE) - {name}
         assert mutant.__bases__ == (Guard,)
 
 

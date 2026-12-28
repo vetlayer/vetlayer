@@ -63,16 +63,19 @@ the name. The list has no wildcard: an entry that is `*`, which in `keep` stands
 refused. `expires_s` is an integer from 30 to 3600 and `max_calls` an integer from 1 to
 1,000,000,000 (a boolean or a float is refused for both). A proxy over HTTP does not start with a
 file that sets `max_calls`: it counts the calls of one session, and over HTTP there is no one
-session to count for. `token_param` is 1 to 64 of `A-Z`,
-`a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of `[guard.idempotency]` is one of `tools`.
-A template is at most 2,000 characters of text and
-`{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
-`{a.b}`, `{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is
-a name of 1 to 200 characters without a control or invisible character and without white space
-at either end, and is neither the token parameter nor a look-alike of it
-(`vetlayer.guard.looks_like` says what looks alike). With a `[guard]` table, a `keep` entry whose
-path starts at `args.<key>`, for any tool or `*`, is refused when `<key>` is the token parameter
-or a look-alike of it; without the table `keep` is read as above.
+session to count for. `token_param` is 1 to 64 of `A-Z`, `a-z`,
+`0-9` and `_`, and is neither `__proto__` nor `json_class`. A key of `[guard.proposal]` and of
+`[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and `{name}`
+placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`, `{a.b}`,
+`{a[0]}`, `{a!r}`, `{a:>10}`, a brace alone) is refused. An idempotency parameter is a name of 1 to
+200 characters without a control or invisible character and without white space at either end, is
+none of `__proto__`, `<<` and `json_class`, and is neither the token parameter nor a look-alike of
+it (`vetlayer.guard.looks_like` says what looks alike). Those three names are keys some servers read
+as a change to an object rather than as a name (`vetlayer.guard.changes_objects`): the guard writes
+an idempotency parameter as a key into a confirmed call, and refuses every confirmation that carries
+a token under such a key. With a `[guard]` table, a `keep` entry whose path starts at `args.<key>`,
+for any tool or `*`, is refused when `<key>` is the token parameter or a look-alike of it; without
+the table `keep` is read as above.
 
 `load_config` gives the guard's settings in `Config.guard`, and `vetlayer proxy` hands them to
 the relay, which enforces them: see "With the guard on" in `vetlayer.proxy.stdio`. A `[guard]`
@@ -152,6 +155,7 @@ from vetlayer.guard import (
     MIN_EXPIRES_S,
     GuardConfig,
     cannot_be_shown,
+    changes_objects,
     is_template,
     looks_like,
 )
@@ -248,6 +252,9 @@ GUARD_CONFIG_ERRORS: Final = {
     "max_calls": _FILE + f"[guard] max_calls must be a whole number from 1 to {MAX_CALLS_LIMIT}.",
     "token_param": _FILE
     + "[guard] token_param must be 1 to 64 of the characters A-Z, a-z, 0-9 and underscore.",
+    "token_param_changing": _FILE
+    + "[guard] token_param must not be __proto__ or json_class: some servers read such a key as "
+    "a change to an object, not as a name. Give it another name.",
     "proposal_not_table": _FILE + "[guard] proposal must be a table.",
     "proposal_tool": _FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
     "proposal_template": _FILE
@@ -262,6 +269,10 @@ GUARD_CONFIG_ERRORS: Final = {
     "space at either end.",
     "idempotency_token_param": _FILE
     + "[guard.idempotency] has a value that is the token parameter or looks like it.",
+    "idempotency_changing": _FILE
+    + "[guard.idempotency] has a value that is __proto__, << or json_class: some servers read "
+    "such a key as a change to an object, not as a name. Remove that entry or name another "
+    "parameter.",
     "keep_token_param": _FILE
     + "[record] keep entry {0} names the token parameter of [guard] or a name that looks "
     f"like it, is longer than {MAX_FOLDED} characters, or has a character VetLayer does not "
@@ -510,6 +521,8 @@ def _token_param(table: dict) -> str:
     name = table["token_param"]
     if type(name) is not str or _TOKEN_PARAM.fullmatch(name) is None:
         raise ConfigError("token_param")
+    if changes_objects({name: None}):
+        raise ConfigError("token_param_changing")
     return name
 
 
@@ -534,6 +547,8 @@ def _idempotency(table: dict, tools: frozenset[str], token_param: str) -> dict[s
             raise ConfigError("idempotency_tool")
         if type(name) is not str or not 1 <= len(name) <= MAX_PARAMETER_NAME or _unseen(name):
             raise ConfigError("idempotency_name")
+        if changes_objects({name: None}):
+            raise ConfigError("idempotency_changing")
         if looks_like(name, token_param):
             raise ConfigError("idempotency_token_param")
         if name != name.strip():

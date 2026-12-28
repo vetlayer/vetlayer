@@ -180,7 +180,8 @@ def test_r8_markdown_sentence_is_its_own(tmp_path, message, facts):
         without_facts(tmp_path)
     text = lint(tmp_path, "--format", "markdown").stdout
     said = (
-        "1 tool has error messages of fewer than 15 words, or that name no tool and no parameter."
+        "1 tool has error messages of fewer than 15 words, or that name no other tool and no "
+        "parameter."
     )
     assert said in text
     assert tiles(text)["R8"] == "Info"
