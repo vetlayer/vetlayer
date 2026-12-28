@@ -372,15 +372,12 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
     """`followed` over the recordings in `directory`, as the report reads them: the index is
     rebuilt when it is stale and is otherwise opened read-only. `total` counts every session of
     the index, those with no tool call too, `skipped` the rows that could not be used, and
-    `left_out` the calls the guard held or refused. A directory with no recordings gives zeros and
-    nothing is written.
+    `left_out` the calls the guard held or refused.
 
     Raises `ReportError` with the report's fixed sentences when the directory or the index
-    cannot be used.
+    cannot be used, and with `NO_SESSION` when the directory has no recorded session.
     """
     connection = open_recordings(Path(directory))
-    if connection is None:
-        return Counted(0, 0, 0)
     left_out = 0
 
     def read() -> Iterator[Call]:

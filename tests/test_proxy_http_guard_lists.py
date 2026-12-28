@@ -103,7 +103,7 @@ def test_the_entry_of_a_guarded_tool_gets_the_token_parameter():
         listed()[:-1] + b',"id":1}',
         b"[" + listed() + b"]",
         json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": 1, "message": "x"}}).encode(),
-        listed([tool("delete_ticket") | {"inputSchema": {"type": "object"}}]),
+        listed([tool("delete_ticket") | {"inputSchema": {"type": "object", "properties": []}}]),
     ],
 )
 def test_a_list_that_is_not_read_or_not_changed_is_as_the_server_sent_it(body):

@@ -107,6 +107,15 @@ def test_the_help_of_dir_says_which_calls_are_not_counted():
     assert "Calls the guard held or refused are not counted." in " ".join(out.split())
 
 
+def test_the_help_and_the_page_say_the_same_of_exit_code_2():
+    said = (
+        "2 when the file, the server or the recording directory cannot be used or the recording "
+        "directory has no recorded session, otherwise 0."
+    )
+    assert said in (ROOT / "docs" / "playbook.md").read_text(encoding="utf-8")
+    assert said in " ".join(invoke("playbook", "test", "--help").stdout.split())
+
+
 def test_the_example_as_json(shop):
     done = check_file(EXAMPLE, "--dir", str(shop), "--json")
     assert done.exit_code == 0
@@ -183,17 +192,6 @@ def test_no_session_following_is_not_a_failure(tmp_path, shop):
     done = check_file(path, "--dir", str(shop))
     assert done.exit_code == 0
     assert "0 of 4 recorded sessions called the listed tools" in done.stdout
-
-
-def test_a_directory_with_no_recordings_says_so_and_exits_zero(tmp_path):
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    done = check_file(playbook(tmp_path, CLEAN), "--dir", str(empty))
-    assert done.exit_code == 0
-    assert "No recorded sessions were found." in done.stdout
-    assert json.loads(check_file(playbook(tmp_path, CLEAN), "--dir", str(empty), "--json").stdout)[
-        "sessions"
-    ] == {"following": 0, "total": 0}
 
 
 def test_a_missing_recording_directory_exits_two_with_the_report_sentence(tmp_path):
@@ -448,6 +446,20 @@ def test_the_directory_error_is_checked_for_a_repeated_header_value(tmp_path, mo
         "--header", "Authorization: cannot be read", "--dir", str(tmp_path / "gone"),
     )  # fmt: skip
     assert done.exit_code == 2
+    assert done.stderr == cli_module.ECHOED_HEADER_MESSAGE + "\n"
+
+
+def test_the_refusal_of_no_recorded_session_is_checked_for_a_repeated_header_value(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(cli_module, "load_url", lambda *a, **k: surface_named("get_tickets"))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    done = invoke(
+        "playbook", "test", str(playbook(tmp_path, CLEAN)), "--url", "https://example.invalid/m",
+        "--header", "Authorization: Bearer folder", "--dir", str(empty),
+    )  # fmt: skip
+    assert done.exit_code == 2 and done.stdout == ""
     assert done.stderr == cli_module.ECHOED_HEADER_MESSAGE + "\n"
 
 

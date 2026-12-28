@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from index_sessions import OK, initialize
+from index_sessions import OK, initialize, make_session_rows_unusable
 from recording import Session, tool
 from test_cli import invoke
 
@@ -191,9 +191,10 @@ def test_when_r8_ran_every_format_says_once_that_only_the_length_was_checked(
 
 @pytest.mark.parametrize("fmt", ["text", "json", "markdown", "html"])
 def test_when_r8_did_not_run_no_format_says_the_length_was_checked(recordings, tmp_path, fmt):
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    for directory in (recordings, empty):
+    unusable = tmp_path / "unusable"
+    kept(unusable)
+    make_session_rows_unusable(unusable)
+    for directory in (recordings, unusable):
         out = lint(directory, "--format", fmt).stdout
         assert "R8" in out and "only the length" not in out
     plain = invoke("lint", "--file", str(CLEAN), "--format", fmt).stdout
@@ -253,16 +254,17 @@ def test_beside_a_tool_list_the_tiles_of_the_nine_are_as_before_and_the_three_ar
 # Not checked
 
 
-def test_with_no_session_read_the_three_are_not_checked_and_say_so(tmp_path):
-    result = lint(tmp_path)
+def test_with_no_session_read_the_three_are_not_checked_and_say_so(recordings):
+    make_session_rows_unusable(recordings)
+    result = lint(recordings)
     assert result.exit_code == 0
     sentence = "No recorded session was read, so R8, R12 and R14 were not checked."
     assert sentence in result.stdout
     assert "0 of the 14 rules ran" in result.stdout
     assert r8.NOT_KEPT not in result.stdout and r8.NO_ERRORS not in result.stdout
-    data = json.loads(lint(tmp_path, "--json").stdout)
+    data = json.loads(lint(recordings, "--json").stdout)
     assert data["recordings"]["rules_run"] == []
-    text = tiles(lint(tmp_path, "--format", "markdown").stdout)
+    text = tiles(lint(recordings, "--format", "markdown").stdout)
     assert text["R12"] == text["R14"] == text["R8"] == "Not checked"
 
 

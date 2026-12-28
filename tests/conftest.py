@@ -79,6 +79,14 @@ def proxy_tests_run_in_an_empty_directory(request, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
 
 
+@pytest.fixture
+def proxy_here(monkeypatch, capfdbinary):
+    """`vetlayer proxy` run by the test's own process, for command lines that start nothing."""
+    from proxy_support import ProxyHere
+
+    return ProxyHere(monkeypatch, capfdbinary)
+
+
 @pytest.fixture(scope="session")
 def built_dist(tmp_path_factory):
     """The wheel and sdist that `uv build` makes from this repository, in a temp directory."""

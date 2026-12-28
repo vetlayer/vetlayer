@@ -3,6 +3,7 @@ folded. Unicode normalization takes time by the square of the length for some te
 the interpreter lock, so one such key could stop every thread of a proxy for hours."""
 
 import json
+import time
 import unicodedata
 from types import SimpleNamespace
 
@@ -111,6 +112,18 @@ def test_no_text_of_4_mib_is_folded_wherever_it_stands(tmp_path, folded, place):
     assert max(folded, default=0) <= MAX_FOLDED
     assert session.last()["kind"] == "session_end" and session.last()["dropped"] == 0
     assert len(session.raw()) < 5000
+
+
+def test_a_key_whose_marks_take_long_to_order_costs_no_time(tmp_path):
+    """With the real normalization. On Python 3.12.13 the time of one such key grows by the square
+    of its length: 80,000 marks took 3 seconds for two forms, and there are 200,000 here."""
+    session = Session(tmp_path)
+    key = "a" + "\u0301\u0316" * 100_000
+    message = parse_message(json.dumps(asks("ping", {key: 1})[1], ensure_ascii=False).encode())
+    began = time.process_time()
+    session.recorder.message("client", message)
+    assert time.process_time() - began < 1
+    session.close()
 
 
 def key_of(length: int) -> str:

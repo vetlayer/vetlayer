@@ -64,13 +64,15 @@ The doors:
    definition, `fold`: NFKC, then upper-casing and case folding, then removal of every character
    that is not a letter, a digit or an underscore; two keys look alike when their folds are equal.
    A key of more than MAX_FOLDED (256) characters is not folded and looks like every key it is
-   compared with, here and in every rule below. For all of one message, with every item of a batch,
-   at most MAX_FOLDED_KEYS (65,536) characters of keys are folded; a key is counted once however
-   often it is in the message, and one the recorder reads (such as `name`) is not. From the first
-   key that does not fit, each that was not folded looks like every key it is compared with. So a
-   mapping that has such a key has a look-alike, and one with only keys the recorder reads, or
-   that were folded before, is read as always. The `params` (and `clientInfo`) of all requests of
-   a client's batch come first, then the other mappings in the order in which they are read.
+   compared with, here and in every rule below. How slow a long one is to fold depends on the
+   Python version, down to the patch release: it was with 3.12.13, 3.13.3 and 3.14.5, and was
+   not with 3.14.6. For all of one message, with every item of a batch, at most MAX_FOLDED_KEYS
+   (65,536) characters of keys are folded; a key is counted once however often it is in the
+   message, and one the recorder reads (such as `name`) is not. From the first key that does not
+   fit, each that was not folded looks like every key it is compared with. So a mapping that has
+   such a key has a look-alike, and one with only keys the recorder reads, or that were folded
+   before, is read as always. The `params` (and `clientInfo`) of all requests of a client's
+   batch come first, then the other mappings in the order in which they are read.
 
    A paired response whose `result` has a key that looks like one that chooses how it is read
    (`tools` in a `tools/list` result; `serverInfo` with its `name` and `version`,

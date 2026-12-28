@@ -4,7 +4,6 @@ import ast
 import re
 import sys
 import tomllib
-from importlib.metadata import requires
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,24 +53,15 @@ def _imported_third_party() -> set[str]:
     return third_party
 
 
-# The web server of `vetlayer proxy` over HTTP and the parser in it, each with the distribution
-# that requires it. They are not declared, because they come with `mcp`.
-_COMES_WITH = {"uvicorn": "mcp", "h11": "uvicorn"}
-
-
 def test_third_party_imports_are_declared():
-    declared = set(_requirements()) | set(_COMES_WITH)
-    assert {m.replace("_", "-") for m in _imported_third_party()} <= declared
+    assert {m.replace("_", "-") for m in _imported_third_party()} <= set(_requirements())
 
 
-def test_what_comes_with_mcp_is_required_by_it_on_every_system_the_proxy_runs_on():
-    for name, parent in _COMES_WITH.items():
-        lines = [line.partition(";") for line in requires(parent) or []]
-        found = {
-            re.split(r"[^A-Za-z0-9._-]", line)[0]: marker.strip().replace('"', "'")
-            for line, _, marker in lines
-        }
-        assert name in found and found[name] in ("", "sys_platform != 'emscripten'")
+def test_the_web_server_is_declared_at_the_floors_that_come_with_mcp():
+    """The web server of `vetlayer proxy` over HTTP and the parser in it: `mcp` requires the one,
+    and `httpcore2`, below `httpx2`, the other, so declaring them installs nothing more."""
+    declared = _requirements()
+    assert (declared["uvicorn"], declared["h11"]) == (">=0.31.1", ">=0.16")
 
 
 def test_every_declared_dependency_is_imported():
