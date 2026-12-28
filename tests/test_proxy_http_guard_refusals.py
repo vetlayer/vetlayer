@@ -1,6 +1,7 @@
 """The guard over HTTP refuses: every request below reaches no tool of the server, whatever the
 client gets for it. What works is in the other files."""
 
+import asyncio
 import json
 import re
 import socket
@@ -642,6 +643,73 @@ def test_expired_proposals_make_room_and_the_table_is_swept_once_a_second():
         said = text_of(shop.send(with_token(call(), token), who=RIDER))
         assert said == REFUSALS["unknown_token"]
         assert shop.shop.ran == []
+
+
+def test_two_new_callers_at_once_do_not_get_the_same_room():
+    both = threading.Barrier(2)
+
+    def wait(seen, connection):
+        both.wait(WAIT)
+        connection.sendall(reply("200 OK"))
+
+    with rig(limits={"callers": 1}) as shop:
+        shop.shop.question = wait
+        callers = iter((RIDER, OTHER))
+        said = together(2, lambda: text_of(shop.send(call(), who=next(callers))))
+        assert sorted(text == SENTENCES["full"] for text in said) == [False, True]
+        assert len(shop.guard._callers) == 1
+
+
+def test_a_caller_whose_message_is_being_decided_is_not_taken_out(monkeypatch):
+    started, go = threading.Semaphore(0), threading.Event()
+    slow_guard(monkeypatch, started, go)
+    with rig(limits={"callers": 1}) as shop:
+        shop.send(with_token(call({}), shop.hold()))  # it has none open now
+        slow = threading.Thread(target=shop.send, args=(rpc("ping"),))
+        slow.start()
+        try:
+            assert started.acquire(timeout=WAIT)
+            assert text_of(shop.send(call(), who=OTHER)) == SENTENCES["full"]
+        finally:
+            go.set()
+            slow.join(WAIT)
+        shop.clock.now += 2.0
+        shop.hold(who=OTHER)
+
+
+def test_the_layer_ends_while_a_decision_runs_without_a_word(monkeypatch, capfd, caplog):
+    """The thread is done after the event loop has gone, and has nobody to tell."""
+    started, go, done = threading.Semaphore(0), threading.Event(), threading.Event()
+    slow_guard(monkeypatch, started, go)
+    real = http_guard._quietly
+
+    def quietly(work, caller):
+        try:
+            return real(work, caller)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(http_guard, "_quietly", quietly)
+    loops, decide = [], http_guard.HttpGuard.decide
+
+    async def noted(*args, **options):
+        loops.append(asyncio.get_running_loop())
+        return await decide(*args, **options)
+
+    monkeypatch.setattr(http_guard.HttpGuard, "decide", noted)
+    with rig(shutdown=0) as shop:
+        connection = socket.create_connection(("127.0.0.1", shop.port), timeout=WAIT)
+        connection.sendall(post("/mcp", RIDER, JSON, body=encoded(rpc("ping"))))
+        assert started.acquire(timeout=WAIT)
+        done.clear()
+        workers = shop.guard._workers
+    connection.close()
+    assert loops[0].is_closed()
+    go.set()
+    assert done.wait(WAIT)
+    workers.shutdown(wait=True)
+    assert capfd.readouterr() == ("", "")
+    assert caplog.records == []
 
 
 def test_a_caller_has_at_most_32_open_proposals():

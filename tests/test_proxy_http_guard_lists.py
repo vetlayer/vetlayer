@@ -157,10 +157,17 @@ def test_a_list_that_breaks_off_breaks_off_for_the_client_too():
         shop.shop.answers["tools/list"] = head + body
         answer = shop.send(LIST)
         assert (answer.status, answer.body, answer.whole) == (200, body, False)
+        # A stream has no length that would tell.
+        shop.shop.answers["tools/list"] = STREAM_HEAD + chunk(b": hello\n\n")
+        answer = shop.send(LIST)
+        assert (answer.status, answer.body, answer.whole) == (200, b": hello\n\n", False)
 
 
 def test_a_client_that_takes_forms_gets_the_list_as_the_server_sent_it():
     with rig() as shop:
+        serve(shop, listed(), "ETag: a")
+        answer = shop.send(rpc("tools/list", {"_meta": FORMS}))
+        assert answer.body == listed() and answer.all("etag") == ["a"]
         body = listed([tool("delete_ticket", confirm_token={})])
         serve(shop, body, "ETag: a")
         answer = shop.send(rpc("tools/list", {"_meta": FORMS}))

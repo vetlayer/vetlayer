@@ -190,6 +190,8 @@ def test_one_state_on_two_connections_runs_the_call_exactly_once():
             got = together(2, lambda sent=confirmed: shop.send(sent).body)
             assert sum(json.loads(body) == RAN for body in got) == 1
         assert len(shop.shop.ran) == 200
+        (caller,) = shop.guard._callers.values()
+        assert not caller.forms  # nothing of a spent one is kept
 
 
 def test_the_two_ways_do_not_disturb_each_other():

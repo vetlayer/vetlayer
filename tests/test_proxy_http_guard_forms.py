@@ -210,7 +210,7 @@ def test_a_declined_proposal_is_spent_in_the_guard_too():
         (caller,) = shop.guard._callers.values()
         assert caller.guard.drop_expired() == 1
         shop.send(with_answer(FORM_CALL, state, {"action": "decline"}))
-        assert caller.guard.drop_expired() == 0
+        assert caller.guard.drop_expired() == 0 and not caller.forms
 
 
 @pytest.mark.parametrize(
@@ -287,6 +287,8 @@ def test_a_state_that_was_never_given_is_refused(end):
 def test_the_oldest_of_33_states_is_gone():
     with rig() as shop:
         states = [shop.ask() for _ in range(33)]
+        (caller,) = shop.guard._callers.values()
+        assert len(caller.forms) == 32
         assert refused(shop, with_answer(FORM_CALL, states[0])) == sentence("state")
         said = refused(shop, with_answer(call({}, _meta=FORMS), states[1]))
         assert said == REFUSALS["other_arguments"]
@@ -434,6 +436,8 @@ def test_a_fault_while_an_answer_is_read_is_a_refusal(monkeypatch):
         state = shop.ask()
         monkeypatch.setattr(http_guard, "_says_yes", fail)
         assert internal(shop.send(with_answer(FORM_CALL, state)))
+        (caller,) = shop.guard._callers.values()
+        assert caller.guard.drop_expired() == 0
         monkeypatch.undo()
         assert refused(shop, with_answer(FORM_CALL, state)) == sentence("state")
 
