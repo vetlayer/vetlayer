@@ -15,7 +15,7 @@ from test_proxy_config import USAGE as STDIO_USAGE
 from typer.testing import CliRunner
 
 from vetlayer.cli import app
-from vetlayer.proxy import http
+from vetlayer.proxy import http, stdio
 
 PREFIX = "vetlayer proxy: "
 EXPECTED = {
@@ -35,6 +35,11 @@ EXPECTED = {
     "max_body_mb": PREFIX + "--max-body-mb must be a whole number from 1 to 1024.",
     "bind": PREFIX + "the address given with --listen cannot be used.",
     "listening": PREFIX + "listening on port {0}.",
+    "recording_off": PREFIX + "recording is off: the session directory cannot be used.",
+    "salt_unusable": PREFIX
+    + "recording is off: the salt file in the session directory cannot be used.",
+    "recordings_full": PREFIX + "too many recordings are open; requests that need another one are "
+    "not recorded until one can be closed.",
     "not_loopback": PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
     "connection": PREFIX + "a connection failed inside the relay; later ones are not reported.",
@@ -74,6 +79,8 @@ def assert_refused(result, sentence: str, bound: list, directory=None) -> None:
 
 def test_the_table_of_sentences_is_the_one_in_these_tests():
     assert dict(http.DIAGNOSTICS) == EXPECTED
+    for key in ("recording_off", "salt_unusable"):
+        assert EXPECTED[key] == stdio.DIAGNOSTICS[key]
 
 
 @pytest.mark.parametrize(
@@ -328,7 +335,8 @@ def test_a_signal_ends_the_command_with_its_code_and_without_a_word(tmp_path, nu
         assert running.stop(number) == code
         assert running.quiet
         assert running.err.decode() == EXPECTED["listening"].format(running.port) + "\n"
-    assert list(tmp_path.iterdir()) == []
+    # The salt is made at the start of a run, as over stdio, and a recording by a request.
+    assert [path.name for path in tmp_path.iterdir()] == ["salt"]
 
 
 def has_ipv6() -> bool:

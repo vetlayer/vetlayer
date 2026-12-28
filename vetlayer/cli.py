@@ -703,7 +703,10 @@ def _over_http(
             allow_origin=allow_origin,
             **({"max_body_mb": max_body_mb[0]} if max_body_mb else {}),
         )
-        return typer.Exit(proxy_http.relay_http(settings))
+        code = proxy_http.relay_http(
+            settings, where, allowlist=config.allowlist, max_file_bytes=config.max_file_bytes
+        )
+        return typer.Exit(code)
     except proxy_http.StartRefused as exc:
         return _refuse(exc.key, proxy_http.DIAGNOSTICS)
 

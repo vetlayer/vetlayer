@@ -191,7 +191,6 @@ def running(tmp_path_factory):
         yield upstream, proxy.port
         proxy.stop()
         assert proxy.quiet, "the command printed something about a request"
-        assert list(directory.iterdir()) == []
 
 
 def expected_request(direct: Seen) -> tuple[str, str, Headers, bytes]:

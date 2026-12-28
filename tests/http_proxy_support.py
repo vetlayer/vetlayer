@@ -333,14 +333,24 @@ def command(url: str, directory: Path, *more: str, **options) -> Iterator[Comman
 
 
 @contextmanager
-def layer(url: str, *, listen: str = "127.0.0.1:0", **changed) -> Iterator[int]:
-    """The port of a layer in front of `url`. `changed` names what differs from the defaults: a
-    field of `Limits`, or an option of the command."""
-    from vetlayer.proxy import http
+def layer(
+    url: str, directory: Path | None = None, *, listen: str = "127.0.0.1:0", **changed
+) -> Iterator[int]:
+    """The port of a layer in front of `url`, which records when it has a `directory`. `changed`
+    names what differs from the defaults: a field of `Limits`, or an option of the command;
+    `trail` has the options of the trail, and among them the fields of `TrailLimits`."""
+    from vetlayer.proxy import http, http_trail
 
     limits = {name: changed.pop(name) for name in list(changed) if hasattr(http.Limits(), name)}
+    options = dict(changed.pop("trail", {}))
     settings = http.read_settings(url, listen, **changed)
-    proxy = http.HttpProxy(replace(settings, limits=replace(settings.limits, **limits)))
+    trail = None
+    if directory is not None:
+        bounds = {n: options.pop(n) for n in list(options) if hasattr(http_trail.TrailLimits(), n)}
+        bounds = http_trail.TrailLimits(**bounds)
+        trail = http_trail.Trail(directory, say=http._say, limits=bounds, **options)
+    settings = replace(settings, limits=replace(settings.limits, **limits))
+    proxy = http.HttpProxy(settings, trail)
     port = proxy.bind()
     thread = threading.Thread(target=proxy.run)
     thread.start()

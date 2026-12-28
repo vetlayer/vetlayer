@@ -62,7 +62,16 @@ from typing import Any, Final, Literal
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.record import BLANK, Allowlist, Recorder, SaltRefused, load_salt, parse_message
 
-__all__ = ["MAX_MESSAGE", "OVERSIZE", "EventParser", "Trail", "TrailLimits", "Unrecorded"]
+__all__ = [
+    "MAX_MESSAGE",
+    "NO_KEEP",
+    "OVERSIZE",
+    "EventParser",
+    "Form",
+    "Trail",
+    "TrailLimits",
+    "Unrecorded",
+]
 
 MAX_MESSAGE = 16 * 1024 * 1024
 OVERSIZE: Final = object()
@@ -436,7 +445,12 @@ class Trail:
 
     def start(self) -> None:
         self._worker = threading.Thread(target=self._work, name="vetlayer-proxy-trail", daemon=True)
-        self._worker.start()
+        try:
+            self._worker.start()
+        except Exception:
+            self._worker = None
+            self.off = True
+            self._say("recording_off")
 
     def close(self, reason: Literal["close", "error"] = "close") -> None:
         """Let the worker finish what waits and close every recording, for a few seconds. After

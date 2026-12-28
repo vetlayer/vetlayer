@@ -29,6 +29,7 @@ from http_proxy_support import (
     sent,
     server,
 )
+from http_trail_support import recordings
 from url_servers import closed_port
 
 MARKS = {
@@ -56,7 +57,15 @@ BODY = json.dumps(
         "params": {"requestState": MARKS["state"], "arguments": {"note": MARKS["body"]}},
     }
 ).encode()
+ANSWER = json.dumps(
+    {
+        "jsonrpc": "2.0",
+        "id": MARKS["body"],
+        "result": {"content": [{"type": "text", "text": MARKS["body"]}], "x": MARKS["state"]},
+    }
+).encode()
 FROM_SERVER = [
+    "Content-Type: application/json",
     f"Mcp-Session-Id: {MARKS['session']}",
     f"Set-Cookie: {MARKS['from the server']}",
     f"Location: http://127.0.0.1/{MARKS['from the server']}",
@@ -97,6 +106,8 @@ GOOD = post(TARGET, *SECRETS, body=BODY)
 def exchanges(port: int, upstream: Server) -> None:
     """Good calls, refused ones, broken answers and requests that cannot be read."""
     for answer, status in (
+        (reply("200 OK", *FROM_SERVER, body=ANSWER), 200),
+        (STREAM_HEAD + chunk(b"data: " + ANSWER + b"\n\n") + LAST_CHUNK, 200),
         (reply("200 OK", *FROM_SERVER, body=BODY), 200),
         (reply("401 Unauthorized", *FROM_SERVER, body=BODY), 401),
         (reply(f"500 {MARKS['from the server']}", *FROM_SERVER, body=BODY), 500),
@@ -153,7 +164,8 @@ def test_the_command_writes_none_of_them(tmp_path):
             assert proxy.quiet
     assert_no_mark("the output", printed)
     assert_no_file(tmp_path)
-    assert list(directory.iterdir()) == []
+    kinds = [event["kind"] for events in recordings(directory) for event in events]
+    assert {"request", "response"} <= set(kinds), "nothing was recorded"
 
 
 class Kept(logging.Handler):
@@ -199,7 +211,7 @@ def test_no_log_record_holds_one_of_them(tmp_path, kept, capfd):
         stays_open(seen, connection)
 
     with server(always(OK)) as upstream:
-        with layer(upstream.url, shutdown=0) as port:
+        with layer(upstream.url, tmp_path / "recorded", shutdown=0) as port:
             exchanges(port, upstream)
             upstream.answer = open_stream
             waiting = sent(port, GOOD)
@@ -213,4 +225,5 @@ def test_no_log_record_holds_one_of_them(tmp_path, kept, capfd):
         assert_no_mark("a log record", line.encode())
     out, err = capfd.readouterr()
     assert_no_mark("the output", (out + err).encode())
+    assert recordings(tmp_path / "recorded")
     assert_no_file(tmp_path)

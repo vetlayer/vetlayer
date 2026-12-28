@@ -1,7 +1,8 @@
 """The HTTP proxy: a relay in front of one MCP server that is reached over HTTP.
 
-It only relays. Nothing is recorded, and there is no guard: `vetlayer proxy` refuses to start it
-when a guard is asked for. It is not an MCP server and reads no message.
+It relays, and `vetlayer.proxy.http_trail` records a copy of the messages: what is recorded and
+where is written there. There is no guard: `vetlayer proxy` refuses to start it when a guard is
+asked for. It is not an MCP server, and no message changes what it relays.
 
 - Where it connects is fixed at start. No path, header or environment variable of a proxy
   changes it. Redirects are relayed, never followed.
@@ -31,6 +32,9 @@ when a guard is asked for. It is not an MCP server and reads no message.
   an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
   can reach the server.
 
+The recording sees a part after the client was sent it, and nothing waits for it. When the folder
+cannot be used, a sentence says so and the relay goes on without a recording.
+
 The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the
 fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an
 exception. A request that still waits for the server's status line when the command ends gets a
@@ -49,7 +53,8 @@ import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Final
+from pathlib import Path
+from typing import Any, Final, Literal
 from urllib.parse import unquote, urlsplit
 
 import h11
@@ -57,6 +62,9 @@ import httpx2
 import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+from vetlayer.config import DEFAULT_MAX_FILE_BYTES
+from vetlayer.proxy.http_trail import NO_KEEP, Form, Trail, Unrecorded
+from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
 
 __all__ = [
@@ -100,6 +108,12 @@ DIAGNOSTICS: Final = {
     "not_loopback": _PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
     "connection": _PREFIX + "a connection failed inside the relay; later ones are not reported.",
+    # The first two are those of the stdio proxy.
+    "recording_off": _PREFIX + "recording is off: the session directory cannot be used.",
+    "salt_unusable": _PREFIX
+    + "recording is off: the salt file in the session directory cannot be used.",
+    "recordings_full": _PREFIX + "too many recordings are open; requests that need another one are "
+    "not recorded until one can be closed.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
 }
 
@@ -120,6 +134,7 @@ _CLOSE = (b"connection", b"close")  # makes the web server end the connection af
 _WELL_KNOWN = b"/.well-known/"
 _SEGMENT = re.compile(rb"[A-Za-z0-9._~-]+")
 _LOOPBACK_ORIGIN = re.compile(rb"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?")
+_SESSION = b"mcp-session-id"
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
 # A line end without a CR, or a line that goes on with the one before it.
 _ODD_LINE = re.compile(rb"(?<!\r)\n|\n[ \t]")
@@ -307,12 +322,21 @@ def _length(headers: Headers) -> int:
     return max((int(length) for length in _values(headers, b"content-length")), default=0)
 
 
+def _form(headers: Headers) -> Form | None:
+    """How the messages in the body of an answer are read, None when it holds none."""
+    types = _values(headers, b"content-type")
+    media = {value.partition(b";")[0].strip().lower() for value in types}
+    forms: dict[bytes, Form] = {b"application/json": "json", b"text/event-stream": "events"}
+    return forms.get(media.pop()) if len(media) == 1 else None
+
+
 class _Relay:
     """The application the web server runs for each request; it gives header names in small
     letters, and the path before any decoding in `scope["raw_path"]`."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, trail: Trail | None) -> None:
         self.settings = settings
+        self.trail = trail
         self.limits = settings.limits
         # Made once, because it reads the certificates; without TLS it is not used.
         self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
@@ -442,6 +466,7 @@ class _Relay:
         web server break off the connection."""
         started = False
         status = 502
+        noted = self._noted(scope, body)
         try:
             # A transport, and so a connection, for this request alone: a server can close one
             # that is kept while a POST is on its way, and nobody can tell whether it ran.
@@ -459,8 +484,11 @@ class _Relay:
                         "headers": headers,
                     }
                 )
+                self._note_answer(noted, response)
                 async for part in response.stream:
                     await send({"type": "http.response.body", "body": part, "more_body": True})
+                    noted.part(part)
+                noted.ended(whole=True)
         except (TimeoutError, httpx2.TimeoutException):
             status = 504
         except Exception:
@@ -468,8 +496,34 @@ class _Relay:
         else:
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
+        finally:
+            noted.ended(whole=False)  # unless it has ended whole
         if not started:
             await _answer(send, status, close=close)
+
+    # What the recording is told
+
+    def _noted(self, scope: Any, body: bytes) -> Unrecorded:
+        if self.trail is None or scope["raw_path"] != self.settings.upstream.raw_path:
+            return Unrecorded()
+        headers = scope["headers"]
+        return self.trail.exchange(
+            scope["method"],
+            body,
+            session=self.trail.key(b"session", _values(headers, _SESSION)),
+            caller=self.trail.key(b"caller", _values(headers, b"authorization")),
+        )
+
+    def _note_answer(self, noted: Unrecorded, response: httpx2.Response) -> None:
+        if self.trail is None:
+            return
+        headers = response.headers.raw
+        noted.answered(
+            response.status_code,
+            _form(headers),
+            encoded=bool(_values(headers, b"content-encoding")),
+            session=self.trail.key(b"session", _values(headers, _SESSION)),
+        )
 
     @staticmethod
     def _answer_headers(headers: Headers) -> Headers:
@@ -551,15 +605,17 @@ class _Server(uvicorn.Server):
 
 
 class HttpProxy:
-    """The relay with its listening socket: `bind`, then `run`, which returns after `stop`."""
+    """The relay with its listening socket: `bind`, then `run`, which returns after `stop`.
+    Without a `trail` nothing is recorded."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, trail: Trail | None = None) -> None:
         self.settings = settings
+        self.trail = trail
         self._told = False
         self._socket: socket.socket | None = None
         self._server = _Server(
             uvicorn.Config(
-                _Relay(settings),
+                _Relay(settings, trail),
                 http=_Protocol,
                 ws="none",
                 lifespan="off",
@@ -596,9 +652,18 @@ class HttpProxy:
         return listener.getsockname()[1]
 
     def run(self) -> None:
-        """Relay until `stop`; a stream that is open then gets `Limits.shutdown` seconds."""
-        with _silent_libraries():
-            asyncio.run(self._serve())
+        """Relay until `stop`; a stream that is open then gets `Limits.shutdown` seconds, and
+        after that the recordings are closed."""
+        if self.trail is not None:
+            self.trail.start()
+        reason: Literal["close", "error"] = "error"
+        try:
+            with _silent_libraries():
+                asyncio.run(self._serve())
+            reason = "close"
+        finally:
+            if self.trail is not None:
+                self.trail.close(reason)
 
     def stop(self) -> None:
         """End `run`; may be called from another thread or a signal handler."""
@@ -615,11 +680,19 @@ class HttpProxy:
             _say("connection")
 
 
-def relay_http(settings: Settings) -> int:
-    """Listen and relay until SIGINT or SIGTERM; the exit code of the command.
+def relay_http(
+    settings: Settings,
+    directory: Path,
+    *,
+    allowlist: Allowlist = NO_KEEP,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+) -> int:
+    """Listen, relay and record under `directory` until SIGINT or SIGTERM; the exit code of the
+    command.
 
-    Raises `StartRefused` when the address cannot be bound."""
-    proxy = HttpProxy(settings)
+    Raises `StartRefused` when the address cannot be bound; nothing is written then."""
+    trail = Trail(directory, say=_say, allowlist=allowlist, max_file_bytes=max_file_bytes)
+    proxy = HttpProxy(settings, trail)
     caught: list[int] = []
 
     def stop(number: int, frame: object) -> None:
