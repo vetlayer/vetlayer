@@ -186,17 +186,20 @@ The doors:
    (the user's own private 32-byte regular file), which also says what that rule does not stop.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
-`responses` (counts of plain requests and responses seen), `dropped` (events not written
-because the file was full or a write failed, items past MAX_BATCH, notes and `lost` calls that
-were refused, and messages that could not be recorded), `lost` (per side, how many times
-`lost` was called) and `pairing_stopped`. For each of `client` and `server`, `pairing_stopped`
-is `null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is the `seq` of
-the last line written before the gap, and C is one of the causes above. Only integers and
-these fixed strings are written there.
+`responses` (counts of plain requests and responses seen), `dropped` (events not written because
+the file was full, there was no room or a write failed, items past MAX_BATCH, notes and `lost`
+calls that were refused, and messages that could not be recorded), `lost` (per side, how many
+times `lost` was called) and `pairing_stopped`. For each of `client` and `server`,
+`pairing_stopped` is `null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is
+the `seq` of the last line written before the gap, and C is one of the causes above. Only integers
+and these fixed strings are written there.
 
 A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
 `what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
-no door.
+no door. The HTTP proxy writes `recording_stopped` before it closes a recording because nothing
+more can be recorded, and `recording_started_again` in one that it opens after that, with two more
+fields: `stopped`, the time at which it stopped, in the form of `t`, and `missed`, an integer: how
+many requests, of all callers, were not recorded meanwhile.
 
 The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
 about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message
@@ -324,7 +327,8 @@ MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_PENDING = 10_000
 MAX_UNANSWERED = 10_000  # written ids of requests of an exchange that are not used again
-NOTES = frozenset({"upstream_stdin_closed"})
+_STARTED_AGAIN = "recording_started_again"  # the only note with fields of its own
+NOTES = frozenset({"upstream_stdin_closed", "recording_stopped", _STARTED_AGAIN})
 GUARD_WORDS = ("held", "confirmed", "refused")
 # The causes of `vetlayer.guard.CAUSES`, which imports this module; a test holds the two equal.
 GUARD_CAUSES = (
@@ -1154,10 +1158,12 @@ class Recorder:
     they are not. `shared=True` marks a recording that several clients can be in. `full` says that
     the file reached `max_file_bytes`, after which nothing but the closing event is written; the
     HTTP proxy then goes on in a new recording. `failed` says that a write failed, after which the
-    same holds. An unusable directory of any kind never raises; the recorder then only counts
-    dropped events. After a failed write the next line starts on a new line, so a torn line stands
-    alone (a blank line is possible). There is no parameter for headers, URLs, environment
-    variables or a command line.
+    same holds. `room` is asked before each event but a note and the closing one whether so many
+    bytes may be written; `no_room` says that it refused one, after which no other is written.
+    `written` is the size of the file. An unusable directory of any kind never raises; the
+    recorder then only counts dropped events. After a failed write the next line starts on a new
+    line, so a torn line stands alone (a blank line is possible). There is no parameter for
+    headers, URLs, environment variables or a command line.
     """
 
     def __init__(
@@ -1173,6 +1179,7 @@ class Recorder:
         token_param: str | None = None,
         guarded_tools: Iterable[str] = (),
         shared: bool = False,
+        room: Callable[[int], bool] | None = None,
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
@@ -1187,6 +1194,8 @@ class Recorder:
         self._clock = clock
         self._monotonic = monotonic
         self._max_file_bytes = max_file_bytes
+        self._room = room
+        self._no_room = False
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
         self._requested: dict[str, _Requests] = {side: _Requests() for side in _SIDES}
@@ -1247,6 +1256,16 @@ class Recorder:
     def failed(self) -> bool:
         """Whether a write failed or there is no file: only the closing event is still tried."""
         return self._failed
+
+    @property
+    def no_room(self) -> bool:
+        """Whether `room` refused an event: only notes and the closing event are still written."""
+        return self._no_room
+
+    @property
+    def written(self) -> int:
+        """How many bytes of whole lines are in the file."""
+        return self._written
 
     def _milliseconds(self) -> int:
         try:
@@ -1323,15 +1342,17 @@ class Recorder:
     def _write(self, kind: str, fields: dict[str, object], *, final: bool = False) -> None:
         """Write one event, or count it as dropped; never raises.
 
-        After the first failed write, or once the file is full, events are only counted. The
-        closing event (`final`) is always tried once.
+        After the first failed write, or once the file is full or an event had no room, events
+        are only counted. The closing event (`final`) is always tried once, and room is left for
+        a note.
         """
         if self._guard_fields:
             if not self._guard_calls:
                 fields, self._guard_fields = {**fields, **self._guard_fields}, {}
             elif kind == "request" and fields.get("method") == "tools/call":
                 fields = {**fields, **self._guard_fields}
-        if not final and (self._failed or self._truncated):
+        spared = final or kind == "note"  # from the question whether there is room
+        if not final and (self._failed or self._truncated or (self._no_room and not spared)):
             self._dropped += 1
             return
         try:
@@ -1342,6 +1363,10 @@ class Recorder:
                 if len(data) > MAX_LINE_BYTES:
                     self._dropped += 1
                     return
+            if self._room is not None and not spared and not self._room(len(data)):
+                self._no_room = True
+                self._dropped += 1
+                return
             if not final and self._written + len(data) + TAIL_RESERVE > self._max_file_bytes:
                 self._truncated = True
                 self._dropped += 1
@@ -1502,18 +1527,29 @@ class Recorder:
         if requests is not None and requests.ids is not None:
             self._held -= len(requests.ids)
 
-    def note(self, what: str) -> None:
+    def note(
+        self, what: str, *, stopped: datetime | None = None, missed: int | None = None
+    ) -> None:
         """Write one `note` event naming something the proxy itself did. Never raises.
 
-        `what` must be one of NOTES. Anything else is not written and is counted in `dropped`.
-        Nothing from either peer is involved, so the event needs no door. Does nothing after
-        `close`.
+        `what` must be one of NOTES. `recording_started_again` must have both `stopped`, exactly a
+        `datetime`, which is written in the form of `t`, and `missed`, exactly an `int` that is
+        not negative; no other note may have one of them. Anything else is not written and is
+        counted in `dropped`. Nothing from either peer is involved, so the event needs no door.
+        Does nothing after `close`.
         """
         try:
             if self._closed:
                 return
-            if type(what) is str and what in NOTES:
-                self._write("note", {"what": what})
+            known = type(what) is str and what in NOTES
+            if known and what == _STARTED_AGAIN:
+                known = type(stopped) is datetime and type(missed) is int and missed >= 0
+                more = {"stopped": _stamp(stopped), "missed": missed} if known else {}
+            else:
+                known = known and stopped is None and missed is None
+                more = {}
+            if known:
+                self._write("note", {"what": what, **more})
             else:
                 self._dropped += 1
         except Exception:
