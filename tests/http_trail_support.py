@@ -11,7 +11,7 @@ from proxy_support import wait_until
 from recording import BIKESHOP_TOOLS, Clock, Mono
 
 from vetlayer.proxy import http_trail
-from vetlayer.record import Allowlist
+from vetlayer.record import Allowlist, Recorder
 
 
 def recordings(directory: Path) -> list[list[dict[str, Any]]]:
@@ -204,3 +204,76 @@ def desk(directory: Path, options: dict[str, Any] | None = None, **limits: Any) 
         yield made
     finally:
         made.trail.close()
+
+
+class _Memory:
+    """A file that is a list of the bytes written to it."""
+
+    def __init__(self) -> None:
+        self.parts: list[bytes] = []
+
+    def write(self, data) -> int:
+        self.parts.append(bytes(data))
+        return len(data)
+
+    def close(self) -> None:
+        pass
+
+
+class Sync(Desk):
+    """A trail whose worker is the caller: each job is done at once, in the order it was handed
+    over, and the recordings are in memory. There are no threads, no folder and no waiting, so a
+    test says exactly which job comes before which. `paused` keeps the jobs until `go`."""
+
+    def __init__(self, directory: Path, monkeypatch, *, guard: bool = True, **limits: Any) -> None:
+        options = limits.pop("options", None) or {}
+        super().__init__(directory, http_trail.TrailLimits(**limits), **options)
+        self.made: list[Recorder] = []
+        made = self.made
+
+        def open_in_memory(recorder, folder) -> None:
+            recorder._file = _Memory()
+            made.append(recorder)
+
+        monkeypatch.setattr(Recorder, "_open", open_in_memory)
+        if guard:
+            self.trail.guarded("confirm_token", ("delete_ticket", "post_ticket"))
+        self.trail._salt = b"x" * 32
+        self.trail._size = lambda folder: sum(recorder.written for recorder in made)
+        self.queue: list[tuple] = []
+        self.paused = False
+        self.refuse: set[str] = set()  # kinds of job that the queue does not take
+
+        def submit(job: tuple, always: bool) -> bool:
+            if job[0] in self.refuse:
+                return False
+            self.queue.append(job)
+            if not self.paused:
+                self.go()
+            return True
+
+        self.trail.submit = submit
+
+    def go(self) -> None:
+        while self.queue:
+            job = self.queue.pop(0)
+            self.trail._tell_drops()
+            self.trail._do(*job[:-1])
+
+    def settle(self) -> None:
+        self.go()
+
+    def files(self) -> list[list[dict[str, Any]]]:
+        found = []
+        for recorder in self.made:
+            lines = b"".join(recorder._file.parts).splitlines()
+            found.append([json.loads(line) for line in lines if line])
+        return found
+
+    def close(self) -> list[list[dict[str, Any]]]:
+        """Do what waits, close every recording, and say what the files hold."""
+        self.go()
+        for group in list(self.trail._groups.values()):
+            self.trail._close(group)
+        self.trail.close()
+        return self.files()

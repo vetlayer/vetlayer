@@ -41,12 +41,16 @@ is told as `lost`, as any other message.
 A header with an empty value is none.
 
 Only a request that the server answered with a 2xx, or one that the guard answers itself for a
-caller the server accepted, opens a recording; an open one has every request, answered or not, but
+caller the server accepted, opens a recording, and so does one that filled a file, which goes on
+in the next with the callers of the first; an open one has every request, answered or not, but
 those refused with a 401 or 403. One exception: a call that the guard confirmed is handed over
 before it goes to the server, so it is recorded whatever comes back, if its caller is accepted.
 A confirmed call of a caller that its recording does not know yet is kept by the worker, with its
 moment, until the server accepts it with a 2xx; then it is recorded before anything of the answer.
-Without a 2xx it goes with the exchange. What is kept counts in what the trail holds, and one that
+Without a 2xx it goes with the exchange; a kept call that the server refuses with a 401 or a 403
+counts as a refused request, for it is in no file. A 2xx wakes the worker at once, with the status
+line, and the call is recorded even when its session ended meanwhile: in a recording of its own,
+which ends with the exchange. What is kept counts in what the trail holds, and one that
 does not fit is told as `lost` when the 2xx comes.
 The body of a 401 or 403 stays out, and the call does not count in the sentence about refused
 requests. The end of the run closes them. At
@@ -56,7 +60,8 @@ is the same when a file cannot be opened because too many are open; the other re
 file that is full is closed, and the next message opens another. A single message of a client that
 filled a file is told again, once, as the first of the next, so that its answer pairs there; if it
 does not fit in an empty file either, it is lost. An answer of the server that does not fit stays
-lost, and so does a batch, because a part of it can be in the file already.
+lost, and so does a batch, because a part of it can be in the file already. The answer of the layer
+itself that fills a file is lost, as one of the server is.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
 plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
@@ -122,7 +127,8 @@ that say how a body is read.
 - A server that refuses callers with a 200 and an error inside looks to the relay like one that
   accepted them, so such callers can cause recordings.
 - Requests that run at the same time stand in the order in which their answers began; with a
-  guard, those that it held, confirmed or refused stand in the order of the decisions. An event has
+  guard, those that it held, confirmed or refused stand in the order of the decisions, but a
+  confirmed call that was kept stands where its answer began. An event has
   the time its request came or its answer was sent, but never one before that of the event above.
 
 **The relay does not wait for it.** It hands over a copy after a part was sent. One thread owns
@@ -449,12 +455,15 @@ class _Exchange(Unrecorded):
         self.accepted = False
         self.reads_events = False
         self.ends_session = False  # if its caller has the session
+        self.refused = False  # the server answered with a 401 or a 403
         self.ended_at = 0
         # The worker's
         self.reader: EventParser | _Body | None = None
         self.skipped = False
         # A confirmed call that had no place yet: its body and moment, until the server accepts it.
         self.waiting: tuple[bytes | None, Moment] | None = None
+        self.alone = False  # its recording is for this exchange only, and ends with it
+        self.counted = False  # its caller was added to the callers of the recording
         self._take_off(session or caller or SHARED)
 
     def _take_off(self, key: bytes) -> None:
@@ -481,7 +490,10 @@ class _Exchange(Unrecorded):
     ) -> None:
         if status in (401, 403):
             self._request = None
-            if self.word is None:  # a call the guard confirmed was recorded before it went on
+            self.refused = True
+            # A call that the guard confirmed was recorded before it went on, if its caller had a
+            # place; one that was kept is counted by the worker, for it is in no file.
+            if self.word is None:
                 self._trail.refused += 1
             return
         ok = 200 <= status <= 299
@@ -500,7 +512,7 @@ class _Exchange(Unrecorded):
                 self._land()
                 self._take_off(session)
         self._hand_over_request()
-        if self._method == "GET" and ok:
+        if ok and (self._method == "GET" or self.word == "confirmed"):
             self._hand_over("accepted", None)
 
     @_quiet
@@ -511,9 +523,8 @@ class _Exchange(Unrecorded):
             return
         self.word, self.cause = word, cause
         self.accepted = self.accepted or accepted
-        if not self.ends_session:
-            # It counts from now: a session that ended while the guard decided is not its own.
-            self.began = self._trail.step()
+        # It counts from now: a session that ended while the guard decided is not its own.
+        self.began = self._trail.step()
         self._request, self._body = self._body, None
         if word is not None:
             # Before the request goes on: its token is spent, and it may run.
@@ -650,7 +661,9 @@ class _Dropped:
     answers: set[_Exchange] = field(default_factory=set)
 
     def is_lost(self) -> bool:
-        return self.requests > 0 or any(not exchange.skipped for exchange in self.answers)
+        return self.requests > 0 or any(
+            not exchange.skipped or exchange.waiting is not None for exchange in self.answers
+        )
 
 
 class Trail:
@@ -678,6 +691,7 @@ class Trail:
         self.limits = limits
         self.failures = 0
         self.refused = 0  # requests, by the server with a 401 or 403
+        self._refused_kept = 0  # of those, calls that were kept for the server: the worker counts
         self.off = False
         self.flying: dict[bytes, _Flight] = {}  # changed by the event loop only
         self.numbers = itertools.count(UNKNOWN + 1)  # of the exchanges
@@ -744,7 +758,8 @@ class Trail:
             self._jobs.put(None)
             self._worker.join(self.limits.finish)
             self._abandoned = True
-        refused, self.refused = self.refused, 0
+        refused, self.refused = self.refused + self._refused_kept, 0
+        self._refused_kept = 0
         if refused == 1:
             self._say("refused_one")
         elif refused:
@@ -901,6 +916,11 @@ class Trail:
             (body, self._at), exchange.waiting = exchange.waiting, None
             self._held -= len(body or b"")
             exchange.skipped = False
+            # It ran, whatever became of its session meanwhile. A recording that it needs for that
+            # is its own, and ends with it.
+            if exchange.began < exchange.flight.ended:
+                exchange.began = exchange.flight.ended
+                exchange.alone = exchange.key not in self._groups
             self._request(exchange, body)
         self._at = at
         if kind == "request":
@@ -914,7 +934,8 @@ class Trail:
         elif kind == "end":
             self._end(exchange, data)
         group = self._groups.get(exchange.key)
-        if exchange.accepted and group is not None:
+        if exchange.accepted and group is not None and not exchange.counted:
+            exchange.counted = True
             self._add_a_caller(group, exchange.caller)
 
     def _add_a_caller(self, group: _Group, caller: bytes | None) -> None:
@@ -966,7 +987,7 @@ class Trail:
         """A confirmed call may have run, and its caller is not known to its recording yet: keep
         it until the server accepts it. What is kept counts in what is held; what does not fit is
         told as lost then."""
-        if body is not None and self._held + len(body) > self.limits.held:
+        if body is not None and self._held + len(body) > self.limits.held // 2:
             body = None
         exchange.waiting = (body, self._at)
         self._held += len(body or b"")
@@ -1009,6 +1030,8 @@ class Trail:
         if exchange.waiting is not None:
             self._held -= len(exchange.waiting[0] or b"")
             exchange.waiting = None  # it was not accepted
+            if exchange.refused:
+                self._refused_kept += 1  # it is in no file: it is one of those that are counted
         reader = exchange.reader
         if reader is not None:
             self._held -= reader.held
@@ -1019,6 +1042,9 @@ class Trail:
         if group is not None:
             group.used = max(group.used, self._at[1])
             self._call(group, "finish", exchange.number)
+        if exchange.alone and group is not None:
+            self._close(group)
+            self._left.pop(exchange.key, None)
         if exchange.ends_session and self._has_place(exchange):
             exchange.flight.ended = max(exchange.flight.ended, exchange.ended_at)
             if group is not None:
@@ -1048,11 +1074,14 @@ class Trail:
         written = not (group.recorder.failed or group.recorder.no_room)
         if self._cut(group, method, args, dropped):
             # The message filled the file and is not in it: it is the first of the next, once.
+            callers = group.callers
             group = self._open(exchange.key)
             if group is None:
                 return False
+            group.callers = callers  # the same recording goes on
             self._call(group, method, *args, exchange=exchange.number, **options)
-            written = written and not (group.recorder.full or group.recorder.failed)
+            told = group.recorder
+            written = written and not (told.full or told.failed or told.no_room)
         if written and self._stop is not None:
             self._start_again(group)
         return written
