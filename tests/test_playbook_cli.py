@@ -107,6 +107,15 @@ def test_the_help_of_dir_says_which_calls_are_not_counted():
     assert "Calls the guard held or refused are not counted." in " ".join(out.split())
 
 
+def test_the_help_and_the_page_say_the_same_of_exit_code_2():
+    said = (
+        "2 when the file, the server or the recording directory cannot be used or the recording "
+        "directory has no recorded session, otherwise 0."
+    )
+    assert said in (ROOT / "docs" / "playbook.md").read_text(encoding="utf-8")
+    assert said in " ".join(invoke("playbook", "test", "--help").stdout.split())
+
+
 def test_the_example_as_json(shop):
     done = check_file(EXAMPLE, "--dir", str(shop), "--json")
     assert done.exit_code == 0

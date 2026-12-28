@@ -2,6 +2,7 @@
 test --dir`: one fixed sentence on stderr, nothing on stdout and exit 2. `vetlayer report` gives
 its empty report for the same directories."""
 
+import os
 import shutil
 import sqlite3
 import sys
@@ -14,7 +15,14 @@ from test_cli import invoke
 
 import vetlayer.cli as cli_module
 import vetlayer.report as report_module
-from vetlayer.index import CANNOT_READ, LOCKED, UNUSABLE, reindex
+from vetlayer.index import (
+    CANNOT_READ,
+    CANNOT_WRITE,
+    LOCKED,
+    UNUSABLE,
+    ReindexError,
+    reindex,
+)
 from vetlayer.playbook import PLAYBOOK_ERRORS
 from vetlayer.report import NO_SESSION, ReportError, open_recordings_counted
 
@@ -93,7 +101,8 @@ each_command = pytest.mark.parametrize("command", [lint, playbook], ids=["lint",
 
 def test_the_sentence_is_pinned():
     assert NO_SESSION == (
-        "no recorded session was found; give the directory that has the sessions folder in it."
+        "no recorded session could be read; give the directory that has the sessions folder "
+        "in it, and check that its files can be read."
     )
 
 
@@ -286,7 +295,177 @@ def test_a_failure_while_looking_for_a_session_is_the_sentence_of_the_index(tmp_
     assert [spy.closed for spy in spies] == [True]
 
 
+# An index with no rows that is newer than the session files
+
+
+def make_older(directory):
+    """Give the sessions folder and its files a time before that of the index."""
+    sessions = directory / "sessions"
+    then = (directory / "index.db").stat().st_mtime_ns - 3600 * 10**9
+    for path in (*sessions.iterdir(), sessions):
+        os.utime(path, ns=(then, then))
+    return directory
+
+
+def sessions_older_than_the_index(directory):
+    reindex(empty_sessions_folder(directory))
+    shutil.copytree(COMMITTED / "sessions", directory / "sessions", dirs_exist_ok=True)
+    return make_older(directory)
+
+
+def junk_older_than_the_index(directory):
+    reindex(files_that_are_no_session(directory))
+    return make_older(directory)
+
+
+def no_file_older_than_the_index(directory):
+    reindex(empty_sessions_folder(directory))
+    return make_older(directory)
+
+
+@pytest.fixture
+def rebuilds(monkeypatch):
+    """The directories the index is rebuilt for, in order."""
+    seen = []
+
+    def counted(directory):
+        seen.append(directory)
+        return reindex(directory)
+
+    monkeypatch.setattr(report_module, "reindex", counted)
+    return seen
+
+
+@each_command
+def test_sessions_older_than_an_index_with_no_rows_are_found(tmp_path, command, rebuilds):
+    fresh = tmp_path / "fresh"
+    shutil.copytree(COMMITTED, fresh)
+    expected = outcome(command(fresh))
+    assert expected[0] == 0
+    rebuilds.clear()
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    assert outcome(command(directory)) == expected
+    assert outcome(command(directory)) == expected
+    assert rebuilds == [directory]
+
+
+@each_command
+def test_one_session_older_than_an_index_with_no_rows_is_found(tmp_path, command, rebuilds):
+    one = min((COMMITTED / "sessions").glob("*.jsonl"))
+    fresh = empty_sessions_folder(tmp_path / "fresh")
+    shutil.copy(one, fresh / "sessions")
+    expected = outcome(command(fresh))
+    assert expected[0] == 0
+    rebuilds.clear()
+    directory = tmp_path / "rec"
+    reindex(empty_sessions_folder(directory))
+    shutil.copy(one, directory / "sessions")
+    make_older(directory)
+    assert outcome(command(directory)) == expected
+    assert rebuilds == [directory]
+
+
+@each_command
+def test_junk_older_than_the_index_is_refused_after_one_rebuild(tmp_path, command, rebuilds):
+    directory = junk_older_than_the_index(tmp_path / "rec")
+    assert outcome(command(directory)) == REFUSED
+    assert rebuilds == [directory]
+
+
+@each_command
+@pytest.mark.parametrize("kind", [no_file_older_than_the_index, index_with_no_rows])
+def test_with_no_session_file_nothing_is_rebuilt(tmp_path, command, kind, rebuilds):
+    assert outcome(command(kind(tmp_path / "rec"))) == REFUSED
+    assert rebuilds == []
+
+
+@each_command
+def test_a_second_look_whose_rebuild_fails_gives_its_sentence(tmp_path, command, monkeypatch):
+    def failing(directory):
+        raise ReindexError(CANNOT_WRITE)
+
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "reindex", failing)
+    spies = spy_on(monkeypatch)
+    assert outcome(command(directory)) == (2, "", f"vetlayer: {CANNOT_WRITE}\n")
+    assert [spy.closed for spy in spies] == [True]
+
+
+@each_command
+def test_an_index_damaged_at_the_second_look_gives_its_sentence(tmp_path, command, monkeypatch):
+    def damaging(directory):
+        reindex(directory)
+        (directory / "index.db").write_bytes(b"not a database" * 100)
+
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "reindex", damaging)
+    assert outcome(command(directory)) == (2, "", f"vetlayer: {UNUSABLE}\n")
+
+
+@each_command
+def test_an_index_locked_at_the_second_look_gives_its_sentence(tmp_path, command, monkeypatch):
+    holders = []
+
+    def locking(directory):
+        reindex(directory)
+        holders.append(sqlite3.connect(directory / "index.db", isolation_level=None))
+        holders[-1].execute("BEGIN EXCLUSIVE")
+
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "BUSY_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(report_module, "reindex", locking)
+    try:
+        assert outcome(command(directory)) == (2, "", f"vetlayer: {LOCKED}\n")
+    finally:
+        for holder in holders:
+            holder.close()
+    assert len(holders) == 1
+
+
+def test_both_connections_are_closed_when_the_second_look_finds_no_session(tmp_path, monkeypatch):
+    directory = junk_older_than_the_index(tmp_path / "rec")
+    spies = spy_on(monkeypatch)
+    with pytest.raises(ReportError) as refused:
+        open_recordings_counted(directory)
+    assert str(refused.value) == NO_SESSION
+    assert [spy.closed for spy in spies] == [True, True]
+
+
+def test_the_first_connection_is_closed_when_the_second_look_finds_a_session(tmp_path, monkeypatch):
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    spies = spy_on(monkeypatch)
+    connection, files = open_recordings_counted(directory)
+    assert files == 4 and connection is spies[1]
+    assert [spy.closed for spy in spies] == [True, False]
+    connection.close()
+
+
+@each_command
+def test_sessions_whose_files_cannot_be_read_are_refused(tmp_path, command):
+    directory = tmp_path / "rec"
+    shutil.copytree(COMMITTED, directory)
+    files = list((directory / "sessions").iterdir())
+    for path in files:
+        path.chmod(0)
+    try:
+        if os.access(files[0], os.R_OK):
+            pytest.skip("files are readable whatever their mode here")
+        result = command(directory)
+    finally:
+        for path in files:
+            path.chmod(0o600)
+    assert outcome(result) == REFUSED
+
+
 # vetlayer report
+
+
+def test_report_takes_an_index_newer_than_the_sessions_as_it_is(tmp_path, rebuilds):
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    folder = (directory / "sessions").resolve()
+    result = invoke("report", "--dir", str(directory))
+    assert outcome(result) == (0, f"No recorded sessions in {folder}.\n", "")
+    assert rebuilds == []
 
 
 @each_kind
