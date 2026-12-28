@@ -31,13 +31,14 @@ counts as having room. A recording that cannot be written is closed, and new one
 seconds. A sentence says each of these, and the one about too many recordings, at most once an
 hour.
 
-**What is not recorded.** The layer's own answers, and answers of another type. A request answered
-with a 401 or 403, unless a JSON-RPC response with its id says so: the client sends it again after
-it has signed in. A message that is over 16 MiB, compressed or left out for want of room is told
-as `lost`, in the next recording it belongs to when none is open; when that is so for too many
-callers at once, in every one that opens later. Session ids and `Authorization` values only tell
-callers apart, as a keyed hash: the key is made at start, and neither it nor a hash leaves the
-memory. No other header is looked at but the two that say how a body is read.
+**What is not recorded.** The layer's own answers, and answers of another type. A request that the
+server refused with a 401 or 403 and that answer, whatever is in it: such requests are only
+counted, in memory, and one line says at the end how many there were. A message that is over 16
+MiB, compressed or left out for want of room is told as `lost`, in the next recording it belongs
+to when none is open; when that is so for too many callers at once, in every one that opens later.
+Session ids and `Authorization` values only tell callers apart, as a keyed hash: the key is made
+at start, and neither it nor a hash leaves the memory. No other header is looked at but the two
+that say how a body is read.
 
 **What it cannot tell.**
 
@@ -103,8 +104,6 @@ UNKNOWN = 0  # the number of an exchange of which nothing is recorded
 
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 _BYTE_ORDER_MARK = b"\xef\xbb\xbf"
-
-_IDS = (int, str)  # the types an id that is answered can have
 
 Form = Literal["json", "events"]
 _Reason = Literal["close", "error"]
@@ -313,13 +312,10 @@ class _Exchange(Unrecorded):
         self._over = False
         self.accepted = False
         self.reads_events = False
-        self.signs_in = False  # the client will send the request again, unless it was answered
         self.ends_session = False  # if its caller has the session
         self.ended_at = 0
         # The worker's
         self.reader: EventParser | _Body | None = None
-        self.withheld: tuple[bytes | None, Moment] | None = None
-        self.asked: set[tuple[type, object]] | None = None  # the ids of the withheld requests
         self.skipped = False
         self._take_off(session or caller or SHARED)
 
@@ -345,8 +341,11 @@ class _Exchange(Unrecorded):
         encoded: bool = False,
         session: bytes | None = None,
     ) -> None:
+        if status in (401, 403):
+            self._request = None
+            self._trail.refused += 1
+            return
         self.accepted = 200 <= status <= 299
-        self.signs_in = status in (401, 403)
         if self._session is not None:
             deleted = self._method == "DELETE" and self.accepted
             self.ends_session = deleted or status == 404
@@ -448,14 +447,14 @@ class Trail:
 
     `start` starts the worker, which makes the folder and reads the salt; `close` ends it. The
     methods between are for the event loop: they return at once and never raise. `say` prints
-    the sentence with the key it is given.
+    the sentence with the key it is given, and with the number behind it if there is one.
     """
 
     def __init__(
         self,
         directory: Path,
         *,
-        say: Callable[[str], None],
+        say: Callable[..., None],
         allowlist: Allowlist = NO_KEEP,
         max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
         limits: TrailLimits = TrailLimits(),
@@ -464,6 +463,7 @@ class Trail:
     ) -> None:
         self.limits = limits
         self.failures = 0
+        self.refused = 0  # requests, by the server with a 401 or 403
         self.off = False
         self.flying: dict[bytes, _Flight] = {}  # changed by the event loop only
         self.numbers = itertools.count(UNKNOWN + 1)  # of the exchanges
@@ -507,12 +507,16 @@ class Trail:
     def close(self, reason: _Reason = "close") -> None:
         """Let the worker finish what waits and close every recording, for a few seconds. After
         that it calls no recorder any more. Called when the event loop has ended."""
-        if self._worker is None:
-            return
-        self._reason = reason
-        self._jobs.put(None)
-        self._worker.join(self.limits.finish)
-        self._abandoned = True
+        if self._worker is not None:
+            self._reason = reason
+            self._jobs.put(None)
+            self._worker.join(self.limits.finish)
+            self._abandoned = True
+        refused, self.refused = self.refused, 0
+        if refused == 1:
+            self._say("refused_one")
+        elif refused:
+            self._say("refused", refused)
 
     # For the event loop
 
@@ -632,11 +636,7 @@ class Trail:
     def _do(self, kind: str, exchange: _Exchange, data: Any, gap: bool, at: Moment) -> None:
         self._at = at
         if kind == "request":
-            if exchange.signs_in and self._has_place(exchange):
-                # Not counted as held: the relay keeps the same bytes while the exchange runs.
-                exchange.withheld = (data, at)
-            else:
-                self._request(exchange, data)
+            self._request(exchange, data)
         elif kind == "unreadable":
             self._answer(exchange, [OVERSIZE])
         elif kind == "part":
@@ -685,31 +685,12 @@ class Trail:
     def _answer(self, exchange: _Exchange, found: list[object]) -> None:
         for data in found:
             message = OVERSIZE if data is OVERSIZE else parse_message(data, line=False)
-            if message is BLANK or (exchange.signs_in and not self._let_in(exchange, message)):
+            if message is BLANK:
                 continue
             if message is OVERSIZE:
                 self._tell(exchange, "lost", "server")
             else:
                 self._tell(exchange, "message", "server", message)
-
-    def _let_in(self, exchange: _Exchange, message: object) -> bool:
-        """Record a withheld request, if `message` is a response with its id or, for a batch, the
-        id of one of its requests."""
-        if exchange.withheld is None or type(message) is not dict or not _is_response(message):
-            return False
-        body, came = exchange.withheld
-        if exchange.asked is None:
-            asked = None if body is None else parse_message(body, line=False)
-            exchange.asked = _request_ids(asked)
-        number = message["id"]
-        if type(number) not in _IDS or (type(number), number) not in exchange.asked:
-            return False
-        exchange.withheld = None
-        exchange.signs_in = False
-        sent, self._at = self._at, came
-        self._request(exchange, body)
-        self._at = sent
-        return True
 
     def _end(self, exchange: _Exchange, whole: bool) -> None:
         reader = exchange.reader
@@ -718,7 +699,6 @@ class Trail:
             exchange.reader = None
             if whole and isinstance(reader, _Body):
                 self._answer(exchange, reader.finish())
-        exchange.withheld = None
         group = self._groups.get(exchange.key)
         if group is not None:
             group.used = max(group.used, self._at[1])
@@ -832,22 +812,3 @@ class Trail:
             self.failures += 1
         finally:
             self._at = before
-
-
-def _request_ids(message: object) -> set[tuple[type, object]]:
-    """The ids of the requests in a message, each with its type: 1 and true are equal here."""
-    items = message if type(message) is list else [message]
-    return {
-        (type(item["id"]), item["id"])
-        for item in items
-        if type(item) is dict and "method" in item and type(item.get("id")) in _IDS
-    }
-
-
-def _is_response(message: dict[Any, Any]) -> bool:
-    return (
-        message.get("jsonrpc") == "2.0"
-        and "id" in message
-        and "method" not in message
-        and ("result" in message) != ("error" in message)
-    )

@@ -249,8 +249,15 @@ def test_a_request_that_is_not_recorded_is_not_parsed(tmp_path, monkeypatch):
             at.ask(message(1), status=status, form=None, caller="a")
         for status in (401, 403, 500):
             at.ask(message(1), refusal(1), status=status, caller="a")
-        assert at.said() == []
-    assert parsed == []
+        at.settle()
+        assert parsed == []
+        at.ask(message(1), answer(1), caller="a")
+        at.settle()
+        before = len(parsed)
+        for status in (401, 403):
+            at.ask(message(2), refusal(2), status=status, caller="a")
+        at.settle()
+        assert len(parsed) == before
 
 
 def test_an_id_in_an_answer_that_is_no_2xx_names_no_recording(tmp_path):
@@ -260,106 +267,60 @@ def test_an_id_in_an_answer_that_is_no_2xx_names_no_recording(tmp_path):
         assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
 
 
-# Before the client has signed in
+# What the server refuses with a 401 or 403
+
+SECRET_CALL = message(2, "tools/call", name="zq_tool", arguments={"zq_name": "zq-value"})
 
 
 @pytest.mark.parametrize("status", [401, 403])
-@pytest.mark.parametrize(
-    "body",
-    [
-        b"",
-        b'{"error":"invalid_token"}',
-        b"not json",
-        b"[]",
-        b"5",
-        NOTICE,
-        message(1),
-        b'{"id":1,"error":{}}',
-        b'{"jsonrpc":"2.0","error":{"code":1}}',
-        b'{"jsonrpc":"2.0","id":1,"error":{"code":1},"result":{}}',
-        # A response, but none to this request
-        refusal(None),
-        refusal(1),
-        refusal(2.0),
-        refusal("2"),
-        refusal(True),
-        b"[" + refusal(2) + b"]",
-    ],
-)
-def test_a_request_that_is_repeated_after_signing_in_is_recorded_once(tmp_path, status, body):
+@pytest.mark.parametrize("who", [{"caller": "wrong"}, {"session": "s"}, {}, {"gives": "s"}])
+def test_a_request_that_is_refused_leaves_nothing_in_the_folder(tmp_path, status, who):
     with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), session="s")
+        for form, body in (("json", refusal(2)), ("events", event(refusal(2))), (None, b"no")):
+            at.ask(SECRET_CALL, body, status=status, form=form, **who)
+        assert at.said_nothing()
+    assert [path.name for path in tmp_path.iterdir()] == ["salt"]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("who", [{"session": "s"}, {"caller": "a"}, {}])
+@pytest.mark.parametrize("body", [refusal(2), refusal(None), NOTICE, message(1), b"no", b""])
+def test_a_request_that_is_refused_is_not_in_the_open_recording(tmp_path, status, who, body):
+    with desk(tmp_path) as at:
+        at.ask(message(1), answer(1), **who)
         for form in ("json", "events", None):
             data = event(body) if form == "events" else body
-            at.ask(message(2), data, status=status, form=form, session="s")
-        at.ask(message(2), answer(2), session="s")
+            at.ask(SECRET_CALL, data, status=status, form=form, **who)
+        at.ask(message(2), answer(2), **who)  # sent again, after the client has signed in
         assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+        end = at.files()[0][-1]
+    assert (end["dropped"], end["lost"]) == (0, {"client": 0, "server": 0})
+    (path,) = (tmp_path / "sessions").iterdir()
+    assert b"zq" not in path.read_bytes()
 
 
-@pytest.mark.parametrize("status", [401, 403])
-@pytest.mark.parametrize("form", ["json", "events"])
-def test_a_refusal_in_the_protocol_is_an_answer(tmp_path, status, form):
+def test_what_is_refused_is_counted_and_the_count_is_said_at_the_end(tmp_path):
     with desk(tmp_path) as at:
         at.ask(message(1), answer(1), caller="a")
-        data = event(refusal(2)) if form == "events" else refusal(2)
-        at.ask(message(2), data[:9], data[9:], status=status, form=form, caller="a")
-        assert at.said() == [[ping(1), pong(1), ping(2), pong(2)]]
+        for status in (401, 403, 400, 404, 500, None):
+            at.ask(message(2), refusal(2), status=status, caller="a")
+        at.ask(b"", method="GET", status=401, session="s")
+        at.ask(b"", method="DELETE", status=403, session="s")
+        at.settle()
+        assert at.told == []
+        at.trail.close()
+        at.trail.close()
+        assert at.told == [("refused", 4)]
+        assert at.files()[0][-1]["requests"] == 5
 
 
-@pytest.mark.parametrize("number", ["a", 0, 2**40, "caf\u00e9"])
-def test_a_refusal_in_the_protocol_has_the_id_of_the_request_whatever_it_is(tmp_path, number):
+@pytest.mark.parametrize(("times", "told"), [(0, []), (1, ["refused_one"]), (2, [("refused", 2)])])
+def test_the_sentence_is_right_for_one_too(tmp_path, times, told):
     with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), caller="a")
-        at.ask(message(number), refusal(number), status=401, caller="a")
-        assert [row[0] for row in at.said()[0][2:]][-1] == "response"
-
-
-def test_a_refusal_to_a_batch_answers_one_of_its_requests(tmp_path):
-    def batch(*bodies: bytes) -> bytes:
-        return b"[" + b",".join(bodies) + b"]"
-
-    asked = batch(message(2), b"5", b'{"id":4}', answer(5), message(3))
-    with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), caller="a")
-        for other in (1, 4, 5, None):
-            at.ask(asked, refusal(other), status=403, caller="a")
-        at.ask(asked, refusal(3), status=403, caller="a")
-        rows = at.said()[0]
-    assert [row[0] for row in rows] == ["request", "response"] + (
-        ["request", "other", "other", "response", "request", "response"]
-    )
-    assert rows[-1] == ("response", "server", 3, "gap")
-
-
-@pytest.mark.parametrize("body", [b"{", b"", b"{}", b'{"id":2,"id":2,"method":"ping"}'])
-def test_a_refusal_to_what_is_no_request_is_not_recorded(tmp_path, body):
-    with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), caller="a")
-        at.ask(body, refusal(2), status=401, caller="a")
-        assert at.said() == [[ping(1), pong(1)]]
-
-
-def test_in_a_stream_the_first_answer_with_the_id_lets_the_request_in(tmp_path):
-    data = event(NOTICE, refusal(None), refusal(9), refusal(2), NOTICE)
-    with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), caller="a")
-        at.ask(message(2), data, status=403, form="events", caller="a")
-        assert at.said() == [[ping(1), pong(1), ping(2), pong(2), NOTED]]
-
-
-def test_a_request_too_large_to_be_read_has_no_id_to_answer(tmp_path):
-    with desk(tmp_path, message=300) as at:
-        at.ask(message(1), answer(1), caller="a")
-        at.ask(message(2, text="x" * 400), refusal(2), status=401, caller="a")
-        assert at.said() == [[ping(1), pong(1)]]
-
-
-@pytest.mark.parametrize("how", [{"encoded": True}, {"whole": False}])
-def test_a_refusal_that_cannot_be_read_is_not_recorded(tmp_path, how):
-    with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), caller="a")
-        at.ask(message(2), refusal(2), status=403, caller="a", **how)
-        assert at.said() == [[ping(1), pong(1)]]
+        for _ in range(times):
+            at.ask(message(1), status=401)
+        at.trail.close()
+        assert at.told == told
 
 
 # What is read
@@ -510,18 +471,6 @@ def test_a_request_has_the_time_it_came_and_an_answer_the_time_it_was_sent(tmp_p
     stamp = came.strftime("%Y-%m-%dT%H:%M:%S.") + f"{came.microsecond // 1000:03d}Z"
     assert start["t"] == asked["t"] == stamp
     assert answered["t"] > stamp and answered["ms"] == 2500
-
-
-def test_a_refusal_that_was_waited_for_does_not_move_the_time_of_its_request(tmp_path):
-    with desk(tmp_path) as at:
-        at.ask(message(1), answer(1), caller="a")
-        exchange = at.begin(message(2), caller="a")
-        at.mono.value += 1
-        exchange.answered(403, "json")
-        exchange.part(refusal(2))
-        exchange.ended(whole=True)
-        at.trail.close()
-        assert at.files()[0][-2]["ms"] == 1000
 
 
 def test_a_recording_that_makes_room_does_not_move_the_time_of_the_request(tmp_path):
@@ -1301,7 +1250,7 @@ def test_many_refused_requests_that_were_dropped_say_nothing_of_later_recordings
         assert held.entered.wait(60)
         at.ask(message(2), answer(2), caller="mallory")
         for number in range(500):
-            at.ask(message(1), refusal(1), status=401, caller=f"{number}")
+            at.ask(message(1), refusal(1), status=500, caller=f"{number}")
         held.gate.set()
         wait_until(lambda: not at.trail._dropped, what="the losses to be told")
         at.ask(message(1), answer(1), caller="bob")

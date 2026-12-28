@@ -34,7 +34,18 @@ from http_proxy_support import (
     sent,
     server,
 )
-from http_trail_support import NOTED, NOTICE, answer, event, message, ping, pong, recordings, said
+from http_trail_support import (
+    NOTED,
+    NOTICE,
+    answer,
+    event,
+    message,
+    ping,
+    pong,
+    recordings,
+    refusal,
+    said,
+)
 from proxy_support import UPSTREAM, kill_pid_file, proxy_argv, read_line, wait_until
 from recording import BIKESHOP_TOOLS
 from test_cli import invoke
@@ -331,6 +342,27 @@ def test_a_request_is_recorded_once_when_the_client_signs_in(tmp_path):
         assert ask(port, post("/mcp", ALICE, body=message(1))).status == 200
     (events,) = recordings(tmp_path)
     assert said(events) == [ping(1), pong(1)] and "shared" not in events[0]
+
+
+def test_the_command_says_at_its_end_how_many_requests_were_refused(tmp_path):
+    def shop(seen, connection):
+        if seen.all("authorization") == ["Bearer zq-alice"]:
+            echo(seen, connection)
+        else:
+            number = json.loads(seen.body)["id"]
+            connection.sendall(reply("403 Forbidden", JSON, body=refusal(number)))
+
+    call = message(1, "tools/call", name="zq_tool", arguments={"zq_name": 1})
+    for times, key in ((0, None), (1, "refused_one"), (3, "refused")):
+        folder = tmp_path / f"{times}"
+        with server(shop) as upstream, command(upstream.url, folder) as proxy:
+            for number in range(times):
+                who = [BOB] if number % 2 else []
+                assert ask(proxy.port, post("/mcp", *who, body=call)).status == 403
+            assert proxy.stop() == 143
+            told = proxy.err.decode().splitlines()[1:]
+        assert told == ([EXPECTED[key].format(times)] if key else [])
+        assert [path.name for path in folder.iterdir()] == ["salt"]
 
 
 # An exchange that ends early

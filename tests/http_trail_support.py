@@ -71,10 +71,10 @@ class Desk:
     def __init__(self, directory: Path, limits: http_trail.TrailLimits, **options: Any) -> None:
         self.directory = directory
         self.clock, self.mono = Clock(), Mono()
-        self.told: list[str] = []
+        self.told: list[Any] = []  # the keys of the sentences, with their numbers if they have any
         self.trail = http_trail.Trail(
             directory,
-            say=self.told.append,
+            say=lambda key, *numbers: self.told.append((key, *numbers) if numbers else key),
             limits=limits,
             **{"clock": self.clock, "monotonic": self.mono, "allowlist": Allowlist.empty()}
             | options,
@@ -119,6 +119,10 @@ class Desk:
 
     def files(self) -> list[list[dict[str, Any]]]:
         return recordings(self.directory)
+
+    def said_nothing(self) -> bool:
+        self.trail.close()
+        return not (self.directory / "sessions").exists()
 
     def said(self) -> list[list[tuple]]:
         """End the trail; what each recording then says."""

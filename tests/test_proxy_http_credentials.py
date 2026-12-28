@@ -32,6 +32,8 @@ from http_proxy_support import (
 from http_trail_support import recordings
 from url_servers import closed_port
 
+from vetlayer.proxy.http import DIAGNOSTICS
+
 MARKS = {
     "token": "zq?Token/31+a~token",
     "cookie": "zqCookie=32+acookie",
@@ -156,7 +158,8 @@ def test_the_command_writes_none_of_them(tmp_path):
             assert connection.recv(10)
             assert proxy.stop() == 143
         printed = bytes(proxy.out + proxy.err)
-        assert proxy.quiet, printed
+        told = proxy.err.decode().splitlines()[1:]
+        assert told == [DIAGNOSTICS["refused_one"]] and not proxy.out  # one answer is a 401
     with closed_port() as nobody:
         with command(f"http://127.0.0.1:{nobody}/mcp", directory) as proxy:
             assert ask(proxy.port, GOOD).status == 502

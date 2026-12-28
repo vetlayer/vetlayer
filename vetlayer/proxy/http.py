@@ -116,6 +116,10 @@ DIAGNOSTICS: Final = {
     + "recording is off: the salt file in the session directory cannot be used.",
     "recordings_full": _PREFIX + "too many recordings are open; requests that need another one are "
     "not recorded until one can be closed.",
+    "refused": _PREFIX
+    + "{0} requests that the server refused with a 401 or 403 were not recorded.",
+    "refused_one": _PREFIX
+    + "1 request that the server refused with a 401 or 403 was not recorded.",
     "disk_low": _PREFIX
     + "nothing is recorded now: the disk of the session directory has less than "
     f"{MIN_FREE // MIB} MiB free. Recording starts again when it has more.",

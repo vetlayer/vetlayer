@@ -44,6 +44,8 @@ EXPECTED = {
     "512 MiB free. Recording starts again when it has more.",
     "write_failed": PREFIX + "a recording ended because it could not be written; new ones start "
     "after 60 seconds.",
+    "refused": PREFIX + "{0} requests that the server refused with a 401 or 403 were not recorded.",
+    "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",
     "not_loopback": PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
     "connection": PREFIX + "a connection failed inside the relay; later ones are not reported.",
