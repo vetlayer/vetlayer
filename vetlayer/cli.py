@@ -690,16 +690,17 @@ def _over_http(
     max_body_mb: list[str],
     where: Path,
     require_guard: bool,
+    allow_anonymous: bool,
 ) -> typer.Exit:
     """The HTTP form of `proxy`, after its usage is checked; a config that asks for a guard, or
     `--require-guard`, never gets a relay without one."""
     try:
-        config = load_config(where)
+        config = load_config(where, require_guard=require_guard)
     except ConfigError as exc:
         return _refuse_with(str(exc))
     try:
-        if config.guard is not None or require_guard:
-            raise proxy_http.StartRefused("guard")
+        if config.guard is not None and config.guard.max_calls is not None:
+            raise proxy_http.StartRefused("max_calls")
         settings = proxy_http.read_settings(
             upstream_url[0],
             listen[0],
@@ -713,6 +714,8 @@ def _over_http(
             allowlist=config.allowlist,
             max_file_bytes=config.max_file_bytes,
             max_total_bytes=config.max_total_bytes,
+            guard=config.guard,
+            allow_anonymous=allow_anonymous,
         )
         return typer.Exit(code)
     except proxy_http.StartRefused as exc:
@@ -782,6 +785,14 @@ def proxy(
             "--max-body-mb", metavar="N", hidden=True, help="The cap on a request's body."
         ),
     ] = None,
+    allow_anonymous: Annotated[
+        bool,
+        typer.Option(
+            "--allow-anonymous",
+            hidden=True,
+            help="Count all callers without a credential or a session as one, for the guard.",
+        ),
+    ] = False,
 ) -> None:
     """Relay an MCP stdio session between the client and COMMAND, recording it."""
     # No refusal below repeats a word of the command line: any word may carry a credential,
@@ -789,7 +800,9 @@ def proxy(
     try:
         if os.name != "posix":
             raise _refuse("not_posix")
-        over_http = bool(upstream_url or listen or rewrite_host or allow_origin or max_body_mb)
+        over_http = bool(
+            upstream_url or listen or rewrite_host or allow_origin or max_body_mb or allow_anonymous
+        )
         if over_http and (
             stdio
             or len(upstream_url or []) != 1
@@ -818,6 +831,7 @@ def proxy(
                 max_body_mb or [],
                 where,
                 require_guard,
+                allow_anonymous,
             )
         # The config is read before the upstream is started and before anything is recorded,
         # and a config the proxy cannot honor stops it even when --stdio is given. A file with

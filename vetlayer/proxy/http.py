@@ -1,8 +1,9 @@
 """The HTTP proxy: a relay in front of one MCP server that is reached over HTTP.
 
 It relays, and `vetlayer.proxy.http_trail` records a copy of the messages: what is recorded and
-where is written there. There is no guard: `vetlayer proxy` refuses to start it when a guard is
-asked for. It is not an MCP server, and no message changes what it relays.
+where is written there. With a guard, `vetlayer.proxy.http_guard` decides about every POST before
+anything of it goes to the server: what it forwards, refuses, asks and changes is written there. It
+is not an MCP server, and without a guard no message changes what it relays.
 
 - Where it connects is fixed at start. No path, header or environment variable of a proxy
   changes it. Redirects are relayed, never followed.
@@ -37,7 +38,7 @@ asked for. It is not an MCP server, and no message changes what it relays.
 The recording sees a part after the client was sent it, and nothing waits for it. When the folder
 cannot be used, a sentence says so and the relay goes on without a recording.
 
-The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
+The answers of the relay itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
 sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an exception.
 A sentence is left out when stderr is full and nobody reads it. A request that still waits for the
 server's status line when the command ends gets a 500 of the web server, also with fixed text.
@@ -64,6 +65,7 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
+from vetlayer.guard import GuardConfig
 from vetlayer.proxy.http_guard import (
     Forward,
     Headers,
@@ -101,10 +103,11 @@ _PREFIX = "vetlayer proxy: "
 DIAGNOSTICS: Final = {
     "usage": _PREFIX
     + "give the server's address with --upstream-url and the address to listen on with "
-    "--listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host and "
-    "--allow-origin may be added; --stdio may not; nothing else is accepted.",
-    "guard": _PREFIX + "the guard does not work over HTTP yet; nothing was started, because the "
-    "config file has a [guard] table or --require-guard is given.",
+    "--listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host, "
+    "--allow-origin, --require-guard and --allow-anonymous may be added; --stdio may not; nothing "
+    "else is accepted.",
+    "max_calls": _PREFIX + "[guard] in config.toml sets max_calls, which counts the calls of one "
+    "session. Over HTTP no session is counted, so this limit would not hold: remove it.",
     "upstream_url": _PREFIX + "--upstream-url must be an http or https address with a host.",
     "upstream_url_parts": _PREFIX
     + "--upstream-url must not hold a user name, a password, a query or a fragment.",
@@ -810,11 +813,22 @@ def relay_http(
     allowlist: Allowlist = NO_KEEP,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_total_bytes: int | None = None,
+    guard: GuardConfig | None = None,
+    allow_anonymous: bool = False,
 ) -> int:
     """Listen, relay and record under `directory` until SIGINT or SIGTERM; the exit code of the
-    command.
+    command. With `guard`, the relay is guarded, and `allow_anonymous` counts all callers that
+    nothing tells apart as one.
 
-    Raises `StartRefused` when the address cannot be bound; nothing is written then."""
+    Raises `StartRefused` when the address cannot be bound; nothing is written then. A guard that
+    cannot be made starts nothing."""
+    try:
+        guarded = (
+            None if guard is None else HttpGuard(guard, say=_say, allow_anonymous=allow_anonymous)
+        )
+    except Exception:
+        _say("internal")
+        return 1
     raise_the_file_limit()
     trail = Trail(
         directory,
@@ -823,7 +837,7 @@ def relay_http(
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_total_bytes,
     )
-    proxy = HttpProxy(settings, trail)
+    proxy = HttpProxy(settings, trail, guarded)
     caught: list[int] = []
 
     def stop(number: int, frame: object) -> None:
