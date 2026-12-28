@@ -272,6 +272,20 @@ def test_with_every_file_left_out_the_line_comes_before_the_refusal(tmp_path, co
     assert result.stderr == f"{files_left_out_line(3, 3)}\nvetlayer: {NO_SESSION}\n"
 
 
+@pytest.mark.parametrize("command", [lint, playbook], ids=["lint", "playbook"])
+def test_with_every_file_left_out_past_the_cap_the_count_is_of_the_files_read(
+    tmp_path, monkeypatch, command
+):
+    directory = tmp_path / "rec"
+    (directory / "sessions").mkdir(parents=True)
+    for name in ("a", "b", "c"):
+        (directory / "sessions" / f"{name}.jsonl").write_text("not a recording\n")
+    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
+        monkeypatch.setattr(f"{module}.MAX_FILES", 2)
+    result = command(directory)
+    assert result.stderr == f"{files_left_out_line(2, 2)}\nvetlayer: {NO_SESSION}\n"
+
+
 GOOD_ERROR = (
     "No ticket has that ticket_id. Call get_tickets to list open tickets, then retry with one."
 )
