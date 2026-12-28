@@ -22,7 +22,7 @@ import vetlayer.cli as cli_module
 import vetlayer.index as index_module
 import vetlayer.report as report_module
 from vetlayer.index import CANNOT_READ, CANNOT_WRITE, UNUSABLE, ReindexError, reindex
-from vetlayer.report import _ascii
+from vetlayer.report import _ascii, files_left_out_line
 
 GOLDEN = Path(__file__).parent / "fixtures" / "report"
 NOW = datetime(2026, 3, 4, 9, 30, 0, tzinfo=UTC)
@@ -587,7 +587,11 @@ def over_cap_folder(directory, files, cap, monkeypatch):
 @pytest.mark.parametrize("flags", [[], ["--json"]])
 def test_a_folder_with_more_session_files_than_are_read_says_so_once(tmp_path, monkeypatch, flags):
     over_cap_folder(tmp_path, 5, 2, monkeypatch)
-    expected = "vetlayer: too many session files; the rest were skipped (5 in the folder, 2 read)\n"
+    # The two files the index reads are empty, so they hold no recording and are said too.
+    expected = (
+        "vetlayer: too many session files; the rest were skipped (5 in the folder, 2 read)\n"
+        f"{files_left_out_line(2, 2)}\n"
+    )
     built = report(tmp_path, *flags)
     assert built.exit_code == 0
     assert built.stderr == expected
@@ -600,10 +604,10 @@ def test_a_folder_with_more_session_files_than_are_read_says_so_once(tmp_path, m
 
 def test_a_folder_at_exactly_the_cap_prints_nothing(tmp_path, monkeypatch):
     over_cap_folder(tmp_path, 2, 2, monkeypatch)
-    assert report(tmp_path).stderr == ""
-    assert report(tmp_path, "--json").stderr == ""
+    assert report(tmp_path).stderr == f"{files_left_out_line(2, 2)}\n"
+    assert report(tmp_path, "--json").stderr == f"{files_left_out_line(2, 2)}\n"
 
 
 def test_a_folder_one_over_the_cap_says_so(tmp_path, monkeypatch):
     over_cap_folder(tmp_path, 3, 2, monkeypatch)
-    assert report(tmp_path).stderr.endswith("(3 in the folder, 2 read)\n")
+    assert "(3 in the folder, 2 read)\n" in report(tmp_path).stderr

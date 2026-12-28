@@ -24,7 +24,7 @@ from vetlayer.index import (
     reindex,
 )
 from vetlayer.playbook import PLAYBOOK_ERRORS
-from vetlayer.report import NO_SESSION, ReportError, open_recordings_counted
+from vetlayer.report import NO_SESSION, ReportError, files_left_out_line, open_recordings_counted
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 COMMITTED = FIXTURES / "sessions" / "bikeshop"
@@ -523,4 +523,6 @@ def test_report_gives_its_empty_report_for_the_same_directories(tmp_path, kind):
     directory = kind(tmp_path / "rec")
     folder = (directory / "sessions").resolve()
     result = invoke("report", "--dir", str(directory))
-    assert outcome(result) == (0, f"No recorded sessions in {folder}.\n", "")
+    # Three of those files hold no recording, and the report says so on stderr.
+    said = f"{files_left_out_line(3, 3)}\n" if kind is files_that_are_no_session else ""
+    assert outcome(result) == (0, f"No recorded sessions in {folder}.\n", said)

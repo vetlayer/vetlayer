@@ -73,6 +73,8 @@ __all__ = [
     "Source",
     "build_data",
     "empty_data",
+    "files_left_out",
+    "files_left_out_line",
     "guard",
     "last_call_errors",
     "left_out_line",
@@ -170,6 +172,7 @@ _IN_WINDOW = (
     "(? IS NULL OR (typeof(client) = 'text' AND client = ? COLLATE BINARY))"
 )
 _ANY_SESSION = "SELECT EXISTS (SELECT 1 FROM sessions)"
+_ALL_SESSIONS = "SELECT COUNT(*) FROM sessions"
 _SESSION_COUNT = f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW}"
 # Sessions of the window with no recorded client name (NULL: the recording holds no name the
 # recorder kept), and those with a client that is not text.
@@ -539,6 +542,31 @@ def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> Non
 # Sections
 
 
+def files_left_out(connection: sqlite3.Connection, files: int) -> tuple[int, int]:
+    """How many of the session files the index reads gave it no session row, and how many it
+    reads: the first MAX_FILES of the `files` in the folder. `reindex` writes one row per file it
+    could read as a recording, so the first number counts files that could not be read or that
+    hold no recording. Every row of the index counts, whatever the window. Raises `ReportError`
+    with `UNUSABLE` when the index cannot be read."""
+    read = min(files, MAX_FILES)
+    try:
+        (rows,) = connection.execute(_ALL_SESSIONS).fetchone()
+    except sqlite3.Error:
+        raise ReportError(UNUSABLE) from None
+    if type(rows) is not int:
+        return 0, read
+    return max(0, read - rows), read
+
+
+def files_left_out_line(left: int, read: int) -> str:
+    """The line a command prints on stderr when the index left out `left` of the `read` session
+    files it reads (those within MAX_FILES): files that could not be read or hold no recording."""
+    return (
+        "vetlayer: Session files left out of the index because they could not be read or hold "
+        f"no recording: {left} of {read}."
+    )
+
+
 def left_out_line(count: int) -> str:
     """The line a command prints on stderr when `count` rows of the index could not be used."""
     return f"vetlayer: Rows of the index left out because a value cannot be used: {count}."
@@ -837,14 +865,16 @@ SCHEMA_NUMBER = 1
 class Report:
     """The report as plain data (`data`), how many index rows could not be used, and how many
     stopped sessions the `--json` list leaves out for an id that is not in the recorder's
-    format. `session_files` is how many session files the folder holds and `session_files_read` how
-    many of them the index reads (at most MAX_FILES)."""
+    format. `session_files` is how many session files the folder holds, `session_files_read` how
+    many of them the index reads (at most MAX_FILES), and `session_files_left_out` how many of
+    those the index left out (see `files_left_out`)."""
 
     data: dict[str, Any]
     skipped: int = 0
     ids_left_out: int = 0
     session_files: int = 0
     session_files_read: int = 0
+    session_files_left_out: int = 0
 
 
 def empty_data(
@@ -1139,7 +1169,8 @@ def make_report(
     try:
         source = Source(connection, start, client)
         data = build_data(source, folder)
-        return Report(data, source.skipped, source.ids_left_out, files, min(files, MAX_FILES))
+        left, read = files_left_out(connection, files)
+        return Report(data, source.skipped, source.ids_left_out, files, read, left)
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     finally:

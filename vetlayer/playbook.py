@@ -20,7 +20,14 @@ from typing import NamedTuple
 import yaml
 
 from vetlayer.index import UNUSABLE
-from vetlayer.report import Call, ReportError, Source, open_recordings, session_count
+from vetlayer.report import (
+    Call,
+    ReportError,
+    Source,
+    files_left_out,
+    open_recordings_counted,
+    session_count,
+)
 from vetlayer.rules.finding import Finding, doc_url
 from vetlayer.surface import Surface
 
@@ -329,12 +336,16 @@ def _listable(name: str) -> bool:
 
 class Counted(NamedTuple):
     """`following` of `total` sessions, `skipped` index rows that could not be used, and
-    `left_out` calls that the guard held or refused, which are no step."""
+    `left_out` calls that the guard held or refused, which are no step; `files_left_out` of the
+    `files_read` session files the index reads gave it no session (see
+    `vetlayer.report.files_left_out`)."""
 
     following: int
     total: int
     skipped: int
     left_out: int = 0
+    files_left_out: int = 0
+    files_read: int = 0
 
 
 def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
@@ -372,12 +383,13 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
     """`followed` over the recordings in `directory`, as the report reads them: the index is
     rebuilt when it is stale and is otherwise opened read-only. `total` counts every session of
     the index, those with no tool call too, `skipped` the rows that could not be used, and
-    `left_out` the calls the guard held or refused.
+    `left_out` the calls the guard held or refused, and how many of the session files the index
+    reads it left out.
 
     Raises `ReportError` with the report's fixed sentences when the directory or the index
     cannot be used, and with `NO_SESSION` when the directory has no recorded session.
     """
-    connection = open_recordings(Path(directory))
+    connection, files = open_recordings_counted(Path(directory))
     left_out = 0
 
     def read() -> Iterator[Call]:
@@ -390,10 +402,11 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
         source = Source(connection)
         following, _ = followed(tools, read())
         total = session_count(source)
+        files_left, read = files_left_out(connection, files)
     except sqlite3.Error:
         raise ReportError(UNUSABLE) from None
     finally:
         connection.close()
     if type(total) is not int:
         total = 0
-    return Counted(following, total, source.skipped, left_out)
+    return Counted(following, total, source.skipped, left_out, files_left, read)
