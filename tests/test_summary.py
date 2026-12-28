@@ -1,4 +1,4 @@
-"""The facts of a report, worked out once: catalogue, results, counts, steps and wording."""
+"""The facts of a report, worked out once: catalog, results, counts, steps and wording."""
 
 import html
 import json
@@ -77,7 +77,7 @@ def step_of(result, rule_id: str):
     return next(s for s in result.ranked if s.rule_id == rule_id)
 
 
-# ---------------------------------------------------------------- the catalogue
+# ---------------------------------------------------------------- the catalog
 
 
 def test_the_catalogue_is_fourteen_rules_in_four_groups_in_order():

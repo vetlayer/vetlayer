@@ -57,13 +57,13 @@
     },
     {
       "name": "propose_create_ticket",
-      "description": "Proposes a new repair ticket and returns a confirm_token once a person approves it; nothing is created yet. Nothing changes until then. Use this before create_ticket. Example: propose_create_ticket(problem=\"Flat front tyre\").",
+      "description": "Proposes a new repair ticket and returns a confirm_token once a person approves it; nothing is created yet. Nothing changes until then. Use this before create_ticket. Example: propose_create_ticket(problem=\"Flat front tire\").",
       "inputSchema": {
         "type": "object",
         "properties": {
           "problem": {
             "type": "string",
-            "description": "Short description of the repair, for example Flat front tyre."
+            "description": "Short description of the repair, for example Flat front tire."
           }
         },
         "required": [
@@ -73,13 +73,13 @@
     },
     {
       "name": "create_ticket",
-      "description": "Creates a repair ticket for a customer's bike. It runs only with a confirm_token from a person's approval. Use this when the customer drops off a bike. Example: create_ticket(problem=\"Flat front tyre\", confirm_token=\"tok-1\").",
+      "description": "Creates a repair ticket for a customer's bike. It runs only with a confirm_token from a person's approval. Use this when the customer drops off a bike. Example: create_ticket(problem=\"Flat front tire\", confirm_token=\"tok-1\").",
       "inputSchema": {
         "type": "object",
         "properties": {
           "problem": {
             "type": "string",
-            "description": "Short description of the repair, for example Flat front tyre."
+            "description": "Short description of the repair, for example Flat front tire."
           },
           "confirm_token": {
             "type": "string",
