@@ -165,6 +165,36 @@ The doors:
    one, see "The token parameter"), keyed with the local salt. The salt is never
    written to a session file. An existing salt file is used only under the rule of `load_salt`
    (the user's own private 32-byte regular file), which also says what that rule does not stop.
+9. The text of an error: three facts and no character of it. The event of a paired response to a
+   `tools/call` that is not ok, when the server wrote it, holds in `error` `words`, how many words
+   the text has (split at white space), `names_tool`, whether it names a tool of this session, and
+   `names_param`, whether it names a parameter that the called tool declared. A number, true, false
+   and null are all that is written there: no name that was found and no position. They stand
+   beside `code` and `message`, whatever the allowlist holds, and leave with the rest of `error`
+   when the event does not fit one line. What goes wrong while a text is read leaves the three keys
+   out and costs nothing else.
+
+   The text is `error.message` when that is a string, or, for a result with `isError`, the `text`
+   of its content blocks of type `text`, each on its own: no word and no name spans two blocks. No
+   text has 0 words and names nothing. `structuredContent`, `error.data` and other blocks are not
+   read.
+
+   A name is there when its exact characters stand in the text and are not part of a longer run of
+   letters, digits and underscores. So `get_bike` is in "Call get_bike." and not in `get_bikes`,
+   and a name counts beside any other sign: `get-bike` is in `get-bike-parts`, and `bike` is in
+   both. A parameter that has an ordinary word for a name, such as `id` or `name`, counts whenever
+   that word is there.
+
+   At most the first MAX_ERROR_TEXT (4096) characters of the text are read, of all blocks together,
+   and the first MAX_CONTENT_BLOCKS (20) blocks. The text is never folded or normalized, and the
+   names are looked up by what stands in the text, not searched for one by one, so the time has a
+   bound however long the text and the tool list are.
+
+   What is not known is null, never false. `names_tool` is null when no tool is registered, and
+   `names_param` when the called tool is not. Either is null when no name was found and the text
+   goes on after the part read, or a name was left out: a tool that is not registered, or a
+   property that is unclean or beyond the first 50 (door 3). `words` counts the part read, and is
+   null when the text goes on and that part has fewer words than rule R8 asks for.
 
 The closing `session_end` event carries `reason` (`close`, `timeout` or `error`), `requests` and
 `responses` (counts of plain requests and responses seen), `dropped` (events not written
@@ -268,6 +298,7 @@ import mcp.types as mcp_types
 from pydantic import BaseModel
 
 from vetlayer import __version__
+from vetlayer.rules.r8 import MIN_WORDS
 from vetlayer.rules.words import tool_class
 from vetlayer.surface import Tool, one_line
 
@@ -298,6 +329,7 @@ MAX_TOOLS = 2000
 MAX_PARAMS = 50
 MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
+MAX_ERROR_TEXT = 4096  # characters of an error's text that are read, of all its blocks together
 MAX_PENDING = 10_000
 NOTES = frozenset({"upstream_stdin_closed"})
 GUARD_WORDS = ("held", "confirmed", "refused")
@@ -346,6 +378,8 @@ _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/+()-]*")
 _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
+# A run of letters, digits and underscores, or one character that is neither that nor a space.
+_WORD_OR_SIGN = re.compile(r"\w+|[^\w\s]")
 _CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
 _SIDES = {"client": "server", "server": "client"}
 _PROXY = "proxy"  # the sender of a response the proxy wrote to the client in the server's place
@@ -681,6 +715,7 @@ class _Listed:
     name: str
     declared: frozenset[str]
     kind: str | None = None
+    whole: bool = True  # whether `declared` holds every property of the tool
 
 
 def _is_clean(name: object) -> bool:
@@ -754,9 +789,9 @@ def _encoded_size(member: object) -> int | None:
         return None
 
 
-def _declared_properties(schema: object) -> tuple[list[str], int]:
-    """The clean top-level property names of an input schema (at most MAX_PARAMS), and how many
-    names were left out for not being clean."""
+def _declared_properties(schema: object) -> tuple[list[str], int, bool]:
+    """The clean top-level property names of an input schema (at most MAX_PARAMS), how many names
+    were left out for not being clean, and whether none was left out for any reason."""
     properties = schema.get("properties") if type(schema) is dict else None
     declared: list[str] = []
     unclean = 0
@@ -766,7 +801,8 @@ def _declared_properties(schema: object) -> tuple[list[str], int]:
                 unclean += 1
             elif raw not in declared and len(declared) < MAX_PARAMS:
                 declared.append(raw)
-    return declared, unclean
+    whole = type(properties) is not dict or len(declared) == len(properties)
+    return declared, unclean, whole
 
 
 def _content_summary(result: dict[Any, Any]) -> tuple[list[dict[str, object]], int]:
@@ -785,6 +821,96 @@ def _content_summary(result: dict[Any, Any]) -> tuple[list[dict[str, object]], i
             }
         )
     return summary, max(0, len(blocks) - MAX_CONTENT_BLOCKS)
+
+
+def _in_word(char: str) -> bool:
+    """Whether `char`, one character or none, is a letter, a digit or an underscore."""
+    return char == "_" or char.isalnum()
+
+
+class _Names:
+    """Clean names to look for in a text, kept by what each begins with: a whole run of letters,
+    digits and underscores, or one other sign.
+
+    A name can only begin where the text has the same run or sign, and there the text is compared
+    by one look into a set for each length that a name with that beginning has. The time depends
+    on the text and on MAX_NAME, not on how many names there are.
+    """
+
+    def __init__(self, names: Iterable[str] = ()) -> None:
+        self._names: set[str] = set()
+        self._lengths: dict[str, set[int]] = {}
+        for name in names:
+            self.add(name)
+
+    def __bool__(self) -> bool:
+        return bool(self._names)
+
+    def add(self, name: str) -> None:
+        first = _WORD_OR_SIGN.match(name)
+        if first is not None:
+            self._names.add(name)
+            self._lengths.setdefault(first[0], set()).add(len(name))
+
+    def stand_in(self, text: str, end: int) -> bool:
+        """Whether a name stands as a whole in the first `end` characters of `text`.
+
+        The character after them is looked at too: a name that goes on there is a longer one.
+        """
+        for piece in _WORD_OR_SIGN.finditer(text, 0, end):
+            start = piece.start()
+            for length in self._lengths.get(piece[0], ()):
+                stop = start + length
+                if stop > end or text[start:stop] not in self._names:
+                    continue
+                if not (_in_word(text[stop - 1]) and _in_word(text[stop : stop + 1])):
+                    return True
+        return False
+
+
+def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], bool]:
+    """The pieces of the text of an error, each with how many of its characters are read, and
+    whether that is all of the text."""
+    if error is not None:
+        texts = [error.get("message")] if type(error) is dict else []
+        whole = True
+    else:
+        content = result.get("content") if type(result) is dict else None
+        blocks = content if type(content) is list else []
+        texts = [
+            block.get("text")
+            for block in blocks[:MAX_CONTENT_BLOCKS]
+            if type(block) is dict and block.get("type") == "text"
+        ]
+        whole = len(blocks) <= MAX_CONTENT_BLOCKS
+    pieces: list[tuple[str, int]] = []
+    left = MAX_ERROR_TEXT
+    for text in texts:
+        if type(text) is str:
+            size = min(len(text), left)
+            whole = whole and size == len(text)
+            left -= size
+            pieces.append((text, size))
+    return pieces, whole
+
+
+def _text_facts(
+    error: object, result: object, tools: _Names, tools_whole: bool, called: _Listed | None
+) -> dict[str, object]:
+    """What is written about the text of an error: see door 9 of the module docstring."""
+    pieces, whole = _error_text(error, result)
+    words = sum(len(text[:end].split()) for text, end in pieces)
+
+    def named(names: _Names, all_known: bool) -> bool | None:
+        if any(names.stand_in(text, end) for text, end in pieces):
+            return True
+        return False if whole and all_known else None
+
+    return {
+        "words": words if whole or words >= MIN_WORDS else None,
+        "names_tool": named(tools, tools_whole) if tools else None,
+        "names_param": None if called is None else named(_Names(called.declared), called.whole),
+    }
 
 
 def _fit_tools(
@@ -1139,6 +1265,8 @@ class Recorder:
         self._max_file_bytes = max_file_bytes
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
+        self._tool_names = _Names()  # the names of `_tools`
+        self._tools_whole = True  # whether every tool that was listed is in `_tools`
         self._pending: dict[tuple[str, int | str], _Pending] = {}
         self._gap: dict[str, dict[str, object] | None] = {side: None for side in _SIDES}
         self._id_kind: dict[str, str | None] = {side: None for side in _SIDES}
@@ -1734,7 +1862,10 @@ class Recorder:
         kept = pending is not None and side != _PROXY
         walk = _Walk(self._view(tool) if kept else _NO_VIEW)
         if not ok:
-            event["error"] = self._error_event(walk, error)
+            written = self._error_event(walk, error)
+            if call and side != _PROXY:
+                written.update(self._facts(tool, error, result))
+            event["error"] = written
         if call and type(result) is dict:
             event["content"], more = _content_summary(result)
             if more:
@@ -1763,6 +1894,15 @@ class Recorder:
             return {"code": _error_code(error.get("code")), "message": message}
         return {"code": None, "message": _marker(error)}
 
+    def _facts(self, tool: str | None, error: object, result: object) -> dict[str, object]:
+        """The facts about the text of a failed call of `tool`; none when they cannot be had, so
+        that a fault here costs neither the event nor the pairing."""
+        called = None if tool is None else self._tools.get(tool)
+        try:
+            return _text_facts(error, result, self._tool_names, self._tools_whole, called)
+        except Exception:
+            return {}
+
     # Tool lists
 
     def _tools_event(self, result: object) -> None:
@@ -1783,12 +1923,17 @@ class Recorder:
             except ValueError:
                 unclean += 1
                 continue
-            declared, dropped = _declared_properties(tool.input_schema)
+            declared, dropped, whole = _declared_properties(tool.input_schema)
             kind = tool_class(name, tool.description[:1000], tool.annotations)
             tools.append({"name": name, "class": kind})
             params[name] = declared
             if dropped:
                 params_unclean[name] = dropped
             if name in self._tools or len(self._tools) < MAX_TOOLS:
-                self._tools[name] = _Listed(name, frozenset(declared), kind)
+                self._tools[name] = _Listed(name, frozenset(declared), kind, whole)
+                self._tool_names.add(name)
+            else:
+                self._tools_whole = False
+        if unclean:
+            self._tools_whole = False
         self._write("tools", _fit_tools(tools, params, params_unclean, unclean))
