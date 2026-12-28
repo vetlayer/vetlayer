@@ -123,6 +123,7 @@ class Spy:
         self.writes: list[tuple[bytes, int]] = []
         self.client_out: int | None = None
         real_write, real_record = stdio._write_all, stdio._Relay._record
+        real_to_child = stdio._Relay._to_child
         real_seen = stdio._GuardedRelay._seen
         real_decide = Guard.decide_line
         spy = self
@@ -131,6 +132,10 @@ class Spy:
             if descriptor != spy.client_out:
                 spy.writes.append((bytes(data), spy.read))
             return real_write(descriptor, data, stop)
+
+        def to_child(relay, sink, data):
+            spy.writes.append((bytes(data), spy.read))
+            return real_to_child(relay, sink, data)
 
         def seen(relay, data):
             spy.read += len(data)
@@ -148,6 +153,7 @@ class Spy:
                 spy.decided += 1
 
         monkeypatch.setattr(stdio, "_write_all", write_all)
+        monkeypatch.setattr(stdio._Relay, "_to_child", to_child)
         monkeypatch.setattr(stdio._Relay, "_record", record)
         monkeypatch.setattr(stdio._GuardedRelay, "_seen", seen)
         monkeypatch.setattr(Guard, "decide_line", decide_line)
