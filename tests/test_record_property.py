@@ -163,7 +163,8 @@ KEYS = {"jsonrpc", "id", "method", "params", "result", "error"}
 
 
 def fold(text: str) -> str:
-    """The oracle's reading of "looks like": NFKC, casefold, keep letters, numbers, underscore."""
+    """The oracle's reading of "looks like": NFKC, casefold, keep letters, numbers, underscore.
+    A key of more than 256 characters looks like all of them."""
     folded = unicodedata.normalize("NFKC", text).casefold()
     return "".join(c for c in folded if c.isalpha() or c.isnumeric() or c == "_")
 
@@ -171,7 +172,8 @@ def fold(text: str) -> str:
 def has_lookalike(mapping: object, names: tuple[str, ...]) -> bool:
     if not isinstance(mapping, dict):
         return False
-    return any(key not in names and fold(key) in {fold(n) for n in names} for key in mapping)
+    looks = {fold(name) for name in names}
+    return any(k not in names and (len(k) > 256 or fold(k) in looks) for k in mapping)
 
 
 REQUEST_NAMES = {
