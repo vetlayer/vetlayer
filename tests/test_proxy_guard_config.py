@@ -24,7 +24,17 @@ from test_config_guard import (
     sentence,
     under,
 )
-from test_proxy_config import CLOSED, LINE, USAGE, Ran, assert_refused, command_for, run, run_here
+from test_proxy_config import (
+    CLOSED,
+    LINE,
+    USAGE,
+    Ran,
+    assert_refused,
+    command_for,
+    run,
+    run_here,
+    run_in_process,
+)
 
 from vetlayer.proxy.stdio import DIAGNOSTICS
 
@@ -67,9 +77,10 @@ def some_for_each_key(rows: list[Row], count: int) -> list[Row]:
     return [row for found in chosen.values() for row in found[:count]]
 
 
-# Every refused file goes through `load_config` in test_config_guard.py; the command, which
-# takes a second for each, is given these.
+# Every refused file goes through `load_config` in test_config_guard.py; the command is given
+# these, and one for each sentence as a process of its own, which takes a second.
 THROUGH_THE_COMMAND = some_for_each_key(GUARD_REFUSED, 2)
+ONE_FOR_EACH_SENTENCE = some_for_each_key(GUARD_REFUSED, 1)
 WITHOUT_STDIO = some_for_each_key(GUARD_REFUSED, 1)[::4]
 
 
@@ -77,11 +88,21 @@ WITHOUT_STDIO = some_for_each_key(GUARD_REFUSED, 1)[::4]
 
 
 def test_every_guard_sentence_goes_through_the_command():
-    assert {key for _, key, _ in THROUGH_THE_COMMAND} | {"tools_many"} == set(GUARD_SENTENCES)
+    for rows in (THROUGH_THE_COMMAND, ONE_FOR_EACH_SENTENCE):
+        assert {key for _, key, _ in rows} | {"tools_many"} == set(GUARD_SENTENCES)
 
 
 @pytest.mark.parametrize(("text", "key", "position"), THROUGH_THE_COMMAND)
 def test_a_guard_table_that_refuses_stops_the_proxy_before_anything_starts(
+    tmp_path, proxy_here, text, key, position
+):
+    ran = run_in_process(proxy_here, tmp_path, text, "--stdio", command_for("echo", SECRET))
+    assert_refused(ran, sentence(key, position))
+    assert_no_mark(ran)
+
+
+@pytest.mark.parametrize(("text", "key", "position"), ONE_FOR_EACH_SENTENCE)
+def test_one_guard_table_for_each_sentence_stops_a_proxy_started_as_a_command(
     tmp_path, text, key, position
 ):
     ran = run(tmp_path, text, "--stdio", command_for("echo", SECRET), data=LINE)
@@ -91,9 +112,9 @@ def test_a_guard_table_that_refuses_stops_the_proxy_before_anything_starts(
 
 @pytest.mark.parametrize(("text", "key", "position"), WITHOUT_STDIO)
 def test_a_guard_table_that_refuses_stops_the_proxy_without_stdio_too(
-    tmp_path, text, key, position
+    tmp_path, proxy_here, text, key, position
 ):
-    ran = run(tmp_path, text)
+    ran = run_in_process(proxy_here, tmp_path, text)
     assert_refused(ran, sentence(key, position))
     assert_no_mark(ran)
 
@@ -101,30 +122,34 @@ def test_a_guard_table_that_refuses_stops_the_proxy_without_stdio_too(
 @pytest.mark.parametrize("separator", LINE_SEPARATORS)
 @pytest.mark.parametrize("shape", GUARD_IN_A_COMMENT)
 def test_a_guard_table_after_a_line_break_toml_does_not_know_never_starts_the_proxy(
-    tmp_path, shape, separator
+    tmp_path, proxy_here, shape, separator
 ):
     text = shape.replace("{0}", separator)
     assert "[guard]" in text.splitlines()  # a line of its own for whatever breaks lines there
-    ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
+    ran = run_in_process(proxy_here, tmp_path, text, "--stdio", command_for("echo"))
     assert_refused(ran, GUARD_SENTENCES["line_separator"])
 
 
 @pytest.mark.parametrize("separator", LINE_SEPARATORS)
-def test_a_line_separator_stops_the_proxy_without_a_guard_table_too(tmp_path, separator):
+def test_a_line_separator_stops_the_proxy_without_a_guard_table_too(
+    tmp_path, proxy_here, separator
+):
     text = f"[record]\nmax_file_mb = 8  # the cap{separator}\n"
-    ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
+    ran = run_in_process(proxy_here, tmp_path, text, "--stdio", command_for("echo"))
     assert_refused(ran, GUARD_SENTENCES["line_separator"])
 
 
 @pytest.mark.parametrize("place", PLACES_IN_A_NAME, ids=["start", "middle", "end"])
 @pytest.mark.parametrize("code", [0x3164, 0xFE0F, 0x2800, 0x115F, 0x13441, 0xE0100], ids=hex)
-def test_a_name_with_a_filler_a_selector_or_a_blank_stops_the_proxy(tmp_path, code, place):
+def test_a_name_with_a_filler_a_selector_or_a_blank_stops_the_proxy(
+    tmp_path, proxy_here, code, place
+):
     name = q(place.replace("{0}", chr(code)))
     for text, expected in (
         (guard(f"tools = [{name}]"), sentence("tools_entry", 0)),
         (under("idempotency", f"delete_ticket = {name}"), sentence("idempotency_name")),
     ):
-        ran = run(tmp_path, text, "--stdio", command_for("echo", MARK), data=LINE)
+        ran = run_in_process(proxy_here, tmp_path, text, "--stdio", command_for("echo", MARK))
         assert_refused(ran, expected)
         assert_no_mark(ran)
 
@@ -137,9 +162,10 @@ def test_too_many_tools_stop_the_proxy(tmp_path):
 
 @pytest.mark.parametrize(("changes", "key", "position"), MARKED_REFUSED)
 def test_no_refusal_of_the_command_repeats_a_value_whatever_position_it_stands_in(
-    tmp_path, changes, key, position
+    tmp_path, proxy_here, changes, key, position
 ):
-    ran = run(tmp_path, marked(**changes), "--stdio", command_for("echo", MARK), data=LINE)
+    command = command_for("echo", MARK)
+    ran = run_in_process(proxy_here, tmp_path, marked(**changes), "--stdio", command)
     assert_refused(ran, sentence(SHORT.get(key, key), position))
     assert_no_mark(ran)
 
@@ -164,8 +190,10 @@ def test_a_file_with_a_guard_table_starts_a_guarded_session(tmp_path, text):
 
 
 @pytest.mark.parametrize("text", IN_THE_FORMAT)
-def test_a_file_with_a_guard_table_and_no_stdio_is_refused_with_the_usage_sentence(tmp_path, text):
-    ran = run(tmp_path, text, data=LINE)
+def test_a_file_with_a_guard_table_and_no_stdio_is_refused_with_the_usage_sentence(
+    tmp_path, proxy_here, text
+):
+    ran = run_in_process(proxy_here, tmp_path, text)
     assert_refused(ran, USAGE.rstrip("\n"))
     assert_no_mark(ran)
     assert sorted(path.name for path in ran.directory.iterdir()) == ["config.toml"]
