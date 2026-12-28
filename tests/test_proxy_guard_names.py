@@ -25,6 +25,7 @@ from guard_proxy_support import (
 from proxy_support import WAIT, assert_dead, read_line, read_pid, running_proxy
 
 from vetlayer.guard import serialise
+from vetlayer.proxy.stdio import DIAGNOSTICS
 
 DELETE = "\u524a\u9664"  # "delete" in Japanese
 STATUS = "\u72b6\u614b"  # "status" in Japanese
@@ -136,12 +137,13 @@ def test_a_call_refused_for_its_name_is_recorded_and_reported_without_the_name(t
     with running_proxy(shlex.join(argv), directory, tmp_path / "pid") as proc:
         os.write(proc.stdin.fileno(), listing)
         assert json.loads(read_line(proc.stdout))["id"] == 9
+        said = DIAGNOSTICS["guarded_not_listed"].encode() + b"\n"  # the guarded one is not in it
         for request_id, name in ((1, DELETE), (2, unlisted)):
             os.write(proc.stdin.fileno(), spelled(call(name, ARGS, request_id), False))
             assert read_line(proc.stdout) == refusal_line(request_id, "lookalike")
         proc.stdin.close()
         assert proc.wait(timeout=WAIT) == 0
-        assert proc.stdout.read() == b"" and proc.stderr.read() == b""
+        assert proc.stdout.read() == b"" and proc.stderr.read() == said
     assert received.read_bytes() == listing
 
     (path,) = (directory / "sessions").glob("*.jsonl")

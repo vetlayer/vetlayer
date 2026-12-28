@@ -332,7 +332,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from vetlayer.record import AMBIGUOUS, BLANK, fold, id_kind, parse_message
 
@@ -342,6 +342,7 @@ __all__ = [
     "OVERSIZE",
     "REFUSALS",
     "Decision",
+    "FirstToolList",
     "Guard",
     "GuardConfig",
     "cannot_be_shown",
@@ -1106,6 +1107,79 @@ _UNSAFE_SCHEMA_KEYS = (
     "unevaluatedProperties",
     "dependentSchemas",
 )
+
+
+class FirstToolList:
+    """Whether the server's first complete tool list names every guarded tool, so that a name
+    with a typo or a look-alike letter can be told of when a session starts.
+
+    It decides nothing about a line of the client and is not needed by `Guard`. A list can come
+    in pages. A chain of pages starts with the answer to a `tools/list` request without a cursor
+    and goes on with the answer to a request whose cursor is exactly the `nextCursor` of the
+    chain's last page; the list is complete with a page that has none. A cursor that is null is
+    none. There is one chain: a new first page takes the place of the chain before it. The first
+    list that is complete decides, and nothing is looked at after it.
+
+    What it keeps is one chain: the names not met yet and one cursor, which is no longer than the
+    line it came in. It is not thread-safe.
+    """
+
+    FIRST: Final = 0  # the place of a first page; the pages after it count up and never repeat
+
+    def __init__(self, tools: frozenset[str]) -> None:
+        self._tools = tools
+        self._missing = tools  # the guarded names on no page of the chain
+        self._cursor: str | None = None  # of the chain's last page; None while there is no chain
+        self._next = self.FIRST  # the place of the page that would go on with the chain
+        self._decided = False
+
+    def asked(self, message: object) -> int | None:
+        """The place in the chain of the answer to a `tools/list` request that is about to be
+        forwarded, for `answered`; None when it has none."""
+        if self._decided:
+            return None
+        params = _member(message, "params")
+        if params is _ABSENT or params is None:
+            return self.FIRST
+        if type(params) is not dict:
+            return None
+        cursor = _member(params, "cursor")
+        if cursor is _ABSENT or cursor is None:
+            return self.FIRST
+        if type(cursor) is str and self._cursor is not None and cursor == self._cursor:
+            return self._next
+        return None
+
+    def answered(self, place: int | None, message: object) -> bool:
+        """Take the server's answer to the request that was given `place`. True, at most once,
+        when it completes the first list and a guarded name is on none of its pages.
+
+        A name is on a page when an element of `tools` is exactly a dict whose `name` is exactly
+        a str and that name, as for `Guard.tool_list_answer`. An answer that cannot be read
+        changes nothing: one with an `error`, one whose `result` is not exactly a dict with a
+        `tools` that is exactly a list, and one whose `nextCursor` is neither null nor exactly a
+        str. Nor does one that the chain has gone on without.
+        """
+        if self._decided or place is None or place not in (self.FIRST, self._next):
+            return False
+        result = _member(message, "result")
+        tools = _member(result, "tools")
+        if type(tools) is not list or "error" in message:  # type: ignore[operator]
+            return False
+        cursor = _member(result, "nextCursor")
+        whole = cursor is _ABSENT or cursor is None
+        if not whole and type(cursor) is not str:
+            return False
+        missing = set(self._tools if place == self.FIRST else self._missing)
+        for entry in tools:
+            name = _member(entry, "name")
+            if type(name) is str:
+                missing.discard(name)
+        self._decided = whole
+        self._missing = frozenset(missing)
+        self._cursor = None if whole else cursor
+        self._next += 1
+        return whole and bool(missing)
 
 
 class Guard:
