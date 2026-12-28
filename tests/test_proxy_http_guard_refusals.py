@@ -83,7 +83,14 @@ def test_the_table_of_sentences_is_the_one_in_these_tests():
 def test_the_limits_are_these():
     limits = http_guard.GuardLimits()
     assert (limits.callers, limits.names, limits.ask) == (10_000, 65_536, 5.0)
-    assert limits.sweep == 1.0
+    assert limits.sweep == 1.0 and limits.workers == 4
+
+
+def test_the_docstring_says_who_waits_for_slow_bodies():
+    text = " ".join(http_guard.__doc__.split())
+    assert (
+        "four slow bodies at once can hold up the decisions of other callers for several seconds"
+    ) in text
 
 
 # The body

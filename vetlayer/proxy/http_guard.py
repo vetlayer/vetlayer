@@ -28,7 +28,10 @@ nobody waits for the message of another caller. Whatever either would hold or co
 
 **Turns.** Decisions run in threads, away from the event loop, and one at a time for each caller. A
 client that leaves while it waits for its turn gives it up; once the decision runs, the turn ends
-with the decision.
+with the decision. There are four threads for all callers (`GuardLimits.workers`), and they share
+one interpreter. A body of 4 MiB that is made to be slow takes about two seconds alone, and eight
+when four come together. So four slow bodies at once can hold up the decisions of other callers for
+several seconds, and more of them for longer. Requests without a body do not wait.
 
 **The two ways to ask.** With the token, the client gets the text of the stdio proxy. A client of
 the new protocol that declares forms gets `input_required` with a form. Its `requestState` is a

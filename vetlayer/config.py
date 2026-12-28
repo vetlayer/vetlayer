@@ -61,7 +61,9 @@ tool list: its section 9 counts the name among those no list names, with `?` for
 the letter, unless it is written as an escape, which a person sees. A space inside a name is part of
 the name. The list has no wildcard: an entry that is `*`, which in `keep` stands for every tool, is
 refused. `expires_s` is an integer from 30 to 3600 and `max_calls` an integer from 1 to
-1,000,000,000 (a boolean or a float is refused for both). `token_param` is 1 to 64 of `A-Z`,
+1,000,000,000 (a boolean or a float is refused for both). A proxy over HTTP does not start with a
+file that sets `max_calls`: it counts the calls of one session, and over HTTP there is no one
+session to count for. `token_param` is 1 to 64 of `A-Z`,
 `a-z`, `0-9` and `_`. A key of `[guard.proposal]` and of `[guard.idempotency]` is one of `tools`.
 A template is at most 2,000 characters of text and
 `{name}` placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`,
