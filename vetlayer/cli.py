@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import sys
 from collections import Counter
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -680,6 +681,13 @@ def _open(descriptor: int) -> bool:
     return True
 
 
+def _streams_open() -> bool:
+    """True when stdin and stdout were open when the interpreter started and still are. The
+    interpreter sets `sys.__stdin__` or `sys.__stdout__` to None for a descriptor that was closed
+    then, and a file opened later, as by an import, can have taken its number since."""
+    return sys.__stdin__ is not None and sys.__stdout__ is not None and _open(0) and _open(1)
+
+
 @app.command(
     hidden=True, context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
 )
@@ -743,7 +751,7 @@ def proxy(
             argv = parse_command(stdio[0])
         except SurfaceError as exc:
             raise _refuse_with(f"vetlayer proxy: {exc}") from None
-        if not (_open(0) and _open(1)):
+        if not _streams_open():
             raise _refuse("streams_closed")
         outcome = proxy_stdio.relay_stdio(
             argv,
