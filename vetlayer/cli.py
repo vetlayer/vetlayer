@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 from collections import Counter
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -15,6 +16,7 @@ import typer
 from vetlayer import __version__
 from vetlayer.config import ConfigError, load_config
 from vetlayer.echo import header_pieces, repeats
+from vetlayer.guard import cannot_be_shown
 from vetlayer.index import OVER_CAP, ReindexError
 from vetlayer.index import reindex as rebuild_index
 from vetlayer.playbook import (
@@ -71,6 +73,7 @@ from vetlayer.surface import (
     one_line,
     parse_command,
     parse_header,
+    split_command,
     surface_json,
 )
 
@@ -641,6 +644,29 @@ def _refuse(key: str) -> typer.Exit:
     return typer.Exit(2)
 
 
+REQUIRE_GUARD = "--require-guard"
+# White space other than a space and a tab, such as a line end or a no-break space.
+_OTHER_SPACE = re.compile(r"[^\S \t]+")
+
+
+def _swallowed(words: list[str]) -> bool:
+    """True when `--require-guard`, alone or with `=` and a value, is one of the `words` of the
+    value of another option, where it would require nothing. What counts as a word is in
+    "Requiring the guard" in `vetlayer.config`."""
+    read = words + [part for word in words for part in _OTHER_SPACE.split(word)]
+    shown = ("".join(char for char in word if not cannot_be_shown(char)) for word in read)
+    return any(word.strip().partition("=")[0] == REQUIRE_GUARD for word in shown)
+
+
+def _command_words(command: str) -> list[str]:
+    """The words of a `--stdio` command; none for one that cannot be split, which
+    `parse_command` refuses."""
+    try:
+        return split_command(command)
+    except SurfaceError:
+        return []
+
+
 def _open(descriptor: int) -> bool:
     try:
         os.fstat(descriptor)
@@ -673,6 +699,16 @@ def proxy(
             help="Where sessions are recorded; PATH/config.toml sets what is kept and the cap.",
         ),
     ] = None,
+    # Hidden, so the help does not name it. It has no negative form, and giving it twice is
+    # giving it once.
+    require_guard: Annotated[
+        bool,
+        typer.Option(
+            REQUIRE_GUARD,
+            hidden=True,
+            help="Refuse to start unless PATH/config.toml lists a guarded tool.",
+        ),
+    ] = False,
 ) -> None:
     """Relay an MCP stdio session between the client and COMMAND, recording it."""
     # No refusal below repeats a word of the command line: any word may carry a credential,
@@ -682,12 +718,18 @@ def proxy(
             raise _refuse("not_posix")
         if len(stdio or []) > 1 or len(directory or []) > 1 or ctx.args or directory == [""]:
             raise _refuse("usage")
+        # `--dir $DIR --require-guard` with DIR unset gives the option to `--dir`.
+        if directory and _swallowed(re.split(r"[ \t]+", directory[0])):
+            raise _refuse("require_guard_in_dir")
+        # `--stdio "server --require-guard"` gives the option to the server.
+        if stdio and _swallowed(_command_words(stdio[0])):
+            raise _refuse("require_guard_in_stdio")
         where = Path(directory[0]) if directory else Path(".vetlayer")
         # The config is read before the upstream is started and before anything is recorded,
         # and a config the proxy cannot honour stops it even when --stdio is given. A file with
         # a [guard] table gives `config.guard`, and the relay below then guards the session.
         try:
-            config = load_config(where)
+            config = load_config(where, require_guard=require_guard)
         except ConfigError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(2) from None

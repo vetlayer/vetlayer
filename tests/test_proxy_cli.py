@@ -14,7 +14,7 @@ from vetlayer.cli import app
 SECRET = "zq-planted-word-7"
 USAGE = (
     "vetlayer proxy: give the upstream command with --stdio, once, as one word; "
-    "--dir may be given once; nothing else is accepted.\n"
+    "--dir may be given once; --require-guard may be added; nothing else is accepted.\n"
 )
 CLOSED = "vetlayer proxy: standard input and standard output must be open.\n"
 NOT_POSIX = "vetlayer proxy: this command needs a POSIX system.\n"

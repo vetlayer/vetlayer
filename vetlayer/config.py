@@ -67,6 +67,24 @@ the relay, which enforces them: see "With the guard on" in `vetlayer.proxy.stdio
 table that is refused stops the proxy as every refusal below does, so a file that asks for a
 guard never gets a relay without one.
 
+Requiring the guard. With `--require-guard`, the proxy also stops, with exit code 2 and before
+it starts the upstream or records anything, when there is no file, when the file has no
+`[guard]` table, and when `[guard]` lists no tools, whatever else it sets. A file that is refused
+for what it holds is refused with the sentence for that. With a tool in the list the option
+changes nothing. It requires that some tool is guarded, not which one.
+
+The proxy stops too where the option is a word of the value of `--dir` or of the `--stdio`
+command, since it would require nothing there: `--stdio "server --require-guard"` never starts.
+A space or a tab separates words, and so does a line end in the `--stdio` command that no quotes
+or backslash keep. A word with other white space in it, such as a no-break space or a line end
+that is kept, is read whole and in its parts, each without the characters that cannot be shown.
+The option is not seen, and requires nothing, in a longer word that is kept together by, for
+example:
+
+- Quotes or a backslash in the `--stdio` command, which keep a space or a tab inside the word, as
+  in `sh -c 'server --require-guard'`.
+- A character that shows as a blank and is not white space, such as U+3164.
+
 Strictness. The file is refused, and the proxy stops with exit code 2 before it starts the
 upstream or records anything, even when `--stdio` is given, for an `[upstream]` table, an
 unknown table or key, a table that is not a table, a value of the wrong type or outside its
@@ -76,7 +94,8 @@ bytes that are not UTF-8, a file over 64 KiB, a path that is not a regular file 
 without blocking, so a FIFO is opened and refused from `fstat` without a byte being read), and
 a file that cannot be read. A `keep` entry with white space at either end or a control
 character is refused too, since it could never match. A symlink to a regular file is read. A
-missing file is not an error. The proxy never writes the file and never changes its mode.
+missing file is not an error, unless `--require-guard` is given. The proxy never writes the file
+and never changes its mode.
 
 A file that holds U+0085, U+2028 or U+2029 as the character itself, anywhere, with or without
 a `[guard]` table, is refused before it is parsed. `str.splitlines` and many editors end a
@@ -86,21 +105,23 @@ escape inside a string (`"\\u2028"`), each is a character of that string like an
 
 Whoever can write `<dir>/config.toml` chooses the keep list, which decides which values are
 kept in the local recording, the size cap, and what is guarded: removing the `[guard]` table,
-or the file, turns the guard off. `<dir>` defaults to `.vetlayer` in the working directory, so
-a proxy started in another folder reads another file, and one started in a folder someone else
-prepared reads their file; it never runs a command from it.
+or the file, turns the guard off, unless `--require-guard` is given (see "Requiring the guard").
+`<dir>` defaults to `.vetlayer` in the working directory, so a proxy started in another folder
+reads another file, and one started in a folder someone else prepared reads their file; it never
+runs a command from it.
 
 There is no key that turns redaction off. An argument value, a structured result value and an error
 message are written only where `keep` names them. Some other text of the client, the server or this
 file is written without a `keep` entry, such as tool names, declared property names and the names
 and versions of the client and the server; the docstring of `vetlayer.record` lists all of it.
 
-Refusals are the fixed sentences of `CONFIG_ERRORS` and, for the `[guard]` table, of
-`GUARD_CONFIG_ERRORS`. They may name the tables and keys of this format, the `[upstream]` table
-and `--stdio`, the words `config.toml`, and the position, counted from 0, of a `keep` entry or
-of a `tools` entry. They never repeat a value from the file (a tool name, a template and a
-parameter name are values, also where they are keys of a table), the file's path, a word of
-the command line, or the text of an exception, because a TOML error quotes the file.
+Refusals are the fixed sentences of `CONFIG_ERRORS`, for the `[guard]` table of
+`GUARD_CONFIG_ERRORS`, and for a guard that is required and missing of `REQUIRE_GUARD_ERRORS`.
+They may name the tables and keys of this format, the `[upstream]` table, the options `--stdio`,
+`--dir` and `--require-guard`, the words `config.toml`, and the position, counted from 0, of a
+`keep` entry or of a `tools` entry. They never repeat a value from the file (a tool name, a
+template and a parameter name are values, also where they are keys of a table), the file's path,
+the value of an option, or the text of an exception, because a TOML error quotes the file.
 """
 
 import errno
@@ -130,6 +151,7 @@ __all__ = [
     "GUARD_CONFIG_ERRORS",
     "MAX_CONFIG_BYTES",
     "MAX_KEEP",
+    "REQUIRE_GUARD_ERRORS",
     "Config",
     "ConfigError",
     "load_config",
@@ -228,13 +250,24 @@ GUARD_CONFIG_ERRORS: Final = {
     "(U+0085, U+2028 or U+2029); remove it, or write it as an escape inside a string.",
 }
 
+_REQUIRED = _PREFIX + "--require-guard is given and "
+
+REQUIRE_GUARD_ERRORS: Final = {
+    "require_guard_no_file": _REQUIRED + "there is no config.toml in the --dir folder.",
+    "require_guard_no_table": _REQUIRED + "config.toml has no [guard] table.",
+    "require_guard_no_tools": _REQUIRED + "[guard] in config.toml lists no tools.",
+}
+
+_SENTENCES = {**CONFIG_ERRORS, **GUARD_CONFIG_ERRORS, **REQUIRE_GUARD_ERRORS}
+
 
 class ConfigError(Exception):
-    """The config file is refused. The message is a fixed sentence picked by `key` from
-    `CONFIG_ERRORS` or `GUARD_CONFIG_ERRORS`, with `position` written where it has a `{0}`."""
+    """The config is refused. The message is a fixed sentence picked by `key` from
+    `CONFIG_ERRORS`, `GUARD_CONFIG_ERRORS` or `REQUIRE_GUARD_ERRORS`, with `position` written
+    where it has a `{0}`."""
 
     def __init__(self, key: str, position: int | None = None) -> None:
-        sentence = CONFIG_ERRORS[key] if key in CONFIG_ERRORS else GUARD_CONFIG_ERRORS[key]
+        sentence = _SENTENCES[key]
         if position is not None:
             sentence = sentence.replace("{0}", str(position))
         super().__init__(sentence)
@@ -251,15 +284,30 @@ class Config:
     guard: GuardConfig | None = None
 
 
-def load_config(directory: Path) -> Config:
-    """Read `<directory>/config.toml`; raises only `ConfigError`, and never writes anything."""
+def load_config(directory: Path, *, require_guard: bool = False) -> Config:
+    """Read `<directory>/config.toml`; raises only `ConfigError`, and never writes anything.
+
+    With `require_guard`, a config that guards no tool is refused too, after every refusal of
+    the file itself."""
     try:
         text = _read(Path(directory) / FILE_NAME)
-        return _build(text) if text is not None else Config()
+        if text is None and require_guard:
+            raise ConfigError("require_guard_no_file")
+        config = _build(text) if text is not None else Config()
+        if require_guard:
+            _require_guard(config)
+        return config
     except ConfigError:
         raise
     except Exception:
         raise ConfigError("unreadable") from None
+
+
+def _require_guard(config: Config) -> None:
+    if config.guard is None:
+        raise ConfigError("require_guard_no_table")
+    if not config.guard.tools:
+        raise ConfigError("require_guard_no_tools")
 
 
 def _read(path: Path) -> str | None:

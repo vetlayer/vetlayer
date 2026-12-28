@@ -15,7 +15,7 @@ from test_config import REFUSED, SECRET, SENTENCES
 
 USAGE = (
     "vetlayer proxy: give the upstream command with --stdio, once, as one word; "
-    "--dir may be given once; nothing else is accepted.\n"
+    "--dir may be given once; --require-guard may be added; nothing else is accepted.\n"
 )
 CLOSED = "vetlayer proxy: standard input and standard output must be open.\n"
 PLANTED = "zq-planted-value-31"
