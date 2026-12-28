@@ -9,7 +9,7 @@ from report_sessions import day, started
 
 from vetlayer.index import CANNOT_READ
 from vetlayer.playbook import count_followed, followed
-from vetlayer.report import Call, ReportError
+from vetlayer.report import NO_SESSION, Call, ReportError
 
 SESSIONS = Path(__file__).resolve().parent / "fixtures" / "sessions" / "bikeshop"
 TRIAGE = ("get_tickets", "get_ticket_by_id", "get_customer_by_id")
@@ -100,14 +100,18 @@ def test_the_fixture_sessions_are_counted(shop):
     assert count_followed(shop, ("put_ticket_by_id", "get_tickets"))[:2] == (0, 4)
 
 
-def test_an_empty_directory_gives_no_sessions_and_writes_nothing(tmp_path):
-    assert count_followed(tmp_path, TRIAGE)[:2] == (0, 0)
+def test_an_empty_directory_is_refused_and_nothing_is_written(tmp_path):
+    with pytest.raises(ReportError) as caught:
+        count_followed(tmp_path, TRIAGE)
+    assert str(caught.value) == NO_SESSION
     assert list(tmp_path.iterdir()) == []
 
 
-def test_an_index_with_no_sessions_gives_none(tmp_path):
+def test_an_index_with_no_sessions_is_refused(tmp_path):
     (tmp_path / "sessions").mkdir()
-    assert count_followed(tmp_path, TRIAGE)[:2] == (0, 0)
+    with pytest.raises(ReportError) as caught:
+        count_followed(tmp_path, TRIAGE)
+    assert str(caught.value) == NO_SESSION
 
 
 def test_a_missing_directory_is_refused_with_the_report_sentence(tmp_path):
@@ -136,10 +140,12 @@ def test_session_count_is_the_number_of_session_rows_in_scope(shop):
         connection.close()
 
 
-def test_open_recordings_gives_none_for_a_directory_with_no_recordings(tmp_path):
+def test_open_recordings_refuses_a_directory_with_no_recordings(tmp_path):
     from vetlayer.report import open_recordings
 
-    assert open_recordings(tmp_path) is None
+    with pytest.raises(ReportError) as caught:
+        open_recordings(tmp_path)
+    assert str(caught.value) == NO_SESSION
     assert list(tmp_path.iterdir()) == []
 
 

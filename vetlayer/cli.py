@@ -183,8 +183,8 @@ def _recording_directory(
 
 
 def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
-    """R8, R12 and R14 over the recordings; a directory or index that cannot be used prints the
-    report's fixed sentence and exits 2."""
+    """R8, R12 and R14 over the recordings; a directory or index that cannot be used, or
+    a directory with no recorded session, prints its fixed sentence and exits 2."""
     try:
         result = run_recording_rules(directory, max_calls, max_result_bytes)
     except ReportError as exc:
@@ -870,8 +870,6 @@ def _playbook_summary(findings: list[Finding], fail_on: str) -> str:
 
 
 def _sessions_sentence(following: int, total: int, left_out: int) -> str:
-    if total == 0:
-        return "No recorded sessions were found."
     noun = "session" if total == 1 else "sessions"
     rest = "; calls that the guard held or refused are not counted" if left_out else ""
     return (
@@ -1010,8 +1008,8 @@ def playbook_test(
     named in a code span of the text and missing from the list is a warning. With --dir, prints
     how many recorded sessions called the listed tools in the listed order, other calls allowed
     between; none doing so is not a failure. Exits 1 when a finding is critical (with --fail-on
-    warning, also a warning), 2 when the file, the server or the directory cannot be used,
-    otherwise 0.
+    warning, also a warning), 2 when the file, the server or the recording directory cannot be
+    used or the recording directory has no recorded session, otherwise 0.
     """
     if ctx.args:
         raise typer.BadParameter(
