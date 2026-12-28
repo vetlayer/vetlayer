@@ -1500,7 +1500,8 @@ def test_the_config_and_its_guard_cannot_be_changed(tmp_path):
         found.guard.proposals["post_tickets"] = "{"  # type: ignore[index,union-attr]
     with pytest.raises(TypeError):
         found.guard.idempotency["delete_ticket"] = "confirm_token"  # type: ignore[index,union-attr]
-    assert set(Config.__dataclass_fields__) == {"allowlist", "max_file_bytes", "guard"}
+    fields = {"allowlist", "max_file_bytes", "max_total_bytes", "guard"}
+    assert set(Config.__dataclass_fields__) == fields
 
 
 def test_the_defaults_of_the_file_are_the_defaults_of_the_guard():

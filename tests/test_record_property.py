@@ -164,16 +164,48 @@ KEYS = {"jsonrpc", "id", "method", "params", "result", "error"}
 
 def fold(text: str) -> str:
     """The oracle's reading of "looks like": NFKC, casefold, keep letters, numbers, underscore.
-    A key of more than 256 characters looks like all of them."""
+    A key of more than 256 characters looks like all of them, and so does one that is not folded
+    because the message had 65,536 characters of others (`Folded`)."""
     folded = unicodedata.normalize("NFKC", text).casefold()
     return "".join(c for c in folded if c.isalpha() or c.isnumeric() or c == "_")
 
 
-def has_lookalike(mapping: object, names: tuple[str, ...]) -> bool:
+class Folded:
+    """The different keys that were folded for one message, but for those the recorder reads."""
+
+    def __init__(self) -> None:
+        self.keys: set[str] = set()
+        self.full = False
+
+    def takes(self, key: str) -> bool:
+        if key in self.keys or any(key in names for names in READ):
+            return True
+        self.full = self.full or sum(map(len, self.keys)) + len(key) > 65_536
+        if not self.full:
+            self.keys.add(key)
+        return not self.full
+
+
+def has_lookalike(mapping: object, names: tuple[str, ...], folded: Folded) -> bool:
     if not isinstance(mapping, dict):
         return False
     looks = {fold(name) for name in names}
-    return any(k not in names and (len(k) > 256 or fold(k) in looks) for k in mapping)
+    for key in mapping:
+        if key not in names:
+            if len(key) > 256 or not folded.takes(key) or fold(key) in looks:
+                return True
+    return False
+
+
+def params_lookalike(item: dict[str, Any], folded: Folded) -> bool:
+    """Whether the params of a client's request have a key that looks like one that is read."""
+    params, method = item.get("params"), item.get("method")
+    if type(method) is not str or method not in REQUEST_NAMES or type(params) is not dict:
+        return False
+    return has_lookalike(params, REQUEST_NAMES[method], folded) or (
+        method == "initialize"
+        and has_lookalike(params.get("clientInfo"), ("name", "version"), folded)
+    )
 
 
 REQUEST_NAMES = {
@@ -185,9 +217,12 @@ RESULT_NAMES = {
     "initialize": ("serverInfo", "protocolVersion", "capabilities"),
     "tools/call": ("structuredContent", "content", "isError"),
 }
+READ = [*REQUEST_NAMES.values(), *RESULT_NAMES.values(), ("name", "version")]
 
 
-def plain_shape(sender: str, item: object, kind: dict[str, str | None]) -> str | None:
+def plain_shape(
+    sender: str, item: object, kind: dict[str, str | None], folded: Folded
+) -> str | None:
     """ "request", "notification", "response", or None when the item is not plain."""
     if type(item) is not dict or any(key not in KEYS for key in item):
         return None
@@ -203,14 +238,7 @@ def plain_shape(sender: str, item: object, kind: dict[str, str | None]) -> str |
         if raw_kind is None or kind[sender] not in (None, raw_kind):
             return None
         if sender == "client" and item["method"] in REQUEST_NAMES and "params" in item:
-            params = item["params"]
-            if type(params) is not dict:
-                return None
-            if has_lookalike(params, REQUEST_NAMES[item["method"]]):
-                return None
-            if item["method"] == "initialize" and has_lookalike(
-                params.get("clientInfo"), ("name", "version")
-            ):
+            if type(item["params"]) is not dict or params_lookalike(item, folded):
                 return None
         return "request"
     if "id" in item and has_result != has_error:
@@ -218,13 +246,14 @@ def plain_shape(sender: str, item: object, kind: dict[str, str | None]) -> str |
     return None
 
 
-def result_lookalike(method: str, result: object) -> bool:
+def result_lookalike(method: str, result: object, folded: Folded) -> bool:
     names = RESULT_NAMES.get(method)
     if names is None or not isinstance(result, dict):
         return False
-    if has_lookalike(result, names):
+    if has_lookalike(result, names, folded):
         return True
-    return method == "initialize" and has_lookalike(result.get("serverInfo"), ("name", "version"))
+    info = result.get("serverInfo")
+    return method == "initialize" and has_lookalike(info, ("name", "version"), folded)
 
 
 def pair_responses(
@@ -264,8 +293,13 @@ def pair_responses(
             gap[sender] = True
             continue
         items = message if batch else [message]
+        folded = Folded()
+        if sender == "client":  # the params of all requests are looked at first
+            for item in items[:batch_cap]:
+                if type(item) is dict:
+                    params_lookalike(item, folded)
         for item in items[:batch_cap]:
-            shape = plain_shape(sender, item, kind)
+            shape = plain_shape(sender, item, kind, folded)
             if shape is None:
                 gap[sender] = True
                 continue
@@ -302,7 +336,8 @@ def pair_responses(
                         if entry.count == 0:
                             del pending[(requester, raw)]
                         found = None if entry.ambiguous else entry
-                        if found is not None and result_lookalike(found.method, item.get("result")):
+                        result = item.get("result")
+                        if found is not None and result_lookalike(found.method, result, folded):
                             found = None
                 if not batch:
                     paired[index] = found
@@ -999,6 +1034,15 @@ class Builder:
             call_envelope(5, text, NAME=text),
             call_envelope(5, "get_bike", **{"na\u200bme": text}),
             call_envelope(5, "get_bike", ARGUMENTS={"x": text}),
+            call_envelope(5, "get_bike", **{f"{n:03d}" + "z" * 197: text for n in range(328)}),
+            [
+                call_envelope(
+                    next(self.ids) if self.kind["client"] == "int" else f"id-{next(self.ids)}",
+                    "get_bike",
+                    **{f"{n:03d}" + "z" * 197: text for n in range(first, first + 164)},
+                )
+                for first in (0, 0, 164, 328)
+            ],
             {**call_envelope(5, "get_bike"), "extra": text},
             {**call_envelope(5, "get_bike"), "Id": 6},
             {**call_envelope(5, "get_bike"), "result": {}},

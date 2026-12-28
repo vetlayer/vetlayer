@@ -54,8 +54,14 @@ def _imported_third_party() -> set[str]:
 
 
 def test_third_party_imports_are_declared():
-    declared = set(_requirements())
-    assert {m.replace("_", "-") for m in _imported_third_party()} <= declared
+    assert {m.replace("_", "-") for m in _imported_third_party()} <= set(_requirements())
+
+
+def test_the_web_server_is_declared_at_the_floors_that_come_with_mcp():
+    """The web server of `vetlayer proxy` over HTTP and the parser in it: `mcp` requires the one,
+    and `httpcore2`, below `httpx2`, the other, so declaring them installs nothing more."""
+    declared = _requirements()
+    assert (declared["uvicorn"], declared["h11"]) == (">=0.31.1", ">=0.16")
 
 
 def test_every_declared_dependency_is_imported():
