@@ -310,8 +310,8 @@ def _kept_words(value: object) -> int | None:
 
 
 def _text_facts(error: dict[str, Any]) -> tuple[int | None, bool | None, bool | None]:
-    """The number of words of an error text, and whether it names a tool and a parameter, as the
-    recorder wrote them in `error`; None for what is not known.
+    """The number of words of an error text, and whether it names a tool other than the called one
+    and a parameter, as the recorder wrote them in `error`; None for what is not known.
 
     `words` is an integer from 0 to MAX_ERROR_TEXT, as many words as the recorder can count, and
     a fact is exactly true or false. Without such a `words`, the two facts are not read and the
@@ -1065,8 +1065,8 @@ def error_facts(
 ) -> Iterator[tuple[str, int | None, bool | None, bool | None]]:
     """For each call that was passed on to the server and answered with an error, in the order of
     the session files and of the calls in each: the tool, the number of words of the error's text,
-    and whether the text names a tool and whether it names a parameter; None for each of the
-    three that the recording does not hold.
+    and whether the text names a tool other than the called one and whether it names a parameter;
+    None for each of the three that the recording does not hold.
 
     The session files are read as `reindex` reads them (the same files, the same checks, one
     session in memory at a time) and nothing is written. Only a tool name the index accepts, a

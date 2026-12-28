@@ -542,7 +542,7 @@ def test_is_error_makes_the_response_not_ok(session):
     session.result(request_id, {"content": [{"type": "text", "text": "bad"}], "isError": True})
     event = session.of_kind("response")[-1]
     assert event["ok"] is False
-    facts = {"words": 1, "names_tool": False, "names_param": False}
+    facts = {"words": 1, "names_tool": False, "names_param": False, "names_called_tool": False}
     assert event["error"] == {"code": None, "message": "<redacted:null>", **facts}
     assert event["content"] == [{"type": "text", "len": 3}]
 
@@ -566,7 +566,7 @@ def test_jsonrpc_error_has_code_and_redacted_message(session):
     )
     event = session.of_kind("response")[-1]
     assert event["ok"] is False
-    facts = {"words": 2, "names_tool": False, "names_param": False}
+    facts = {"words": 2, "names_tool": False, "names_param": False, "names_called_tool": False}
     assert event["error"] == {"code": -32602, "message": "<redacted:8>", **facts}
     assert "content" not in event and b"secret" not in session.raw()
 
