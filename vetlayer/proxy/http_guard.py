@@ -74,6 +74,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Final
+from urllib.parse import unquote_to_bytes
 
 from mcp.shared.inbound import (
     MCP_METHOD_HEADER,
@@ -121,6 +122,7 @@ __all__ = [
     "Listed",
     "Listing",
     "Reply",
+    "names_a_message",
 ]
 
 Headers = list[tuple[bytes, bytes]]
@@ -139,6 +141,9 @@ SENTENCES: Final = {
     "it. Send it without that key.",
     "lines": _NOTHING + "This message has line breaks, and a server that reads line by line could "
     "take one of its lines for a message. Send it on one line.",
+    "query": _NOTHING + "A name in the query or the cookies of this request is one of a message "
+    "(jsonrpc, method, params), or __proto__, or constructor with prototype. Some servers read a "
+    "message there. Send the message in the body only.",
     "values": _NOTHING + "This message has too many values: a list or an object in it may hold "
     "many, but together they may be about 200000.",
     "headers": _NOTHING + "A header that repeats a part of the message does not fit it: "
@@ -425,6 +430,31 @@ def _has_a_message_on_a_line(body: bytes, most: int) -> bool:
     return sum(len(name) for name in names if not name.isascii()) > most or any(
         _reads_as(name, _METHOD_FOLDED) for name in names
     )
+
+
+_PARTS_OF_A_MESSAGE = frozenset(map(fold_shown, ("jsonrpc", "method", "params")))
+
+
+def names_a_message(query: bytes, headers: Headers) -> bool:
+    """A name in the query or in the cookies is a part of a message, or one through which a
+    JavaScript server writes to its objects. Nobody reads them for the guard, and a server that
+    merges them with the body would run another message. The parsers split a name at brackets,
+    some at dots, and most drop a bracket in front, so its first part that is not empty counts."""
+    given = re.split(rb"[&;]", query)
+    for cookies in _values(headers, b"cookie"):
+        given += cookies.split(b";")
+    for pair in given:
+        name = unquote_to_bytes(pair.partition(b"=")[0].replace(b"+", b" "))
+        parts = [
+            part for part in re.split(r"[\[\].]+", name.decode(errors="replace")) if part.strip()
+        ]
+        if (
+            (parts and _reads_as(parts[0], _PARTS_OF_A_MESSAGE))
+            or "__proto__" in parts
+            or {"constructor", "prototype"} <= set(parts)
+        ):
+            return True
+    return False
 
 
 def _is_message(item: object) -> bool:
@@ -716,19 +746,23 @@ class HttpGuard:
     def close(self) -> None:
         self._workers.shutdown(wait=False, cancel_futures=True)
 
-    async def decide(self, headers: Headers, body: bytes, ask: Ask) -> Forward | Reply:
-        """What to do with a POST: `headers` as the web server gives them, and the whole body.
-        `ask` sends a request to the server."""
+    async def decide(
+        self, headers: Headers, body: bytes, ask: Ask, *, query: bytes
+    ) -> Forward | Reply:
+        """What to do with a POST: `headers` as the web server gives them, the whole body, and
+        the query, which goes on as it is. `ask` sends a request to the server."""
         try:
-            return await self._decide(headers, body, ask)
+            return await self._decide(headers, body, ask, query)
         except Exception:
             return _error(None, INTERNAL_ERROR, REFUSALS["internal"], 500)
 
-    async def _decide(self, headers: Headers, body: bytes, ask: Ask) -> Forward | Reply:
+    async def _decide(
+        self, headers: Headers, body: bytes, ask: Ask, query: bytes
+    ) -> Forward | Reply:
         if not _reads_as_json(headers):
             return _error(None, INVALID_REQUEST, SENTENCES["body"])
         who = self._who(headers)
-        found = await self._in_turn(who, partial(self._read, headers, body, who))
+        found = await self._in_turn(who, partial(self._read, headers, body, query, who))
         if type(found) is not _Unasked:
             return found
         if found.nobody:
@@ -895,7 +929,7 @@ class HttpGuard:
             guard.mark_token_param_taken(tool)
 
     def _read(
-        self, headers: Headers, body: bytes, who: _Who, caller: _Caller | None
+        self, headers: Headers, body: bytes, query: bytes, who: _Who, caller: _Caller | None
     ) -> Forward | Reply | _Unasked:
         if _has_more_values_than(self.limits.values, body):
             return _error(None, INVALID_REQUEST, SENTENCES["values"])
@@ -907,6 +941,8 @@ class HttpGuard:
         # A body that is no message is for the guard to refuse.
         if type(message) in (dict, list) and _has_a_message_on_a_line(body, self.limits.names):
             return self._unclear(message, caller, "lines")
+        if names_a_message(query, headers):
+            return self._unclear(message, caller, "query")
         if not _routing_fits(headers, message):
             return self._mismatch(message, caller)
         tool = _guarded_tool(self.config, message)

@@ -74,6 +74,7 @@ from vetlayer.proxy.http_guard import (
     Listing,
     Reply,
     _values,
+    names_a_message,
 )
 from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
 from vetlayer.proxy.stdio import _stderr_waits, say
@@ -433,8 +434,18 @@ class _Relay:
             or not _named(headers) <= _HOP_BY_HOP_REQUEST | {b"close"}
             or not _values(headers, b"host")
             or (scope["method"] != "POST" and (in_chunks or _length(headers) > 0))
+            or self._has_a_message_beside_a_body(scope)
         ):
             raise _Refused(400)
+
+    def _has_a_message_beside_a_body(self, scope: Any) -> bool:
+        """Whether a request that comes without a body, and so not to the guard, could be read as
+        a message by its query or cookies. For a POST the guard says so itself."""
+        return (
+            self.guard is not None
+            and scope["method"] != "POST"
+            and names_a_message(scope["query_string"], scope["headers"])
+        )
 
     @staticmethod
     def _chunks_are_clear(scope: Any) -> bool:
@@ -479,7 +490,9 @@ class _Relay:
     async def _guarded(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
         """Send on what the guard gives in place of the request, or answer what it says. Only a
         `Forward` reaches the server."""
-        verdict = await self.guard.decide(scope["headers"], body, partial(self._ask, scope))
+        verdict = await self.guard.decide(
+            scope["headers"], body, partial(self._ask, scope), query=scope["query_string"]
+        )
         if type(verdict) is Forward:
             sent = {**scope, "headers": verdict.headers}
             await self._exchange(sent, verdict.body, send, close=close, listing=verdict.listing)

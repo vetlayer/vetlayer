@@ -58,6 +58,9 @@ SENTENCES = {
     "prototype in it. Send it without that key.",
     "lines": DONE_NOTHING + "This message has line breaks, and a server that reads line by line "
     "could take one of its lines for a message. Send it on one line.",
+    "query": DONE_NOTHING + "A name in the query or the cookies of this request is one of a "
+    "message (jsonrpc, method, params), or __proto__, or constructor with prototype. Some servers "
+    "read a message there. Send the message in the body only.",
     "values": DONE_NOTHING + "This message has too many values: a list or an object in it may hold "
     "many, but together they may be about 200000.",
     "headers": DONE_NOTHING + "A header that repeats a part of the message does not fit it: "

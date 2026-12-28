@@ -6,10 +6,22 @@ import json
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import parse_qsl
 
 import pytest
-from http_guard_support import call, encoded, error_of, rig, rpc, with_token
-from http_proxy_support import Seen
+from http_guard_support import (
+    JSON,
+    RIDER,
+    Shop,
+    call,
+    encoded,
+    error_of,
+    rig,
+    rpc,
+    token_of,
+    with_token,
+)
+from http_proxy_support import Seen, ask, layer, post, request, server
 from test_proxy_http_guard_refusals import SENTENCES
 
 from vetlayer.guard import REFUSALS
@@ -388,3 +400,175 @@ def test_the_names_on_the_lines_are_compared_up_to_a_limit():
     with rig() as shop:
         assert shop.send(body(8192)).status == 200
         assert error_of(shop.send(body(8193))) == (1, -32600, SENTENCES["lines"])
+
+
+# A message in the query
+
+
+def nested(pairs: list[tuple[str, str]]) -> dict[str, Any]:
+    """What a parser of queries makes of names with brackets: `params[name]=x`, `[method]=x`."""
+    made: dict[str, Any] = {}
+    for name, value in pairs:
+        parts = [part for part in re.split(r"[\[\].]+", name.strip()) if part] or [""]
+        place = made
+        for part in parts[:-1]:
+            place = place.setdefault(part, {})
+        place[parts[-1]] = value
+    return made
+
+
+def with_the_query(seen: Seen) -> list[Any]:
+    """A server that merges the query, and the cookies, over the message in the body."""
+    pairs = parse_qsl(seen.target.partition("?")[2].replace(";", "&"), keep_blank_values=True)
+    for cookies in seen.all("cookie"):
+        pairs += parse_qsl(cookies.replace(";", "&"), keep_blank_values=True)
+    body = json.loads(seen.body) if seen.body else {}
+    return [{**body, **nested(pairs)}]
+
+
+CALL_IN_QUERY = "method=tools/call&params[name]=delete_ticket&params[arguments][ticket_id]=7"
+
+
+def with_query(shop, query: str, message: object = PING, *headers: str):
+    data = post(f"/mcp?{query}", RIDER, JSON, *headers, body=encoded(message))
+    return ask(shop.port, data)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        CALL_IN_QUERY,
+        "key=a&" + CALL_IN_QUERY,
+        "key=a;" + CALL_IN_QUERY.replace("&", ";"),
+        CALL_IN_QUERY.replace("e", "%65"),
+        CALL_IN_QUERY.replace("[", "%5B").replace("]", "%5D"),
+        "[method]=tools/call&[params][name]=delete_ticket",
+        "+method=tools/call&%20params%09[name]=delete_ticket",
+        "method=tools/call&params.name=delete_ticket",
+    ],
+)
+@pytest.mark.parametrize("message", [PING, ANSWER, HARMLESS], ids=["ping", "answer", "call"])
+def test_a_call_in_the_query_is_refused(query, message):
+    with rig() as shop:
+        assert_refused(
+            shop, with_the_query, with_query(shop, query, message), "query", message["id"]
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "method",
+        "jsonrpc",
+        "params",
+        "params[name]",
+        "params.arguments.ticket_id",
+        "METHOD",
+        "me-thod",
+        "meth%C3%B6d",
+        "m%FFethod",
+        "%E2%80%8Bmethod",
+        "%CD%B8",  # not known to this version of Unicode
+        "method[]",
+        "]method",
+        ".params.name",
+        "?method",
+        "__proto__[method]",
+        "a[__proto__][b]",
+        "%5f_proto__.b",
+        "constructor[prototype][method]",
+        "a.constructor.prototype.method",
+    ],
+)
+@pytest.mark.parametrize("form", ["{}=x", "{}", "a=1&{}=x", "a=1;{}=x&b"])
+def test_a_name_of_a_message_in_the_query_is_refused(name, form):
+    with rig() as shop:
+        answer = with_query(shop, form.format(name))
+        assert error_of(answer) == (1, -32600, SENTENCES["query"])
+        assert shop.upstream.requests == []
+
+
+PASSING = [
+    "",
+    "key=abc%20d&session=1",
+    "a=method&b=params[name]&c=jsonrpc",
+    "a[method]=1&a.params=2",
+    "methods=1&api_method=2&method_id=3&param=4&id=5&name=6",
+    "constructor=1&prototype=2",
+    "to=https%3A%2F%2Fbikeshop.example%2F%3Fa%3D1%26method%3D2",
+    "k" * 300 + "." + "k" * 300,
+    "&&=;=&",
+    "%zz=%",
+]
+
+
+@pytest.mark.parametrize("query", PASSING)
+def test_any_other_query_goes_on_as_it_is(query):
+    with rig() as shop:
+        assert with_query(shop, query).status == 200
+        (seen,) = shop.upstream.requests
+        assert seen.target == ("/mcp?" + query if query else "/mcp") and seen.body == encoded(PING)
+
+
+def test_a_guarded_call_with_a_query_is_held_and_confirmed():
+    with rig() as shop:
+        token = token_of(with_query(shop, "key=abc", call()))
+        assert with_query(shop, "key=abc", with_token(call(), token)).status == 200
+        assert shop.shop.ran == [call()] and shop.shop.calls[0].target == "/mcp?key=abc"
+
+
+def test_a_token_in_a_request_with_such_a_query_is_spent():
+    with rig() as shop:
+        confirmed = with_token(call(), shop.hold())
+        assert error_of(with_query(shop, "params[a]=1", confirmed))[2] == SENTENCES["query"]
+        result = json.loads(shop.send(confirmed).body)["result"]
+        assert result["content"][0]["text"] == REFUSALS["used"]
+        assert shop.shop.ran == []
+
+
+@pytest.mark.parametrize(
+    "cookies",
+    [
+        ["method=tools/call; params[name]=delete_ticket"],
+        ["a=1", "a=1;method=tools/call;params%5Bname%5D=delete_ticket"],
+    ],
+)
+def test_a_call_in_the_cookies_is_refused(cookies):
+    """PHP has them in `$_REQUEST` beside the query, unless its settings say otherwise."""
+    with rig() as shop:
+        answer = shop.send(ANSWER, *(f"Cookie: {cookie}" for cookie in cookies))
+        assert_refused(shop, with_the_query, answer, "query", 4)
+
+
+def test_any_other_cookie_goes_on():
+    with rig() as shop:
+        cookie = "sid=method; a=1&method=2; __Host-params=3; b"
+        assert shop.send(PING, "Cookie: " + cookie).status == 200
+        (seen,) = shop.upstream.requests
+        assert seen.all("cookie") == [cookie]
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "DELETE", "OPTIONS"])
+@pytest.mark.parametrize("path", ["/mcp", "/.well-known/x"])
+def test_a_request_without_a_body_has_no_message_in_its_query_either(method, path):
+    if method == "DELETE" and path != "/mcp":
+        pytest.skip("it is refused there for its method")
+    with rig() as shop:
+        for line, headers in ((f"{path}?{CALL_IN_QUERY}", []), (path, ["Cookie: method=x"])):
+            answer = ask(shop.port, request(method, line, RIDER, *headers))
+            assert "delete_ticket" not in run_by(with_the_query, shop.upstream.requests)
+            assert answer.status == 400 and shop.upstream.requests == []
+        assert ask(shop.port, request(method, f"{path}?key=a", RIDER)).status == 200
+        (seen,) = shop.upstream.requests
+        assert seen.target == f"{path}?key=a"
+
+
+def test_without_the_guard_every_query_goes_on():
+    shop = Shop()
+    with server(shop) as upstream, layer(upstream.url) as port:
+        for data in (
+            post(f"/mcp?{CALL_IN_QUERY}", JSON, body=encoded(PING)),
+            request("GET", f"/mcp?{CALL_IN_QUERY}"),
+        ):
+            assert ask(port, data).status == 200
+        assert [seen.target for seen in upstream.requests] == [f"/mcp?{CALL_IN_QUERY}"] * 2
