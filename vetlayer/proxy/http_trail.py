@@ -37,9 +37,10 @@ two that say how a body is read.
   the time its request came or its answer was sent, but never one before that of the event above.
 - After a write failed, as on a full disk, the rest of that recording is only counted.
 
-**It never holds up the relay.** The relay hands over a copy after a part was sent and does not
-wait. One thread owns every recorder. At the end it gets 3 seconds; what is not written by then is
-missing, and the files it did not close have no `session_end`.
+**The relay does not wait for it.** It hands over a copy after a part was sent. One thread owns
+every recorder. That thread shares the interpreter with the relay, so while it reads a message of
+many MiB other parts can be late by a fraction of a second. At the end it gets 3 seconds; what is
+not written by then is missing, and the files it did not close have no `session_end`.
 """
 
 import hashlib
