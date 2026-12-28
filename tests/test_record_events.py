@@ -339,6 +339,7 @@ def test_the_api_has_no_parameter_for_headers_tokens_or_commands():
         "transport",
         "token_param",
         "guarded_tools",
+        "shared",
     }
     assert set(inspect.signature(Recorder.message).parameters) == {
         "self",

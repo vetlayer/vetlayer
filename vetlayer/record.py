@@ -27,10 +27,11 @@ The doors:
    Plain, at the parse level (`parse_message`, which is given the raw line): strict UTF-8
    without a byte order mark; strict JSON with nothing after the value; no repeated key at any
    depth (after escapes are decoded); no lone surrogate escape; no CR or LF anywhere but at the
-   end of the line; no `NaN`, `Infinity` or number that overflows; nesting
-   within the parser's bound. Any other line is `AMBIGUOUS`, because a lenient reader somewhere
-   may take a message out of it. A line that is empty or only JSON whitespace is `BLANK` and is
-   ignored entirely.
+   end of the line (between two tokens of a body of the HTTP proxy, which is one message
+   whatever its line breaks, they are allowed: `line=False`); no `NaN`, `Infinity` or number
+   that overflows; nesting within the parser's bound. Any other line is `AMBIGUOUS`, because a
+   lenient reader somewhere may take a message out of it. A line that is empty or only JSON
+   whitespace is `BLANK` and is ignored entirely.
 
    Plain, at the top level: an exact `dict`, or a non-empty `list` of at most MAX_BATCH items
    that are each such a dict. Any other value is not plain, a scalar that parsed as JSON
@@ -241,6 +242,11 @@ the list `tools`: the recorder is given them as `guarded_tools` and writes them 
 user's own words, from the config, which bounds and checks them, so they have no door; a name
 there need not be one that a tool list of the session names. No names give no event, and
 neither do names without a `token_param`. Nothing else of the guard's config is written.
+
+`session_start` carries `"shared": true` when the recorder was made with `shared=True`, and has no
+`shared` key otherwise. The HTTP proxy does that for a recording of requests that nothing tells
+apart: they can be of several clients. Such clients can use the same id at the same time, and the
+answers to it are then written as unpaired.
 
 There is no door for headers, access tokens, environment variables or the upstream command line:
 the event model has no field for them and the public API has no parameter that accepts them.
@@ -862,7 +868,7 @@ BLANK = _Sentinel("BLANK")
 _JSON_SPACE = " \t\n\r"
 
 
-def parse_message(text: str | bytes) -> object:
+def parse_message(text: str | bytes, *, line: bool = True) -> object:
     """Parse one line the way a strict reader would, or say what a lenient one could do with it.
 
     The result is the parsed JSON value when the line is strict UTF-8 without a byte order
@@ -873,8 +879,9 @@ def parse_message(text: str | bytes) -> object:
     read. Every other line is `AMBIGUOUS`:
     a lenient reader somewhere may take a message out of it, so `Recorder.message` stops pairing
     for its sender. A line that is empty or only JSON whitespace is `BLANK`, which
-    `Recorder.message` ignores. An argument that is neither `str` nor `bytes` raises
-    `TypeError`; no line raises anything.
+    `Recorder.message` ignores. With `line=False` the text is a whole body and not a line, and CR
+    and LF may stand between its tokens; every other rule holds. An argument that is neither
+    `str` nor `bytes` raises `TypeError`; no line raises anything.
     """
     if type(text) is bytes:
         try:
@@ -889,9 +896,10 @@ def parse_message(text: str | bytes) -> object:
         return AMBIGUOUS
     if not text.strip(_JSON_SPACE):
         return BLANK
-    body = text.rstrip("\r\n")
-    if "\r" in body or "\n" in body:
-        return AMBIGUOUS
+    if line:
+        body = text.rstrip("\r\n")
+        if "\r" in body or "\n" in body:
+            return AMBIGUOUS
     ambiguous = False
 
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1102,10 +1110,12 @@ class Recorder:
     string that is not empty. With `token_param`, the argument of that name is never written,
     nor a name or version in a token's shape (see "The token parameter" in the module
     docstring), and the names in `guarded_tools` are written as the tools the guard holds calls
-    to; without it they are not. An unusable directory of any kind never raises; the recorder
-    then only counts dropped events. After a failed write the next line starts on a new line,
-    so a torn line stands alone (a blank line is possible). There is no parameter for headers,
-    URLs, environment variables or a command line.
+    to; without it they are not. `shared=True` marks a recording that several clients can be in.
+    `full` says that the file reached `max_file_bytes`, after which nothing but the closing event
+    is written; the HTTP proxy then goes on in a new recording. An unusable directory of any
+    kind never raises; the recorder then only counts dropped events. After a failed write the
+    next line starts on a new line, so a torn line stands alone (a blank line is possible).
+    There is no parameter for headers, URLs, environment variables or a command line.
     """
 
     def __init__(
@@ -1120,6 +1130,7 @@ class Recorder:
         transport: Literal["stdio", "http"] = "stdio",
         token_param: str | None = None,
         guarded_tools: Iterable[str] = (),
+        shared: bool = False,
     ) -> None:
         if not isinstance(salt, bytes) or len(salt) < MIN_SALT_BYTES:
             raise ValueError(f"the salt must be at least {MIN_SALT_BYTES} bytes")
@@ -1168,6 +1179,8 @@ class Recorder:
             "vetlayer": __version__,
             "transport": transport,
         }
+        if shared is True:
+            start["shared"] = True
         if token_param is not None:
             start["guard"] = True
         self._write("session_start", start)
@@ -1179,6 +1192,11 @@ class Recorder:
     def dropped(self) -> int:
         """How many events were not written."""
         return self._dropped
+
+    @property
+    def full(self) -> bool:
+        """Whether the file reached its cap: only the closing event is still written."""
+        return self._truncated
 
     def _milliseconds(self) -> int:
         try:
