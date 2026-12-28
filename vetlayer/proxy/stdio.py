@@ -47,22 +47,33 @@ on that while the client can still read: a client that reads slowly gets every b
   the proxy, which ends the child's group. With the guard on, the end of the client's input is
   seen only when no answer of the proxy waits to be written: see "With the guard on".
 - The child stops reading its stdin but keeps it open. Once the bytes relayed to it fill the
-  pipe, the thread that reads the client waits inside its write to the child and reads the
-  client no further. While it waits it looks whether the client has left: hung up on its stdin,
-  which is found without reading what still waits there, with nobody to read the proxy's
-  stdout. The child then has `Timings.grace` seconds, counted from the later of the client's
-  leaving and the last byte the child took. After that the session ends as in the next bullet,
-  with the same signals and the reason `timeout`. A child that reads on, however slowly, is not
-  ended: it gets every byte the client sent, and then the end of its input. A client that has
-  closed only one of its two streams has not left, and the session waits for the child. A pipe,
-  a socket and a terminal hang up. A regular file has no other end that could: when the client's
-  stdin is one, that the client has left is seen only once the end of the file has been read. A
-  write to the child that has begun is not cut by another ending while the child can read it.
-- The client is gone on both streams: its stdin is at EOF (or has been closed by the proxy,
-  see below) and nobody reads the proxy's stdout, which is found without writing, by polling
-  `client_out` for hang-up. The child then has `Timings.grace` seconds to exit; after that
-  its group gets SIGTERM, and SIGKILL after `Timings.kill_after`. The recorder's reason is
-  then `timeout`.
+  pipe, the thread that reads the client waits inside its write to the child and reads the client
+  no further. While it waits it looks whether the client has left: hung up on its stdin, which is
+  found without reading what still waits there, with nobody to read the proxy's stdout. The child
+  then has `Timings.grace` seconds, counted from the later of the client's leaving and the last
+  byte the child took, so a byte taken while a write waits starts the grace again. After that the
+  session ends as in the next bullet. Once the end of the client's input has been read, what is
+  left in the pipe falls under the grace of the next bullet, which runs once, whatever the child
+  reads meanwhile. When the child writes after the client has left, that write fails, the client
+  is read no further, and the one grace of that ending runs. A client that has closed only one of
+  its two streams has not left, and the session waits for the child. When it cannot be told
+  whether the client has left, it has not. A write to the child that has begun is not cut by
+  another ending while a process of the child's group can read it. One that only a process
+  outside the group can read is given up when the session's threads are stopped, also inside a
+  line.
+- The client is gone on both streams: its stdin is at EOF (or has been closed by the proxy, see
+  below) and nobody reads the proxy's stdout, which is found without writing, by polling
+  `client_out` for hang-up. The child then has `Timings.grace` seconds to exit; after that its
+  group gets SIGTERM, and SIGKILL after `Timings.kill_after`. The recorder's reason is then
+  `timeout`. When the group's leader has exited by then and another process of the group keeps
+  the pipes, the group is ended all the same, but the reason is `close` and the exit code the
+  leader's.
+- Some clients leave unseen. The proxy's stdout shows no hang-up when it is a TCP socket whose
+  client closes it with nothing left to read, nor when it is a file or `/dev/null`. A stdin that
+  is a regular file shows it only once the end of the file has been read. On macOS a named pipe
+  does not show that its other end has been closed, so not even the end of the client's input is
+  seen. The proxy and the child then stay until the child ends by itself or the proxy is
+  signaled: send the proxy SIGTERM. With the guard on, nothing gets past it meanwhile.
 - The client stops reading (a write fails with EPIPE) or the child closes its stdout: the
   client is no longer read, and the same grace and kill ladder runs for a child that lingers.
 - SIGTERM, SIGINT or SIGHUP to the proxy: the child's group gets SIGTERM at once and SIGKILL
@@ -219,7 +230,7 @@ does, and it ends the thread it was raised in. When that is the thread that read
 the line it was deciding and all that follow are not forwarded, and the child's stdin is closed.
 The client's input then counts as at its end, and the same holds when an `Exception` ends that
 thread: a child that lingers is ended by the grace and kill ladder once nobody reads the proxy's
-stdout, and the recorder's reason is then `timeout`.
+stdout, with the recorder's reason as given there.
 
 The relay uses `select.poll` and process groups, so it runs on POSIX systems only; importing
 this module does not need either.
@@ -734,7 +745,8 @@ class _Relay:
     def _client_left(self) -> bool:
         """True when the client has hung up on its stdin, whether or not all it sent has been
         read, and nobody can read its stdout. Only the thread that reads the client asks, because
-        it is the one that may close `client_in`. A regular file never hangs up."""
+        it is the one that may close `client_in`. Not every descriptor tells of a hang-up: see
+        "How a session ends" in the module docstring."""
         hung_up = select.POLLHUP | select.POLLERR | getattr(select, "POLLRDHUP", 0)
         poller = select.poll()
         # macOS tells of a hang-up only when it is asked for input too.

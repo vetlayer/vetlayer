@@ -1,5 +1,6 @@
 """A server that stops reading its stdin: how the session ends when the client leaves, and what
-the server still gets when it reads again. Every test runs with the guard off and on.
+the server still gets when it reads again. Every test but those of the last part runs with the
+guard off and on.
 
 A test has the client send until a write of the proxy to the server waits: `Held.waits` is set when
 one does, and it goes on waiting, whatever a pipe holds on this machine, because the server,
@@ -576,3 +577,138 @@ def test_a_fault_in_the_thread_that_reads_the_client_does_not_keep_the_session(
     assert session.reason == "timeout"
     assert session.received == b""
     assert seen == ([Interrupt] if fault is Interrupt else [])
+
+
+# Clients whose leaving is not seen
+
+PROXY = """
+import os, sys
+from pathlib import Path
+from guard_proxy_support import config
+from vetlayer.proxy.stdio import Timings, relay_stdio
+timings = Timings(grace=0.5, kill_after=30.0, drain=5.0, recorder=30.0)
+outcome = relay_stdio(sys.argv[2:], 0, 1, Path(sys.argv[1]), timings=timings, guard=config())
+sys.exit(outcome.code)
+"""
+
+
+def connect(kind: str, tmp_path: Path) -> tuple[list[int], list[int]]:
+    """The client's two descriptors, to write and to read, and the proxy's stdin and stdout."""
+    if kind == "tcp":
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            client = socket.create_connection(server.getsockname())
+            accepted = server.accept()[0]
+        both = client.detach()
+        theirs = accepted.detach()
+        return [both, os.dup(both)], [theirs, os.dup(theirs)]
+    if kind == "file as stdout":
+        in_r, in_w = os.pipe()
+        out_w = os.open(tmp_path / "out", os.O_WRONLY | os.O_CREAT, 0o600)
+        return [in_w, os.open(tmp_path / "out", os.O_RDONLY)], [in_r, out_w]
+    ends = []
+    for name in ("in", "out"):
+        os.mkfifo(tmp_path / name)
+        reader = os.open(tmp_path / name, os.O_RDONLY | os.O_NONBLOCK)
+        ends.append((reader, os.open(tmp_path / name, os.O_WRONLY)))
+        os.set_blocking(reader, True)
+    (in_r, in_w), (out_r, out_w) = ends
+    return [in_w, out_r], [in_r, out_w]
+
+
+def more_than_a_pipe_holds() -> bytes:
+    """By a few lines only, because a named pipe holds little."""
+    source, sink = os.pipe()
+    os.set_blocking(sink, False)
+    count = 0
+    try:
+        while os.write(sink, bytes(128)) == 128:
+            count += 1
+    except BlockingIOError:
+        pass
+    finally:
+        os.close(source)
+        os.close(sink)
+    return pings(count + 8)
+
+
+def read_through(descriptor: int, last: bytes) -> bytes:
+    """What arrives up to and with `last`."""
+    data = b""
+    deadline = time.monotonic() + BOUND
+    while not data.endswith(last):
+        assert time.monotonic() < deadline, "it did not arrive"
+        if select.select([descriptor], [], [], 1)[0]:
+            data += os.read(descriptor, 1)
+    return data
+
+
+@pytest.mark.parametrize("reads", [True, False], ids=["server reads", "server does not read"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "tcp",
+        "file as stdout",
+        pytest.param(
+            "named pipes",
+            marks=pytest.mark.skipif(sys.platform != "darwin", reason="a limit of macOS"),
+        ),
+    ],
+)
+def test_a_client_whose_leaving_is_not_seen_leaves_a_session_that_a_signal_ends(
+    tmp_path, kind, reads
+):
+    """The server does not end at the end of its input. The client's last line is a call of a
+    guarded tool without a token; it does not reach the server."""
+    gates, log, pid_file = tmp_path / "gates", tmp_path / "received", tmp_path / "pid"
+    gates.mkdir()
+    steps = ["read", "stay"] if reads else ["term", "sigterm", "read"]
+    server = [sys.executable, str(PAUSING), str(log), str(gates), *steps]
+    before = line(ping(1)) if reads else more_than_a_pipe_holds()
+    mine, theirs = connect(kind, tmp_path)
+    proxy = subprocess.Popen(
+        [sys.executable, "-c", PROXY, str(tmp_path / "recording"), *server],
+        stdin=theirs[0],
+        stdout=theirs[1],
+        env={
+            **os.environ,
+            "PROXY_PID_FILE": str(pid_file),
+            "PYTHONPATH": os.pathsep.join([str(PAUSING.parents[2]), *sys.path]),
+        },
+    )
+    try:
+        for descriptor in theirs:
+            os.close(descriptor)
+        read_through(mine[1], b"ready\n")
+        server_pid = read_pid(pid_file)
+        os.set_blocking(mine[0], False)
+        rest = memoryview(before + line(call("delete_ticket", {"ticket_id": 7}, 9)))
+
+        def sent() -> bool:
+            nonlocal rest
+            try:
+                rest = rest[os.write(mine[0], rest) :]
+            except BlockingIOError:
+                pass
+            return not rest
+
+        wait_until(sent, BOUND, "the client's lines to be sent")
+        if reads:  # the answer, so that nothing is written to a client that has left
+            assert b"Nothing was done." in read_through(mine[1], b"\n")
+            wait_until(lambda: log.read_bytes() == before, BOUND, "the server to read")
+        while mine:
+            os.close(mine.pop())
+        with pytest.raises(subprocess.TimeoutExpired):
+            proxy.wait(8 * GRACE)
+        os.kill(server_pid, 0)
+        proxy.send_signal(signal.SIGTERM)
+        assert proxy.wait(BOUND) == 128 + signal.SIGTERM
+        assert_dead(server_pid)
+        with pytest.raises(ProcessLookupError):
+            os.killpg(server_pid, 0)
+        assert log.read_bytes() and before.startswith(log.read_bytes())
+    finally:
+        for descriptor in mine:
+            os.close(descriptor)
+        proxy.kill()
+        proxy.wait(BOUND)
+        kill_pid_file(pid_file)
