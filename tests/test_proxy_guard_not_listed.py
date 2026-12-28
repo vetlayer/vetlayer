@@ -1,9 +1,11 @@
 """The sentence on stderr for a guarded name that is not in the server's first tool list."""
 
+import io
 import json
 import os
 import shlex
 import sys
+from types import SimpleNamespace
 
 import pytest
 from guard_proxy_support import SHOP_UPSTREAM, Session, config, line, ping, stub_line
@@ -20,7 +22,7 @@ from test_proxy_guard_tool_list import (
     tool,
 )
 
-from vetlayer.guard import FirstToolList
+from vetlayer.guard import FirstToolList, Guard, serialize
 from vetlayer.proxy import stdio
 
 SENTENCE = (
@@ -181,7 +183,7 @@ def test_it_is_said_after_the_client_has_the_list_and_with_no_lock_held(
         (relay,) = session.relays
         locks = [relay.writing, relay.deciding, relay.listing]
         said.append((key, [lock.locked() for lock in locks]))
-        wait_until(lambda: session.out == extended(given), 10, "the list to reach the client")
+        wait_until(lambda: session.out == extended(given), WAIT, "the list to reach the client")
         return True
 
     monkeypatch.setattr(stdio, "_say", say)
@@ -225,7 +227,7 @@ def test_a_stderr_that_is_full_does_not_hold_the_relay_and_gets_the_sentence_lat
                     session.passes(line(listing(1)), as_sent(given))
                     session.send(line(ping(2)))
                     session.forwarded.append(line(ping(2)))
-                    session.shown.append(session.read_line(timeout=10))
+                    session.shown.append(session.read_line())
                 finally:
                     held_back = empty()
                 session.works(3)
@@ -236,6 +238,79 @@ def test_a_stderr_that_is_full_does_not_hold_the_relay_and_gets_the_sentence_lat
     finally:
         monkeypatch.undo()
         os.close(source)
+
+
+def test_a_sentence_that_could_not_be_written_is_said_after_the_next_line(tmp_path, monkeypatch):
+    """The pipe that is stderr has no reader at the first write, and one from then on."""
+    unread, broken = os.pipe()
+    os.close(unread)
+    source, sink = os.pipe()
+    stderr = SimpleNamespace(fileno=lambda: sink if results else broken)
+    results = []
+    real = stdio.say
+
+    def say(sentence):
+        written = real(sentence)
+        results.append(written)
+        return written
+
+    monkeypatch.setattr(stdio, "say", say)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    given = answer([READ])
+    try:
+        with Session(tmp_path, GUARDED, answers={"1": as_server(given)}) as session:
+            session.passes(line(listing(1)), as_sent(given))
+            session.works(2)
+            session.works(3)
+    finally:
+        monkeypatch.undo()
+        os.close(broken)
+        os.close(sink)
+        with os.fdopen(source) as said:
+            text = said.read()
+    assert (results, text) == ([False, True], SENTENCE)
+
+
+def test_say_tells_whether_the_line_was_written_and_leaves_nothing_behind(monkeypatch):
+    source, sink = os.pipe()
+    os.set_blocking(source, False)
+    with os.fdopen(sink, "w") as stderr:  # closing it writes what was left behind
+        with monkeypatch.context() as patched:
+            patched.setattr(sys, "stderr", stderr)
+            assert stdio.say("one") is True
+            assert os.read(source, 100) == b"one\n"
+            os.close(source)
+            assert stdio.say("two") is False
+
+
+def test_say_writes_a_line_whole_that_is_taken_in_pieces(monkeypatch):
+    """And one with a character that cannot be encoded."""
+    source, sink = os.pipe()
+    os.set_blocking(source, False)
+    real = os.write
+    with os.fdopen(sink, "w") as stderr:
+        with monkeypatch.context() as patched:
+            patched.setattr(sys, "stderr", stderr)
+            patched.setattr(os, "write", lambda descriptor, data: real(descriptor, data[:3]))
+            assert stdio.say("a longer \ud800 line") is True
+        assert os.read(source, 100) == b"a longer ? line\n"
+    os.close(source)
+
+
+def test_say_writes_to_a_stream_that_is_no_file(monkeypatch):
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(raw))
+    assert stdio.say("one") is True
+    assert raw.getvalue() == b"one\n"
+
+
+def test_the_names_in_the_servers_own_answer_count(tmp_path, capsys, monkeypatch):
+    """Not those in what the client is given in its place."""
+    given = answer([DELETE, POST])
+    monkeypatch.setattr(Guard, "tool_list_answer", lambda *_: answer([]))
+    with Session(tmp_path, GUARDED, answers={"1": as_server(given)}) as session:
+        session.passes(line(listing(1)), serialize(answer([])))
+    assert capsys.readouterr().err == ""
 
 
 def test_nothing_is_said_when_the_list_did_not_reach_the_client(tmp_path, capsys):

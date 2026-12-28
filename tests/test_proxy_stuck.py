@@ -406,7 +406,7 @@ def test_a_server_that_reads_again_within_the_grace_gets_everything(held, client
 def test_a_few_bytes_taken_while_a_write_waits_start_the_grace_again(held):
     """They are fewer in the grace than make room for a write of the proxy."""
     timings = Timings(grace=3.0, kill_after=30.0, drain=5.0, recorder=30.0)
-    session = held("wait:go", "trickle:0.1:4.5", "read", timings=timings)
+    session = held("wait:go", "trickle:0.5:4.5", "read", timings=timings)
     session.send(LONG_LINES)
     session.let("go")
     session.leave()
@@ -417,7 +417,7 @@ def test_a_few_bytes_taken_while_a_write_waits_start_the_grace_again(held):
 
 def test_the_grace_counts_from_the_last_byte_the_server_took(held):
     timings = Timings(grace=3.0, kill_after=30.0, drain=5.0, recorder=30.0)
-    session = held("wait:go", "trickle:0.1:1", "stay", timings=timings)
+    session = held("wait:go", "trickle:0.5:1.2", "stay", timings=timings)
     session.send(LONG_LINES)
     session.let("go")
     session.leave()
