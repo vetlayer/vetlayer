@@ -44,6 +44,11 @@ UNSAFE_KEYS = (
     "maxProperties",
     "unevaluatedProperties",
     "dependentSchemas",
+    "const",
+    "enum",
+    "$dynamicRef",
+    "$recursiveRef",
+    "extends",
 )
 
 
@@ -261,20 +266,31 @@ LEFT |= {
     "no properties and a type in a list": bare(type=["object", "null"]),
     "no properties and type string": bare(type="string"),
     "no properties and description null": bare() | {"description": None},
-    "required has the token parameter": bare(required=["ticket_id", "confirm_token"]),
-    "required has the token parameter first": bare(required=["confirm_token", "ticket_id"]),
-    "required has the token parameter in the middle": bare(
-        required=["ticket_id", "confirm_token", "why"]
-    ),
-    "required has a look-alike of it": bare(required=["Confirm_Token"]),
-    "required is no list": bare(required="ticket_id"),
-    "required null": bare(required=None),
-    "required true": bare(required=True),
-    "required of a subclass": bare(required=ListSub()),
-    "required has a number": bare(required=["ticket_id", 7]),
-    "required has a str of a subclass": bare(required=[StrSub("ticket_id")]),
+}
+
+
+def declared(**more: object) -> dict:
+    """The entry of a guarded tool whose object schema declares a parameter in `properties`."""
+    return tool("delete_ticket", {"type": "object", "properties": {"ticket_id": {}}, **more})
+
+
+# The keys beside `properties`, or in place of them, that name the token parameter, or may: the
+# server then takes an argument of that name that its schema does not declare.
+NAMING = {
+    "required has the token parameter": {"required": ["ticket_id", "confirm_token"]},
+    "required has the token parameter first": {"required": ["confirm_token", "ticket_id"]},
+    "required has the token parameter in the middle": {
+        "required": ["ticket_id", "confirm_token", "why"]
+    },
+    "required has a look-alike of it": {"required": ["Confirm_Token"]},
+    "required is no list": {"required": "ticket_id"},
+    "required null": {"required": None},
+    "required true": {"required": True},
+    "required of a subclass": {"required": ListSub()},
+    "required has a number": {"required": ["ticket_id", 7]},
+    "required has a str of a subclass": {"required": [StrSub("ticket_id")]},
     **{
-        f"{key} {what}": bare(**{key: value})
+        f"{key} {what}": {key: value}
         for key in ("dependentRequired", "dependencies")
         for what, value in {
             "has the token parameter as a key": {"confirm_token": ["ticket_id"]},
@@ -294,14 +310,12 @@ LEFT |= {
     },
     # One place names it, and the places beside it are clean.
     **{
-        f"only {key} has the token parameter": bare(
-            **{
-                "required": ["ticket_id"],
-                "dependentRequired": {"ticket_id": ["why"]},
-                "dependencies": {"ticket_id": ["why"]},
-                key: value,
-            }
-        )
+        f"only {key} has the token parameter": {
+            "required": ["ticket_id"],
+            "dependentRequired": {"ticket_id": ["why"]},
+            "dependencies": {"ticket_id": ["why"]},
+            key: value,
+        }
         for key, value in {
             "required": ["ticket_id", "confirm_token"],
             "dependentRequired": {"confirm_token": ["ticket_id"]},
@@ -309,6 +323,8 @@ LEFT |= {
         }.items()
     },
 }
+LEFT |= {name: bare(**more) for name, more in NAMING.items()}
+LEFT |= {f"properties, and {name}": declared(**more) for name, more in NAMING.items()}
 
 
 @pytest.mark.parametrize("shape", LEFT)
@@ -324,7 +340,7 @@ def test_an_entry_whose_schema_cannot_be_extended_safely_is_left_and_counted(sha
 
 def test_every_key_of_the_rule_has_its_left_shape():
     assert {f"the key {key}" for key in UNSAFE_KEYS} <= set(LEFT)
-    assert len(UNSAFE_KEYS) == 13
+    assert len(UNSAFE_KEYS) == 18
 
 
 def test_an_unsafe_key_below_the_top_level_is_not_looked_at():
@@ -531,13 +547,64 @@ def test_a_schema_without_properties_gets_them_last_with_the_token_parameter_alo
     assert made.decide(call("delete_ticket", {})).guard == "held"
 
 
-def test_the_configured_token_parameter_is_looked_for_where_no_properties_are():
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"required": []},
+        {"required": ["ticket_id"]},
+        {"required": ["ticket_id", "token", "why"]},
+        {"title": "Delete", "$defs": {"a": {"oneOf": []}}, "additionalProperties": False},
+        {"dependentRequired": {"ticket_id": ["why"]}, "dependencies": {"why": ["ticket_id"]}},
+        {"dependentRequired": {}, "dependencies": {}, "x-note": "confirm_token"},
+    ],
+)
+def test_a_schema_whose_other_keys_name_no_token_parameter_is_extended_in_its_own_order(more):
+    made = make()
+    message = answer([READ, declared(**more)])
+    before = copy.deepcopy(message)
+    result = made.tool_list_answer(message)
+    assert message == before
+    assert counts(made) == (1, 0, 0)
+    changed = result["result"]["tools"][1]
+    assert list(changed["inputSchema"].items()) == [
+        ("type", "object"),
+        ("properties", {"ticket_id": {}, "confirm_token": TOKEN_PROPERTY}),
+        *more.items(),
+    ]
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"required": ["confirm_token"]},
+        {"dependentRequired": {"confirm_token": ["ticket_id"]}},
+        {"dependencies": {"ticket_id": ["Confirm_Token"]}},
+        {"required": None},
+    ],
+)
+def test_a_tool_whose_properties_hold_the_token_parameter_is_marked_whatever_names_it_too(more):
+    made = make()
+    entry = tool("delete_ticket", schema(ticket_id={}, confirm_token={"type": "string"}))
+    entry["inputSchema"] |= more
+    assert made.tool_list_answer(answer([entry])) is None
+    assert counts(made) == (0, 1, 0)
+    assert_refused(made.decide(call("delete_ticket", {"ticket_id": 7})), "token_param_taken")
+
+
+def test_a_name_beside_properties_does_not_mark_the_tool_taken():
+    made = make()
+    assert made.tool_list_answer(answer([declared(required=["Confirm_Token"])])) is None
+    assert made.decide(call("delete_ticket", {"ticket_id": 7})).guard == "held"
+
+
+@pytest.mark.parametrize("kind", [bare, declared])
+def test_the_configured_token_parameter_is_the_one_looked_for_in_the_other_keys(kind):
     made = make(token_param="vl_token")
-    left, given = bare(required=["VL_Token"]), bare(required=["confirm_token"])
+    left, given = kind(required=["VL_Token"]), kind(required=["confirm_token"])
     result = made.tool_list_answer(answer([left, given]))
     tools = result["result"]["tools"]
     assert tools[0] is left
-    assert list(tools[1]["inputSchema"]["properties"]) == ["vl_token"]
+    assert list(tools[1]["inputSchema"]["properties"])[-1] == "vl_token"
     assert counts(made) == (1, 1, 0)
 
 

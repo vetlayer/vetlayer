@@ -1056,9 +1056,9 @@ def names_token_param(config: GuardConfig, property_name: object) -> bool:
 
 
 def _may_name_token_param(config: GuardConfig, schema: object) -> bool:
-    """True when a schema without `properties` names the token parameter, or a look-alike, in
-    `required`, `dependentRequired` or `dependencies`, or when that cannot be told: `required` is
-    not a list of str, or one of the other two is not a dict of such lists."""
+    """True when a schema names the token parameter, or a look-alike, in `required`, or as a key
+    or a name in `dependentRequired` or `dependencies`, or when that cannot be told: `required`
+    is not a list of str, or one of the other two is not a dict of such lists."""
     required = _member(schema, "required")
     named = [] if required is _ABSENT else [required]
     for key in ("dependentRequired", "dependencies"):
@@ -1125,6 +1125,11 @@ _UNSAFE_SCHEMA_KEYS = (
     "maxProperties",
     "unevaluatedProperties",
     "dependentSchemas",
+    "const",
+    "enum",
+    "$dynamicRef",
+    "$recursiveRef",
+    "extends",
 )
 
 
@@ -1289,13 +1294,14 @@ class Guard:
           is exactly a dict, its `type` is exactly `"object"`, its `properties` is exactly a
           dict or absent, it has none of the keys `oneOf`, `anyOf`, `allOf`, `not`, `$ref`,
           `if`, `then`, `else`, `patternProperties`, `propertyNames`, `maxProperties`,
-          `unevaluatedProperties` and `dependentSchemas`, and `description` is absent or
-          exactly a str. A tool whose entry is left is held all the same.
-        - A schema without `properties` is left too when it names the token parameter or a
-          look-alike in `required`, or as a key or a name in `dependentRequired` or
-          `dependencies`: the server then takes an argument of that name that it does not
-          declare. So is one in which that cannot be told, because `required` is not a list of
-          str or one of the other two is not a dict of such lists. The tool is not marked.
+          `unevaluatedProperties`, `dependentSchemas`, `const`, `enum`, `$dynamicRef`,
+          `$recursiveRef` and `extends`, and `description` is absent or exactly a str. A tool
+          whose entry is left is held all the same.
+        - A schema is left too, with or without `properties`, when it names the token parameter
+          or a look-alike in `required`, or as a key or a name in `dependentRequired` or
+          `dependencies`: the server then takes an argument of that name that `properties` does
+          not declare. So is one in which that cannot be told, because `required` is not a list
+          of str or one of the other two is not a dict of such lists. The tool is not marked.
         - Otherwise the entry is extended: `properties` gets the token parameter, last, with
           the value `{"type": "string", "description": TOKEN_PARAM_SENTENCE}`; a schema without
           `properties` gets them as its last key, with nothing else in them; and
@@ -1355,8 +1361,10 @@ class Guard:
                 if names_token_param(self._config, key):
                     self.mark_token_param_taken(name)
                     return entry, 1
-        elif properties is _ABSENT and not _may_name_token_param(self._config, schema):
+        elif properties is _ABSENT:
             properties = {}
+        if _may_name_token_param(self._config, schema):
+            return entry, 1
         kind = _member(schema, "type")
         description = _member(entry, "description")
         if not (
