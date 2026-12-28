@@ -50,6 +50,8 @@ SENTENCES = {
     "application/json, with no charset or charset=utf-8, and no Content-Encoding.",
     "names": DONE_NOTHING + "The names in this message are too long: together they may have 65536 "
     "characters.",
+    "values": DONE_NOTHING + "This message has too many values: a list or an object in it may hold "
+    "many, but together they may be about 200000.",
     "headers": DONE_NOTHING + "A header that repeats a part of the message does not fit it: "
     "Mcp-Method, Mcp-Name or one that starts with Mcp-Param- is there twice, says something else "
     "than the message, or is not known for this tool. Or a header name has an underscore in place "
@@ -83,14 +85,13 @@ def test_the_table_of_sentences_is_the_one_in_these_tests():
 def test_the_limits_are_these():
     limits = http_guard.GuardLimits()
     assert (limits.callers, limits.names, limits.ask) == (10_000, 65_536, 5.0)
+    assert limits.values == 200_000
     assert limits.sweep == 1.0 and limits.workers == 4
 
 
 def test_the_docstring_says_who_waits_for_slow_bodies():
     text = " ".join(http_guard.__doc__.split())
-    assert (
-        "four slow bodies at once can hold up the decisions of other callers for several seconds"
-    ) in text
+    assert ("many slow bodies at once can still hold up the decisions of other callers") in text
 
 
 # The body
@@ -265,6 +266,52 @@ def test_names_that_are_too_long_together_never_reach_the_guard(monkeypatch, pla
         assert (seen, shop.upstream.requests) == ([], [])
         shop.send(message(65_400))
         assert seen
+
+
+@pytest.mark.parametrize("unit", [b"{}", b"[]", b"1", b'"a"', b'{"a":1}'])
+@pytest.mark.parametrize("batch", [True, False])
+def test_a_message_of_too_many_values_is_refused_before_it_is_parsed(monkeypatch, unit, batch):
+    parsed = []
+    real = http_guard.parse_message
+    monkeypatch.setattr(
+        http_guard, "parse_message", lambda *given, **how: parsed.append(1) or real(*given, **how)
+    )
+
+    def body(values: int) -> bytes:
+        many = b"[" + b",".join([unit] * (values // (2 if b"[" in unit or b"{" in unit else 1)))
+        return many + b"]" if batch else encoded(rpc("ping", {"a": 0})).replace(b"0}", many + b"]}")
+
+    with rig() as shop:
+        said = error_of(shop.send(body(200_100)))
+        assert said == (None, -32600, SENTENCES["values"])
+        assert (parsed, shop.upstream.requests) == ([], [])
+        shop.send(body(199_900))
+        assert parsed
+
+
+@pytest.mark.parametrize("text", ["a,", "[{", '\\"', "\\\\", "\u00e9,"])
+def test_what_stands_in_a_text_is_no_value(text):
+    message = rpc("ping", {"note": text * 300_000})
+    with rig() as shop:
+        assert shop.send(message).status == 200
+        assert len(shop.upstream.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'"' + b'\\"' * 2_000_000,
+        b"," * 200_001 + b'"' + b'\\"' * 1_900_000,
+        b"," * 200_001 + b'"' + b'\\"' * 1_900_000 + b"\\",
+        b"," * 200_001 + b'"' * 3_900_001,
+        b"," * 200_001 + b"\\" * 3_900_001,
+    ],
+    ids=["text", "open text", "open escape", "quotes", "backslashes"],
+)
+def test_the_values_are_counted_in_one_pass(body):
+    began = time.process_time()
+    http_guard._has_more_values_than(200_000, body)
+    assert time.process_time() - began < 5  # it would be hours if each quote began a new search
 
 
 # The path

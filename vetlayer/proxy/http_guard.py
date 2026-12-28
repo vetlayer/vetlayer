@@ -29,9 +29,10 @@ nobody waits for the message of another caller. Whatever either would hold or co
 **Turns.** Decisions run in threads, away from the event loop, and one at a time for each caller. A
 client that leaves while it waits for its turn gives it up; once the decision runs, the turn ends
 with the decision. There are four threads for all callers (`GuardLimits.workers`), and they share
-one interpreter. A body of 4 MiB that is made to be slow takes about two seconds alone, and eight
-when four come together. So four slow bodies at once can hold up the decisions of other callers for
-several seconds, and more of them for longer. Requests without a body do not wait.
+one interpreter. A message may have 200,000 values, and is refused before it is parsed when it has
+more: time goes with their number, and a body of 4 MiB with nothing but small ones took two seconds.
+Under that limit one takes up to about 0.2 seconds. So many slow bodies at once can still hold up
+the decisions of other callers. Requests without a body do not wait.
 
 **The two ways to ask.** With the token, the client gets the text of the stdio proxy. A client of
 the new protocol that declares forms gets `input_required` with a form. Its `requestState` is a
@@ -44,7 +45,7 @@ held, and put back. All that is kept has one bound for all callers together, and
 refused. The room is given back when the form ends, which it does with its proposal.
 
 A refused request spends the tokens and states of its caller that it carries, but for a body that
-nobody read, one with too many names, and a request that names two callers.
+nobody read, one with too many values or names, and a request that names two callers.
 
 **The tool list.** The answer to a `tools/list` is read whole before the client gets it, an event
 stream up to the event with that answer, and changed as `Guard.tool_list_answer` says; a client that
@@ -127,6 +128,8 @@ SENTENCES: Final = {
     "application/json, with no charset or charset=utf-8, and no Content-Encoding.",
     "names": _NOTHING + "The names in this message are too long: together they may have 65536 "
     "characters.",
+    "values": _NOTHING + "This message has too many values: a list or an object in it may hold "
+    "many, but together they may be about 200000.",
     "headers": _NOTHING + "A header that repeats a part of the message does not fit it: "
     "Mcp-Method, Mcp-Name or one that starts with Mcp-Param- is there twice, says something else "
     "than the message, or is not known for this tool. Or a header name has an underscore in place "
@@ -178,6 +181,7 @@ class GuardLimits:
 
     callers: int = 10_000
     names: int = 65_536  # of one message, in characters: the guard compares them one by one
+    values: int = 200_000  # of one message: many small ones cost far more time than a long text
     ask: float = 5.0  # for the server to say whether it accepts a caller
     sweep: float = 1.0  # between two looks for callers that can go
     list: int = 16 * 1024 * 1024  # bytes of an answer with a tool list
@@ -295,6 +299,21 @@ def _elements(message: object) -> list[dict[str, Any]]:
         elif type(item) is dict:
             found.append(item)
     return found
+
+
+# A text of JSON, or one that never ends. It matches at every quote it is tried at, and gives
+# nothing back, so a body is read once.
+_TEXT = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+(?:"|\\?\Z)', re.DOTALL)
+
+
+def _has_more_values_than(most: int, body: bytes) -> bool:
+    """Whether a body has more values than that, told without parsing it: each begins a list or an
+    object, or follows a comma, outside a text."""
+
+    def count(data: bytes) -> int:
+        return data.count(b",") + data.count(b"[") + data.count(b"{")
+
+    return count(body) > most and count(_TEXT.sub(b"", body)) > most
 
 
 def _names(message: object) -> int:
@@ -790,6 +809,8 @@ class HttpGuard:
     def _read(
         self, headers: Headers, body: bytes, who: _Who, caller: _Caller | None
     ) -> Forward | Reply | _Unasked:
+        if _has_more_values_than(self.limits.values, body):
+            return _error(None, INVALID_REQUEST, SENTENCES["values"])
         message = parse_message(body, line=False)
         if _names(message) > self.limits.names:
             return _error(None, INVALID_REQUEST, SENTENCES["names"])
