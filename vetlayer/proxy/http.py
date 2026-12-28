@@ -96,7 +96,7 @@ MAX_BODY_MB = 1024
 OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
-MAX_REFUSAL = MIB  # of the server's 401 or 403 to the guard's question
+MAX_REFUSAL = MIB  # of the server's 401, 403 or 404 to the guard's question
 
 _PREFIX = "vetlayer proxy: "
 
@@ -490,12 +490,12 @@ class _Relay:
 
     async def _ask(self, scope: Any, headers: Headers, body: bytes) -> tuple[int, Reply]:
         """Send the guard's own question to the server the way every request goes there. Returns
-        the server's status, and for a 401 or 403 what the client is to get."""
+        the server's status, and for a 401, 403 or 404 what the client can get."""
         async with httpx2.AsyncHTTPTransport(verify=self.tls) as transport:
             request = self._request({**scope, "headers": headers}, body)
             response = await transport.handle_async_request(request)
             status = response.status_code
-            if status not in (401, 403):
+            if status not in (401, 403, 404):
                 return status, Reply(status, [], b"")
             told = bytearray()
             async for part in response.stream:

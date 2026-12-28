@@ -510,6 +510,38 @@ def test_a_caller_the_server_refuses_gets_that_answer(status):
         assert len(shop.shop.questions) == 2 and shop.shop.ran == []
 
 
+@pytest.mark.parametrize("who", [None, RIDER])
+@pytest.mark.parametrize("message", [call(), call(_meta=FORMS)], ids=["token", "form"])
+def test_a_call_in_a_session_that_has_ended_gets_the_servers_404(who, message):
+    with rig() as shop:
+        shop.shop.question = reply("404 Not Found", JSON, "X-Bikeshop: 1", body=b'{"error":"zq"}')
+        for _ in range(2):  # nothing is remembered
+            answer = shop.send(message, SESSION, who=who)
+            assert (answer.status, answer.body) == (404, b'{"error":"zq"}')
+            assert answer.all("x-bikeshop") == ["1"]
+        assert len(shop.shop.questions) == 2 and shop.shop.ran == []
+        assert not shop.guard._callers and shop.secrets.made == []
+
+
+@pytest.mark.parametrize("headers", [[], ["Mcp-Session-Id:"]])
+def test_a_404_without_a_session_is_not_accepted(headers):
+    with rig() as shop:
+        shop.shop.question = reply("404 Not Found", JSON, body=b'{"error":"zq"}')
+        assert text_of(shop.send(call(), *headers)) == SENTENCES["not_accepted"]
+        assert text_of(shop.send(call(), *headers, who=None)) == SENTENCES["anonymous"]
+        assert not shop.guard._callers and shop.secrets.made == []
+
+
+def test_a_404_that_is_too_long_is_a_502():
+    with rig() as shop:
+        shop.shop.question = reply("404 Not Found", body=b"x" * (1024 * 1024))
+        assert shop.send(call(), who=SESSION).status == 404
+        shop.shop.question = reply("404 Not Found", body=b"x" * (1024 * 1024 + 1))
+        answer = shop.send(call(), who=SESSION)
+        assert (answer.status, answer.body) == (502, http.ANSWERS[502])
+        assert shop.shop.ran == []
+
+
 def test_a_refusal_of_the_server_that_is_too_long_is_a_502():
     with rig() as shop:
         shop.shop.question = reply("401 Unauthorized", body=b"x" * (1024 * 1024))

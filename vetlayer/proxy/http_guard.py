@@ -19,7 +19,8 @@ the key is made at start and neither leaves the memory. Each caller has a `Guard
 made when the first call is to be held, and only after the server has accepted the caller, which it
 is asked with the headers of that call: the only request the layer makes by itself. For a guarded
 call with neither value the server is asked too, because its 401 or 403 is what makes a client sign
-in; whatever else it says, the call is refused and nothing is kept.
+in; whatever else it says, the call is refused and nothing is kept. A 404 goes to the client when
+the call is in a session, so that it starts a new one.
 
 A message that is no guarded call goes to the caller's `Guard` when there is one, because presenting
 a token spends it. Else it goes to one that is made for this message alone and forgotten, so that
@@ -227,7 +228,7 @@ class Reply:
 
 
 # Sends a request to the server the way the relay does: the headers and the body, and back the
-# server's status and what the client is given for a 401 or 403.
+# server's status and what the client is given for a 401, 403 or 404.
 Ask = Callable[[Headers, bytes], Awaitable[tuple[int, Reply]]]
 
 
@@ -637,7 +638,8 @@ class HttpGuard:
             return refused
         if 200 <= status <= 299:
             return None
-        if status in (401, 403):
+        # In a session, a 404 says that it has ended, and the client starts a new one.
+        if status in (401, 403) or (status == 404 and any(_values(headers, _SESSION))):
             return answer
         return refused
 
