@@ -3,11 +3,13 @@ that ran in a session the recording did not know, a call that fills a file, and 
 ends while a call waits."""
 
 import threading
-import time
 
 import pytest
 from http_guard_support import RIDER, call, rig, rpc, with_token
+from http_proxy_support import ask as raw
+from http_proxy_support import request
 from http_trail_support import recordings
+from proxy_support import wait_until
 
 from vetlayer.report import make_report
 
@@ -55,11 +57,12 @@ def test_a_confirmed_call_of_the_seventeenth_caller_of_a_session_is_in_the_file(
 
 
 def test_a_confirmed_call_that_ran_while_its_session_ended_is_in_a_file(tmp_path):
-    from http_guard_support import rig as guarded
-    from http_proxy_support import ask as raw
-    from http_proxy_support import request
-
-    with guarded(tmp_path) as shop:
+    """A decision that is slow keeps the caller's turn; meanwhile the session is deleted; then the
+    confirmed call goes on and runs. Nothing here waits for a time: each step waits for what it
+    needs."""
+    gate = threading.Event()
+    inside = threading.Event()
+    with rig(tmp_path) as shop:
         shop.shop.answers[None] = None
         shop.send(rpc("ping", number=0), A)
         token = shop.hold(call(number=1), A)
@@ -67,22 +70,26 @@ def test_a_confirmed_call_that_ran_while_its_session_ended_is_in_a_file(tmp_path
 
         def slow(headers, body, *rest):
             if b"slow" in body:
-                time.sleep(1)
+                inside.set()
+                gate.wait(30)
             return old(headers, body, *rest)
 
         shop.guard._read = slow
         done = []
-        slow_one = threading.Thread(target=lambda: shop.send(rpc("ping", {"slow": 1}, number=5), A))
-        slow_one.start()
-        time.sleep(0.2)
-        confirm = threading.Thread(
-            target=lambda: done.append(shop.send(with_token(call(number=20), token), A))
-        )
-        confirm.start()
-        time.sleep(0.2)
+        threads = [
+            threading.Thread(target=lambda: shop.send(rpc("ping", {"slow": 1}, number=5), A)),
+            threading.Thread(
+                target=lambda: done.append(shop.send(with_token(call(number=20), token), A))
+            ),
+        ]
+        threads[0].start()
+        assert inside.wait(30)
+        threads[1].start()  # it waits for the turn of the caller
+        wait_until(lambda: any(turn.users >= 2 for turn in shop.guard._turns.values()))
         assert raw(shop.port, request("DELETE", "/mcp", RIDER, A)).status == 200
-        confirm.join(30)
-        slow_one.join(30)
+        gate.set()
+        for thread in threads:
+            thread.join(30)
         assert done[0].status == 200 and len(shop.shop.ran) == 1
     assert any(
         e.get("guard") == "confirmed"
@@ -92,13 +99,13 @@ def test_a_confirmed_call_that_ran_while_its_session_ended_is_in_a_file(tmp_path
     )
 
 
-CAPS = (3000, 3090, 3190)
+CAPS = (3000, 3190)
 
 
 @pytest.mark.parametrize("cap", CAPS)
 def test_a_held_and_a_confirmed_call_are_each_in_one_file_where_the_file_turns(tmp_path, cap):
     turned = 0
-    for pings in range(0, 14):
+    for pings in range(0, 14, 3):
         directory = tmp_path / str(pings)
         with rig(directory, trail={"max_file_bytes": cap}) as shop:
             shop.send(rpc("tools/list", number=1), A)

@@ -9,7 +9,7 @@ import threading
 from contextlib import contextmanager
 
 import pytest
-from http_trail_support import answer, desk, message, told
+from http_trail_support import Sync, answer, desk, message, told
 
 HELD = json.dumps(
     {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "zq-proposal"}]}}
@@ -275,15 +275,29 @@ WORDS = {
 }
 
 
-def sweep(tmp_path, word: str, then=None):
+def sweep(tmp_path, monkeypatch, word: str, then=None):
     """The recordings of one script, for each cap of a file: the file turns at each event of it
-    for some cap."""
+    for some cap. The worker is the caller and the files are in memory, so it takes a moment."""
     act, guard = WORDS[word]
     for cap in CAPS:
-        with desk(tmp_path / str(cap), {"max_file_bytes": cap}, guard=guard) as at:
-            _turn(at, then or act)
-            at.trail.close()
-            yield cap, at.files()
+        at = Sync(tmp_path, monkeypatch, guard=guard, options={"max_file_bytes": cap})
+        _turn(at, then or act)
+        yield cap, at.close()
+
+
+def fillers(tmp_path, monkeypatch, word: str, then=None) -> set[tuple]:
+    """The events of the script that fill a file for some cap, found by comparing each run with
+    one that has room for all."""
+    act, guard = WORDS[word]
+    whole = Sync(tmp_path, monkeypatch, guard=guard, options={"max_file_bytes": 2**20})
+    _turn(whole, then or act)
+    every = events_of(whole.close())
+    found = set()
+    for _cap, files in sweep(tmp_path, monkeypatch, word, then):
+        if len(files) > 1:
+            first = every[len(events_of(files[:1]))]
+            found.add((first["kind"], first["from"], first["id"]))
+    return found
 
 
 def events_of(files: list[list[dict]]) -> list[dict]:
@@ -291,9 +305,9 @@ def events_of(files: list[list[dict]]) -> list[dict]:
 
 
 @pytest.mark.parametrize("word", WORDS)
-def test_each_event_is_in_one_file_whatever_event_fills_the_file(tmp_path, word):
+def test_each_event_is_in_one_file_whatever_event_fills_the_file(tmp_path, monkeypatch, word):
     turned = 0
-    for cap, files in sweep(tmp_path, word):
+    for cap, files in sweep(tmp_path, monkeypatch, word):
         every = [(e["kind"], e["from"], e["id"]) for e in events_of(files)]
         assert len(every) == len(set(every)), (cap, every)
         # A single message of the client is somewhere, and its answer is with it, or lost.
@@ -310,9 +324,22 @@ def test_each_event_is_in_one_file_whatever_event_fills_the_file(tmp_path, word)
 
 
 @pytest.mark.parametrize("word", WORDS)
-def test_a_call_that_fills_a_file_is_the_first_of_the_next_with_its_answer(tmp_path, word):
+def test_the_sweep_makes_each_event_of_the_call_the_one_that_fills_a_file(
+    tmp_path, monkeypatch, word
+):
+    """So that a change of sizes cannot make the other tests of the sweep empty."""
+    found = fillers(tmp_path, monkeypatch, word)
+    assert ("request", "client", 1) in found
+    assert any(kind == "response" and number == 1 for kind, _, number in found), found
+    assert ("request", "client", 9) in found
+
+
+@pytest.mark.parametrize("word", WORDS)
+def test_a_call_that_fills_a_file_is_the_first_of_the_next_with_its_answer(
+    tmp_path, monkeypatch, word
+):
     found = 0
-    for _cap, files in sweep(tmp_path, word):
+    for _cap, files in sweep(tmp_path, monkeypatch, word):
         if len(files) < 2:
             continue
         before, after = events_of(files[:1]), events_of(files[1:])
@@ -342,9 +369,9 @@ def test_a_call_that_does_not_fit_in_an_empty_file_either_is_lost_and_is_in_no_s
         assert len(every) == len(set(every)), (cap, every)
 
 
-def test_a_batch_that_fills_a_file_is_not_told_again(tmp_path):
+def test_a_batch_that_fills_a_file_is_not_told_again(tmp_path, monkeypatch):
     batch = json.dumps([json.loads(message(1 + n)) for n in range(3)]).encode()
-    for cap, files in sweep(tmp_path, "plain", then=lambda at: at.ask(batch, **OPEN)):
+    for cap, files in sweep(tmp_path, monkeypatch, "plain", then=lambda at: at.ask(batch, **OPEN)):
         every = [
             (e["kind"], e["id"])
             for e in events_of(files)
@@ -353,9 +380,9 @@ def test_a_batch_that_fills_a_file_is_not_told_again(tmp_path):
         assert len(every) == len(set(every)), (cap, every)
 
 
-def test_an_answer_of_the_server_that_fills_a_file_stays_lost(tmp_path):
+def test_an_answer_of_the_server_that_fills_a_file_stays_lost(tmp_path, monkeypatch):
     for cap, files in sweep(
-        tmp_path, "plain", then=lambda at: at.ask(message(1), answer(1), **OPEN)
+        tmp_path, monkeypatch, "plain", then=lambda at: at.ask(message(1), answer(1), **OPEN)
     ):
         every = [(e["kind"], e["from"], e["id"]) for e in events_of(files)]
         assert len(every) == len(set(every)), (cap, every)
