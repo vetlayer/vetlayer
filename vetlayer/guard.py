@@ -37,13 +37,19 @@ flag, option or setting turns a check off. The rows, in order:
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
    have) is dropped, cause `unreadable`. No id is read out of such a line, and no token.
    `BLANK` is forwarded.
-2. A bare JSON scalar is forwarded.
+2. A value at the top that is neither a dict nor a list (a JSON string, number, bool or null)
+   is refused, cause `not_a_message`; it has no id, so the line is dropped. The wider spending
+   step of row 4 runs on it first.
 3. A batch (a `list`): first the spending step of row 4 runs for every element at the top of
-   the batch. Then the batch is dropped, cause `unreadable`, when any element, at any depth of
-   nested lists, is a dict with a look-alike of a top-level key or a `method` that is or looks
-   like `tools/call`, or a dict whose `method` is of a type JSON does not have, or is a value
-   no parser produces (a type JSON does not have, a list met twice). Any other batch is
-   forwarded. A batch is never answered and never rewritten.
+   the batch. Then the batch is dropped, in this order: cause `unsafe_key` when it has a key
+   that changes objects (see "Clear messages" below) at any depth; cause `unreadable` when any
+   element, at any depth of nested lists, is a dict with a look-alike of a top-level key or a
+   `method` that is or looks like `tools/call`, or a dict whose `method` is of a type JSON does
+   not have, or is a value no parser produces (a type JSON does not have, a list met twice);
+   cause `not_a_message` when it is empty or any element at its top is not a message (see
+   `is_message`). The wider spending step of row 4 runs before the `unsafe_key` and
+   `not_a_message` drops. Any other batch, one of requests without `tools/call`, notifications
+   and answers, is forwarded. A batch is never answered and never rewritten.
 4. The spending step. A token is spent by any message that presents it, whatever the message
    is and whatever becomes of it: accepted, refused, dropped or forwarded. Only a fault of the
    guard itself, before this row or in it, can leave one unspent (see below). A message presents
@@ -56,12 +62,22 @@ flag, option or setting turns a check off. The rows, in order:
    message of another method, and by a message at the top of a batch. A token anywhere else
    in a message is not presented: deeper inside an argument, outside `arguments`, in a batch
    inside a batch.
-5. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
-   being it is refused, cause `lookalike`.
+
+   The wider spending step. A line refused with cause `not_a_message` or `unsafe_key` may be
+   read by a server as a message the guard did not see, a confirming call among them, so every
+   outstanding proposal whose token is exactly a str anywhere in it is spent too: a key or a
+   value at any depth of dicts and lists. When the line is a JSON string, what that string reads
+   as JSON (`parse_message`) is searched the same way, and so on while that is a string again.
+5. A dict with a key that changes objects at any depth (see "Clear messages" below) is
+   refused, cause `unsafe_key`, after the wider spending step of row 4. A dict with a top-level
+   key that looks like `jsonrpc`, `id`, `method` or `params` without being it is refused, cause
+   `lookalike`.
 6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`,
-   and so is a `method` of a type JSON does not have. A message with any other `method`, or
-   with none, is forwarded: the guard decides `tools/call` and nothing else, so responses,
-   notifications and every other request pass.
+   and so is a `method` of a type JSON does not have. A dict that is not a message (see
+   `is_message`) is refused, cause `not_a_message`, after the wider spending step of row 4: a
+   `method` that is not a str, or no `method` and not an answer. A message with a `method`
+   other than `tools/call`, and an answer, are forwarded: the guard decides the calls of
+   `tools/call`, and every other request, every notification and every answer passes.
 7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
@@ -179,6 +195,36 @@ the token parameter, so a token that stands under it is spent. The cost of the f
 message of any method, a response included, with a top-level key outside printable ASCII is refused,
 or dropped when it has no `method` or no readable id or stands in a batch.
 
+Clear messages
+==============
+
+A server may read a line differently from the guard, and see a call where the guard saw none. So
+the guard passes on only what is clearly a message, and nothing with a key that changes objects.
+
+A message is a request or a notification, with a `method` that is exactly a str, or an answer,
+with no `method`, an `id` (null too) and exactly one of `result` and `error` (`is_message`).
+Anything else is refused, cause `not_a_message`: a `method` that is a list, a dict, a number, a
+bool or null, which a server may still use to find a handler (in JavaScript `handlers[["tools/
+call"]]` is the handler of `tools/call`); an object with neither a `method` nor the form of an
+answer; and a line that is a JSON string, number, bool or null, which a server that decodes a
+string a second time may read as a call. In a batch, an empty one, or an element that is not a
+message, is the same.
+
+A key that changes objects is one that some servers read not as a name but as a change to the
+object it is in (`changes_objects`): `__proto__` (a JavaScript object's prototype, where a
+`method` can hide from the guard and still be found by the server), `<<` (a YAML merge key),
+`json_class` (an object of that class, to some Ruby readers), and `constructor` holding an object
+with `prototype` in it. Such a key at any depth of objects and lists, in a request, a
+notification, an answer or a batch, is refused, cause `unsafe_key`. A key that only holds one of
+these names as a part, such as `x__proto__`, a key in another case, and a value that is one of
+them, are names like any other.
+
+A refusal of either cause is answered only when the message has a readable id and a `method`
+that is a str; the five lines a server may read as a call without being asked (a call under
+`__proto__`, under `constructor.prototype`, in a JSON string, under a `method` that is a list,
+and an object with an id and no other part of a message) have no `method` that is a str, so
+each is dropped.
+
 What bounds the time of a decision is the length of the line: the work grows in proportion to
 it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
 names that run through all of Unicode, took about ten seconds of CPU. A caller that serves one
@@ -290,7 +336,8 @@ What the guard does not do
 - It cannot make an agent ask its user. A client can confirm by itself; what the guard gives is
   two calls, a proposal to show, and a token that ties them.
 - It guards names. A tool that is not on the list passes, whatever it does.
-- It decides only `tools/call`. Every other method is relayed.
+- It decides the calls of `tools/call` alone. Every other request, every notification and every
+  answer is relayed, when it is clearly a message and has no key that changes objects.
 - It reads a line as `parse_message` does and takes a look-alike to be what `fold_shown` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
@@ -346,7 +393,9 @@ __all__ = [
     "Guard",
     "GuardConfig",
     "cannot_be_shown",
+    "changes_objects",
     "fold_shown",
+    "is_message",
     "is_template",
     "looks_like",
     "names_token_param",
@@ -363,6 +412,8 @@ CAUSES = (
     "other_arguments",
     "lookalike",
     "unreadable",
+    "not_a_message",
+    "unsafe_key",
     "cap",
     "token_param_taken",
     "internal",
@@ -409,6 +460,16 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
             "Send it again with params as an object, name as a string and arguments as an object."
+        ),
+        "not_a_message": (
+            "Nothing was done. VetLayer passes on only what is clearly a request or a "
+            "notification, which has a method that is a string, or an answer, which has an id "
+            "and either a result or an error. Send the message again in that form."
+        ),
+        "unsafe_key": (
+            "Nothing was done. This message has a key that some servers do not read as a name "
+            "but as a change to the object it is in: __proto__, <<, json_class, or constructor "
+            "with a prototype in it. Send it without that key."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -600,6 +661,52 @@ def _member(mapping: object, key: str) -> Any:
 def _readable_id(message: object) -> bool:
     """True when `message` is exactly a dict with an id that pairing accepts."""
     return id_kind(_member(message, "id")) is not None
+
+
+def is_message(item: object) -> bool:
+    """True when `item` is clearly a message: exactly a dict that is a request or a
+    notification, whose `method` is exactly a str, or an answer, which has no `method`, has an
+    `id` (null too) and has exactly one of `result` and `error`. Only the presence of the keys
+    and the type of `method` are read, nothing inside them."""
+    if type(item) is not dict:
+        return False
+    if "method" in item:
+        return type(item["method"]) is str
+    return "id" in item and ("result" in item) != ("error" in item)
+
+
+_CHANGING_KEYS = frozenset({"__proto__", "<<", "json_class"})
+_CONTAINERS = (dict, list)
+
+
+def changes_objects(value: object) -> bool:
+    """True when some object in `value`, at any depth of objects and lists, has a key that
+    some servers read as a change to that object rather than as a name: `__proto__`, `<<` or
+    `json_class`, or `constructor` whose value is an object with the key `prototype`.
+
+    A key is matched exactly; one that holds such a name as a part, or in another case, is a
+    name. Values are judged by their exact type, as everywhere in the guard: an object is
+    exactly a dict and a list exactly a list, as a parser makes them. Each is read once, so a
+    value that holds itself ends. The work is iterative and grows with the size of `value`.
+    """
+    stack = [value]
+    seen: set[int] = set()
+    while stack:
+        item = stack.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if type(item) is dict:
+            for key, inner in item.items():
+                if key in _CHANGING_KEYS:
+                    return True
+                if key == "constructor" and type(inner) is dict and "prototype" in inner:
+                    return True
+                if type(inner) in _CONTAINERS:
+                    stack.append(inner)
+        elif type(item) is list:
+            stack.extend(inner for inner in item if type(inner) in _CONTAINERS)
+    return False
 
 
 def _scan(template: str) -> tuple[tuple[bool, str], ...]:
@@ -1412,22 +1519,35 @@ class Guard:
             return self._check_exception_refuses(message)
 
     def _decide(self, message: object) -> Decision:
+        """The rows of the decision, in the order the module's docstring gives them."""
         if not self._check_ambiguous_line(message):
             return self._drop("unreadable")
+        if message is BLANK:
+            return _FORWARD
         if type(message) is list:
             for item in message:
                 self._spend_presented(item)
+            if not self._check_unsafe_keys(message):
+                return self._refuse_unclear("unsafe_key", message)
             if not self._check_batch(message):
                 return self._drop("unreadable")
+            if not self._check_message(message):
+                return self._refuse_unclear("not_a_message", message)
             return _FORWARD
         if type(message) is not dict:
+            if not self._check_message(message):
+                return self._refuse_unclear("not_a_message", message)
             return _FORWARD
         presented = self._spend_presented(message)
+        if not self._check_unsafe_keys(message):
+            return self._refuse_unclear("unsafe_key", message)
         if not self._check_lookalike_message_key(message):
             return self._refuse("lookalike", message)
         method = _member(message, "method")
         if not self._check_lookalike_method(method):
             return self._refuse("lookalike", message)
+        if not self._check_message(message):
+            return self._refuse_unclear("not_a_message", message)
         if not (type(method) is str and method == _CALL):
             return _FORWARD
         params = _member(message, "params")
@@ -1479,6 +1599,36 @@ class Guard:
                         self._check_single_use(entry)
                         spent[value] = entry
         return spent
+
+    def _spend_anywhere(self, message: object) -> None:
+        """The wider spending step, for a line refused with cause `not_a_message` or
+        `unsafe_key`: every outstanding proposal whose token is exactly a str anywhere in
+        `message`, a key or a value at any depth of dicts and lists, is spent. When `message` is
+        a str, what it reads as JSON is searched too, and so on while that is a str again; each
+        such read is shorter than the string it came from."""
+        lengths = {len(entry.token) for entry in self._outstanding.values()}
+        values = [message]
+        while type(message) is str:
+            message = parse_message(message.encode("utf-8", "surrogatepass"))
+            values.append(message)
+        stack = values
+        seen: set[int] = set()
+        while stack and lengths:
+            item = stack.pop()
+            if type(item) is str:
+                if len(item) in lengths:
+                    entry = self._find(item)
+                    if entry is not None:
+                        self._check_single_use(entry)
+                        lengths = {len(entry.token) for entry in self._outstanding.values()}
+            elif type(item) in _CONTAINERS and id(item) not in seen:
+                seen.add(id(item))
+                if type(item) is dict:
+                    for key, inner in item.items():
+                        stack.append(key)
+                        stack.append(inner)
+                else:
+                    stack.extend(item)
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, an argument name out of a message, looks like a name whose fold is
@@ -1701,6 +1851,18 @@ class Guard:
                     return False
         return True
 
+    def _check_unsafe_keys(self, message: object) -> bool:
+        """No object in the message or the batch, at any depth, has a key that changes objects
+        (`changes_objects`)."""
+        return not changes_objects(message)
+
+    def _check_message(self, message: object) -> bool:
+        """The value is clearly a message (`is_message`), or a batch that is not empty and of
+        which every element at the top is one. A value of any other type is neither."""
+        if type(message) is list:
+            return bool(message) and all(is_message(item) for item in message)
+        return is_message(message)
+
     def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
         """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
         return not self._twin_key(
@@ -1864,13 +2026,20 @@ class Guard:
     def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
         """The refusal for `cause`: answered when the message has a readable id and a `method`
         that is a str, else dropped. The answer is a tool result when the `method` is exactly
-        `tools/call`, else a JSON-RPC error."""
+        `tools/call`, else a JSON-RPC error. A line refused with cause `not_a_message` has no
+        `method` that is a str, so it is always dropped."""
         method = _member(message, "method")
         if _readable_id(message) and type(method) is str:
             form = _result if method == _CALL else _error
             answer = form(_member(message, "id"), REFUSALS[cause])
             return Decision("answer", answer, "refused", cause, tool, serialize(answer))
         return self._drop(cause, tool)
+
+    def _refuse_unclear(self, cause: str, message: object) -> Decision:
+        """The refusal of a line for its form or a key that changes objects, after the wider
+        spending step."""
+        self._spend_anywhere(message)
+        return self._refuse(cause, message)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:
         self._dropped += 1

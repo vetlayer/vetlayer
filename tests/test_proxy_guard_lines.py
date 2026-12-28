@@ -63,13 +63,12 @@ FORWARDED_AS_SENT = {
     "an empty line": b"\n",
     "a line of a carriage return": b"\r\n",
     "a line of white space": b" \t \n",
-    "a bare number": b"7\n",
-    "a bare string": b'"tools/call"\n',
-    "null": b"null\n",
-    "a batch without a call": b'[{"jsonrpc":"2.0","id":10,"method":"ping"}, 7, []]\n',
+    "a batch without a call": (
+        b'[{"jsonrpc":"2.0","id":10,"method":"ping"}, '
+        b'{"jsonrpc":"2.0","method":"notifications/initialized"}]\n'
+    ),
     "a response of the client": b'{"jsonrpc":"2.0","id":11,"result":{"roots":[]}}\n',
     "a notification": b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n',
-    "an object that is no message": b'{"name":"delete_ticket","arguments":{}}\n',
     "a long line": b'{"jsonrpc":"2.0","id":12,"method":"ping","params":{"pad":"'
     + b"p" * 1_000_000
     + b'"}}\n',

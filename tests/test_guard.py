@@ -236,7 +236,7 @@ def test_the_name_is_spelled_as_the_product_spells_it():
     assert "Vet" + "layer" not in source
 
 
-def test_the_causes_are_the_fixed_ten():
+def test_the_causes_are_the_fixed_twelve():
     assert CAUSES == (
         "expired",
         "used",
@@ -245,6 +245,8 @@ def test_the_causes_are_the_fixed_ten():
         "other_arguments",
         "lookalike",
         "unreadable",
+        "not_a_message",
+        "unsafe_key",
         "cap",
         "token_param_taken",
         "internal",
@@ -252,7 +254,7 @@ def test_the_causes_are_the_fixed_ten():
     assert tuple(REFUSALS) == CAUSES
 
 
-def test_the_ten_refusals_are_these_sentences():
+def test_the_twelve_refusals_are_these_sentences():
     assert dict(REFUSALS) == {
         "expired": (
             "Nothing was done. The confirmation token is too old and is now spent. "
@@ -294,6 +296,16 @@ def test_the_ten_refusals_are_these_sentences():
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
             "Send it again with params as an object, name as a string and arguments as an object."
+        ),
+        "not_a_message": (
+            "Nothing was done. VetLayer passes on only what is clearly a request or a "
+            "notification, which has a method that is a string, or an answer, which has an id "
+            "and either a result or an error. Send the message again in that form."
+        ),
+        "unsafe_key": (
+            "Nothing was done. This message has a key that some servers do not read as a name "
+            "but as a change to the object it is in: __proto__, <<, json_class, or constructor "
+            "with a prototype in it. Send it without that key."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -669,8 +681,10 @@ def test_every_kind_of_ambiguous_line_is_dropped(line):
 
 
 @pytest.mark.parametrize("value", [5, 0, -1.5, "tools/call", "", True, False, None])
-def test_a_bare_json_scalar_is_forwarded(value):
-    assert_forwarded(make().decide(value))
+def test_a_bare_json_scalar_is_dropped(value):
+    made = make()
+    assert_dropped(made.decide(value), "not_a_message")
+    assert made.dropped == 1
 
 
 @pytest.mark.parametrize(
@@ -702,11 +716,8 @@ RESULT = {"jsonrpc": "2.0", "id": 3, "result": {}}
 @pytest.mark.parametrize(
     "batch",
     [
-        [],
         [PING],
         [PING, RESULT, {"jsonrpc": "2.0", "method": "notifications/initialized"}],
-        [[PING], [[RESULT]], 5, "tools/call", None, True, 1.5],
-        [{"jsonrpc": "2.0", "id": 1, "method": ["tools/call"]}],
         [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}],
         [{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"method": "tools/call"}}],
     ],
@@ -715,6 +726,20 @@ def test_a_batch_without_a_call_is_forwarded(batch):
     made = make()
     assert_forwarded(made.decide(batch))
     assert made.dropped == 0
+
+
+@pytest.mark.parametrize(
+    "batch",
+    [
+        [],
+        [[PING], [[RESULT]], 5, "tools/call", None, True, 1.5],
+        [{"jsonrpc": "2.0", "id": 1, "method": ["tools/call"]}],
+    ],
+)
+def test_a_batch_that_is_empty_or_holds_what_is_not_a_message_is_dropped(batch):
+    made = make()
+    assert_dropped(made.decide(batch), "not_a_message")
+    assert made.dropped == 1
 
 
 @pytest.mark.parametrize(
@@ -862,8 +887,10 @@ def test_any_other_method_is_forwarded(method):
 
 
 @pytest.mark.parametrize("method", [5, 1.5, None, True, ["tools/call"], {"tools/call": 1}])
-def test_a_method_that_is_not_a_string_is_forwarded(method):
-    assert_forwarded(make().decide({"jsonrpc": "2.0", "id": 1, "method": method}))
+def test_a_method_that_is_not_a_string_is_dropped(method):
+    made = make()
+    assert_dropped(made.decide({"jsonrpc": "2.0", "id": 1, "method": method}), "not_a_message")
+    assert made.dropped == 1
 
 
 def test_a_response_and_a_notification_are_forwarded():
@@ -871,7 +898,7 @@ def test_a_response_and_a_notification_are_forwarded():
     assert_forwarded(made.decide({"jsonrpc": "2.0", "id": 1, "result": {"content": []}}))
     assert_forwarded(made.decide({"jsonrpc": "2.0", "id": 1, "error": {"code": 1}}))
     assert_forwarded(made.decide({"jsonrpc": "2.0", "method": "notifications/cancelled"}))
-    assert_forwarded(made.decide({}))
+    assert_dropped(made.decide({}), "not_a_message")
 
 
 @pytest.mark.parametrize("method", [StrSub("tools/call"), StrSub("ping"), object(), (1,), b"x"])
@@ -2482,7 +2509,7 @@ PRESENTING = {
         "lookalike",
     ),
     "another method": (_with("method", "ping"), "forward"),
-    "no method": (_without("method"), "forward"),
+    "no method": (_without("method"), "drop:not_a_message"),
     "a name in a list": (_named(["delete_ticket"]), "unreadable"),
     "no name": (_without("name", True), "unreadable"),
     "no readable id": (_with("id", None), "drop:unreadable"),
@@ -2752,6 +2779,10 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     unreadable = marked("delete_ticket", MARKS["token"])
     unreadable["params"]["name"] = [MARKS["name"]]
     check(unreadable, "unreadable")
+    check({**marked("delete_ticket", MARKS["token"]), "__proto__": MARKS["top"]}, "unsafe_key")
+    not_a_message = {**marked("delete_ticket", MARKS["token"]), "method": [MARKS["top"]]}
+    assert_dropped(made.decide(not_a_message), "not_a_message")
+    seen.add("not_a_message")
     hold(made, "post_tickets", {MARKS["key"]: MARKS["value"]})
     made.mark_token_param_taken("post_tickets")
     check(marked("post_tickets", tokens.token(3)), "token_param_taken")
@@ -3591,8 +3622,9 @@ def test_a_list_that_holds_itself_is_dropped_and_does_not_hang_the_guard():
 
 def test_a_very_deep_batch_is_read_without_recursion():
     made = make()
-    assert_forwarded(made.decide(nested(200_000, 5)))
+    assert_dropped(made.decide(nested(200_000, 5)), "not_a_message")
     assert_dropped(made.decide(nested(200_000, call("get_tickets"))), "unreadable")
+    assert_dropped(made.decide(nested(200_000, {"__proto__": 1})), "unsafe_key")
 
 
 @pytest.mark.usefixtures("ends")
@@ -3784,7 +3816,8 @@ def test_decide_never_raises_and_never_forwards_what_it_cannot_read(name):
 
 # The answer as a client of each protocol version reads it
 
-ANSWERS = ("held", *CAUSES)
+# `not_a_message` is never answered: a message with a `method` that is a str is a message.
+ANSWERS = ("held", *(cause for cause in CAUSES if cause != "not_a_message"))
 RESULT_KEYS = ["content", "isError", "resultType"]
 
 
@@ -3802,6 +3835,7 @@ def every_answer() -> dict[str, Decision]:
     found["other_tool"] = made.decide(confirming("put_ticket_by_id", ARGS, tokens.token(1)))
     found["lookalike"] = made.decide(call("Delete_Ticket", ARGS))
     found["unreadable"] = made.decide(call("delete_ticket", [7]))
+    found["unsafe_key"] = made.decide(call("delete_ticket", {**ARGS, "x": {"__proto__": {}}}))
     made.mark_token_param_taken("post_tickets")
     found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tire"}))
 
@@ -3824,7 +3858,7 @@ def every_answer() -> dict[str, Decision]:
 def test_every_answer_of_the_guard_is_here_once_and_is_what_its_name_says():
     found = every_answer()
     assert sorted(found) == sorted(ANSWERS)
-    assert len(ANSWERS) == 11
+    assert len(ANSWERS) == 12
     for name, decision in found.items():
         assert decision.kind == "answer", name
         assert decision.guard == ("held" if name == "held" else "refused"), name
@@ -4138,7 +4172,7 @@ LONG_PLACES = {
         "forward",
     ),
     "a method in a batch": (
-        lambda long: [5, [{"jsonrpc": "2.0", "id": 1, "method": long}]],
+        lambda long: [PING, {"jsonrpc": "2.0", "id": 1, "method": long}],
         "drop:unreadable",
         "forward",
     ),

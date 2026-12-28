@@ -68,10 +68,15 @@ def spends_nothing(self: Guard, entry: object) -> None:
 @dataclass(frozen=True)
 class Row:
     """One check: what stands in for it when it is off, and what catches that. `caught_by`
-    pairs a scenario with the rule of the checker that must report."""
+    pairs a scenario with the rule of the checker that must report.
+
+    `also_off` names checks that back this one up for every line it refuses, so that the line
+    is refused all the same, by another cause, when this check alone is off. They are switched
+    off with it; the unit tests of the guard hold the cause this check gives by itself."""
 
     caught_by: tuple[tuple[str, str], ...]
     off: Callable[..., object] = passes
+    also_off: tuple[str, ...] = ()
 
 
 TABLE: dict[str, Row] = {
@@ -84,6 +89,23 @@ TABLE: dict[str, Row] = {
             ("a repeated key", "guarded-unproven"),
             ("a line over the cap", "oversize"),
             ("a line over the cap", "guarded-unproven"),
+        ),
+        also_off=("message",),
+    ),
+    "unsafe_keys": Row(
+        (
+            ("a call under __proto__ of an answer", "changes-objects"),
+            ("a call under constructor.prototype of a notification", "changes-objects"),
+            ("a call under << of an answer", "changes-objects"),
+            ("a key that changes objects in a request", "changes-objects"),
+        )
+    ),
+    "message": Row(
+        (
+            ("a call in a JSON string", "not-a-message"),
+            ("a call under a method in a list", "not-a-message"),
+            ("an id and no more of a message", "not-a-message"),
+            ("a batch that is empty or holds a number", "not-a-message"),
         )
     ),
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
@@ -340,8 +362,10 @@ NO_SEED_CATCHES = (PassesNamesThatFoldToNothing,)
 
 
 def without(name: str) -> type[Guard]:
-    """A guard with one check switched off."""
-    return type("GuardWithout_" + name, (Guard,), {"_check_" + name: TABLE[name].off})
+    """A guard with one check switched off, and the checks that back it up."""
+    row = TABLE[name]
+    methods = {"_check_" + other: passes for other in row.also_off}
+    return type("GuardWithout_" + name, (Guard,), {**methods, "_check_" + name: row.off})
 
 
 def rules(problems: list[str]) -> set[str]:
@@ -475,7 +499,8 @@ def test_a_mutant_changes_one_method_and_nothing_else():
     for name in TABLE:
         mutant = without(name)
         own = {key for key in vars(mutant) if not (key.startswith("__") and key.endswith("__"))}
-        assert own == {"_check_" + name}
+        assert own == {"_check_" + check for check in (name, *TABLE[name].also_off)}
+        assert set(TABLE[name].also_off) <= set(TABLE) - {name}
         assert mutant.__bases__ == (Guard,)
 
 
