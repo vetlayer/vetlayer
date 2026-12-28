@@ -28,8 +28,10 @@ the key is made at start and neither leaves the memory. Each caller has a `Guard
 made when the first call is to be held, and only after the server has accepted the caller, which it
 is asked with the headers of that call: the only request the layer makes by itself. For a guarded
 call with neither value the server is asked too, because its 401 or 403 is what makes a client sign
-in; whatever else it says, the call is refused and nothing is kept. A 404 goes to the client when
-the call is in a session, so that it starts a new one.
+in; whatever else it says, the call is refused and nothing is kept. With `allow_anonymous` all such
+callers are one: each can confirm what another was asked, and one that has many calls held pushes
+out the proposals of the others. A 404 goes to the client when the call is in a session, so that it
+starts a new one.
 
 A message that is no guarded call goes to the caller's `Guard` when there is one, because presenting
 a token spends it. Else it goes to one that is made for this message alone and forgotten, so that
@@ -48,11 +50,13 @@ body do not wait.
 the new protocol that declares forms gets `input_required` with a form. Its `requestState` is a
 secret of its own that is no token, and the guard's token stays here. The state is spent by the
 first request of its caller that carries it, whatever that request is; only a clear yes puts the
-guard's token into the call, and then `Guard.decide` decides as always. The server never gets a
-state or an answer that belongs to the layer. What the server had asked for itself, its own
-`requestState` and `inputResponses`, is shown and bound by the guard, kept here while the call is
-held, and put back. All that is kept has one bound for all callers together, and a call over it is
-refused. The room is given back when the form ends, which it does with its proposal.
+guard's token into the call, and then `Guard.decide` decides as always. A state that is a
+value of `params` or of the arguments, and an answer in `inputResponses`, never reach the server. A
+client that writes its state anywhere else, such as inside `_meta`, sends it to the server itself,
+and it is not spent; it opens nothing for anybody but that caller. What the server had asked for
+itself, its own `requestState` and `inputResponses`, is shown and bound by the guard, kept here
+while the call is held, and put back. All that is kept has one bound for all callers together, and a
+call over it is refused. The room is given back when the form ends, which it does with its proposal.
 
 A refused request spends the tokens and states of its caller that it carries, but for a body that
 nobody read, one with too many values or names, and a request that names two callers.
