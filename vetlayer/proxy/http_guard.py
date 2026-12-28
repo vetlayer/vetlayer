@@ -67,6 +67,20 @@ tool has. A guarded call may have only headers the tool declares, with the value
 When its list was not seen here, it may have none: a client of the SDK then lists the tools again
 and repeats the call.
 
+**What the recording is told.** A `Forward` or a `Reply` has a `Verdict`: the word, `held`,
+`confirmed` or `refused`, and the cause of a refusal. The causes are those of the guard. The layer's
+own sentences give `unreadable` for those about how a request is read, `caller` for those about who
+is asking, `declined` for a form that was not agreed to, and `unknown_token` or `expired` for a
+state. `misplaced`, `full` and `kept` have none, and a fault gives `internal`. A request that the
+server refused when it was asked about it has no word, only the status of the server.
+
+The verdict also says whether the server has accepted this caller in this session. It has when the
+server was asked with the headers of this very request and said 2xx, or when the caller is known
+here and the request names no session, or the session is what the caller is known by. A known
+caller that names another session is not accepted by that. So a request that is refused before
+the server was asked, for a caller nobody knows, is not recorded. The verdict has no header, no
+hash of a caller and no text of a proposal. The relay tells the recording before it answers.
+
 Everything said here is one of `SENTENCES` or of the guard's own.
 """
 

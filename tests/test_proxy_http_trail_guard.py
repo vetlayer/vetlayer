@@ -7,6 +7,7 @@ import pytest
 from http_trail_support import answer, desk, message, ping, pong, told
 
 from vetlayer import record
+from vetlayer.proxy import http_trail
 from vetlayer.record import Recorder
 
 CALL = message(1, "tools/call", name="delete_ticket", arguments={"ticket_id": 7})
@@ -442,3 +443,16 @@ def test_a_recorder_that_raises_costs_the_trail_nothing_it_cannot_bear(tmp_path,
         at.decide(call(2), "confirmed", accepted=True, **OPEN)
         at.settle()
         assert at.trail.failures >= 2
+
+
+def test_the_docstring_says_what_is_recorded_of_the_guard_and_the_one_exception():
+    from vetlayer.proxy import http_guard
+
+    text = " ".join(http_trail.__doc__.split())
+    assert "A decision and its call go in one job" in text
+    assert "One exception: a call that the guard confirmed is handed over before it goes" in text
+    assert "A session that ends, with a DELETE or a 404, is forgotten." in text
+    assert "nor is there a mark that it was asked" in text
+    assert "A known caller that names another session is not accepted by that." in " ".join(
+        http_guard.__doc__.split()
+    )

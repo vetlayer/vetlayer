@@ -262,10 +262,12 @@ other event of the batch does, so no `request` event of a call in a refused batc
 that was let through; in a batch without one (a `tools/call` without an id is a notification),
 the first event of the batch carries them and no other. A line is therefore in the file with the
 guard's word once for each call it holds, or once. Both are fixed words chosen by the proxy, so
-they carry nothing from either peer and have no door. They are written only for a message of the
-client; a word or a cause outside the sets, a cause beside a word that is not `refused`, and
-either of them on a message that is not the client's are not written, the event is written
-without them, and the message is counted once in `dropped`.
+they carry nothing from either peer and have no door. The HTTP proxy tells the recorder the same
+things, so that a report does not care which proxy made the file; it writes `declined` and
+`caller` too, for sentences of its own that the guard does not have. They are written only for a
+message of the client; a word or a cause outside the sets, a cause beside a word that is not
+`refused`, and either of them on a message that is not the client's are not written, the event is
+written without them, and the message is counted once in `dropped`.
 
 The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
 answer to a call the guard holds, or to a call or another request it refuses. It is paired

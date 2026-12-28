@@ -37,7 +37,10 @@ is not an MCP server, and without a guard no message changes what it relays.
   can reach the server.
 
 The recording sees a part after the client was sent it, and nothing waits for it. When the folder
-cannot be used, a sentence says so and the relay goes on without a recording.
+cannot be used, a sentence says so and the relay goes on without a recording. With a guard, the
+recording is told what the guard decided before the layer answers or goes on: a confirmed call is
+told before it reaches the server, and a client that leaves before the decision leaves nothing.
+Whatever the recording does or fails to do, the client and the server get the same bytes.
 
 The answers of the relay itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
 sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an exception.

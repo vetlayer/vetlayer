@@ -5,21 +5,42 @@ those of the stdio proxy.
 whole, or the events of an event stream, those of a standing GET too. `vetlayer.record` decides
 what is written of them. An exchange that breaks off leaves its request and its complete events.
 
+**What the guard decided.** With a guard, `guarded` gives each recording the name of the token
+parameter and the guarded tools, so it says `guard: true` and names the tools, as over stdio. A
+request that the guard held, confirmed or refused is recorded as the client sent it, never as it
+was forwarded, with the word and, for a refusal, the cause. So a held call and the call that
+confirms it have one `args_hash`, whether the client used the token or the form. The layer's own
+answer is recorded with the sender `proxy`, in the exchange of its request. In such a recording a
+call without a word is one that was let through. Nothing of a request is handed over before the
+guard has decided: a client that leaves first leaves nothing. A decision and its call go in one
+job, so the call is never written without its word. If the queue has no room for the job, the call
+is told as `lost`, as any other message.
+
 **In which recording.**
 
 1. With a session id, the one in the server's answer or else the one in the request: one recording
    for each. It has its callers: up to 16 of whom the server answered a request with that id with
    a 2xx, by their `Authorization` or without one. It ends when the server accepts a DELETE of the
    session or answers one of these with a 404. What anybody else sends with the id and is not
-   answered with a 2xx is not recorded, and ends nothing.
+   answered with a 2xx is not recorded, and ends nothing. A request that the layer answers itself
+   has no answer of the server, so the guard says whether the server has accepted its caller in
+   this session (`Verdict.accepted` in `http_guard`). Only then it counts as a 2xx does here.
+   When the trail closes the recording of a session, because the file is full or another needs the
+   place, it remembers its callers, for the last 4096 sessions. Their next request can be a held
+   call, which the server never answers, and it opens another recording. A session that ends, with
+   a DELETE or a 404, is forgotten.
 2. Without one, but with an `Authorization` header: one recording for each caller. It ends after
    30 minutes without a request while none runs; the next request starts another.
 3. With neither: one recording for all, marked `shared`, with the same 30 minutes.
 
 A header with an empty value is none.
 
-Only a request that the server answered with a 2xx opens a recording; an open one has every
-request, answered or not, but those refused with a 401 or 403. The end of the run closes them. At
+Only a request that the server answered with a 2xx, or one that the guard answers itself for a
+caller the server accepted, opens a recording; an open one has every request, answered or not, but
+those refused with a 401 or 403. One exception: a call that the guard confirmed is handed over
+before it goes to the server, so it is recorded whatever comes back, if its caller is accepted.
+The body of a 401 or 403 stays out, and the call does not count in the sentence about refused
+requests. The end of the run closes them. At
 most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
 seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It
 is the same when a file cannot be opened because too many are open; the other recordings go on. A
@@ -53,9 +74,16 @@ with the time of the stop and how many requests were not recorded, those of all 
 So has the next one of each caller or session whose recording the stop had closed, for the last
 4096 of them. A sentence says each stop and each start.
 
-**What is not recorded.** The layer's own answers, and answers of another type. A request that the
-server refused with a 401 or 403 and that answer, whatever is in it: such requests are only
-counted, in memory, and one line says at the end how many there were. A message that is over 16
+**What is not recorded.** The layer's own answers, but those that the guard gives to a request of
+the client, and answers of another type. A guard answer that has no id answers no request, such as
+the one to a batch, and is not recorded. The question that the layer asks the server, to learn
+whether it accepts a caller, is not recorded, nor is the server's answer to it, nor is there a mark
+that it was asked. The token, the `requestState` of a form and the text of a proposal are in no
+file, whatever the allowlist names. A request that the server refused with a 401 or 403 and that
+answer, whatever is in it: such requests are only counted, in memory, and one line says at the end
+how many there were. So is a request of the client when the server refuses the question about it
+with a 401 or 403, and with a 404 it ends the session of a caller who has it, but it is not
+recorded: it would stand there without a word. A message that is over 16
 MiB, compressed or left out for want of room is told as `lost`, in the next recording it belongs
 to when none is open; when that is so for too many callers at once, in every one that opens later.
 Session ids and `Authorization` values only tell callers apart, as a keyed hash: the key is made

@@ -288,6 +288,35 @@ def test_a_fault_of_the_guard_is_recorded_as_internal(tmp_path, monkeypatch):
     assert b"zq-fault" not in b"".join(p.read_bytes() for p in (tmp_path / "sessions").iterdir())
 
 
+def test_every_answer_of_the_layer_carries_a_word_or_the_refusal_of_the_server(
+    tmp_path, monkeypatch
+):
+    """A guarded recording reads a call without a word as one that was let through. So nothing
+    that the layer answers itself may come out of the guard without one."""
+    decided = []
+    real = http_guard.HttpGuard.decide
+
+    async def spy(guard, *args, **options):
+        found = await real(guard, *args, **options)
+        decided.append(found)
+        return found
+
+    monkeypatch.setattr(http_guard.HttpGuard, "decide", spy)
+    for number, key in enumerate([*SENTENCES, *CAUSES]):
+        scene = SENTENCES.get(key)
+        run, options = (scene.run, scene.options) if scene else CAUSES[key][:2]
+        with rig(tmp_path / str(number), **options) as shop:
+            run(shop)
+    replies = [found for found in decided if type(found) is http_guard.Reply]
+    forwards = [found for found in decided if type(found) is http_guard.Forward]
+    assert len(replies) > 40
+    assert all(found.verdict is not None for found in replies)
+    assert all(found.verdict.word in ("held", "refused") for found in replies)
+    assert {found.verdict for found in forwards if found.verdict} <= {
+        http_guard.Verdict("confirmed", None, accepted) for accepted in (True, False)
+    }
+
+
 # The words
 
 
