@@ -36,6 +36,13 @@ def said(events: list[dict[str, Any]]) -> list[tuple]:
     return [(event["kind"], *(event[key] for key in keys if key in event)) for event in inner]
 
 
+def told(events: list[dict]) -> list[tuple]:
+    """What each event between the start and the end says of who sent it, and of what the guard
+    decided about it."""
+    inner = [e for e in events if e["kind"] not in ("session_start", "session_end", "guard")]
+    return [(e["kind"], e.get("from"), e.get("guard"), e.get("cause")) for e in inner]
+
+
 def message(number: Any = 1, method: str = "ping", **params: Any) -> bytes:
     body = {"jsonrpc": "2.0", "id": number, "method": method}
     return json.dumps(body | ({"params": params} if params else {})).encode()

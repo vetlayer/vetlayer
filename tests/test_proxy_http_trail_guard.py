@@ -4,7 +4,7 @@ the relay hands it. Who may cause a recording comes first, then what the guard s
 import json
 
 import pytest
-from http_trail_support import answer, desk, message, ping, pong
+from http_trail_support import answer, desk, message, ping, pong, told
 
 from vetlayer import record
 from vetlayer.record import Recorder
@@ -19,13 +19,6 @@ OPEN = {"session": "s-1", "caller": "a"}  # whom the server accepted, with the s
 
 def call(number: int = 1) -> bytes:
     return message(number, "tools/call", name="delete_ticket", arguments={"ticket_id": 7})
-
-
-def told(events: list[dict]) -> list[tuple]:
-    """What each event between the start and the end says of who sent it, and of what the guard
-    decided about it."""
-    inner = [e for e in events if e["kind"] not in ("session_start", "session_end", "guard")]
-    return [(e["kind"], e.get("from"), e.get("guard"), e.get("cause")) for e in inner]
 
 
 def shown(at) -> list[list[tuple]]:

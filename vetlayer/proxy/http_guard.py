@@ -81,7 +81,7 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
@@ -132,6 +132,7 @@ __all__ = [
     "Listed",
     "Listing",
     "Reply",
+    "Verdict",
     "names_a_message",
 ]
 
@@ -247,22 +248,46 @@ class Listed:
 
 
 @dataclass(frozen=True)
+class Verdict:
+    """What the guard decided about a request, as the recording is told. It holds no header and no
+    hash of a caller.
+
+    `word` is `held`, `confirmed` or `refused`, and `cause` goes with `refused`: one of the guard's
+    own, or `declined` or `caller` for the layer's sentences, or None for those that have none.
+    `accepted` says that the server has accepted this caller in this session: it was asked with the
+    headers of this very request and said 2xx, or the caller is known here and the request names
+    no session, or the session is what the caller is known by. A known caller that names another
+    session is not accepted by that. `status` is the server's 401, 403 or 404 to the guard's
+    question, when that is what the client gets: the server refused the request, and with a
+    `status` there is no `word`."""
+
+    word: str | None = None
+    cause: str | None = None
+    accepted: bool = False
+    status: int | None = None
+
+
+@dataclass(frozen=True)
 class Forward:
     """What goes to the server in place of the request. With `listing`, the answer comes back to
-    `HttpGuard.read_list`."""
+    `HttpGuard.read_list`. A `verdict` is there for a confirmed call: the recording has the call
+    as the client sent it."""
 
     body: bytes = field(repr=False)
     headers: Headers = field(repr=False)
     listing: Listing | None = None
+    verdict: Verdict | None = None
 
 
 @dataclass(frozen=True)
 class Reply:
-    """What the client gets; the server gets nothing."""
+    """What the client gets; the server gets nothing. Without a `verdict` nothing is recorded of
+    the request."""
 
     status: int
     headers: Headers = field(repr=False)
     body: bytes = field(repr=False)
+    verdict: Verdict | None = None
 
 
 # Sends a request to the server the way the relay does: the headers and the body, and back the
@@ -281,6 +306,11 @@ def _values(headers: Headers, name: bytes) -> list[bytes]:
 def _json_reply(status: int, body: bytes) -> Reply:
     headers = [(b"content-type", b"application/json"), (b"content-length", b"%d" % len(body))]
     return Reply(status, headers, body)
+
+
+def _told(reply: Reply, word: str, cause: str | None = None) -> Reply:
+    """The reply, with what the recording is told of it."""
+    return replace(reply, verdict=Verdict(word, cause))
 
 
 def _error(message: object, code: int, sentence: str, status: int = 400) -> Reply:
@@ -764,29 +794,64 @@ class HttpGuard:
         try:
             return await self._decide(headers, body, ask, query)
         except Exception:
-            return _error(None, INTERNAL_ERROR, REFUSALS["internal"], 500)
+            return self._fault(headers)
+
+    def _fault(self, headers: Headers) -> Reply:
+        """The answer to a request that the layer could not decide."""
+        reply = _told(
+            _error(None, INTERNAL_ERROR, REFUSALS["internal"], 500), "refused", "internal"
+        )
+        try:
+            accepted = self._accepted(headers, self._who(headers))
+        except Exception:
+            accepted = False
+        return replace(reply, verdict=replace(reply.verdict, accepted=accepted))
 
     async def _decide(
         self, headers: Headers, body: bytes, ask: Ask, query: bytes
     ) -> Forward | Reply:
-        if not _reads_as_json(headers):
-            return _error(None, INVALID_REQUEST, SENTENCES["body"])
         who = self._who(headers)
+        if not _reads_as_json(headers):
+            reply = _error(None, INVALID_REQUEST, SENTENCES["body"])
+            return self._vouched(_told(reply, "refused", "unreadable"), headers, who)
         found = await self._in_turn(who, partial(self._read, headers, body, query, who))
         if type(found) is not _Unasked:
-            return found
+            return self._vouched(found, headers, who)
         if found.nobody:
-            refused = _refusal(found.message, SENTENCES["anonymous"])
-            return await self._ask_the_server(headers, found, ask, refused) or refused
-        refused = _refusal(found.message, SENTENCES["full"])
+            refused = _told(_refusal(found.message, SENTENCES["anonymous"]), "refused", "caller")
+            answer = await self._ask_the_server(headers, found, ask, refused)
+            # Asked, and the server accepted nobody: that is still an answer of the server.
+            return self._vouched(answer or refused, headers, who, asked=answer is None)
+        refused = _told(_refusal(found.message, SENTENCES["full"]), "refused")
         if not (who.key in self._callers or self._has_room()):
-            return refused
-        unaccepted = _refusal(found.message, SENTENCES["not_accepted"])
+            return self._vouched(refused, headers, who)
+        unaccepted = _told(_refusal(found.message, SENTENCES["not_accepted"]), "refused", "caller")
         answer = await self._ask_the_server(headers, found, ask, unaccepted)
         if answer is not None:
-            return answer
+            return self._vouched(answer, headers, who)
         call = partial(self._call, headers, found.message, found.tool, found.size)
-        return await self._in_turn(who, call, admit=True, full=refused)
+        decided = await self._in_turn(who, call, admit=True, full=refused)
+        return self._vouched(decided, headers, who, asked=True)
+
+    def _accepted(self, headers: Headers, who: _Who) -> bool:
+        """Whether the server has accepted this caller in this session, as far as this layer
+        knows: it is known here, and the request names no session or no `Authorization`, so that
+        the session is what it is known by. A known caller that names another session is no
+        caller of that."""
+        named = [value for value in _values(headers, _SESSION) if value]
+        signed = [value for value in _values(headers, _AUTHORIZATION) if value]
+        return who.key in self._callers and (not named or not signed)
+
+    def _vouched(
+        self, found: Forward | Reply, headers: Headers, who: _Who, *, asked: bool = False
+    ) -> Forward | Reply:
+        """The decision, with what the recording is told of the caller: the server accepted it
+        when this very request was asked about (`asked`), or the caller is known as `_accepted`
+        says. The server's own refusal has nothing to say of it."""
+        told = found.verdict
+        if told is None or told.status is not None:
+            return found
+        return replace(found, verdict=replace(told, accepted=asked or self._accepted(headers, who)))
 
     async def read_list(self, listing: Listing, form: Form, parts: AsyncIterator[bytes]) -> Listed:
         """Read the answer to a `tools/list` that was forwarded, as far as is needed to give the
@@ -860,7 +925,7 @@ class HttpGuard:
             return None
         # In a session, a 404 says that it has ended, and the client starts a new one.
         if status in (401, 403) or (status == 404 and any(_values(headers, _SESSION))):
-            return answer
+            return replace(answer, verdict=Verdict(status=status))
         return refused
 
     def _has_room(self) -> bool:
@@ -942,10 +1007,12 @@ class HttpGuard:
         self, headers: Headers, body: bytes, query: bytes, who: _Who, caller: _Caller | None
     ) -> Forward | Reply | _Unasked:
         if _has_more_values_than(self.limits.values, body):
-            return _error(None, INVALID_REQUEST, SENTENCES["values"])
+            reply = _error(None, INVALID_REQUEST, SENTENCES["values"])
+            return _told(reply, "refused", "unreadable")
         message = parse_message(body, line=False)
         if _names(message) > self.limits.names:
-            return _error(None, INVALID_REQUEST, SENTENCES["names"])
+            reply = _error(None, INVALID_REQUEST, SENTENCES["names"])
+            return _told(reply, "refused", "unreadable")
         if _changes_objects(message):
             return self._unclear(message, caller, "keys")
         # A body that is no message is for the guard to refuse.
@@ -961,7 +1028,7 @@ class HttpGuard:
         if who.unclear == "anonymous":
             return _Unasked(message, tool, *_question(message), len(body), nobody=True)
         if who.unclear is not None:
-            return _refusal(message, SENTENCES[who.unclear])
+            return _told(_refusal(message, SENTENCES[who.unclear]), "refused", "caller")
         if not self._params_fit(headers, message, tool):
             return self._mismatch(message, caller)
         if caller is not None:
@@ -979,20 +1046,24 @@ class HttpGuard:
         """For a request in which some server could read another message."""
         if caller is not None:
             caller.spend(message)
-        return _error(message, INVALID_REQUEST, SENTENCES[sentence])
+        reply = _error(message, INVALID_REQUEST, SENTENCES[sentence])
+        return _told(reply, "refused", "unreadable")
 
     def _mismatch(self, message: object, caller: _Caller | None) -> Reply:
         if caller is not None:
             caller.spend(message)
-        return _error(message, HEADER_MISMATCH, SENTENCES["headers"])
+        reply = _error(message, HEADER_MISMATCH, SENTENCES["headers"])
+        return _told(reply, "refused", "unreadable")
 
     def _misplaced_or_unknown(self, message: dict[str, Any], caller: _Caller | None) -> Reply:
-        """For a call that carries something of the layer's that opens nothing."""
+        """For a call that carries something of the layer's that opens nothing. A state that
+        belongs to no open question is one the layer does not know."""
         if caller is not None:
             caller.spend(message)
         state = message["params"].get("requestState")
         mine = type(state) is str and _states(message) == [state]
-        return _refusal(message, SENTENCES["state" if mine else "misplaced"])
+        reply = _refusal(message, SENTENCES["state" if mine else "misplaced"])
+        return _told(reply, "refused", "unknown_token" if mine else None)
 
     def _params_fit(self, headers: Headers, message: dict[str, Any], tool: str) -> bool:
         """Each `Mcp-Param-` header is one the tool's schema declares, is there once, and has the
@@ -1027,12 +1098,13 @@ class HttpGuard:
         if _states(message) or _answers(message):
             if caller is not None:
                 caller.spend(message)
-            return _refusal(message, SENTENCES["misplaced"])
+            return _told(_refusal(message, SENTENCES["misplaced"]), "refused")
         guard = self._new_guard() if caller is None else caller.guard
         decision = guard.decide(message)
         if decision.kind == "forward":
             if not _are_messages(message):
-                return _error(message, INVALID_REQUEST, SENTENCES["message"])
+                reply = _error(message, INVALID_REQUEST, SENTENCES["message"])
+                return _told(reply, "refused", "unreadable")
             return Forward(body, headers, self._listing(message, who))
         if decision.guard != "refused":
             raise _Failed
@@ -1042,10 +1114,14 @@ class HttpGuard:
     def _refused(decision: Decision) -> Reply:
         """The guard's own answer, or for a drop, which has none, the sentence of its cause."""
         if decision.kind == "drop":
-            return _error(None, INVALID_REQUEST, REFUSALS[decision.cause])  # type: ignore[index]
+            reply = _error(None, INVALID_REQUEST, REFUSALS[decision.cause])  # type: ignore[index]
+            return _told(reply, "refused", decision.cause)
         if decision.kind != "answer" or type(decision.line) is not bytes:
             raise _Failed
-        return _json_reply(200, decision.line)
+        reply = _json_reply(200, decision.line)
+        if decision.guard == "held":
+            return _told(reply, "held")
+        return _told(reply, "refused", decision.cause)
 
     def _call(
         self, headers: Headers, message: dict[str, Any], tool: str, size: int, caller: _Caller
@@ -1075,7 +1151,8 @@ class HttpGuard:
             return self._refused(decision)
         if decision.guard != "confirmed" or type(decision.line) is not bytes:
             raise _Failed
-        return Forward(decision.line, headers + self._added(arguments, tool, decision))
+        added = self._added(arguments, tool, decision)
+        return Forward(decision.line, headers + added, verdict=Verdict("confirmed"))
 
     def _added(self, arguments: object, tool: str, decision: Decision) -> Headers:
         """The header of the idempotency argument, when the guard has added that and the schema
@@ -1107,12 +1184,12 @@ class HttpGuard:
                 "inputRequests": {ANSWER: {"method": "elicitation/create", "params": asked}},
             }
             line = serialize({"jsonrpc": "2.0", "id": message["id"], "result": result})
-            answer = _json_reply(200, line)
+            answer = _told(_json_reply(200, line), "held")
             own = {name: params[name] for name in _OF_THE_SERVER if name in params}
             key, until = _digest(state), self._clock() + self.config.expires_s
             if own and not caller.kept.put(key, own, size):
                 caller.guard.decline(token)
-                return _refusal(message, SENTENCES["kept"])
+                return _told(_refusal(message, SENTENCES["kept"]), "refused")
         except Exception:
             caller.guard.decline(token)
             raise
@@ -1143,16 +1220,16 @@ class HttpGuard:
         if not yes:
             caller.guard.decline(form.token)
             caller.spend(message)
-            return _refusal(message, SENTENCES["declined"])
+            return _told(_refusal(message, SENTENCES["declined"]), "refused", "declined")
         if form.keeps and kept is None:  # it was too old for `_Kept`, and so is the proposal
             caller.guard.decline(form.token)
-            return _refusal(message, SENTENCES["state"])
+            return _told(_refusal(message, SENTENCES["state"]), "refused", "expired")
         call = {name: value for name, value in params.items() if name not in _OF_THE_SERVER}
         call |= own  # type: ignore[arg-type]
         call["arguments"] = {**arguments, token_param: form.token}
         decision = caller.guard.decide({**message, "params": call})
         if decision.cause in ("expired", "used", "unknown_token"):
-            return _refusal(message, SENTENCES["state"])
+            return _told(_refusal(message, SENTENCES["state"]), "refused", decision.cause)
         return self._carried_out(headers, arguments, tool, decision)
 
     # The tool list, also in a thread

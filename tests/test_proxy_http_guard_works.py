@@ -297,7 +297,7 @@ def test_a_name_that_is_not_guarded_is_never_asked_about():
 # What is recorded
 
 
-def test_what_is_forwarded_is_recorded_as_it_was_and_nothing_else(tmp_path):
+def test_every_request_is_recorded_as_the_client_sent_it_with_what_the_guard_decided(tmp_path):
     with rig(tmp_path) as shop:
         shop.send(rpc("tools/list", number=1))
         token = shop.hold(call(number=2))
@@ -307,8 +307,16 @@ def test_what_is_forwarded_is_recorded_as_it_was_and_nothing_else(tmp_path):
         shop.send(with_answer(call(number=6, _meta=FORMS), state))
         made = list(shop.secrets.made)
     events = [event for events in recordings(tmp_path) for event in events]
-    requests = [event["id"] for event in events if event["kind"] == "request"]
-    assert requests == [1, 3, 6]
+    requests = [event for event in events if event["kind"] == "request"]
+    assert [event["id"] for event in requests] == [1, 2, 3, 4, 5, 6]
+    assert [(event.get("guard"), event.get("cause")) for event in requests] == [
+        (None, None),
+        ("held", None),
+        ("confirmed", None),
+        ("refused", "used"),
+        ("held", None),
+        ("confirmed", None),
+    ]
     assert len(made) == 3
     for path in tmp_path.rglob("*"):
         if path.is_file():

@@ -74,6 +74,7 @@ from vetlayer.proxy.http_guard import (
     Listed,
     Listing,
     Reply,
+    Verdict,
     _values,
     names_a_message,
 )
@@ -490,17 +491,41 @@ class _Relay:
 
     async def _guarded(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
         """Send on what the guard gives in place of the request, or answer what it says. Only a
-        `Forward` reaches the server."""
-        verdict = await self.guard.decide(
-            scope["headers"], body, partial(self._ask, scope), query=scope["query_string"]
-        )
-        if type(verdict) is Forward:
-            sent = {**scope, "headers": verdict.headers}
-            await self._exchange(sent, verdict.body, send, close=close, listing=verdict.listing)
-            return
-        headers = verdict.headers + ([_CLOSE] if close else [])
-        await send({"type": "http.response.start", "status": verdict.status, "headers": headers})
-        await send({"type": "http.response.body", "body": verdict.body, "more_body": False})
+        `Forward` reaches the server.
+
+        The recording is told what the guard decided before the request goes on or the answer is
+        sent, and never before the guard has decided: a client that leaves before that leaves
+        nothing. What it is told of a confirmed call is the call as the client sent it."""
+        noted = self._noted(scope, body, withheld=True)
+        try:
+            decided = await self.guard.decide(
+                scope["headers"], body, partial(self._ask, scope), query=scope["query_string"]
+            )
+            told = decided.verdict
+            if type(decided) is Forward:
+                noted.decided(*self._of(told), accepted=told is not None and told.accepted)
+                sent = {**scope, "headers": decided.headers}
+                await self._exchange(
+                    sent, decided.body, send, close=close, listing=decided.listing, noted=noted
+                )
+                return
+            if told is not None and told.status is not None:
+                noted.refused_by_server(told.status)
+            elif told is not None:
+                noted.decided(told.word, told.cause, accepted=told.accepted)
+                noted.replied(decided.body)
+            headers = decided.headers + ([_CLOSE] if close else [])
+            await send(
+                {"type": "http.response.start", "status": decided.status, "headers": headers}
+            )
+            await send({"type": "http.response.body", "body": decided.body, "more_body": False})
+            noted.ended(whole=True)
+        finally:
+            noted.ended(whole=False)  # unless it has ended whole
+
+    @staticmethod
+    def _of(told: Verdict | None) -> tuple[str | None, str | None]:
+        return (None, None) if told is None else (told.word, told.cause)
 
     async def _ask(self, scope: Any, headers: Headers, body: bytes) -> tuple[int, Reply]:
         """Send the guard's own question to the server the way every request goes there. Returns
@@ -552,14 +577,23 @@ class _Relay:
         return sent + [(name, value) for name, value in own.items() if name not in written]
 
     async def _exchange(
-        self, scope: Any, body: bytes, send: Any, *, close: bool, listing: Listing | None = None
+        self,
+        scope: Any,
+        body: bytes,
+        send: Any,
+        *,
+        close: bool,
+        listing: Listing | None = None,
+        noted: Unrecorded | None = None,
     ) -> None:
         """Send the request and relay the answer. Returning in the middle of an answer makes the
         web server break off the connection. With `listing`, the answer is a tool list, which the
-        guard reads first."""
+        guard reads first. `noted` is the exchange of a request that the guard has decided about;
+        else it is made here."""
         started = False
         status = 502
-        noted = self._noted(scope, body)
+        if noted is None:
+            noted = self._noted(scope, body)
         try:
             # A transport, and so a connection, for this request alone: a server can close one
             # that is kept while a POST is on its way, and nobody can tell whether it ran.
@@ -624,7 +658,9 @@ class _Relay:
 
     # What the recording is told
 
-    def _noted(self, scope: Any, body: bytes) -> Unrecorded:
+    def _noted(self, scope: Any, body: bytes, *, withheld: bool = False) -> Unrecorded:
+        """The exchange of a request, as far as it is recorded. With `withheld`, nothing of the
+        request is handed over before the guard has decided."""
         if self.trail is None or scope["raw_path"] != self.settings.upstream.raw_path:
             return Unrecorded()
         headers = scope["headers"]
@@ -633,6 +669,7 @@ class _Relay:
             body,
             session=self.trail.key(b"session", _values(headers, _SESSION)),
             caller=self.trail.key(b"caller", _values(headers, b"authorization")),
+            withheld=withheld,
         )
 
     def _note_answer(self, noted: Unrecorded, response: httpx2.Response) -> None:
@@ -735,6 +772,8 @@ class HttpProxy:
         self.settings = settings
         self.trail = trail
         self.guard = guard
+        if trail is not None and guard is not None:
+            trail.guarded(guard.config.token_param, guard.config.tools)
         self._told = False
         self._socket: socket.socket | None = None
         self._server = _Server(
