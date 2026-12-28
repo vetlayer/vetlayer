@@ -10,12 +10,12 @@ is not JSON).
 
 The doors:
 
-1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`.
-2. `id`: an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any
-   other id is written `"#k"`, k counting the distinct such ids of the session in order of
-   first appearance, and `"#?"` once 100,000 have been numbered. The written id is only what is
-   written; pairing reads the raw id. In a recording with exchanges some requests of a client
-   and their answers have a `"#k"` of their own instead (see "Exchanges").
+1. `method`: kept only when it is a method name of the pinned `mcp` SDK, else `"other"`. 2. `id`:
+an integer with 0 <= id < 2**31 (an exact `int`, never a bool) is written as it is; any other id
+is written `"#k"`, k counting the distinct such ids of the session in order of first appearance,
+and `"#?"` once 100,000 have been numbered (not for the requests of an exchange). The written id
+is only what is written; pairing reads the raw id. In a recording with exchanges some requests of
+a client and their answers have a `"#k"` of their own instead (see "Exchanges").
 
    Pairing. A message is plain or it is not. Only plain messages are tracked and paired. A
    message that is not plain is written as an `other` event that carries nothing from it
@@ -88,20 +88,21 @@ The doors:
 
    Exchanges. Over HTTP a server answers a request on the connection it came on, so the caller
    gives each message the number of the exchange it was in (`exchange=`), and says when nothing
-   more comes in it (`finish`). A client's requests are then remembered for each exchange
-   alone: a response of the server is paired only with a request of its own exchange, and is
-   `unknown` when there is none, as on a stream that no request opened. So is all that stops the
-   pairing of a client's requests, and the kind of its ids: a message that is not plain is an
-   `other` event as ever, and stops its own exchange only. `pairing_stopped` for `client` is then
-   null; the `other` events and `lost` tell what was not read. What MAX_PENDING bounds is counted
-   for all exchanges together, apart from the requests of the server. A client answers a request
-   of the server in another exchange, so those are paired, and stopped, in the whole recording.
+   more comes in it (`finish`). A client's requests are then remembered for each exchange alone: a
+   response of the server is paired only with a request of its own exchange, and is `unknown` when
+   there is none, as on a stream that no request opened. So is all that stops the pairing of a
+   client's requests, and the kind of its ids: a message that is not plain is an `other` event as
+   ever, and stops its own exchange only. `pairing_stopped` for `client` is then null; the `other`
+   events and `lost` tell what was not read. What MAX_PENDING bounds is counted for all exchanges
+   together, apart from the requests of the server, but each exchange has room for one request
+   whatever the others have. A client answers a request of the server in another exchange, so
+   those are paired, and stopped, in the whole recording.
 
    A reader of the file pairs by the written id. So that this is right too, a request of an
    exchange is written with a `"#k"` that nothing else has, and its answer with the same, when
    its id as door 2 writes it was already given to a request that has no answer yet or whose
-   exchange ended without one. At most MAX_UNANSWERED written ids are remembered for that; past
-   them every request gets a `"#k"` of its own.
+   exchange ended without one, or when door 2 has no number left for it. At most MAX_UNANSWERED
+   written ids are remembered for that; past them every request gets a `"#k"` of its own.
 3. `tool`: kept only when the name is exactly one that a `tools/list` result of this session
    listed. A name passes the tool-list door only when it is clean: printable ASCII
    (U+0021..U+007E, with single spaces between such characters), at most 200 characters, no
@@ -1721,6 +1722,11 @@ class Recorder:
         self._next_number += 1
         return f"#{self._next_number - 1}"
 
+    def _has_place(self, requests: _Requests) -> bool:
+        """Whether an exchange may remember one more id. It always may remember one, so that no
+        client can stop the pairing of the others."""
+        return self._held < MAX_PENDING or not requests.ids
+
     def _request_id(self, side: str, raw: Any) -> object:
         """The written id of a plain request. In an exchange it is not one that waits for its
         answer elsewhere, so that who pairs by the written id pairs rightly."""
@@ -1735,11 +1741,11 @@ class Recorder:
             written: object = self._new_id()
         else:
             written = self._door_id(raw)
-            if written in self._unanswered:
+            if written == "#?" or written in self._unanswered:
                 written = self._new_id()
-            elif written != "#?":
+            else:
                 self._unanswered.add(written)
-        if self._held < MAX_PENDING:
+        if self._has_place(requests):
             requests.ids[raw] = _Written(written)
             self._held += 1
         return written
@@ -1750,7 +1756,8 @@ class Recorder:
         ids = requests.ids if requests is not None else None
         known = ids.get(raw) if ids and id_kind(raw) is not None else None
         if ids is None or known is None:
-            return self._door_id(raw)
+            written = self._door_id(raw)
+            return self._new_id() if written == "#?" and ids is not None else written
         known.waiting -= 1
         if known.waiting <= 0:
             del ids[raw]
@@ -1851,7 +1858,7 @@ class Recorder:
         if requests is None or requests.gap is not None:
             return False
         if requests.ids is not None:
-            return self._held < MAX_PENDING
+            return self._has_place(requests)
         return sum(len(each.pending) for each in self._requested.values()) < MAX_PENDING
 
     def _track(self, side: str, raw_id: object, pending: _Pending) -> None:

@@ -319,6 +319,21 @@ def test_a_request_past_the_bound_of_what_waits_stops_its_exchange(session, monk
     ]
 
 
+def test_who_leaves_many_requests_open_does_not_stop_the_pairing_of_others(session, monkeypatch):
+    """Each exchange has room for one id at least."""
+    monkeypatch.setattr(record, "MAX_PENDING", 3)
+    client(session, [call(n) for n in range(5)], 1)
+    client(session, call(1), 2)
+    client(session, [call(1), call(2)], 3)
+    for number, exchange in ((1, 2), (1, 3), (2, 3)):
+        server(session, error(number, exchange), exchange)
+    words = [row[-1] for row in shown(session, "response")]
+    assert words == ["get_bike", "gap", "gap"]
+    for exchange in (1, 2, 3):
+        session.recorder.finish(exchange)
+    assert session.recorder._held == 0 and session.recorder._exchanges == {}
+
+
 def test_new_ids_go_on_after_the_last_number_of_the_others(session, monkeypatch):
     monkeypatch.setattr(record, "MAX_ID_NUMBERS", 1)
     for exchange in range(3):
@@ -327,7 +342,26 @@ def test_new_ids_go_on_after_the_last_number_of_the_others(session, monkeypatch)
     client(session, call("b"), 4)
     client(session, call("a"), 5)
     ids = [row[0] for row in shown(session, "request")]
-    assert ids == [1, "#0", "#1", "#2", "#?", "#3"]
+    assert ids == [1, "#0", "#1", "#2", "#3", "#4"]
+
+
+def test_past_the_last_number_of_an_id_each_request_is_still_paired_in_the_index(
+    tmp_path, session, monkeypatch
+):
+    """An index pairs no `#?`, and a reader could take one for another."""
+    monkeypatch.setattr(record, "MAX_ID_NUMBERS", 1)
+    for exchange, number in enumerate(("a", "b", "c", "b")):
+        client(session, call(number), exchange)
+        server(session, error(number, exchange), exchange)
+        server(session, error(number, 9), exchange)  # a second one, which answers nothing
+        session.recorder.finish(exchange)
+    asked = [row[0] for row in shown(session, "request")]
+    paired = [row[0] for row in shown(session, "response") if row[-1] != "unknown"]
+    assert asked == paired and len(set(asked)) == 4
+    assert b"#?" not in session.raw()
+    assert not any("?" in str(text) for text in session.recorder._unanswered)
+    session.close()
+    assert rows(tmp_path) == [("get_bike", code) for code in range(4)]
 
 
 @pytest.mark.parametrize("exchange", [[], {}, float("nan"), "x", -1, True])
@@ -502,7 +536,9 @@ def test_at_every_bound_no_answer_is_given_to_a_call_of_another_exchange(
     mixes = [mixed(seed, tmp_path, one_tool) for seed in range(60)]
     paired = 0
     for seed, (mix, index) in enumerate(zip(mixes, in_the_index(mixes, tmp_path), strict=True)):
-        for pairs in (index, {} if one_tool else in_the_file(mix)):
+        file = in_the_file(mix)
+        assert index.keys() == file.keys() and (one_tool or index == file), seed
+        for pairs in (index, {} if one_tool else file):
             for code, name in pairs.items():
                 assert name == mix.expected[code], seed
                 assert mix.homes[name] == mix.answers[code], seed
