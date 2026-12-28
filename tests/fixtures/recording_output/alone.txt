@@ -2,7 +2,7 @@ recordings: no tool list was read
 
 R8  Errors are instructions  (2 info)
   info  <unlisted>  1 of 1 error message has fewer than 15 words: make the error say what went wrong and what to do next
-  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words: make the error say what went wrong and what to do next
+  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter: make the error say what went wrong and what to do next
 
 R12  Cap tool calls per session  (1 warning)
   warning  -  2 of 4 recorded sessions made more than 4 tool calls (the most in one session: 5): cap the tool calls a session may make

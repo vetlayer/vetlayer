@@ -4,7 +4,7 @@ import json
 
 import pytest
 from recorded_fixtures import FIXTURES, load
-from recording import FACTS, Session, tool
+from recording import Session, tool
 
 from vetlayer.rules import doc_url, r8, r12, r14
 from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
@@ -261,7 +261,8 @@ def test_the_facts_of_the_r8_fixtures_are_those_the_recorder_writes(tmp_path, na
         session.result(session.call(error["tool"], {}), result)
         written = session.last()
         assert written["tool"] == error["tool"]
-        assert {key: written["error"][key] for key in FACTS} == {key: error[key] for key in FACTS}
+        read = ErrorFact._fields[1:]  # the facts R8 reads
+        assert {key: written["error"][key] for key in read} == {key: error[key] for key in read}
 
 
 def test_the_r8_clean_fixture_holds_a_message_of_exactly_the_minimum():

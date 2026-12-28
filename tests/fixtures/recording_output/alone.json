@@ -116,7 +116,7 @@
       "rule": "R8",
       "severity": "info",
       "tool": "get_ticket_by_id",
-      "message": "1 of 1 error message has fewer than 15 words: make the error say what went wrong and what to do next",
+      "message": "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter: make the error say what went wrong and what to do next",
       "fix": "make the error say what went wrong and what to do next",
       "doc": "https://vetlayer.dev/rules#r8",
       "evidence": [
@@ -126,7 +126,7 @@
           "parameter": null,
           "start": null,
           "end": null,
-          "note": "1 of 1 error message has fewer than 15 words, 0 of 1 names no tool and no parameter"
+          "note": "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter"
         }
       ]
     }

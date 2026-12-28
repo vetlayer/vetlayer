@@ -115,7 +115,7 @@ Info, 2 tools
 
 | Tool | As served | What the linter saw |
 | --- | --- | --- |
-| get\_ticket\_by\_id | “Get ticket.” | 1 of 1 error message has fewer than 15 words. |
+| get\_ticket\_by\_id | “Get ticket.” | 1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter. |
 | \<unlisted\> | - | 1 of 1 error message has fewer than 15 words. |
 
 Fix: Make the error say what went wrong and what to do next.

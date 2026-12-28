@@ -365,7 +365,8 @@ def test_r8_needs_no_kept_message_and_no_config(tmp_path):
     fix = "make the error say what went wrong and what to do next"
     assert lines == [
         f"  info  <unlisted>  1 of 1 error message has fewer than 15 words: {fix}",
-        f"  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words: {fix}",
+        f"  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words, 1 of 1 names "
+        f"no tool and no parameter: {fix}",
     ]
     assert r8.NOT_IN_FULL in result.stdout  # the parameters of an unlisted tool are not known
     assert "3 of the 14 rules ran" in result.stdout
