@@ -69,7 +69,8 @@ flag, option or setting turns a check off. The rows, in order:
    refused, cause `unsafe_key`. A dict with a top-level key that looks like `jsonrpc`, `id`,
    `method` or `params` without being it is refused, cause `lookalike`.
 6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`,
-   and so is a `method` of a type JSON does not have. A dict that is not a message (see
+   and so is a `method` of a type JSON does not have. A method is compared as a tool name is,
+   the underscore folded away too (see "Looks like" below). A dict that is not a message (see
    `is_message`) is refused, cause `not_a_message`: a `method` that is not a str, or no
    `method` and not an answer. A message with a `method` other than `tools/call`, and an
    answer, are forwarded: the guard decides the calls of `tools/call`, and every other
@@ -153,8 +154,11 @@ apart into its letters and marks (NFKD), the marks and the characters for which
 `cannot_be_shown` is true are dropped, and what is left goes through the recorder's fold,
 `vetlayer.record.fold`, in which case, white space, symbols and punctuation other than the
 underscore fold away. The Greek iota folds away with the marks: one of them, the iota subscript, is
-an iota to a server that changes case first and nothing to one that drops marks first. Keys, the
-method and the token parameter keep the underscore.
+an iota to a server that changes case first and nothing to one that drops marks first. Keys and
+the token parameter keep the underscore. The method is folded as a tool name is, the underscore
+away too (`_fold_name`), because a server may build the name of a handler from the method and
+write `/` as `_` or `__`: with the guard on, `tools_call`, `tools__call`, `_tools/call` and
+`tools/call_` are look-alikes of `tools/call`. No other method of MCP folds to it.
 
 What characters outside ASCII fold to matters for the two names that may hold them: a guarded name
 and an argument name. The fold of a name is the folds of its characters, one after another, so a
@@ -338,8 +342,9 @@ What the guard does not do
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
-- It does not follow a server that decodes percent signs or paths in a name: `delete%5Fticket` and
-  `x/../delete_ticket` are names of other tools to the guard.
+- It does not follow a server that decodes percent signs or paths in a name or in the method:
+  `delete%5Fticket` and `x/../delete_ticket` are names of other tools to the guard, and
+  `tools%2Fcall`, `tools/call?x=1` and `tools/call#a` are other methods.
 - A guarded name that is itself outside printable ASCII, on a server that drops or replaces such
   characters, can be reached by what is left of the name: `caf_run` or `caf?_run` when
   `caf\u00e9_run` is guarded.
@@ -617,7 +622,7 @@ def looks_like(text: str, name: str) -> bool:
 
 _CALL = "tools/call"
 _INVALID_REQUEST = -32600  # JSON-RPC's "Invalid Request"
-_CALL_FOLDED = _folds((_CALL,))
+_CALL_FOLDED = frozenset({_fold_name(_CALL)})
 _MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
 _MESSAGE_FOLDED = _folds(_MESSAGE_KEYS)
 _PARAMS_KEYS = ("name", "arguments")
@@ -1598,16 +1603,26 @@ class Guard:
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, an argument name out of a message, looks like a name whose fold is
-        in `folded`. The guard folds what a client sent here, for the method and the keys in
-        `_looks_like_protocol` and for a tool name in `_check_lookalike_name`, each behind the
-        checks of what can be folded: a string that cannot looks like every name."""
+        in `folded`. The guard folds what a client sent here, for the keys in
+        `_looks_like_protocol`, for the method in `_looks_like_method` and for a tool name in
+        `_check_lookalike_name`, each behind the checks of what can be folded: a string that
+        cannot looks like every name."""
         if not self._check_fold_cap(text) or not self._check_fold_known(text):
             return True
         return fold_shown(text) in folded
 
+    def _looks_like_method(self, text: str) -> bool:
+        """True when `text`, a method, looks like `tools/call`. A method is folded as a tool
+        name is (`_fold_name`), the underscore away too, because a server may build the name of
+        a handler from the method and write `/` as `_`. One with a character outside printable
+        ASCII, or too long to fold, looks like it."""
+        if not self._check_fold_cap(text) or not self._check_plain(text):
+            return True
+        return _fold_name(text) in _CALL_FOLDED
+
     def _looks_like_protocol(self, text: str, folded: frozenset[str]) -> bool:
-        """The same for a name of the protocol: the method, a key of the message or a key of
-        `params`. MCP has none outside printable ASCII, so one that is not looks like all."""
+        """The same for a name of the protocol: a key of the message or a key of `params`. MCP
+        has none outside printable ASCII, so one that is not looks like all."""
         if not self._check_fold_cap(text) or not self._check_plain(text):
             return True
         return fold_shown(text) in folded
@@ -1809,7 +1824,7 @@ class Guard:
                     ):
                         return False
                     method = _member(item, "method")
-                    if type(method) is str and self._looks_like_protocol(method, _CALL_FOLDED):
+                    if type(method) is str and self._looks_like_method(method):
                         return False
                     if method is not _ABSENT and type(method) not in _JSON_TYPES:
                         return False
@@ -1841,7 +1856,7 @@ class Guard:
         if method is _ABSENT:
             return True
         if type(method) is str:
-            return method == _CALL or not self._looks_like_protocol(method, _CALL_FOLDED)
+            return method == _CALL or not self._looks_like_method(method)
         return type(method) in _JSON_TYPES
 
     def _check_params_exact(self, params: object) -> bool:

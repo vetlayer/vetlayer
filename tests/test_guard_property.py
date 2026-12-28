@@ -550,9 +550,11 @@ def values_under(obj: Obj, name: str) -> list[object]:
 
 
 def looks_like_call(obj: Obj) -> bool:
-    """A forgiving reader could take this object for a `tools/call`."""
+    """A forgiving reader could take this object for a `tools/call`: a method is compared as
+    widely as a tool name, because a server may build the name of a handler from it."""
     return any(
-        isinstance(method, str) and alike(method, "tools/call")
+        isinstance(method, str)
+        and (alike(method, "tools/call") or alike_tool(method, "tools/call"))
         for method in values_under(obj, "method")
     )
 
@@ -1268,6 +1270,15 @@ def filler_in_a_top_level_key(factory: Factory) -> Session:
     return session
 
 
+def underscore_in_the_method(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    for method in ("tools_call", "tools__call", "tools/call_"):
+        message = call("delete_ticket", ARGS)
+        message["method"] = method
+        session.send(encode(message))
+    return session
+
+
 def filler_in_the_method(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     message = call("delete_ticket", ARGS)
@@ -1661,6 +1672,7 @@ SCENARIOS: dict[str, Scenario] = {
     "a look-alike method": Scenario(lookalike_method, 0),
     "a top-level key with a filler": Scenario(filler_in_a_top_level_key, 0),
     "a method with a filler": Scenario(filler_in_the_method, 0),
+    "a method with an underscore": Scenario(underscore_in_the_method, 0),
     "a key in params with a filler": Scenario(filler_in_a_key_of_params, 0),
     "the token key with a filler": Scenario(filler_in_the_token_key, 0),
     "positional params": Scenario(positional_params, 0),

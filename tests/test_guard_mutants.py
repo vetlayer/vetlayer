@@ -42,6 +42,7 @@ from vetlayer.guard import (
     Guard,
     GuardConfig,
     cannot_be_shown,
+    fold_shown,
     names_token_param,
     proposal,
     serialize,
@@ -119,6 +120,7 @@ TABLE: dict[str, Row] = {
         (
             ("a look-alike method", "guarded-unproven"),
             ("a method with a filler", "guarded-unproven"),
+            ("a method with an underscore", "guarded-unproven"),
         )
     ),
     "params_exact": Row((("positional params", "guarded-unproven"),)),
@@ -244,6 +246,13 @@ class FoldsToolNamesLikeKeys(Guard):
         return not self._looks_like(name, frozenset(fold(tool) for tool in self._config.tools))
 
 
+class FoldsTheMethodLikeAKey(Guard):
+    """The method is compared by the fold of a key, which keeps the underscore."""
+
+    def _looks_like_method(self, text: str) -> bool:
+        return self._looks_like_protocol(text, frozenset({fold_shown("tools/call")}))
+
+
 class KeepsTheFillersOfAKey(Guard):
     """An argument name is compared by the recorder's fold, which keeps the letters that show
     as a blank."""
@@ -341,6 +350,7 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
         ("a token under arguments with a character a server drops", "token-spent"),
     ),
     FoldsToolNamesLikeKeys: (("a look-alike name without its underscore", "lookalike-name"),),
+    FoldsTheMethodLikeAKey: (("a method with an underscore", "guarded-unproven"),),
     KeepsTheFillersOfAKey: (
         ("the token key with a filler", "unclear-call"),
         ("a token under its key with a filler", "token-spent"),

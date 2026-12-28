@@ -872,7 +872,7 @@ def test_a_method_lookalike_without_a_readable_id_is_dropped():
 
 @pytest.mark.parametrize(
     "method",
-    ["ping", "tools/list", "initialize", "tools_call", "tools/called", "call/tools", "", "tools"],
+    ["ping", "tools/list", "initialize", "tools/called", "call/tools", "", "tools", "toolscalls"],
 )
 def test_any_other_method_is_forwarded(method):
     message = {
@@ -1188,15 +1188,16 @@ def test_two_guarded_names_that_differ_only_by_a_hyphen_both_work():
     assert made.forwarded_calls == 2
 
 
-def test_only_a_tool_name_is_compared_without_its_underscores():
-    """Keys, the method and the token parameter are compared with their underscores, as the
-    recorder's fold keeps them."""
+def test_only_a_tool_name_and_the_method_are_compared_without_their_underscores():
+    """Keys and the token parameter are compared with their underscores, as the recorder's
+    fold keeps them; a tool name and the method are not."""
     made = make()
     arguments = {"confirmtoken": 1, "confirm-token": 2, "confirm__token": 3}
     assert_forwarded(made.decide(call("get_tickets", arguments)))
     assert_forwarded(made.decide(call("get_tickets", ARGS, na_me="x", arg_uments={})))
     assert_forwarded(made.decide({**call("get_tickets", ARGS), "meth_od": "x", "i_d": 5}))
-    assert_forwarded(made.decide({**call("delete_ticket", ARGS), "method": "tools_/call"}))
+    underscored = {**call("delete_ticket", ARGS), "method": "tools_/call"}
+    assert_refused_with_an_error(made.decide(underscored), "lookalike")
     assert made.forwarded_calls == 3
     assert hold(made, arguments=arguments).tool == "delete_ticket"
     assert names_token_param(config(), "confirmtoken") is False
@@ -4386,7 +4387,7 @@ def test_a_guarded_name_is_matched_exactly_before_its_length_is_asked():
 
 def test_the_guard_folds_in_these_helpers_and_nowhere_else():
     """A string out of a message is folded by `Guard._looks_like` (an argument name), by
-    `Guard._looks_like_protocol` (the method or a key) or, a tool name, by `_fold_name`, each
+    `Guard._looks_like_protocol` (a key) or, the method and a tool name, by `_fold_name`, each
     behind the cap; `looks_like` compares where there is no session, behind
     the same cap, and `_folds` folds the names the guard knows. All of them go through
     `fold_shown`, which folds one character at a time. `record.lookalike` folds without a cap
@@ -4415,6 +4416,8 @@ def test_the_guard_folds_in_these_helpers_and_nowhere_else():
         "Guard._looks_like_protocol:fold_shown": 1,
         "Guard.__init__:_fold_name": 1,
         "Guard._check_lookalike_name:_fold_name": 1,
+        "Guard._looks_like_method:_fold_name": 1,
+        ":_fold_name": 1,
     }
     assert not hasattr(guard_module, "lookalike")
     assert open(guard_module.__file__, encoding="utf-8").read().count("unicodedata.normalize") == 2
