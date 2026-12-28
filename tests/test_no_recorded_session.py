@@ -350,6 +350,22 @@ def test_sessions_older_than_an_index_with_no_rows_are_found(tmp_path, command, 
 
 
 @each_command
+def test_one_session_older_than_an_index_with_no_rows_is_found(tmp_path, command, rebuilds):
+    one = min((COMMITTED / "sessions").glob("*.jsonl"))
+    fresh = empty_sessions_folder(tmp_path / "fresh")
+    shutil.copy(one, fresh / "sessions")
+    expected = outcome(command(fresh))
+    assert expected[0] == 0
+    rebuilds.clear()
+    directory = tmp_path / "rec"
+    reindex(empty_sessions_folder(directory))
+    shutil.copy(one, directory / "sessions")
+    make_older(directory)
+    assert outcome(command(directory)) == expected
+    assert rebuilds == [directory]
+
+
+@each_command
 def test_junk_older_than_the_index_is_refused_after_one_rebuild(tmp_path, command, rebuilds):
     directory = junk_older_than_the_index(tmp_path / "rec")
     assert outcome(command(directory)) == REFUSED
@@ -373,6 +389,37 @@ def test_a_second_look_whose_rebuild_fails_gives_its_sentence(tmp_path, command,
     spies = spy_on(monkeypatch)
     assert outcome(command(directory)) == (2, "", f"vetlayer: {CANNOT_WRITE}\n")
     assert [spy.closed for spy in spies] == [True]
+
+
+@each_command
+def test_an_index_damaged_at_the_second_look_gives_its_sentence(tmp_path, command, monkeypatch):
+    def damaging(directory):
+        reindex(directory)
+        (directory / "index.db").write_bytes(b"not a database" * 100)
+
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "reindex", damaging)
+    assert outcome(command(directory)) == (2, "", f"vetlayer: {UNUSABLE}\n")
+
+
+@each_command
+def test_an_index_locked_at_the_second_look_gives_its_sentence(tmp_path, command, monkeypatch):
+    holders = []
+
+    def locking(directory):
+        reindex(directory)
+        holders.append(sqlite3.connect(directory / "index.db", isolation_level=None))
+        holders[-1].execute("BEGIN EXCLUSIVE")
+
+    directory = sessions_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "BUSY_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(report_module, "reindex", locking)
+    try:
+        assert outcome(command(directory)) == (2, "", f"vetlayer: {LOCKED}\n")
+    finally:
+        for holder in holders:
+            holder.close()
+    assert len(holders) == 1
 
 
 def test_both_connections_are_closed_when_the_second_look_finds_no_session(tmp_path, monkeypatch):
