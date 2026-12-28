@@ -422,6 +422,57 @@ def test_an_index_locked_at_the_second_look_gives_its_sentence(tmp_path, command
     assert len(holders) == 1
 
 
+def one_junk_file_older_than_the_index(directory):
+    empty_sessions_folder(directory)
+    (directory / "sessions" / "words.jsonl").write_text("not a session\n")
+    reindex(directory)
+    return make_older(directory)
+
+
+@each_command
+def test_one_junk_file_older_than_the_index_is_refused_after_one_rebuild(
+    tmp_path, command, rebuilds
+):
+    directory = one_junk_file_older_than_the_index(tmp_path / "rec")
+    assert outcome(command(directory)) == REFUSED
+    assert rebuilds == [directory]
+
+
+@each_command
+def test_an_index_damaged_at_the_second_look_for_a_session_row_gives_its_sentence(
+    tmp_path, command, monkeypatch
+):
+    def damaging(directory):
+        reindex(directory)
+        (directory / "index.db").write_bytes(b"not a database" * 100)
+
+    directory = junk_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "reindex", damaging)
+    assert outcome(command(directory)) == (2, "", f"vetlayer: {UNUSABLE}\n")
+
+
+@each_command
+def test_an_index_locked_at_the_second_look_for_a_session_row_gives_its_sentence(
+    tmp_path, command, monkeypatch
+):
+    holders = []
+
+    def locking(directory):
+        reindex(directory)
+        holders.append(sqlite3.connect(directory / "index.db", isolation_level=None))
+        holders[-1].execute("BEGIN EXCLUSIVE")
+
+    directory = junk_older_than_the_index(tmp_path / "rec")
+    monkeypatch.setattr(report_module, "BUSY_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(report_module, "reindex", locking)
+    try:
+        assert outcome(command(directory)) == (2, "", f"vetlayer: {LOCKED}\n")
+    finally:
+        for holder in holders:
+            holder.close()
+    assert len(holders) == 1
+
+
 def test_both_connections_are_closed_when_the_second_look_finds_no_session(tmp_path, monkeypatch):
     directory = junk_older_than_the_index(tmp_path / "rec")
     spies = spy_on(monkeypatch)

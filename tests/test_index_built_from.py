@@ -110,6 +110,7 @@ def test_the_encoding_cannot_confuse_two_sets_of_names_and_sizes():
         (".x.jsonl", True),
         ("x.jsonl", True),
         ("ajsonl", False),
+        ("abjsonl", False),
         (".jsonl", False),
         ("x.jsonl.tmp", False),
         ("x.JSONL", False),
