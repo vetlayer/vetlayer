@@ -176,8 +176,9 @@ The doors:
 
    The text is `error.message` when that is a string, or, for a result with `isError`, the `text`
    of its content blocks of type `text`, each on its own: no word and no name spans two blocks. No
-   text has 0 words and names nothing. An `error` that is not an object, or whose `message` is
-   there and is neither a string nor null, may hold text that is not read: all three are null.
+   text has 0 words and names nothing; a `message`, or a `text` of a block, that is missing or null
+   adds no text. An `error` that is not an object, or a `message` or a `text` of one of the blocks
+   read that is neither a string nor null, may hold text that is not read: all three are null.
    `structuredContent`, `error.data` and other blocks are not read.
 
    A name is there when its exact characters stand in the text and are not part of a longer run of
@@ -878,11 +879,13 @@ class _Names:
         return False, left
 
 
-def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], bool]:
+def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], bool] | None:
     """The pieces of the text of an error, each with how many of its characters are read, and
-    whether that is all of the text."""
+    whether that is all of the text; None when the error holds text that is not read."""
     if error is not None:
-        texts = [error.get("message")] if type(error) is dict else []
+        if type(error) is not dict:
+            return None
+        texts = [error.get("message")]
         whole = True
     else:
         content = result.get("content") if type(result) is dict else None
@@ -895,6 +898,8 @@ def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], b
         whole = len(blocks) <= MAX_CONTENT_BLOCKS
     pieces: list[tuple[str, int]] = []
     left = MAX_ERROR_TEXT
+    if any(text is not None and type(text) is not str for text in texts):
+        return None
     for text in texts:
         if type(text) is str:
             size = min(len(text), left)
@@ -908,11 +913,10 @@ def _text_facts(
     error: object, result: object, tools: _Names, tools_whole: bool, called: _Listed | None
 ) -> dict[str, object]:
     """What is written about the text of an error: see door 9 of the module docstring."""
-    if error is not None and not (
-        type(error) is dict and type(error.get("message")) in (str, type(None))
-    ):
+    read = _error_text(error, result)
+    if read is None:
         return dict.fromkeys(("words", "names_tool", "names_param"))
-    pieces, whole = _error_text(error, result)
+    pieces, whole = read
     words = sum(len(text[:end].split()) for text, end in pieces)
 
     def named(names: _Names, all_known: bool) -> bool | None:

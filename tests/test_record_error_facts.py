@@ -462,6 +462,23 @@ def test_only_the_text_of_text_blocks_is_read(tmp_path):
 # What is not known
 
 
+@pytest.mark.parametrize(
+    ("text", "known"),
+    [(7, False), (True, False), (["delete_ticket"], False), ({"text": "x"}, False), (None, True)],
+)
+def test_a_text_block_whose_text_is_not_text_has_no_fact_known_unless_it_is_none(
+    tmp_path, text, known
+):
+    session = Session(tmp_path)
+    session.list_tools(SHOP)
+    blocks = [{"type": "text", "text": "not found"}, {"type": "text", "text": text}]
+    written = answered(session, result={"isError": True, "content": blocks})["error"]
+    assert [written[key] for key in FACTS] == ([2, False, False] if known else [None] * 3)
+    blocks[1] = {"type": "text"}
+    written = answered(session, result={"isError": True, "content": blocks})["error"]
+    assert [written[key] for key in FACTS] == [2, False, False]
+
+
 @pytest.mark.parametrize("error", ["Unknown tool delete_ticket", ["delete_ticket"], 7, True, 2.5])
 def test_an_error_that_is_not_an_object_has_no_fact_known(tmp_path, error):
     session = Session(tmp_path)
