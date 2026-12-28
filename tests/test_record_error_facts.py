@@ -566,6 +566,10 @@ def test_only_the_text_of_text_blocks_is_read(tmp_path):
         [{"type": "text", "text": "no"}, "delete_ticket"],
         [{"type": "text", "text": "no"}, ["delete_ticket"]],
         7,
+        "",
+        {},
+        0,
+        False,
     ],
 )
 def test_content_that_is_not_a_list_of_blocks_has_no_fact_known(tmp_path, content):
@@ -575,8 +579,19 @@ def test_content_that_is_not_a_list_of_blocks_has_no_fact_known(tmp_path, conten
     assert [written[key] for key in FACTS] == [None, None, None]
 
 
-@pytest.mark.parametrize("result", [{"isError": True}, {"isError": True, "content": None}])
-def test_missing_or_null_content_is_no_text(tmp_path, result):
+def test_an_item_past_the_blocks_read_is_not_looked_at_and_the_text_counts_as_cut(tmp_path):
+    session = Session(tmp_path)
+    session.list_tools(SHOP)
+    content = [{"type": "text", "text": "one"}] * MAX_CONTENT_BLOCKS + ["delete_ticket"]
+    written = answered(session, result={"isError": True, "content": content})["error"]
+    assert [written[key] for key in FACTS] == [MAX_CONTENT_BLOCKS, None, None]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [{"isError": True}, {"isError": True, "content": None}, {"isError": True, "content": []}],
+)
+def test_missing_null_or_empty_list_content_is_no_text(tmp_path, result):
     session = Session(tmp_path)
     session.list_tools(SHOP)
     written = answered(session, result=result)["error"]
