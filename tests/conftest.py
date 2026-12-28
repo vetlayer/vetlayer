@@ -7,6 +7,7 @@ import ipaddress
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -77,6 +78,23 @@ def proxy_tests_run_in_an_empty_directory(request, tmp_path, monkeypatch):
     """The proxy reads `./.vetlayer/config.toml` without `--dir`; its tests never see a real one."""
     if request.node.path.name.startswith("test_proxy"):
         monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def proxy_tests_see_the_streams_open_at_start(request, monkeypatch):
+    """The proxy refuses to start when `sys.__stdin__` or `sys.__stdout__` is None, as the
+    interpreter leaves them when the descriptor was closed at its start. A test runner started
+    with stdin closed has None there while pytest's capture holds `/dev/null` on 0, so the proxy
+    tests that run the command in this process get an open file in its place. The tests of the
+    refusal itself run the proxy in a process of its own or make the descriptor fail."""
+    if not request.node.path.name.startswith("test_proxy"):
+        yield
+        return
+    missing = [name for name in ("__stdin__", "__stdout__") if getattr(sys, name) is None]
+    with open(os.devnull, "r+") as stand_in, monkeypatch.context() as patch:
+        for name in missing:
+            patch.setattr(sys, name, stand_in)
+        yield
 
 
 @pytest.fixture
