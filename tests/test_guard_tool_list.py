@@ -683,6 +683,7 @@ def test_a_token_is_never_part_of_a_tool_list():
 
 def test_the_docstring_names_every_key_of_the_rule_in_the_order_of_the_rule():
     text = " ".join(Guard.tool_list_answer.__doc__.split())
-    places = [text.find(f"`{key}`") for key in UNSAFE_KEYS]
-    assert -1 not in places and places == sorted(places)
-    assert guard_module._UNSAFE_SCHEMA_KEYS == UNSAFE_KEYS
+    keys = guard_module._UNSAFE_SCHEMA_KEYS
+    listed = ", ".join(f"`{key}`" for key in keys[:-1]) + f" and `{keys[-1]}`,"
+    assert text.count("none of the keys " + listed) == 1
+    assert keys == UNSAFE_KEYS
