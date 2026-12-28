@@ -1236,6 +1236,7 @@ _UNSAFE_SCHEMA_KEYS = (
     "$dynamicRef",
     "$recursiveRef",
     "extends",
+    "disallow",
 )
 
 
@@ -1401,8 +1402,8 @@ class Guard:
           dict or absent, it has none of the keys `oneOf`, `anyOf`, `allOf`, `not`, `$ref`,
           `if`, `then`, `else`, `patternProperties`, `propertyNames`, `maxProperties`,
           `unevaluatedProperties`, `dependentSchemas`, `const`, `enum`, `$dynamicRef`,
-          `$recursiveRef` and `extends`, and `description` is absent or exactly a str. A tool
-          whose entry is left is held all the same.
+          `$recursiveRef`, `extends` and `disallow`, and `description` is absent or exactly a
+          str. A tool whose entry is left is held all the same.
         - A schema whose `properties` are absent or do not hold the token parameter or a
           look-alike is left too when it names one in `required`, or as a key or a name in
           `dependentRequired` or `dependencies`: the server then takes an argument of that name
