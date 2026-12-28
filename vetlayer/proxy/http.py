@@ -64,7 +64,15 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
-from vetlayer.proxy.http_guard import Forward, Headers, HttpGuard, Reply, _values
+from vetlayer.proxy.http_guard import (
+    Forward,
+    Headers,
+    HttpGuard,
+    Listed,
+    Listing,
+    Reply,
+    _values,
+)
 from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
 from vetlayer.proxy.stdio import _stderr_waits, say
 from vetlayer.record import Allowlist
@@ -132,6 +140,9 @@ DIAGNOSTICS: Final = {
     "no recording.",
     "write_failed": _PREFIX + "recording has stopped: a recording could not be written. Requests "
     f"are still relayed. Recording is tried again every {RETRY:.0f} seconds.",
+    "guarded_not_listed": _PREFIX  # as over stdio
+    + "at least one name in the guard's list is not in the server's tool list, so the tool you "
+    "meant may not be guarded; check the names in config.toml.",
     "recording_on": _PREFIX + "recording has started again.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
 }
@@ -171,6 +182,10 @@ _HOP_BY_HOP = frozenset(
         b"transfer-encoding",
         b"upgrade",
     }
+)
+# What a server says of the very bytes of an answer.
+_OF_THE_BODY = frozenset(
+    {b"content-length", b"etag", b"digest", b"content-digest", b"repr-digest", b"content-md5"}
 )
 # `HTTP2-Settings` offers HTTP/2, which is not taken up.
 _HOP_BY_HOP_REQUEST = _HOP_BY_HOP | {b"http2-settings"}
@@ -269,12 +284,12 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
 _saying = threading.Lock()
 
 
-def _say(key: str, *values: int) -> None:
+def _say(key: str, *values: int) -> bool:
     """Say a sentence, or leave it out when stderr takes nothing now: the event loop and the
-    recording's thread both say things, and neither may wait for somebody to read them."""
+    recording's thread both say things, and neither may wait for somebody to read them. True when
+    it was said."""
     with _saying:  # so that no other thread fills stderr between the look and the write
-        if not _stderr_waits():
-            say(DIAGNOSTICS[key].format(*values))
+        return not _stderr_waits() and say(DIAGNOSTICS[key].format(*values))
 
 
 @contextlib.contextmanager
@@ -463,9 +478,8 @@ class _Relay:
         `Forward` reaches the server."""
         verdict = await self.guard.decide(scope["headers"], body, partial(self._ask, scope))
         if type(verdict) is Forward:
-            await self._exchange(
-                {**scope, "headers": verdict.headers}, verdict.body, send, close=close
-            )
+            sent = {**scope, "headers": verdict.headers}
+            await self._exchange(sent, verdict.body, send, close=close, listing=verdict.listing)
             return
         headers = verdict.headers + ([_CLOSE] if close else [])
         await send({"type": "http.response.start", "status": verdict.status, "headers": headers})
@@ -520,9 +534,12 @@ class _Relay:
                 sent.append((name, value))
         return sent + [(name, value) for name, value in own.items() if name not in written]
 
-    async def _exchange(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
+    async def _exchange(
+        self, scope: Any, body: bytes, send: Any, *, close: bool, listing: Listing | None = None
+    ) -> None:
         """Send the request and relay the answer. Returning in the middle of an answer makes the
-        web server break off the connection."""
+        web server break off the connection. With `listing`, the answer is a tool list, which the
+        guard reads first."""
         started = False
         status = 502
         noted = self._noted(scope, body)
@@ -535,6 +552,11 @@ class _Relay:
                 if not 200 <= response.status_code <= 599:
                     raise _Refused(502)
                 headers = self._answer_headers(response.headers.raw) + ([_CLOSE] if close else [])
+                parts = aiter(response.stream)
+                listed = None
+                if listing is not None and (form := self._form_of_a_list(response)) is not None:
+                    listed = await self.guard.read_list(listing, form, parts)
+                    headers = self._list_headers(headers, listed)
                 started = True
                 await send(
                     {
@@ -544,7 +566,15 @@ class _Relay:
                     }
                 )
                 self._note_answer(noted, response)
-                async for part in response.stream:
+                if listed is not None:
+                    # The client gets its own, and the recording what the server said.
+                    body = listed.given
+                    await send({"type": "http.response.body", "body": body, "more_body": True})
+                    noted.part(listed.sent)
+                    self.guard.tell()
+                    if listed.broken:
+                        raise _Refused(502)
+                async for part in parts:
                     await send({"type": "http.response.body", "body": part, "more_body": True})
                     noted.part(part)
                 noted.ended(whole=True)
@@ -559,6 +589,21 @@ class _Relay:
             noted.ended(whole=False)  # unless it has ended whole
         if not started:
             await _answer(send, status, close=close)
+
+    @staticmethod
+    def _form_of_a_list(response: httpx2.Response) -> Form | None:
+        """How the answer to a `tools/list` is read, None when it is not."""
+        headers = response.headers.raw
+        readable = 200 <= response.status_code <= 299 and not _values(headers, b"content-encoding")
+        return _form(headers) if readable else None
+
+    @staticmethod
+    def _list_headers(headers: Headers, listed: Listed) -> Headers:
+        """The headers of a list, which has another length and other digests when it changed."""
+        if listed.given == listed.sent:
+            return headers
+        kept = [(name, value) for name, value in headers if name.lower() not in _OF_THE_BODY]
+        return kept + ([(b"content-length", b"%d" % len(listed.given))] if listed.ended else [])
 
     # What the recording is told
 

@@ -54,6 +54,8 @@ EXPECTED = {
     "Nothing is recorded until there is room: VetLayer deletes no recording.",
     "write_failed": PREFIX + "recording has stopped: a recording could not be written. Requests "
     "are still relayed. Recording is tried again every 60 seconds.",
+    "guarded_not_listed": PREFIX + "at least one name in the guard's list is not in the server's "
+    "tool list, so the tool you meant may not be guarded; check the names in config.toml.",
     "recording_on": PREFIX + "recording has started again.",
     "refused": PREFIX + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",

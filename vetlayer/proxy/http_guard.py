@@ -38,6 +38,16 @@ held, and put back.
 A refused request spends the tokens and states of its caller that it carries, but for a body that
 nobody read, one with too many names, and a request that names two callers.
 
+**The tool list.** The answer to a `tools/list` is read whole before the client gets it, an event
+stream up to the event with that answer, and changed as `Guard.tool_list_answer` says; a client that
+declares forms gets it as the server sent it, because the token parameter is of no use to it. An
+answer that is compressed, too long or cannot be read is passed on as it came, and the guarded tools
+are held all the same. Two things are learned from it, for every caller: a guarded tool that has a
+parameter like the token's own is refused from then on, and which `Mcp-Param-` headers a guarded
+tool has. A guarded call may have only headers the tool declares, with the value of the argument.
+When its list was not seen here, it may have none: a client of the SDK then lists the tools again
+and repeats the call.
+
 Everything said here is one of `SENTENCES` or of the guard's own.
 """
 
@@ -46,8 +56,9 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
@@ -59,6 +70,9 @@ from mcp.shared.inbound import (
     MCP_PARAM_HEADER_PREFIX,
     NAME_BEARING_METHODS,
     decode_header_value,
+    find_invalid_x_mcp_header,
+    mcp_param_headers,
+    x_mcp_header_map,
 )
 from mcp_types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY
 from mcp_types.jsonrpc import HEADER_MISMATCH, INTERNAL_ERROR, INVALID_REQUEST
@@ -67,18 +81,30 @@ from vetlayer.guard import (
     MAX_OUTSTANDING,
     REFUSALS,
     Decision,
+    FirstToolList,
     Guard,
     GuardConfig,
     _beside,
     _new_token,
     _readable_id,
     _result,
+    names_token_param,
     proposal,
     serialize,
 )
-from vetlayer.record import parse_message
+from vetlayer.proxy.http_trail import EventParser, Form
+from vetlayer.record import id_kind, parse_message
 
-__all__ = ["SENTENCES", "Forward", "GuardLimits", "Headers", "HttpGuard", "Reply"]
+__all__ = [
+    "SENTENCES",
+    "Forward",
+    "GuardLimits",
+    "Headers",
+    "HttpGuard",
+    "Listed",
+    "Listing",
+    "Reply",
+]
 
 Headers = list[tuple[bytes, bytes]]
 
@@ -138,15 +164,49 @@ class GuardLimits:
     names: int = 65_536  # of one message, in characters: the guard compares them one by one
     ask: float = 5.0  # for the server to say whether it accepts a caller
     sweep: float = 1.0  # between two looks for callers that can go
+    list: int = 16 * 1024 * 1024  # bytes of an answer with a tool list
     workers: int = 4  # threads that decide; they share the interpreter with the relay
 
 
 @dataclass(frozen=True)
+class _Who:
+    """A caller as the keyed hash of what tells it apart; `unclear` is the sentence for a guarded
+    call when nothing does."""
+
+    key: bytes = field(repr=False)
+    unclear: str | None = None
+
+
+@dataclass(frozen=True)
+class Listing:
+    """A `tools/list` that goes to the server: whose it is, the kind and value of its id, its place
+    for `FirstToolList`, and whether the client has no use for the token parameter."""
+
+    who: _Who
+    number: tuple[str, object] = field(repr=False)
+    place: int | None
+    as_sent: bool
+
+
+@dataclass(frozen=True)
+class Listed:
+    """The answer to a `tools/list`, read as far as was needed: what the server sent, and what the
+    client gets for it."""
+
+    sent: bytes = field(repr=False)
+    given: bytes = field(repr=False)
+    ended: bool  # there is no more
+    broken: bool = False  # it broke off
+
+
+@dataclass(frozen=True)
 class Forward:
-    """What goes to the server in place of the request."""
+    """What goes to the server in place of the request. With `listing`, the answer comes back to
+    `HttpGuard.read_list`."""
 
     body: bytes = field(repr=False)
     headers: Headers = field(repr=False)
+    listing: Listing | None = None
 
 
 @dataclass(frozen=True)
@@ -336,16 +396,41 @@ def _says_yes(answers: object) -> bool:
     )
 
 
+# The answer to a `tools/list`
+
+_LINE = re.compile(rb"[^\r\n]*(?:\r\n|\r|\n)")
+_MARK = b"\xef\xbb\xbf"  # a byte order mark, which can stand before the first line of a stream
+
+
+def _with_event(stream: bytes, number: int, data: bytes) -> bytes:
+    """An event stream with the data of its `number`th event, as `EventParser` counts them,
+    replaced. `data` is one line, and all other lines stay as they are."""
+    parser, count = EventParser(len(stream)), 0
+    event: list[tuple[int, int]] = []  # where the lines of the event in hand begin and end
+    for line in _LINE.finditer(stream):
+        event.append(line.span())
+        found = parser.feed(line[0])
+        count += len(found)
+        if found and count > number:
+            break
+        if not line[0].rstrip(b"\r\n"):
+            event.clear()
+    else:
+        raise _Failed
+    made, written = [stream[: event[0][0]]], False
+    for begin, end in event:
+        line = stream[begin:end]
+        mark = _MARK if begin == 0 and line.startswith(_MARK) else b""
+        text = line.removeprefix(mark).rstrip(b"\r\n")
+        if text.partition(b":")[0] != b"data":
+            made.append(line)
+        elif not written:
+            made.append(mark + b"data: " + data + line[len(mark) + len(text) :])
+            written = True
+    return b"".join([*made, stream[event[-1][1] :]])
+
+
 # The callers
-
-
-@dataclass(frozen=True)
-class _Who:
-    """A caller as the keyed hash of what tells it apart; `unclear` is the sentence for a guarded
-    call when nothing does."""
-
-    key: bytes = field(repr=False)
-    unclear: str | None = None
 
 
 @dataclass(frozen=True)
@@ -433,6 +518,12 @@ class HttpGuard:
         self._callers: dict[bytes, _Caller] = {}
         self._turns: dict[bytes, _Turn] = {}
         self._swept: float | None = None
+        # What the tool lists said, changed by one thread at a time.
+        self._learning = threading.Lock()
+        self._first_list = FirstToolList(config.tools)
+        self._not_listed = False  # to be said
+        self._taken: set[str] = set()  # guarded tools with a parameter like the token's
+        self._param_headers: dict[str, dict[tuple[str, ...], str]] = {}
         self._workers = ThreadPoolExecutor(limits.workers, thread_name_prefix="vetlayer-guard")
 
     def close(self) -> None:
@@ -461,6 +552,44 @@ class HttpGuard:
             return answer
         call = partial(self._call, headers, found.message, found.tool)
         return await self._in_turn(who, call, admit=True, full=refused)
+
+    async def read_list(self, listing: Listing, form: Form, parts: AsyncIterator[bytes]) -> Listed:
+        """Read the answer to a `tools/list` that was forwarded, as far as is needed to give the
+        client its own. What is left of `parts` then goes on as it comes."""
+        sent = bytearray()
+        parser = EventParser(self.limits.list) if form == "events" else None
+        number = 0
+        try:
+            async for part in parts:
+                sent += part
+                if len(sent) > self.limits.list:
+                    return Listed(bytes(sent), bytes(sent), ended=False)
+                for data in parser.feed(part) if parser is not None else ():
+                    given = await self._given(listing, data, sent, number)
+                    if given is not None:
+                        return Listed(bytes(sent), given, ended=False)
+                    number += 1
+        except Exception:
+            return Listed(bytes(sent), bytes(sent), ended=True, broken=True)
+        whole = bytes(sent)
+        given = await self._given(listing, whole) if parser is None else None
+        return Listed(whole, whole if given is None else given, ended=True)
+
+    async def _given(
+        self, listing: Listing, data: object, stream: bytearray | None = None, number: int = 0
+    ) -> bytes | None:
+        """What `_list_answer` gives, and None after a fault: the client then gets the server's."""
+        try:
+            work = partial(self._list_answer, listing, data, stream, number)
+            return await self._in_turn(listing.who, work)
+        except _Failed:
+            return None
+
+    def tell(self) -> None:
+        """Say that a guarded name is not in the server's first whole list, once that is known and
+        until it could be said. For after the client was sent a list."""
+        if self._not_listed and self._say("guarded_not_listed"):
+            self._not_listed = False
 
     # Whose request it is
 
@@ -558,6 +687,17 @@ class HttpGuard:
 
     # What follows runs in a thread
 
+    def _new_guard(self) -> Guard:
+        """A guard for one message, to be forgotten after it."""
+        guard = Guard(self.config, self._clock)
+        self._mark(guard)
+        return guard
+
+    def _mark(self, guard: Guard) -> None:
+        """Tell a guard of the tools whose own parameter is like the token's."""
+        for tool in tuple(self._taken):
+            guard.mark_token_param_taken(tool)
+
     def _read(
         self, headers: Headers, body: bytes, who: _Who, caller: _Caller | None
     ) -> Forward | Reply | _Unasked:
@@ -568,7 +708,7 @@ class HttpGuard:
             return self._mismatch(message, caller)
         tool = _guarded_tool(self.config, message)
         if tool is None:
-            return self._other(headers, body, message, caller)
+            return self._other(headers, body, message, who, caller)
         if who.unclear is not None:
             return _refusal(message, SENTENCES[who.unclear])
         if not self._params_fit(headers, message, tool):
@@ -579,7 +719,7 @@ class HttpGuard:
             return self._misplaced_or_unknown(message, None)
         # Only a call that would be held is worth a question. This guard is forgotten, and so is
         # the proposal it makes.
-        decision = Guard(self.config, self._clock).decide(message)
+        decision = self._new_guard().decide(message)
         if decision.guard != "held":
             return self._refused(decision)
         return _Unasked(message, tool, *_question(message))
@@ -598,12 +738,32 @@ class HttpGuard:
         return _refusal(message, SENTENCES["state" if mine else "misplaced"])
 
     def _params_fit(self, headers: Headers, message: dict[str, Any], tool: str) -> bool:
-        """Each `Mcp-Param-` header is one the tool's schema declares and has the value of the
-        argument. Without a schema none fits."""
-        return not any(name.lower().startswith(_PARAM) for name, _ in headers)
+        """Each `Mcp-Param-` header is one the tool's schema declares, is there once, and has the
+        value the SDK gives it for the argument. Without a schema none fits."""
+        given = [
+            (name.lower(), value) for name, value in headers if name.lower().startswith(_PARAM)
+        ]
+        if not given:
+            return True
+        declared = self._param_headers.get(tool)
+        arguments = message["params"].get("arguments", {})
+        if declared is None or type(arguments) is not dict:
+            return False
+        fitting = {
+            name.lower().encode(): value.encode()
+            for name, value in mcp_param_headers(declared, arguments).items()
+        }
+        return len({name for name, _ in given}) == len(given) and all(
+            fitting.get(name) == value for name, value in given
+        )
 
     def _other(
-        self, headers: Headers, body: bytes, message: object, caller: _Caller | None
+        self,
+        headers: Headers,
+        body: bytes,
+        message: object,
+        who: _Who,
+        caller: _Caller | None,
     ) -> Forward | Reply:
         """A message that is no guarded call. It is never held or confirmed here: if it is, the
         look at the message above was wrong, and it is refused."""
@@ -611,10 +771,10 @@ class HttpGuard:
             if caller is not None:
                 caller.spend(message)
             return _refusal(message, SENTENCES["misplaced"])
-        guard = Guard(self.config, self._clock) if caller is None else caller.guard
+        guard = self._new_guard() if caller is None else caller.guard
         decision = guard.decide(message)
         if decision.kind == "forward":
-            return Forward(body, headers)
+            return Forward(body, headers, self._listing(message, who))
         if decision.guard != "refused":
             raise _Failed
         return self._refused(decision)
@@ -632,6 +792,7 @@ class HttpGuard:
         self, headers: Headers, message: dict[str, Any], tool: str, caller: _Caller
     ) -> Forward | Reply:
         """A guarded call of a caller the server accepts."""
+        self._mark(caller.guard)
         states = _states(message)
         params = message["params"]
         if states and states == [params.get("requestState")]:
@@ -641,16 +802,31 @@ class HttpGuard:
         decision = caller.guard.decide(message)
         if decision.guard == "held" and _takes_forms(params):
             return self._ask_with_a_form(message, tool, caller)
-        return self._carried_out(headers, decision)
+        return self._carried_out(headers, params.get("arguments", {}), tool, decision)
 
-    def _carried_out(self, headers: Headers, decision: Decision) -> Forward | Reply:
-        """What the guard decided about a guarded call: only its confirmation goes to the server,
-        as the bytes the guard made."""
+    def _carried_out(
+        self, headers: Headers, arguments: object, tool: str, decision: Decision
+    ) -> Forward | Reply:
+        """What the guard decided about a guarded call with these arguments: only its confirmation
+        goes to the server, as the bytes the guard made."""
         if decision.kind != "rewrite":
             return self._refused(decision)
         if decision.guard != "confirmed" or type(decision.line) is not bytes:
             raise _Failed
-        return Forward(decision.line, headers)
+        return Forward(decision.line, headers + self._added(arguments, tool, decision))
+
+    def _added(self, arguments: object, tool: str, decision: Decision) -> Headers:
+        """The header of the idempotency argument, when the guard has added that and the schema
+        puts it in one."""
+        name = self.config.idempotency.get(tool)
+        header = self._param_headers.get(tool, {}).get((name,)) if name is not None else None
+        if header is None or type(arguments) is not dict or name in arguments:
+            return []
+        made = decision.message["params"]["arguments"]  # type: ignore[index]
+        return [
+            (header_name.lower().encode(), value.encode())
+            for header_name, value in mcp_param_headers({(name,): header}, made).items()
+        ]
 
     def _ask_with_a_form(self, message: dict[str, Any], tool: str, caller: _Caller) -> Reply:
         """Ask the person about the call the guard has just held, in place of giving the client
@@ -712,7 +888,64 @@ class HttpGuard:
         decision = caller.guard.decide({**message, "params": call})
         if decision.cause in ("expired", "used", "unknown_token"):
             return _refusal(message, SENTENCES["state"])
-        return self._carried_out(headers, decision)
+        return self._carried_out(headers, arguments, tool, decision)
+
+    # The tool list, also in a thread
+
+    def _listing(self, message: object, who: _Who) -> Listing | None:
+        if type(message) is not dict or message.get("method") != "tools/list":
+            return None
+        kind = id_kind(message.get("id"))
+        if kind is None:
+            return None
+        with self._learning:
+            place = self._first_list.asked(message)
+        return Listing(who, (kind, message["id"]), place, _takes_forms(message.get("params")))
+
+    def _list_answer(
+        self,
+        listing: Listing,
+        data: object,
+        stream: bytearray | None,
+        number: int,
+        caller: _Caller | None,
+    ) -> bytes | None:
+        """What the client gets when `data` is the answer to this `tools/list`, else None: the
+        message, or the `stream` up to now, whose event `number` it is."""
+        message = parse_message(data, line=False)  # type: ignore[arg-type]
+        if type(message) is not dict or "method" in message or "id" not in message:
+            return None
+        if (id_kind(message["id"]), message["id"]) != listing.number:
+            return None
+        self._learn(listing, message)
+        changed = None
+        if not listing.as_sent:
+            changed = Guard(self.config, self._clock).tool_list_answer(message)
+        if stream is None:
+            return data if changed is None else serialize(changed)  # type: ignore[return-value]
+        whole = bytes(stream)
+        if changed is None:
+            return whole
+        return _with_event(whole, number, serialize(changed).rstrip(b"\n"))
+
+    def _learn(self, listing: Listing, message: dict[str, Any]) -> None:
+        with self._learning:
+            if self._first_list.answered(listing.place, message):
+                self._not_listed = True
+            result = message.get("result")
+            tools = result.get("tools") if type(result) is dict else None
+            for entry in tools if type(tools) is list else []:
+                name = entry.get("name") if type(entry) is dict else None
+                if type(name) is not str or name not in self.config.tools:
+                    continue
+                schema = entry.get("inputSchema")
+                properties = schema.get("properties") if type(schema) is dict else None
+                if type(properties) is dict and any(
+                    names_token_param(self.config, key) for key in properties
+                ):
+                    self._taken.add(name)
+                usable = find_invalid_x_mcp_header(schema) is None
+                self._param_headers[name] = x_mcp_header_map(schema) if usable else {}
 
 
 _FAULT: Final = object()
