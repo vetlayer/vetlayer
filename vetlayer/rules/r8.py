@@ -66,28 +66,30 @@ class _Counts:
     unknown: int = 0
 
 
-def _said(count: int, of: str, one: str, many: str) -> str:
-    """`count` of the messages, with the verb in the form for one or for many."""
-    return f"{count} of {of} {one if count == 1 or of.startswith('1 ') else many}"
+def _said(count: int, total: int, verb: tuple[str, str], what: str, noun: bool = True) -> str:
+    """The clause for `count` of `total` error messages, its verb singular when either number is
+    one. Without `noun` it leaves out the words "error messages", as a second clause does."""
+    messages = counted(total, "error message") if noun else f"{total}"
+    return f"{count} of {messages} {verb[count == 1 or total == 1]} {what}"
 
 
 def _finding(tool: str, counts: _Counts) -> Finding:
-    messages = counted(counts.total, "error message")
+    def short(noun: bool = True) -> str:
+        what = f"fewer than {MIN_WORDS} words"
+        return _said(counts.short, counts.total, ("have", "has"), what, noun)
 
-    def short(of: str) -> str:
-        return _said(counts.short, of, "has", "have") + f" fewer than {MIN_WORDS} words"
+    def nameless(noun: bool = True) -> str:
+        return _said(
+            counts.nameless, counts.total, ("name", "names"), "no tool and no parameter", noun
+        )
 
-    def nameless(of: str) -> str:
-        return _said(counts.nameless, of, "names", "name") + " no tool and no parameter"
-
-    total = f"{counts.total}"
     if not counts.short:
-        message = nameless(messages)
+        message = nameless()
     elif not counts.nameless:
-        message = short(messages)
+        message = short()
     else:
-        message = f"{short(messages)}, {nameless(total)}"
-    unknown = f" (not known for {counts.unknown} of {total})" if counts.unknown else ""
+        message = f"{short()}, {nameless(False)}"
+    unknown = f" (not known for {counts.unknown} of {counts.total})" if counts.unknown else ""
     return Finding(
         rule=ID,
         severity=SEVERITY,
@@ -95,7 +97,7 @@ def _finding(tool: str, counts: _Counts) -> Finding:
         message=f"{message}: {FIX}",
         fix=FIX,
         doc=doc_url(ID),
-        evidence=[recording_evidence(f"{short(messages)}, {nameless(total)}{unknown}")],
+        evidence=[recording_evidence(f"{short()}, {nameless(False)}{unknown}")],
     )
 
 

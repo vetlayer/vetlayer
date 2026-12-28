@@ -8,6 +8,7 @@ from recording import FACTS, Session, tool
 
 from vetlayer.rules import doc_url, r8, r12, r14
 from vetlayer.rules.recorded import Answer, ErrorFact, Recorded
+from vetlayer.summary import _R8_NOTE
 
 
 def found12(recorded, **limits):
@@ -199,6 +200,43 @@ def test_r8_says_in_the_evidence_for_how_many_messages_the_names_are_not_known()
         "1 of 3 error messages has fewer than 15 words, 1 of 3 names no tool and no parameter "
         "(not known for 1 of 3)"
     )
+
+
+@pytest.mark.parametrize(
+    ("total", "short", "nameless", "message", "note"),
+    [
+        (1, 1, 1, "1 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no "
+         "parameter", None),
+        (1, 1, 0, "1 of 1 error message has fewer than 15 words",
+         "1 of 1 error message has fewer than 15 words, 0 of 1 names no tool and no parameter"),
+        (1, 0, 1, "1 of 1 error message names no tool and no parameter",
+         "0 of 1 error message has fewer than 15 words, 1 of 1 names no tool and no parameter"),
+        (3, 1, 2, "1 of 3 error messages has fewer than 15 words, 2 of 3 name no tool and no "
+         "parameter", None),
+        (3, 2, 1, "2 of 3 error messages have fewer than 15 words, 1 of 3 names no tool and no "
+         "parameter", None),
+        (3, 3, 0, "3 of 3 error messages have fewer than 15 words",
+         "3 of 3 error messages have fewer than 15 words, 0 of 3 name no tool and no parameter"),
+        (3, 0, 3, "3 of 3 error messages name no tool and no parameter",
+         "0 of 3 error messages have fewer than 15 words, 3 of 3 name no tool and no parameter"),
+        (2, 0, 1, "1 of 2 error messages names no tool and no parameter",
+         "0 of 2 error messages have fewer than 15 words, 1 of 2 names no tool and no parameter"),
+    ],
+)  # fmt: skip
+def test_r8_every_form_of_its_message_and_evidence_agrees_and_the_summary_reads_it(
+    total, short, nameless, message, note
+):
+    errors = [
+        fact(2 if number < short else 20, *([False] * 2 if number >= total - nameless else []))
+        for number in range(total)
+    ]
+    (found,) = r8_of(*errors).findings
+    note = message if note is None else note
+    assert found.message == f"{message}: {r8.FIX}"
+    assert found.evidence[0].note == note
+    unknown = r8_of(*errors, fact(20, None, None)).findings[0].evidence[0].note
+    for said in (note, unknown):
+        assert _R8_NOTE.fullmatch(said)[1] == "15", said
 
 
 SHOP = [
