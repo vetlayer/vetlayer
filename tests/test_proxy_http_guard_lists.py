@@ -30,6 +30,7 @@ from http_proxy_support import (
     sent,
 )
 from http_trail_support import recordings
+from proxy_support import wait_until
 from test_proxy_http_guard_refusals import MISMATCH, SENTENCES, internal
 
 from vetlayer.guard import GUARDED_TOOL_SENTENCE, REFUSALS, TOKEN_PARAM_SENTENCE
@@ -309,6 +310,7 @@ def test_a_guarded_name_that_is_not_listed_is_said_once_after_the_whole_list():
         assert shop.said == []
         serve(shop, listed([TOOLS[1]]))
         shop.send(rpc("tools/list", {"cursor": "n"}))
+        wait_until(lambda: shop.said)
         assert shop.said == ["guarded_not_listed"]
         for _ in range(2):
             shop.send(LIST)
@@ -319,10 +321,11 @@ def test_the_sentence_waits_for_somebody_to_read_stderr():
     with rig(tools=("delete_tickets",)) as shop:
         said, full = [], [True]
         shop.guard._say = lambda key: said.append(key) or not full[0]
-        shop.send(LIST)
-        shop.send(LIST)
-        full[0] = False
-        shop.send(LIST)
+        for times in (1, 2, 3):
+            full[0] = times < 3
+            shop.send(LIST)
+            # The client has its list before the sentence is said.
+            wait_until(lambda times=times: len(said) == times)
         shop.send(LIST)
         assert said == ["guarded_not_listed"] * 3
 
