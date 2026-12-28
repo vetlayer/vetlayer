@@ -10,7 +10,7 @@ reads is appended to the file LOG at once.
   term                 do not end at SIGTERM, but let `sigterm` see it
   wait:NAME            wait, bounded, for the file GATES/NAME
   write                write one line to stdout; that nobody reads it is no error
-  take:COUNT           read COUNT bytes
+  take                 read as many bytes as the file GATES/count says
   trickle:STEP:TIME    read 10 bytes every STEP seconds for TIME seconds, or to the end of the
                        input, and write to GATES/last a moment just before the last read
   read                 read to the end of the input
@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 BOUND = 120.0
 
@@ -61,7 +62,7 @@ def main() -> int:
             with contextlib.suppress(BrokenPipeError):
                 os.write(1, b'{"jsonrpc":"2.0","method":"notifications/message"}\n')
         elif name == "take":
-            left = int(values[0])
+            left = int(Path(gates, "count").read_text())
             while left and (data := os.read(0, left)):
                 os.write(log, data)
                 left -= len(data)

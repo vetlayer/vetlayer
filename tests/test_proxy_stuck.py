@@ -7,6 +7,7 @@ one does, and it goes on waiting, whatever a pipe holds on this machine, because
 `fixtures/proxy/pausing_upstream.py`, reads only when a test lets it.
 """
 
+import contextlib
 import errno
 import fcntl
 import os
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import pytest
 from guard_proxy_support import call, config, line, ping
-from proxy_support import assert_dead, kill_pid_file, read_pid, wait_until
+from proxy_support import WAIT, assert_dead, kill_pid_file, read_pid, wait_until
 from test_guard import Clock
 from test_proxy_session_file import events
 
@@ -290,13 +291,18 @@ def test_a_server_that_reads_the_rest_at_sigterm_gets_it(held):
     assert session.reason == "timeout"
 
 
-def test_a_server_that_exited_and_left_a_process_with_its_pipes_gives_its_own_code(held):
-    """The process is in the server's group, so it is ended; nothing timed out for the server."""
-    session = held("heir")
+@pytest.mark.parametrize("waits", [True, False], ids=["a write waits", "no write waits"])
+def test_a_server_that_exited_and_left_a_process_with_its_pipes_gives_its_own_code(held, waits):
+    """The process is in the server's group, so it is ended; nothing timed out for the server.
+    Only while a write waits does the process get the grace."""
+    session = held("heir", timings=QUICK if waits else LONG)
     wait_until((session.gates / "child").exists, BOUND, "the server's child")
-    session.fill()
+    if waits:
+        session.fill()
+    started = time.monotonic()
     session.leave()
     assert session.ends().code == 0
+    assert (time.monotonic() - started >= session.timings.grace) is waits
     assert_dead(int((session.gates / "child").read_text()))
     assert session.reason == "close"
 
@@ -354,7 +360,7 @@ def test_a_server_that_reads_again_within_the_grace_gets_everything(held, client
 def test_a_few_bytes_taken_while_a_write_waits_start_the_grace_again(held):
     """They are fewer in the grace than make room for a write of the proxy."""
     timings = Timings(grace=3.0, kill_after=30.0, drain=5.0, recorder=30.0)
-    session = held("wait:go", "trickle:0.1:6", "read", timings=timings)
+    session = held("wait:go", "trickle:0.1:4.5", "read", timings=timings)
     session.send(LONG_LINES)
     session.let("go")
     session.leave()
@@ -365,7 +371,7 @@ def test_a_few_bytes_taken_while_a_write_waits_start_the_grace_again(held):
 
 def test_the_grace_counts_from_the_last_byte_the_server_took(held):
     timings = Timings(grace=3.0, kill_after=30.0, drain=5.0, recorder=30.0)
-    session = held("wait:go", "trickle:0.1:3", "stay", timings=timings)
+    session = held("wait:go", "trickle:0.1:1", "stay", timings=timings)
     session.send(LONG_LINES)
     session.let("go")
     session.leave()
@@ -378,14 +384,17 @@ def test_the_grace_counts_from_the_last_byte_the_server_took(held):
 def test_the_end_of_the_input_starts_the_ordinary_grace_which_a_slow_reader_does_not_extend(held):
     """The server makes room for the last write, and is still reading what is left in its pipe
     when the grace is over."""
-    session = held("wait:go", "take:8192", "trickle:0.02:100")
+    session = held("wait:go", "take", "trickle:0.1:100")
     session.fill()
+    count = len(session.sent) - 2048
+    (session.gates / "count").write_text(str(count))
     session.let("go")
+    wait_until(lambda: len(session.received) > count, BOUND, "the server to read slowly")
     session.leave()
     assert session.ends().code == 128 + signal.SIGTERM
     assert session.reason == "timeout"
     assert session.sent.startswith(session.received)
-    assert 8192 < len(session.received) < len(session.sent)
+    assert len(session.received) < len(session.sent)
 
 
 # A client that has not left
@@ -605,6 +614,9 @@ def connect(kind: str, tmp_path: Path) -> tuple[list[int], list[int]]:
         in_r, in_w = os.pipe()
         out_w = os.open(tmp_path / "out", os.O_WRONLY | os.O_CREAT, 0o600)
         return [in_w, os.open(tmp_path / "out", os.O_RDONLY)], [in_r, out_w]
+    if kind == "/dev/null as stdout":
+        in_r, in_w = os.pipe()
+        return [in_w], [in_r, os.open(os.devnull, os.O_WRONLY)]
     ends = []
     for name in ("in", "out"):
         os.mkfifo(tmp_path / name)
@@ -634,36 +646,32 @@ def more_than_a_pipe_holds() -> bytes:
 def read_through(descriptor: int, last: bytes) -> bytes:
     """What arrives up to and with `last`."""
     data = b""
-    deadline = time.monotonic() + BOUND
+    deadline = time.monotonic() + WAIT
     while not data.endswith(last):
         assert time.monotonic() < deadline, "it did not arrive"
         if select.select([descriptor], [], [], 1)[0]:
-            data += os.read(descriptor, 1)
+            found = os.read(descriptor, 1)
+            data += found
+            if not found:  # the end of a file, so far
+                time.sleep(0.01)
     return data
 
 
-@pytest.mark.parametrize("reads", [True, False], ids=["server reads", "server does not read"])
-@pytest.mark.parametrize(
-    "kind",
-    [
-        "tcp",
-        "file as stdout",
-        pytest.param(
-            "named pipes",
-            marks=pytest.mark.skipif(sys.platform != "darwin", reason="a limit of macOS"),
-        ),
-    ],
+NAMED_PIPES = pytest.param(
+    "named pipes",
+    marks=pytest.mark.skipif(sys.platform != "darwin", reason="a limit of macOS"),
 )
-def test_a_client_whose_leaving_is_not_seen_leaves_a_session_that_a_signal_ends(
-    tmp_path, kind, reads
-):
-    """The server does not end at the end of its input. The client's last line is a call of a
-    guarded tool without a token; it does not reach the server."""
+
+
+@contextlib.contextmanager
+def left_unseen(tmp_path: Path, kind: str, before: bytes, *steps: str) -> Iterator:
+    """The proxy as a process with the guard on, and the pid of its server, after the client has
+    sent `before` and, as its last line, a call of a guarded tool without a token, and has left.
+    That call never reaches the server."""
     gates, log, pid_file = tmp_path / "gates", tmp_path / "received", tmp_path / "pid"
     gates.mkdir()
-    steps = ["read", "stay"] if reads else ["term", "sigterm", "read"]
+    (gates / "count").write_text(str(len(before)))
     server = [sys.executable, str(PAUSING), str(log), str(gates), *steps]
-    before = line(ping(1)) if reads else more_than_a_pipe_holds()
     mine, theirs = connect(kind, tmp_path)
     proxy = subprocess.Popen(
         [sys.executable, "-c", PROXY, str(tmp_path / "recording"), *server],
@@ -678,8 +686,9 @@ def test_a_client_whose_leaving_is_not_seen_leaves_a_session_that_a_signal_ends(
     try:
         for descriptor in theirs:
             os.close(descriptor)
-        read_through(mine[1], b"ready\n")
-        server_pid = read_pid(pid_file)
+        if len(mine) == 2:
+            read_through(mine[1], b"ready\n")
+        pid = read_pid(pid_file)
         os.set_blocking(mine[0], False)
         rest = memoryview(before + line(call("delete_ticket", {"ticket_id": 7}, 9)))
 
@@ -691,24 +700,75 @@ def test_a_client_whose_leaving_is_not_seen_leaves_a_session_that_a_signal_ends(
                 pass
             return not rest
 
-        wait_until(sent, BOUND, "the client's lines to be sent")
-        if reads:  # the answer, so that nothing is written to a client that has left
-            assert b"Nothing was done." in read_through(mine[1], b"\n")
-            wait_until(lambda: log.read_bytes() == before, BOUND, "the server to read")
+        wait_until(sent, WAIT, "the client's lines to be sent")
+        if steps[0] in (
+            "read",
+            "take",
+        ):  # the answer too, so that nothing is written to it after it left
+            wait_until(lambda: log.read_bytes() == before, WAIT, "the server to read")
+            if len(mine) == 2:
+                assert b"Nothing was done." in read_through(mine[1], b"\n")
         while mine:
             os.close(mine.pop())
-        with pytest.raises(subprocess.TimeoutExpired):
-            proxy.wait(8 * GRACE)
-        os.kill(server_pid, 0)
-        proxy.send_signal(signal.SIGTERM)
-        assert proxy.wait(BOUND) == 128 + signal.SIGTERM
-        assert_dead(server_pid)
+        yield proxy, pid
+        assert_dead(pid)
         with pytest.raises(ProcessLookupError):
-            os.killpg(server_pid, 0)
+            os.killpg(pid, 0)
         assert log.read_bytes() and before.startswith(log.read_bytes())
     finally:
         for descriptor in mine:
             os.close(descriptor)
         proxy.kill()
-        proxy.wait(BOUND)
+        proxy.wait(WAIT)
         kill_pid_file(pid_file)
+
+
+def stays_until_a_signal(proxy: subprocess.Popen, pid: int) -> None:
+    with pytest.raises(subprocess.TimeoutExpired):
+        proxy.wait(4 * GRACE)
+    os.kill(pid, 0)
+    proxy.send_signal(signal.SIGTERM)
+    assert proxy.wait(WAIT) == 128 + signal.SIGTERM
+
+
+@pytest.mark.parametrize("reads", [True, False], ids=["server reads", "server does not read"])
+@pytest.mark.parametrize("kind", ["tcp", NAMED_PIPES])
+def test_a_client_whose_leaving_is_not_seen_leaves_a_session_that_a_signal_ends(
+    tmp_path, kind, reads
+):
+    """The server does not end at the end of its input."""
+    before = line(ping(1)) if reads else more_than_a_pipe_holds()
+    steps = ["read", "stay"] if reads else ["term", "sigterm", "read"]
+    with left_unseen(tmp_path, kind, before, *steps) as (proxy, pid):
+        stays_until_a_signal(proxy, pid)
+
+
+@pytest.mark.parametrize("writer", ["the server", "the proxy"])
+@pytest.mark.parametrize("kind", ["tcp", NAMED_PIPES])
+def test_a_line_written_to_a_client_that_left_unseen_starts_the_grace(tmp_path, kind, writer):
+    """The proxy's line is its answer to the guarded call, which it reads once the server makes
+    room for the lines before it."""
+    if writer == "the server":
+        before, steps = line(ping(1)), ["take", "wait:go", "write", "stay"]
+    else:
+        before, steps = more_than_a_pipe_holds(), ["wait:go", "read", "stay"]
+    with left_unseen(tmp_path, kind, before, *steps) as (proxy, _):
+        started = time.monotonic()
+        (tmp_path / "gates" / "go").touch()
+        assert proxy.wait(WAIT) == 128 + signal.SIGTERM
+        assert time.monotonic() - started >= GRACE
+    assert events(tmp_path / "recording")[-1]["reason"] == "timeout"
+
+
+def test_a_client_whose_output_is_a_file_has_not_left_while_a_write_waits(tmp_path):
+    steps = ["term", "sigterm", "read"]
+    with left_unseen(tmp_path, "file as stdout", more_than_a_pipe_holds(), *steps) as session:
+        stays_until_a_signal(*session)
+
+
+@pytest.mark.parametrize("kind", ["file as stdout", "/dev/null as stdout"])
+def test_a_line_written_to_a_file_does_not_end_the_session(tmp_path, kind):
+    with left_unseen(tmp_path, kind, line(ping(1)), "read", "write", "stay") as (proxy, pid):
+        stays_until_a_signal(proxy, pid)
+    if kind == "file as stdout":
+        assert (tmp_path / "out").read_bytes().endswith(b'"notifications/message"}\n')

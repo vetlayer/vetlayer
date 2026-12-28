@@ -65,15 +65,18 @@ on that while the client can still read: a client that reads slowly gets every b
   below) and nobody reads the proxy's stdout, which is found without writing, by polling
   `client_out` for hang-up. The child then has `Timings.grace` seconds to exit; after that its
   group gets SIGTERM, and SIGKILL after `Timings.kill_after`. The recorder's reason is then
-  `timeout`. When the group's leader has exited by then and another process of the group keeps
-  the pipes, the group is ended all the same, but the reason is `close` and the exit code the
-  leader's.
+  `timeout`. Once the group's leader has exited, what is left of the group is ended at once,
+  without the grace, except while a write to the child waits, when the grace of the bullet above
+  runs first; the reason is then `close` and the exit code the leader's.
 - Some clients leave unseen. The proxy's stdout shows no hang-up when it is a TCP socket whose
   client closes it with nothing left to read, nor when it is a file or `/dev/null`. A stdin that
   is a regular file shows it only once the end of the file has been read. On macOS a named pipe
   does not show that its other end has been closed, so not even the end of the client's input is
-  seen. The proxy and the child then stay until the child ends by itself or the proxy is
-  signaled: send the proxy SIGTERM. With the guard on, nothing gets past it meanwhile.
+  seen. The proxy and the child then stay until the child ends by itself, the proxy is signaled,
+  or, for the TCP socket and the named pipe, a line is written to the client, by the child or by
+  the proxy: that shows that the client has left, and the child has the one grace. A write to a
+  file or `/dev/null` does not fail and ends nothing. To end such a session, send the proxy
+  SIGTERM. With the guard on, nothing gets past it meanwhile.
 - The client stops reading (a write fails with EPIPE) or the child closes its stdout: the
   client is no longer read, and the same grace and kill ladder runs for a child that lingers.
 - SIGTERM, SIGINT or SIGHUP to the proxy: the child's group gets SIGTERM at once and SIGKILL
