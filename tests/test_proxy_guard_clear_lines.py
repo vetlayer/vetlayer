@@ -144,6 +144,53 @@ def test_a_token_inside_line_one_two_or_three_is_not_spent_and_confirms_afterwar
     assert causes == [cause]
 
 
+RECORDED_ON = {
+    "a single line refused for its form": (NO_FORM, "other", "not_a_message"),
+    "a JSON string": (STRING, "other", "not_a_message"),
+    "an answer with both a result and an error": (
+        line({"jsonrpc": "2.0", "id": 1, "result": {}, "error": {}}),
+        "other",
+        "not_a_message",
+    ),
+    "an answer with a changing key": (
+        line({"jsonrpc": "2.0", "id": 5, "result": {"__proto__": {}}}),
+        "response",
+        "unsafe_key",
+    ),
+    "a notification with a changing key": (
+        line({"jsonrpc": "2.0", "method": "notifications/x", "params": {"<<": 1}}),
+        "notification",
+        "unsafe_key",
+    ),
+    "a batch refused for its form, a notification first": (
+        line([{"jsonrpc": "2.0", "method": "notifications/x"}, {"jsonrpc": "2.0", "id": 1}]),
+        "notification",
+        "not_a_message",
+    ),
+    "a batch refused for its form, an answer first": (
+        line([{"jsonrpc": "2.0", "id": 4, "result": {}}, 5]),
+        "response",
+        "not_a_message",
+    ),
+    "a batch refused for its form, an unclear element first": (
+        line([{"jsonrpc": "2.0", "id": 1}, {"jsonrpc": "2.0", "method": "notifications/x"}]),
+        "other",
+        "not_a_message",
+    ),
+}
+
+
+@pytest.mark.parametrize("what", RECORDED_ON)
+def test_the_event_that_carries_the_cause_is_the_one_the_recorder_says(tmp_path, what):
+    data, kind, cause = RECORDED_ON[what]
+    with Session(tmp_path, config()) as session:
+        session.dropped(data)
+        session.works(100)
+        session.finish()
+    carrying = [event for event in recorded(session) if event.get("guard") == "refused"]
+    assert [(event["kind"], event["cause"]) for event in carrying] == [(kind, cause)]
+
+
 def test_without_a_guard_the_five_lines_pass_byte_for_byte(tmp_path, capfd):
     data = b"".join(data for data, _ in FIVE.values())
     driven = drive_full(

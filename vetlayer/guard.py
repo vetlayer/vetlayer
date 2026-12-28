@@ -31,7 +31,7 @@ The decision is a relay behind a list of checks, the methods named `_check_*`. E
 refuses one thing and passes whatever it is not about, and a call is forwarded only when every
 check on its way passed. One check backs up another: `_check_message` refuses every value that
 is neither exactly a dict nor exactly a list, so it refuses all that `_check_ambiguous_line`
-refuses too, which comes first and names the cause `unreadable` for it. One of them,
+refuses too, which comes first and names the cause `unreadable` for it. One check,
 `_check_single_use`, refuses nothing itself: it is the step that spends a presented token. No
 flag, option or setting turns a check off. The rows, in order:
 
@@ -207,8 +207,8 @@ Anything else is refused, cause `not_a_message`: a `method` that is a list, a di
 bool or null, which a server may still use to find a handler (in JavaScript `handlers[["tools/
 call"]]` is the handler of `tools/call`); an object with neither a `method` nor the form of an
 answer; and a line that is a JSON string, number, bool or null, which a server that decodes a
-string a second time may read as a call. In a batch, an empty one, or an element that is not a
-message, is the same.
+string a second time may read as a call. A batch that is empty, or that holds an element that is
+not a message, is refused the same way.
 
 A key that changes objects is one that some servers read not as a name but as a change to the
 object it is in (`changes_objects`): `__proto__` (a JavaScript object's prototype, where a
@@ -219,11 +219,12 @@ notification, an answer or a batch, is refused, cause `unsafe_key`. A key that o
 these names as a part, such as `x__proto__`, a key in another case, and a value that is one of
 them, are names like any other.
 
-A refusal of either cause is answered only when the message has a readable id and a `method`
-that is a str; the five lines a server may read as a call without being asked (a call under
-`__proto__`, under `constructor.prototype`, in a JSON string, under a `method` that is a list,
-and an object with an id and no other part of a message) have no `method` that is a str, so
-each is dropped.
+A refusal for a key that changes objects is answered, as any refusal is, when the message has a
+readable id and a `method` that is a str. A refusal for the form is never answered, because a
+message with a `method` that is a str is clear. So each of the five lines a server may read as a
+call without being asked (a call under `__proto__`, under `constructor.prototype`, in a JSON
+string, under a `method` that is a list, and an object with an id and no other part of a message)
+is dropped.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
 it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
