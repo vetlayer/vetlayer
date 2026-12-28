@@ -117,7 +117,7 @@ def by_script(paths: list[Path], script, server) -> dict[str, list[dict]]:
     return {script_of(events, script, server): events for events in map(read_events, paths)}
 
 
-def normalised(events: list[dict]) -> list[dict]:
+def normalized(events: list[dict]) -> list[dict]:
     return [{k: (PLACEHOLDER if k in VARYING else v) for k, v in event.items()} for event in events]
 
 
@@ -194,7 +194,7 @@ def test_a_new_recording_equals_the_committed_one_but_for_the_varying_fields(
     committed = by_script(committed_paths(), script, server)
     assert sorted(fresh) == sorted(committed) == sorted(script.SCRIPTS)
     for name in script.SCRIPTS:
-        assert normalised(fresh[name]) == normalised(committed[name]), name
+        assert normalized(fresh[name]) == normalized(committed[name]), name
 
 
 def test_the_session_id_appears_only_in_the_session_field_and_the_file_name():

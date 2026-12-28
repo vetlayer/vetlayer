@@ -265,7 +265,7 @@ def drive_full(
     state: dict = {
         "written": False,
         "reader_closed": False,
-        "signalled": False,
+        "signaled": False,
         "sent": 0,
         "failed_at": None,
     }
@@ -286,9 +286,9 @@ def drive_full(
                     state["reader_closed"] = True
                     os.close(out_r)
                     return
-                if signal_after is not None and not state["signalled"]:
+                if signal_after is not None and not state["signaled"]:
                     if signal_after in b"".join(received):
-                        state["signalled"] = True
+                        state["signaled"] = True
                         os.kill(os.getpid(), signal.SIGTERM)
                 if read_pause:
                     time.sleep(read_pause)

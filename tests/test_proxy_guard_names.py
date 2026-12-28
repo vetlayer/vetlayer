@@ -24,7 +24,7 @@ from guard_proxy_support import (
 )
 from proxy_support import WAIT, assert_dead, read_line, read_pid, running_proxy
 
-from vetlayer.guard import serialise
+from vetlayer.guard import serialize
 from vetlayer.proxy.stdio import DIAGNOSTICS
 
 DELETE = "\u524a\u9664"  # "delete" in Japanese
@@ -103,7 +103,7 @@ def test_a_tool_outside_printable_ascii_that_is_guarded_by_its_name_is_held_and_
     (token,) = tokens
     leaked = token in received
     assert not leaked  # before the comparison, so that no failure shows the token
-    assert received == serialise(call(DELETE, ARGS, 2))
+    assert received == serialize(call(DELETE, ARGS, 2))
 
 
 @pytest.mark.parametrize("as_escapes", [False, True], ids=["as themselves", "as escapes"])

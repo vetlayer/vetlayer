@@ -1030,7 +1030,7 @@ def test_every_details_element_starts_closed():
         assert details and all("open" not in d.attrs for d in details)
 
 
-def test_a_rule_id_that_is_not_in_the_catalogue_follows_the_fourteen_as_text():
+def test_a_rule_id_that_is_not_in_the_catalog_follows_the_fourteen_as_text():
     report = mini("a", findings=[finding("a", "odd: fix it", "R99", "critical")])
     root = sections(report)
     row = view(root, "rule").find("details", "rec-row")[-1]
@@ -1667,7 +1667,7 @@ def test_r7_counts_findings_in_the_rest_even_when_its_tools_differ():
     assert rest_summary(mini(*names, findings=found)) == "Show the other 2 findings"
 
 
-def test_a_rule_the_catalogue_does_not_hold_counts_findings_in_the_rest():
+def test_a_rule_the_catalog_does_not_hold_counts_findings_in_the_rest():
     names = [f"t{i}" for i in range(10)]
     found = [finding(f"t{i}", "m", "R99") for i in range(10)]
     assert rest_summary(mini(*names, findings=found)) == "Show the other 2 findings"

@@ -1,4 +1,4 @@
-"""A small raw upstream for the proxy tests; the first argument picks its behaviour.
+"""A small raw upstream for the proxy tests; the first argument picks its behavior.
 
 Every mode writes its pid to the file named by PROXY_PID_FILE when that variable is set.
 

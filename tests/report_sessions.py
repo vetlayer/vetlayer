@@ -72,7 +72,7 @@ def shop_sessions(directory: Path) -> None:
     two = started(directory, day(2))
     run(two, "delete_ticket", {"ticket_id": 2})
     run(two, "list_tickets", {"status": "open"})
-    run(two, "post_tickets", {"subject": "flat tyre"})
+    run(two, "post_tickets", {"subject": "flat tire"})
     two.close("close")
 
     three = started(directory, day(3))

@@ -22,7 +22,7 @@ from test_proxy_guard_tool_list import (
     tool,
 )
 
-from vetlayer.guard import FirstToolList, Guard, serialise
+from vetlayer.guard import FirstToolList, Guard, serialize
 from vetlayer.proxy import stdio
 
 SENTENCE = (
@@ -309,7 +309,7 @@ def test_the_names_in_the_servers_own_answer_count(tmp_path, capsys, monkeypatch
     given = answer([DELETE, POST])
     monkeypatch.setattr(Guard, "tool_list_answer", lambda *_: answer([]))
     with Session(tmp_path, GUARDED, answers={"1": as_server(given)}) as session:
-        session.passes(line(listing(1)), serialise(answer([])))
+        session.passes(line(listing(1)), serialize(answer([])))
     assert capsys.readouterr().err == ""
 
 

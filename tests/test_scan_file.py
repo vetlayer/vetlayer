@@ -224,7 +224,7 @@ def test_a_url_here_cannot_carry_userinfo_a_query_or_a_fragment(tmp_path, url):
         "HTTPS://a.example/mcp",
     ],
 )
-def test_duplicates_are_found_after_normalising_scheme_host_and_default_port(tmp_path, second):
+def test_duplicates_are_found_after_normalizing_scheme_host_and_default_port(tmp_path, second):
     text = two("https://a.example/mcp", second)
     message = refused(tmp_path, text)
     assert "Entries 1 and 2" in message
@@ -393,7 +393,7 @@ def test_the_mapping_depends_only_on_the_file():
     assert directory_names(urls[:2])[0] == directory_names(urls)[0]
 
 
-def test_two_hosts_that_sanitise_alike_do_not_collide():
+def test_two_hosts_that_sanitize_alike_do_not_collide():
     out = names("https://b\u00fccher.example/mcp", "https://b\u00e4cher.example/mcp")
     assert len(set(out)) == 2
 
