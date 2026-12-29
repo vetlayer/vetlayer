@@ -9,6 +9,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from recording import Session
 from report_sessions import day
 from test_index_guard import rewritten
 from test_report_guard import ask, data_of, guarded
@@ -271,3 +272,38 @@ def test_json_of_the_report_keeps_the_numbers(tmp_path):
     make(tmp_path, [], close=False, number=2)
     found = json.loads(json.dumps(data_of(tmp_path)["guard"]))
     assert found["unsaid_sessions"] == 1 and found["open_sessions"] == 1
+
+
+# A message that the recorder could not write is told by its word, and counted as lost
+
+
+def _message_without_room(directory, plain: int):
+    """A recording whose budget gives room for its first events only (its start and its guard
+    event), so the next message cannot be written."""
+    asked = []
+
+    def room(size: int) -> bool:
+        asked.append(size)
+        return len(asked) <= 2
+
+    recording = Session(
+        directory, token_param="confirm_token", guarded_tools=["delete_ticket"], room=room
+    )
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_ticket"}}
+    recording.recorder.message("client", call, guard="confirmed")
+    assert recording.recorder.no_room
+    for _ in range(plain):
+        recording.recorder.lost("client")
+    recording.close()
+
+
+def test_a_message_told_by_its_word_alone_is_no_loss_without_a_word(tmp_path):
+    _message_without_room(tmp_path, 0)
+    found = data_of(tmp_path)["guard"]
+    assert found["lost"]["confirmed"] == 1 and "unsaid_sessions" not in found
+
+
+def test_a_loss_without_a_word_beside_a_message_told_by_its_word_is_said(tmp_path):
+    _message_without_room(tmp_path, 1)
+    found = data_of(tmp_path)["guard"]
+    assert found["lost"]["confirmed"] == 1 and found["unsaid_sessions"] == 1
