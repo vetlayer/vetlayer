@@ -199,6 +199,7 @@ FREE_AGAIN = 640 * MIB
 RETRY = 60.0
 OVERSIZE: Final = object()
 NO_KEEP: Final = Allowlist.empty()
+LEFT_SESSIONS = 4096  # the sessions whose callers are remembered, whatever the queue holds
 TICK = 0.5  # how often the worker looks for idle recordings, in seconds
 OVERHEAD = 256  # what a job weighs beside its bytes
 ENDING = 1024  # bytes that are left under the budget for each open file, for its last two lines
@@ -614,6 +615,10 @@ class _Exchange(Unrecorded):
         if not taken:
             # Nothing of the exchange is recorded, so both sides miss something.
             self._form, self._untaken = None, True
+            if self.accepted:
+                self._trail.remember(
+                    self.key, self.caller, self.began
+                )  # it is known to be a caller
             if self.word is None:
                 self._trail.drop(self, "client", request=True)
             else:
@@ -760,7 +765,7 @@ class Trail:
         self._away: dict[bytes, _Away] = {}
         # The callers of the sessions whose recording the trail closed, as far as it was not their
         # end: the next event of one of them may be a call that the server never answers.
-        self._left: dict[bytes, dict[bytes | None, None]] = {}
+        self._left: dict[bytes, dict[bytes | None, int]] = {}
         # The words of lost requests that the guard decided about. They have a room of their own,
         # of at most LOST_WORD_ROOM in the loop's `_words`, and as many that wait for a recording
         # to open (`_untold_words`): the queue and the memory limit that lost the request do not
@@ -900,7 +905,7 @@ class Trail:
                 # count too high, never too low: the recording is not complete either way.
                 if what not in self._overflow and len(self._overflow) >= self.limits.jobs:
                     what = _Drop(None, "client", accepted)
-                self._overflow[what] = self._overflow.get(what, 0) + 1
+                self._overflow[what] = (self._put, self._overflow.get(what, (0, 0))[1] + 1)
 
     # The worker
 
@@ -938,39 +943,45 @@ class Trail:
         self._finish()
 
     def _finish(self) -> None:
-        """The run ends: tell what is due and close every recording. Words and marks that are left
-        for a recording that is not open are told in one recording for all of them, with the shared
-        key, which is then closed. An abandoned trail does nothing, so this stays inside the time
-        that `close` has. While recording is stopped no file is opened for them: the note
-        `recording_stopped` in the recordings that were open says it. Where nothing was open when
-        recording stopped, nothing can say it: that is the limit of this. The sides of lost
-        requests without a word that wait for a recording (`_untold`) are not told here."""
+        """The run ends: tell what is due and close every recording, the last one last. What is
+        still owed for a key whose recording is not open (words and marks) is told in one recording
+        for all of them, with the shared key, which is then closed. If that one cannot be opened,
+        the last recording that is open says that its counts are not complete, and stays open until
+        then: with the time out (`_abandoned`) it has no closing line, and that says it. While
+        recording is stopped no file is opened: the note `recording_stopped` in the recordings that
+        were open says it. Where nothing was open when recording stopped, a short file with the
+        note is opened for the two causes that leave room for one (`_stop_recording`); a disk that
+        takes no file at all is the limit. The sides of lost requests without a word that wait for
+        a recording (`_untold`) are not told here."""
         try:
             self._tell_drops()
         except Exception:
             self.failures += 1
-        for group in list(self._groups.values()):
+        groups = list(self._groups.values())
+        last = groups.pop() if groups else None
+        for group in groups:
             self._close(group)
-        # A mark without a key is told to every recording that opens, this one too: of itself it
-        # opens no file.
         marks = {key: n for key, n in self._incomplete.items() if key is not None}
-        left = self._untold_words or marks
-        if self._abandoned or self._stop is not None or not left:
-            return
-        try:
-            group = self._open(SHARED)
-            if group is None:
-                return
-            for key in list(self._untold_words):
-                for word, cause in self._untold_words.pop(key):
-                    self._kept_words -= 1
-                    self._lose_word(group, word, cause)
-            if count := sum(n for key, n in self._incomplete.items() if key is not None):
-                self._incomplete = {k: n for k, n in self._incomplete.items() if k is None}
-                self._call(group, "guard_incomplete", count)
-            self._close(group)
-        except Exception:
-            self.failures += 1
+        if self._untold_words or marks:
+            try:
+                group = last if last is not None and last.key == SHARED else None
+                if group is None and not self._abandoned and self._stop is None:
+                    group = self._open(SHARED, ending=True)
+                if group is not None:
+                    for key in list(self._untold_words):
+                        for word, cause in self._untold_words.pop(key):
+                            self._kept_words -= 1
+                            self._lose_word(group, word, cause)
+                    if count := sum(n for key, n in self._incomplete.items() if key is not None):
+                        self._incomplete = {k: n for k, n in self._incomplete.items() if k is None}
+                        self._call(group, "guard_incomplete", count)
+                    self._close(group)
+                elif last is not None:
+                    self._call(last, "guard_incomplete")
+            except Exception:
+                self.failures += 1
+        if last is not None:
+            self._close(last)
 
     def _tell_drops(self) -> None:
         """Tell the recordings what is missing, after all that was put before it, or keep it for
@@ -1003,7 +1014,9 @@ class Trail:
             due = []
             while self._words and self._words[0][0] <= self._done:
                 due.append(self._words.popleft())
-            over, self._overflow = self._overflow, {}
+            over = {w: n for w, (put, n) in self._overflow.items() if put <= self._done}
+            for w in over:
+                del self._overflow[w]
         for _, what, word, cause, exchange in due:
             if not exchange.told_word and self._tell_a_word(what, word, cause):
                 exchange.told_word = True
@@ -1105,6 +1118,27 @@ class Trail:
         ):
             exchange.counted = group  # callers belong to a recording, not to an exchange
             self._add_a_caller(group, exchange.caller)
+        elif (
+            group is None and exchange.accepted and not exchange.late and not exchange.ends_session
+        ):
+            self.remember(exchange.key, exchange.caller, exchange.began)
+
+    def remember(self, key: bytes, caller: bytes | None, at: int = 0) -> None:
+        """The server accepted this caller in the session of a recording that is not open, or
+        accepted a request that the queue did not take: it has the session when its recording
+        opens. With a guard only, and for the last callers, as an open recording has them. `at` is
+        the step at which it began: the end of the session forgets what was before it only."""
+        if self._token_param is None or not key.startswith(b"session"):
+            return
+        with self._lock:
+            callers = self._left.pop(key, {})
+            callers.pop(caller, None)
+            callers[caller] = at
+            for old in list(callers)[: -self.limits.callers]:
+                del callers[old]
+            self._left[key] = callers
+            for old in list(self._left)[:-LEFT_SESSIONS]:
+                del self._left[old]
 
     def _add_a_caller(self, group: _Group, caller: bytes | None) -> None:
         """The server accepted this caller in the session. With a guard the last callers are kept,
@@ -1221,7 +1255,12 @@ class Trail:
             exchange.flight.ended = max(exchange.flight.ended, exchange.ended_at)
             if group is not None:
                 self._close(group)
-            self._left.pop(exchange.key, None)
+            with self._lock:  # what was heard before its end only
+                heard = self._left.get(exchange.key, {})
+                for caller in [c for c, at in heard.items() if at <= exchange.ended_at]:
+                    del heard[caller]
+                if not heard:
+                    self._left.pop(exchange.key, None)
 
     # The recordings
 
@@ -1269,13 +1308,23 @@ class Trail:
                 **(told if options.get("guard") in GUARD_WORDS else {}),
             )
         written = not (group.recorder.failed or group.recorder.no_room)
-        self._after_a_call(group)
-        if cut:
+        if not cut:
+            self._after_a_call(group)
+        else:
             # The message filled the file and is not in it: it is the first of the next, once.
-            callers = group.callers
+            # The full file is closed only then, for if no next one opens it has to say so.
+            callers, full = group.callers, group
+            del self._groups[full.key]
+            self._leave(full)
             group = self._open(exchange.key)
             if group is None:
-                self._keep_the_word(exchange, method, args, options)
+                told = {"guard": options["guard"], "cause": options.get("cause")}
+                worded = options.get("guard") in GUARD_WORDS
+                self._call(full, "lost", "client", after=False, **(told if worded else {}))
+                if self._stop is not None:
+                    self._call(full, "guard_incomplete", after=False)
+            self._end_file(full)
+            if group is None:
                 return False
             group.callers = callers  # the same recording goes on
             self._call(group, method, *args, exchange=exchange.number, **options)
@@ -1305,7 +1354,7 @@ class Trail:
         single = method == "message" and args[0] == "client" and type(args[1]) is not list
         return single and recorder.full and recorder.dropped > dropped
 
-    def _open(self, key: bytes) -> _Group | None:
+    def _open(self, key: bytes, *, ending: bool = False) -> _Group | None:
         stop = self._stop
         if stop is not None and self._monotonic() < stop.retry:
             return None
@@ -1313,7 +1362,7 @@ class Trail:
         if cause is not None:
             self._stop_recording(cause)
             return None
-        if len(self._groups) >= self.limits.recordings:
+        if len(self._groups) >= self.limits.recordings and not ending:
             idle = [group for group in self._groups.values() if group.key not in self.flying]
             oldest = min(idle, key=lambda group: group.used, default=None)
             if oldest is None or self._monotonic() - oldest.used < self.limits.spare:
@@ -1340,7 +1389,7 @@ class Trail:
             self._say_at_times("files_full")
             return None
         group = _Group(key, recorder, key.startswith(b"session"), self._at[1])
-        group.callers.update(self._left.pop(key, {}))
+        group.callers.update(dict.fromkeys(self._left.pop(key, {})))
         self._groups[key] = group
         self._after_a_call(group)
         if key in self._groups:
@@ -1424,15 +1473,18 @@ class Trail:
             self._at = before
             self._count(group)
 
+    def _end_file(self, group: _Group) -> None:
+        if not self._abandoned:
+            group.recorder.close(self._reason)
+            self._count(group)
+
     def _leave(self, group: _Group) -> None:
         """Remember who had the session of a recording that is closed. A session that ends forgets
         them: `_end` does that after this."""
         if self._token_param is None or not group.lasts or not group.callers:
             return
-        self._left.pop(group.key, None)
-        self._left[group.key] = dict(group.callers)
-        for key in list(self._left)[: -self.limits.jobs]:
-            del self._left[key]
+        for caller in group.callers:
+            self.remember(group.key, caller)
 
     # The room
 
@@ -1495,8 +1547,11 @@ class Trail:
         stop.cause = cause
         for group in list(self._groups.values()):
             try:
-                if not group.recorder.failed:
-                    group.recorder.note("recording_stopped")
+                before, recorder = group.recorder.dropped, group.recorder
+                if not recorder.failed:
+                    recorder.note("recording_stopped")
+                if (recorder.failed or recorder.dropped > before) and not recorder.guard_unwritten:
+                    recorder.guard_incomplete()  # the closing line says it, for no note does
             except Exception:
                 self.failures += 1
             self._close(group, "error" if group.recorder.failed else None)

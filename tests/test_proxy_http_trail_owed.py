@@ -255,7 +255,7 @@ def test_a_mark_only_when_there_is_no_room_for_the_word(tmp_path, monkeypatch):
 # 9. Each call is counted once, in one place
 
 
-def test_a_call_that_cannot_go_in_a_next_recording_is_kept_by_its_word_not_marked(
+def test_a_call_that_cannot_go_in_a_next_recording_has_its_word_in_the_full_file(
     tmp_path, monkeypatch
 ):
     at = Sync(tmp_path, monkeypatch)
@@ -264,7 +264,9 @@ def test_a_call_that_cannot_go_in_a_next_recording_is_kept_by_its_word_not_marke
     group.recorder._max_file_bytes = group.recorder.written + 4096 + 520
     at.trail._open = lambda key: None
     at.decide(tcall(1), "confirmed", accepted=True, **OPEN)
-    assert at.trail._kept_words == 1 and not at.trail._incomplete
+    assert at.trail._kept_words == 0 and not at.trail._incomplete
+    files = at.close()
+    assert len(words(files)) == 1 and not marks(files)  # in the reserve of the file that was full
 
 
 def test_a_word_that_the_recorder_could_not_write_is_not_also_a_mark_of_the_trail(
@@ -370,7 +372,7 @@ def test_there_is_room_for_a_fixed_number_of_keys_of_words_that_were_not_kept(
     for number in range(6):
         at.decide(tcall(number), "confirmed", accepted=True, session=f"s-{number}", caller="a")
     assert len(at.trail._overflow) <= 3
-    assert sum(at.trail._overflow.values()) == 6
+    assert sum(count for _, count in at.trail._overflow.values()) == 6
 
 
 def test_the_word_of_a_lost_request_is_told_with_a_finish_so_no_exchange_is_left(

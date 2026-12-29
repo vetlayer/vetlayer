@@ -1,0 +1,88 @@
+"""A caller whom the server accepted in a session is a caller of the recording of that session, also
+when the request that showed it was lost to the queue, or its recording is not open yet. Every test
+runs the real trail on in-memory files."""
+
+from http_trail_support import Sync, answer, message
+
+OPEN = {"session": "s-1", "caller": "a"}
+
+
+def tcall(number: int):
+    return message(number, "tools/call", name="delete_ticket", arguments={"ticket_id": 7})
+
+
+def counted(files, word: str) -> int:
+    """How many calls with this word the files hold, as a request or as a word alone."""
+    return sum(
+        e.get("guard") == word and e["kind"] in ("request", "other")
+        for events in files
+        for e in events
+    )
+
+
+def held_by(at: Sync, caller: str, session: str = "s-1", queue: bool = True) -> None:
+    if not queue:
+        at.refuse = {"request"}
+    exchange = at.begin(tcall(9), withheld=True, session=session, caller=caller)
+    exchange.decided("held", accepted=False)
+    exchange.ended(whole=True)
+    at.refuse = set()
+
+
+def test_a_caller_whose_accepted_request_the_queue_lost_is_known_to_its_recording(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), session="s-1", caller="c")  # the server accepts c; nothing of it
+    at.refuse = set()
+    held_by(at, "c")
+    assert counted(at.close(), "held") == 1
+
+
+def test_the_same_when_the_word_of_that_call_is_lost_too(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), session="s-1", caller="c")
+    held_by(at, "c", queue=False)
+    assert counted(at.close(), "held") == 1
+
+
+def test_a_caller_whose_request_was_lost_before_its_recording_opened_is_known_to_it(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch)
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), session="s-1", caller="c", gives="s-1")
+    at.refuse = set()
+    held_by(at, "c")
+    assert counted(at.close(), "held") == 1
+
+
+def test_a_caller_whose_recording_could_not_open_is_known_when_it_opens(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch, recordings=1, spare=60)
+    at.ask(message(1), answer(1), session="s-2", caller="x", gives="s-2")  # takes the one place
+    at.ask(message(2), answer(2), session="s-1", caller="c", gives="s-1")  # no place for this
+    held_by(at, "c")
+    assert counted(at.close(), "held") == 1
+
+
+def test_a_caller_the_server_did_not_accept_is_not_known(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.refuse = {"request"}
+    at.ask(message(2), status=401, form=None, session="s-1", caller="c")
+    at.refuse = set()
+    held_by(at, "c")
+    assert counted(at.close(), "held") == 0
+
+
+def test_the_callers_remembered_for_a_session_are_bounded(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch, callers=2)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.refuse = {"request"}
+    for number, caller in enumerate("bcd", start=2):
+        at.ask(message(number), answer(number), session="s-1", caller=caller)
+    assert len(at.trail._left[at.key("session", "s-1")]) <= 2
