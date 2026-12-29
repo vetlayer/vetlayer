@@ -49,30 +49,30 @@ A recording that stopped counts it as missed and its key says the same mark.
 A header with an empty value is none.
 
 Only a request that the server answered with a 2xx, or one that the guard answers itself for a
-caller the server accepted, opens a recording, and so does one that filled a file, which goes on
-in the next with the callers of the first; an open one has every request, answered or not, but
-those refused with a 401 or 403. One exception: a call that the guard confirmed is handed over
-before it goes to the server, so it is recorded whatever comes back, if its caller is accepted.
-A confirmed call of a caller that its recording does not know yet is kept by the worker, with its
-moment, until the server accepts it with a 2xx; then it is recorded before anything of the answer.
-Without a 2xx it goes with the exchange; a kept call that the server refuses with a 401 or a 403
-counts as a refused request, for it is in no file. A 2xx wakes the worker at once, with the status
-line, and the call is recorded even when its session ended meanwhile: in the recording that is open
-for that session, or else in a new one for such calls. That ends with the last of them, unless a
-caller has come to it by then. What is kept counts in what the trail holds, and one that does not
-fit is told as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted before,
-refused with a 401 or 403 now) can still add rows to a recording it had been in, until that ends.
-It runs nothing by it. A confirmed call that was lost, for it did not fit, is told as `lost` with
-its word, and the report counts it as one of the confirmed calls, with no tool. The body of a 401
-or 403 stays out, and the call does not count in the sentence about refused requests. The end
-of the run closes them. At most 100 are open: when another is needed, the one idle longest is
-closed if that is at least 60 seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is the same
-when a file cannot be opened because too many are open; the other recordings go on. A file that is
-full is closed, and the next message opens another. A single message of a client that filled a file
-is told again, once, as the first of the next, so that its answer pairs there; if it does not fit
-in an empty file either, it is lost. An answer of the server that does not fit stays lost, and so
-does a batch, because a part of it can be in the file already. The answer of the layer itself that
-fills a file is lost, as one of the server is.
+caller the server accepted, opens a recording, and so does one that filled a file, which goes on in
+the next with the callers of the first; an open one has every request, answered or not, but those
+refused with a 401 or 403. One exception: a call that the guard confirmed is handed over before it
+goes to the server, so it is recorded whatever comes back, if its caller is accepted. A confirmed
+call of a caller that its recording does not know yet is kept by the worker, with its moment, until
+the server accepts it with a 2xx; then it is recorded before anything of the answer. Without a 2xx
+it goes with the exchange; a kept call that the server refuses with a 401 or a 403 counts as a
+refused request, for it is in no file. A 2xx wakes the worker at once, with the status line, and
+the call is recorded even when its session ended meanwhile: in the recording that is open for that
+session, or else in a new one for such calls. That ends with the last of them, unless a caller has
+come to it by then. What is kept counts in what the trail holds, and one that does not fit is told
+as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted before, refused with a
+401 or 403 now) can still add rows to a recording it had been in, until that ends. It runs nothing
+by it. A confirmed call that was lost, for it did not fit, is told as `lost` with its word, and the
+report counts it as one of the confirmed calls, with no tool. The body of a 401 or 403 stays out,
+and the call does not count in the sentence about refused requests. The end of the run closes them.
+At most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
+seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is
+the same when a file cannot be opened because too many are open; the other recordings go on. A file
+that is full is closed, and the next message opens another. A single message of a client that
+filled a file is told again, once, as the first of the next, so that its answer pairs there; if it
+does not fit in an empty file either, it is lost. An answer of the server that does not fit stays
+lost, and so does a batch, because a part of it can be in the file already. The answer of the layer
+itself that fills a file is lost, as one of the server is.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
 plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
