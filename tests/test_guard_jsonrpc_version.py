@@ -47,6 +47,8 @@ VALUES = {
     "a list": ["2.0"],
     "an object with $id": {"$id": "1", "name": "delete_ticket", "arguments": ARGS},
     "a str subclass": StrSub("2.0"),
+    "a NUL after 2.0": "2.0\u0000",
+    "fullwidth digits and stop": "\uff12\uff0e\uff10",
 }
 
 
@@ -108,7 +110,13 @@ def test_is_version_2_is_true_only_of_exactly_a_dict_with_jsonrpc_exactly_the_st
     assert is_version_2({"jsonrpc": "2.0", "id": 1, "method": "ping", "x": [1]})
     for value in VALUES.values():
         assert not is_version_2(with_version({"jsonrpc": "2.0", "method": "ping"}, value))
-    for item in ([{"jsonrpc": "2.0"}], '{"jsonrpc": "2.0"}', None, 2.0, type("D", (dict,), {})()):
+    for item in (
+        [{"jsonrpc": "2.0"}],
+        '{"jsonrpc": "2.0"}',
+        None,
+        2.0,
+        type("D", (dict,), {})({"jsonrpc": "2.0"}),
+    ):
         assert not is_version_2(item)
 
 
