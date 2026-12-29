@@ -158,8 +158,8 @@ VetLayer report
   When a session recorded with the guard on ends, the proxy writes how many tool calls its guard
   passed on, the calls it neither held nor refused, which is what the counts above count as passed
   on. A call the guard passed on that the recording does not show as passed on was recorded on a
-  line that is not a request for a tool call, was lost before it could be recorded, or is on a
-  line the index left out.
+  line that is not a request for a tool call, was lost with no word of the guard, or is on a line
+  the index left out.
 
   A held call counts as never confirmed when no later call in the same session, of the same tool
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument

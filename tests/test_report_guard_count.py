@@ -633,6 +633,23 @@ def test_the_guards_count_and_the_recording_agree_and_nothing_is_said(tmp_path):
     assert "guard's count" not in text
 
 
+COUNT_SENTENCE = (
+    "When a session recorded with the guard on ends, the proxy writes how many tool calls its "
+    "guard passed on, the calls it neither held nor refused, which is what the counts above count "
+    "as passed on. A call the guard passed on that the recording does not show as passed on was "
+    "recorded on a line that is not a request for a tool call, was lost with no word of the "
+    "guard, or is on a line the index left out."
+)
+
+
+def test_the_count_sentence_names_a_call_lost_with_no_word_as_a_cause_of_a_difference(tmp_path):
+    """A call lost with its word is a row of `<lost>`, recorded as passed on: only one lost with
+    no word can make the guard's count differ from the recording's."""
+    assert SENTENCES["guard_count"] == COUNT_SENTENCE
+    difference_sessions(tmp_path)
+    assert COUNT_SENTENCE in flat(render_text(data_of(tmp_path)))
+
+
 def test_a_difference_is_stated_with_both_counts(tmp_path):
     difference_sessions(tmp_path)
     found = data_of(tmp_path)["guard"]

@@ -1624,8 +1624,8 @@ SENTENCES = {
         "When a session recorded with the guard on ends, the proxy writes how many tool calls its "
         "guard passed on, the calls it neither held nor refused, which is what the counts above "
         "count as passed on. A call the guard passed on that the recording does not show as passed "
-        "on was recorded on a line that is not a request for a tool call, was lost before it could "
-        "be recorded, or is on a line the index left out."
+        "on was recorded on a line that is not a request for a tool call, was lost with no word of "
+        "the guard, or is on a line the index left out."
     ),
     "guard_count_beyond": (
         "The guard counts every tool call it passes on before the proxy hands the line to the "
