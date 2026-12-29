@@ -12,7 +12,7 @@ from test_cli import invoke
 
 import vetlayer.report as report_module
 from vetlayer.index import CANNOT_READ, UNUSABLE, reindex
-from vetlayer.report import NO_SESSION
+from vetlayer.report import NO_SESSION, files_left_out_line
 
 ROOT = Path(__file__).resolve().parent.parent
 BIKESHOP = ROOT / "tests" / "fixtures" / "bikeshop.json"
@@ -355,7 +355,7 @@ def test_session_files_made_readable_after_a_refusal_are_read(tmp_path, command)
     finally:
         for path in paths:
             path.chmod(0o600)
-    assert refused == (2, "", f"vetlayer: {NO_SESSION}\n")
+    assert refused == (2, "", f"{files_left_out_line(2, 2)}\nvetlayer: {NO_SESSION}\n")
     read = shown(command, directory)
     assert read[0] == 0 and read == fresh(command, directory, tmp_path)
     assert shown(command, directory) == read
