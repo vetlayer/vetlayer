@@ -261,6 +261,7 @@ class Sync(Desk):
             job = self.queue.pop(0)
             self.trail._tell_drops()
             self.trail._do(*job[:-1])
+        self.trail._tell_drops()
 
     def settle(self) -> None:
         self.go()
@@ -275,7 +276,6 @@ class Sync(Desk):
     def close(self) -> list[list[dict[str, Any]]]:
         """Do what waits, close every recording, and say what the files hold."""
         self.go()
-        for group in list(self.trail._groups.values()):
-            self.trail._close(group)
+        self.trail._finish()
         self.trail.close()
         return self.files()

@@ -315,8 +315,11 @@ def test_a_session_that_ended_is_forgotten(tmp_path, ending):
         assert decisions(at) == []
 
 
-def test_the_callers_of_closed_sessions_are_remembered_for_as_many_as_there_are_jobs(tmp_path):
-    with desk(tmp_path, recordings=1, jobs=50, guard=True) as at:
+def test_the_callers_of_closed_sessions_are_remembered_for_a_fixed_number_of_sessions(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(http_trail, "LEFT_SESSIONS", 50)
+    with desk(tmp_path, recordings=1, guard=True) as at:
         for number in range(60):
             at.ask(message(1), answer(1), gives=f"s-{number}", caller="a")
             at.mono.value += 61
@@ -424,10 +427,10 @@ def test_a_request_that_the_queue_did_not_take_is_told_as_lost_and_has_no_call_w
         at.trail.close()
         (events,) = at.files()
     assert not [e for e in events if e["kind"] == "request" and e.get("method") == "tools/call"]
-    assert [(e["kind"], e["from"]) for e in events if e["kind"] == "other"] == [
-        ("other", "client"),
-        ("other", "server"),
-    ]
+    # What the queue lost of the client is told with the words of the guard, each for itself.
+    assert sorted(
+        (e["from"], e.get("guard"), e.get("cause")) for e in events if e["kind"] == "other"
+    ) == [("client", "held", None), ("client", "refused", "used"), ("server", None, None)]
 
 
 def test_an_answer_that_the_queue_did_not_take_is_told_as_lost_after_its_call(tmp_path):

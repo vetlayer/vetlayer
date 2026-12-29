@@ -5,13 +5,10 @@
   where the proxy could answer it. The sections above that count calls passed on count confirmed
   calls and leave held and refused ones out.
 
-  Sessions recorded with the guard on: 3 of 3
+  Sessions recorded with the guard on: 4 of 4
   Calls held: 12
   Calls confirmed: 0
   Calls refused: 0
-
-  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
-  call can have been passed on and be missing from these counts.
 
   Tool           Held  Confirmed  Refused
   delete_ticket    12          0        0
@@ -30,4 +27,4 @@
 
   In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
 
-  Sessions with the guard on and no recorded tool list: 3
+  Sessions with the guard on and no recorded tool list: 4

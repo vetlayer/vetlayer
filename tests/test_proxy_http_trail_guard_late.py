@@ -496,7 +496,7 @@ def test_the_text_says_what_a_withdrawn_caller_can_do_and_that_a_lost_call_is_no
 
     text = " ".join(http_trail.__doc__.split())
     assert "A caller whose access was withdrawn" in text and "It runs nothing by it" in text
-    assert "A confirmed call that was lost" in text and "is not among the confirmed calls" in text
+    assert "A confirmed call that was lost" in text and "told as `lost` with its word" in text
     said = " ".join(report.__doc__.split())
-    assert "A confirmed call that was lost" in said
-    assert "is not among the confirmed calls the report counts" in said
+    assert "that was lost, for it did not fit in a recording" in said
+    assert "A call that was lost with no word is not counted" in said
