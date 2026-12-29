@@ -720,6 +720,26 @@ def test_an_unguarded_call_lost_with_no_word_is_on_one_side_of_the_difference_al
     assert "lost" not in found["guard"]
 
 
+def test_a_call_lost_with_no_word_is_said_to_be_missing_and_the_guards_count_has_it(tmp_path):
+    """#84's sentence that a call can be missing from the counts and the guard's own count, which
+    has that call, stand side by side: the recording's counts leave it out, the guard's has it."""
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.lost("client")
+    session.close(guard_passed_on=2)
+    text = render_text(data_of(tmp_path))
+    assert "  Tool calls passed on: 1\n" in text
+    assert (
+        "  Calls passed on by the guard's count and not recorded as a call passed on: 1 "
+        "(section 9)\n" in text
+    )
+    guard = section(text)
+    unsaid = guard.index(" ".join(SENTENCES["guard_unsaid"].split()[:6]))
+    count = guard.index("  Calls passed on by the guard and not recorded as a call passed on: 1\n")
+    assert unsaid < count
+    assert flat(SENTENCES["guard_count"]) in flat(guard)
+
+
 LOST_SECTION_2 = (
     "This section counts the calls recorded as requests and, as <lost>, the confirmed calls told "
     "by their word alone."
