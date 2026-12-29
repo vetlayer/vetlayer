@@ -2,7 +2,11 @@
 when the request that showed it was lost to the queue, or its recording is not open yet. Every test
 runs the real trail on in-memory files."""
 
+import threading
+
 from http_trail_support import Sync, answer, message
+
+from vetlayer.proxy import http_trail
 
 OPEN = {"session": "s-1", "caller": "a"}
 
@@ -130,13 +134,73 @@ def test_the_end_of_a_session_keeps_the_callers_heard_after_it(tmp_path, monkeyp
     assert list(at.trail._left.get(at.key("session", "s-1"), {})) == [at.key("caller", "c")]
 
 
+def test_a_caller_heard_after_the_end_is_kept_when_the_recording_of_before_closes(
+    tmp_path, monkeypatch
+):
+    """The recording that the end closes has the caller too, from before the end: what was heard
+    of it later counts."""
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.paused = True
+    ending = at.begin(b"", method="DELETE", **OPEN)
+    ending.answered(200, "json")
+    ending.ended(whole=True)
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), **OPEN)
+    at.refuse = set()
+    at.paused = False
+    at.go()
+    assert list(at.trail._left.get(at.key("session", "s-1"), {})) == [at.key("caller", "a")]
+
+
+def test_a_request_that_outlives_its_session_does_not_bring_the_caller_back(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    slow = at.begin(message(2), **OPEN)
+    slow.answered(200, "json")
+    at.ask(b"", method="DELETE", **OPEN)
+    slow.ended(whole=False)
+    assert at.trail._left == {}
+    held_by(at, "a")  # with the id of the session that is over
+    assert len(at.close()) == 1
+
+
+def test_a_caller_who_is_only_remembered_is_known_after_a_rollover_too(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch, options={"max_file_bytes": 3000})
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), session="s-1", caller="c")
+    at.refuse = set()
+    number = 10
+    while len(at.made) == 1:  # requests of the first caller without an answer fill the file
+        at.ask(message(number), status=None, **OPEN)
+        number += 1
+    held_by(at, "c")
+    assert counted(at.close(), "held") == 1
+
+
+def test_the_worker_waits_for_a_caller_that_is_being_remembered(tmp_path, monkeypatch):
+    """`remember` takes the callers of a session out and puts them back: nobody may look between."""
+    at = Sync(tmp_path, monkeypatch)
+    key, caller = at.key("session", "s-1"), at.key("caller", "a")
+    at.trail.remember(key, caller, 1)
+    what, found = http_trail._Drop(key, "client", False, caller), []
+    with at.trail._lock:
+        callers = at.trail._left.pop(key)
+        worker = threading.Thread(target=lambda: found.append(at.trail._left_by(what)))
+        worker.start()
+        worker.join(0.2)
+        assert found == []
+        at.trail._left[key] = callers
+    worker.join(5)
+    assert found == [True]
+
+
 def test_a_word_kept_for_a_known_caller_is_marked_when_there_is_no_room_for_it(
     tmp_path, monkeypatch
 ):
     """The caller is known only by what was heard of it: the word that has no room is a mark, and
     the mark is for a request that has a place."""
-    from vetlayer.proxy import http_trail
-
     monkeypatch.setattr(http_trail, "LOST_WORD_ROOM", 0)
     at = Sync(tmp_path, monkeypatch, recordings=1, spare=60)
     at.ask(message(1), answer(1), session="s-2", caller="x", gives="s-2")  # takes the one place

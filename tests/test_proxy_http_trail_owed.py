@@ -4,6 +4,7 @@ complete only when there is no room for the word; and, at the end of the run, on
 all that is left. Every test runs the real trail on in-memory files."""
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 from http_trail_support import Sync, answer, message
@@ -428,6 +429,51 @@ def test_a_batch_that_is_cut_and_not_told_again_is_counted(tmp_path, monkeypatch
     at.ask(batch, answer(1), **OPEN)
     files = at.close()
     assert sum(end["guard_unsaid"] for end in endings(files)) >= 1
+
+
+def test_a_refused_batch_of_which_a_part_is_in_the_full_file_is_told_once(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch, options={"max_file_bytes": 3000})
+    opened(at)
+    recorder = at.trail._groups[at.key("session", "s-1")].recorder
+    recorder._max_file_bytes = recorder.written + record.TAIL_RESERVE + recorder._reserve + 200
+    batch = json.dumps([json.loads(message(n)) for n in range(3)]).encode()
+    at.decide(batch, "refused", "batch", accepted=True, **OPEN)
+    told = [e for events in at.close() for e in events if e.get("guard") == "refused"]
+    assert len(told) == 1
+
+
+@pytest.mark.parametrize("guard", [False, True])
+def test_a_full_file_ends_at_the_moment_it_is_closed(tmp_path, monkeypatch, guard):
+    """Not at the moment of the request that filled it, which can have waited for the worker."""
+    at = Sync(tmp_path, monkeypatch, guard=guard, options={"max_file_bytes": 3000})
+    opened(at)
+    at.paused = True
+    for number in range(40):
+        at.ask(message(number), status=None, **OPEN)
+    at.clock.now += timedelta(seconds=30)
+    at.go()
+    first = at.close()[0]
+    asked, ended = (datetime.fromisoformat(first[i]["t"]) for i in (-3, -1))
+    assert (ended - asked).total_seconds() >= 29
+
+
+def test_without_a_guard_a_full_file_is_closed_before_the_next_is_opened(tmp_path, monkeypatch):
+    """It owes nothing, and a process that may open no more files goes on recording."""
+    at, open_files = Sync(tmp_path, monkeypatch, guard=False, options={"max_file_bytes": 3000}), []
+    opening = Recorder._open
+
+    def one_at_a_time(recorder, folder):
+        assert all(made._closed for made in at.made), "two files are open"
+        opening(recorder, folder)
+        open_files.append(recorder)
+
+    monkeypatch.setattr(Recorder, "_open", one_at_a_time)
+    opened(at)
+    for number in range(40):
+        at.ask(message(number), status=None, **OPEN)
+    assert len(open_files) >= 2
+    kept = [e for events in at.close() for e in events if e["kind"] == "request"]
+    assert len(kept) == 41
 
 
 def test_a_mark_without_a_key_that_no_recording_heard_is_told_at_the_end(tmp_path, monkeypatch):

@@ -1130,7 +1130,11 @@ class Trail:
             exchange.counted = group  # callers belong to a recording, not to an exchange
             self._add_a_caller(group, exchange.caller)
         elif (
-            group is None and exchange.accepted and not exchange.late and not exchange.ends_session
+            group is None
+            and exchange.accepted
+            and not exchange.late
+            and not exchange.ends_session
+            and exchange.began >= exchange.flight.ended  # not one that outlives its session
         ):
             self.remember(exchange.key, exchange.caller, exchange.began)
 
@@ -1143,8 +1147,7 @@ class Trail:
             return
         with self._lock:
             callers = self._left.pop(key, {})
-            callers.pop(caller, None)
-            callers[caller] = at
+            callers[caller] = max(at, callers.pop(caller, 0))
             for old in list(callers)[: -self.limits.callers]:
                 del callers[old]
             self._left[key] = callers
@@ -1176,7 +1179,8 @@ class Trail:
 
     def _left_by(self, what: "_Exchange | _Drop") -> bool:
         """Whether this is a caller of a session whose recording the trail closed."""
-        return what.key is not None and what.caller in self._left.get(what.key, ())
+        with self._lock:  # `remember` takes the callers of a session out and puts them back
+            return what.key is not None and what.caller in self._left.get(what.key, ())
 
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
         has_place = self._has_place(exchange)
@@ -1311,23 +1315,28 @@ class Trail:
             # none, that it is lost.
             self._lose_message(group, exchange.number, options)
         written = not (group.recorder.failed or group.recorder.no_room)
-        if not cut:
+        guarded = self._token_param is not None
+        if not cut or not guarded:
             self._after_a_call(group)
-        else:
+        if cut:
             # The message filled the file and is not in it: it is the first of the next, once.
-            # The full file is closed only then, for if no next one opens it has to say so.
+            # With a guard the full file is closed only then, for if no next one opens it has to
+            # say so.
             callers, full = group.callers, group
-            del self._groups[full.key]
-            self._leave(full)
+            if guarded:
+                del self._groups[full.key]
+                self._leave(full)
             group = self._open(exchange.key)
-            if group is None:
-                self._lose_message(full, exchange.number, options)
-                if self._stop is not None:
-                    self._call(full, "guard_incomplete", after=False)
-            self._end_file(full)
+            if guarded:
+                if group is None:
+                    self._lose_message(full, exchange.number, options)
+                    if self._stop is not None:
+                        self._call(full, "guard_incomplete", after=False)
+                self._end_file(full)
             if group is None:
                 return False
-            group.callers = callers  # the same recording goes on
+            # The same recording goes on, with who was heard of since.
+            group.callers = callers | group.callers
             self._call(group, method, *args, exchange=exchange.number, **options)
             told = group.recorder
             written = written and not (told.full or told.failed or told.no_room)
@@ -1473,6 +1482,9 @@ class Trail:
     def _close(self, group: _Group, reason: _Reason | None = None) -> None:
         self._groups.pop(group.key, None)
         self._leave(group)
+        self._end_file(group, reason)
+
+    def _end_file(self, group: _Group, reason: _Reason | None = None) -> None:
         if self._abandoned:
             return
         before = self._at
@@ -1483,11 +1495,6 @@ class Trail:
             self.failures += 1
         finally:
             self._at = before
-            self._count(group)
-
-    def _end_file(self, group: _Group) -> None:
-        if not self._abandoned:
-            group.recorder.close(self._reason)
             self._count(group)
 
     def _leave(self, group: _Group) -> None:
