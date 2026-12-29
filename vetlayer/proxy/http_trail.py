@@ -49,8 +49,9 @@ A confirmed call of a caller that its recording does not know yet is kept by the
 moment, until the server accepts it with a 2xx; then it is recorded before anything of the answer.
 Without a 2xx it goes with the exchange; a kept call that the server refuses with a 401 or a 403
 counts as a refused request, for it is in no file. A 2xx wakes the worker at once, with the status
-line, and the call is recorded even when its session ended meanwhile: in a recording of its own,
-which ends with the exchange. What is kept counts in what the trail holds, and one that does not
+line, and the call is recorded even when its session ended meanwhile: in the recording that is open
+for that session, or else in a new one for such calls. That ends with the last of them, unless a
+caller has come to it by then. What is kept counts in what the trail holds, and one that does not
 fit is told as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted before,
 refused with a 401 or 403 now) can still add rows to a recording it had been in, until that ends.
 It runs nothing by it. A confirmed call that was lost, for it did not fit, is told as `lost` and is

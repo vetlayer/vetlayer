@@ -456,6 +456,24 @@ def test_a_late_call_that_found_no_place_does_not_close_a_recording_that_another
     assert (12, "held") in requests(at.close())
 
 
+def test_a_late_call_that_found_no_place_does_not_keep_the_recording_of_the_next_open(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch, recordings=1)
+    first, second = _two_late_calls(at)
+    at.ask(message(1), answer(1), session="s-7", caller="q")  # takes the only place
+    first.answered(200, "json")  # no recording can be opened for it
+    first.ended(whole=False)
+    at.settle()
+    at.mono.value += 61  # now the place can be had
+    second.answered(200, "json")
+    second.part(answer(3))
+    assert list(_open_for(at).values()) == [0]
+    second.ended(whole=True)
+    assert not at.trail._groups and at.trail.failures == 0
+    assert (3, "confirmed") in requests(at.close())
+
+
 def test_a_caller_who_comes_back_between_two_late_calls_keeps_the_recording(tmp_path, monkeypatch):
     at = Sync(tmp_path, monkeypatch)
     first, second = _two_late_calls(at)
