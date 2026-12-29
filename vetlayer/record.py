@@ -118,13 +118,14 @@ The doors:
    `<` or `>`, and `one_line` leaves it unchanged. A clean name is written exactly as listed.
    A tool entry that is not registered (an unclean name, a name that is not a string, an entry
    that is not a valid tool, an entry beyond the first 2000) is counted in the `tools` event's
-   `unclean` field and never written by name; its calls are `"<unlisted>"`. Properties with an
-   unclean name are counted per tool in `params_unclean`. The registry holds at most 2000
-   tools: a tool listed after that is written in its `tools` event but is not registered, so
-   its calls are `"<unlisted>"`. The `tools` event writes each tool's read/write class and its
-   declared top-level property names, never descriptions; when it would not fit one line it
-   gives up `params_unclean`, then the property lists, then the names (a size marker), and the
-   tools stay registered.
+   `unclean` field and never written by name; its calls are `"<unlisted>"` (a guarded tool
+   excepted, see below). Properties with an unclean name are counted per tool in
+   `params_unclean`. The registry holds at most 2000 tools: a tool listed after that is written
+   in its `tools` event but is not registered, so its calls are `"<unlisted>"` (a guarded tool
+   excepted). The `tools` event writes each tool's read/write class and its declared top-level
+   property names, never descriptions; when it would not fit one line it gives up
+   `params_unclean`, then the property lists, then the names (a size marker), and the tools stay
+   registered.
 
    One exception, for the names of the guard (see "The guard"): a call whose name is exactly one
    of the clean names that a `guard` event of this session was written with, whole, is written
