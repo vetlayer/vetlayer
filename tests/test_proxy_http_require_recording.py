@@ -421,16 +421,25 @@ def no_flush(descriptor) -> None:
 
 
 def test_a_flush_that_fails_in_the_next_file_stops_recording_at_once(tmp_path, monkeypatch, capfd):
-    """The call filled its file and is the first of the next one. Nothing else has to come before
-    the layer knows that the disk fails."""
+    """The call filled its file and is the first of the next one. Recording has stopped before the
+    call is answered, and not only when something else comes."""
+    stopped, real = [], http_trail._Promise.settle
+
+    def settle(promise, kept: bool) -> None:
+        stopped.append((kept, TRAILS[-1]._stop is not None))
+        real(promise, kept)
+
+    monkeypatch.setattr(http_trail._Promise, "settle", settle)
     with strict(tmp_path) as shop:
         token = shop.hold()
         fills_the_file(TRAILS[-1])
         first = the_recorder(TRAILS[-1])
+        stopped.clear()
         monkeypatch.setattr(os, "fsync", no_flush)
         assert text_of(shop.send(with_token(call(), token))) == REFUSED
         settled(TRAILS[-1])
         assert first.full and len(recordings(tmp_path)) == 2
+        assert stopped[0] == (False, True)
         assert TRAILS[-1]._stop is not None and TRAILS[-1]._stop.cause == "write_failed"
         assert TRAILS[-1]._groups == {}
         assert shop.shop.ran == []
