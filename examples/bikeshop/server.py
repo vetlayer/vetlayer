@@ -10,6 +10,7 @@ Run it with `python examples/bikeshop/server.py`. With `--http PORT` it listens 
 """
 
 import argparse
+import contextlib
 import json
 from typing import Any
 
@@ -200,4 +201,5 @@ if __name__ == "__main__":
     if port is None:
         mcp.run()
     else:
-        mcp.run("streamable-http", host="127.0.0.1", port=port)
+        with contextlib.suppress(KeyboardInterrupt):  # a Ctrl-C ends it, without a traceback
+            mcp.run("streamable-http", host="127.0.0.1", port=port)

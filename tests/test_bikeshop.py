@@ -2,6 +2,7 @@
 
 import json
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -197,7 +198,7 @@ def listens(port):
 
 @contextmanager
 def over_http(log):
-    """The port of a fresh server started with `--http`; what it prints is in the file `log`."""
+    """A fresh server started with `--http`: the port and the process. `log` gets what it prints."""
     with closed_port() as port, log.open("wb") as printed:
         process = subprocess.Popen(
             [sys.executable, str(SERVER), "--http", str(port)],
@@ -211,7 +212,7 @@ def over_http(log):
             assert process.poll() is None, "the server ended"
             assert time.monotonic() < deadline, "the server does not listen"
             time.sleep(0.05)
-        yield port
+        yield port, process
     finally:
         process.kill()
         process.wait(GENEROUS_TIMEOUT_S)
@@ -227,17 +228,19 @@ def test_over_http_it_offers_the_same_tools_and_they_work(tools, tmp_path):
                 await client.call_tool("delete_ticket", {"ticket_id": 3})
                 return listed, await client.call_tool("get_ticket_by_id", {"ticket_id": 3})
 
-    with over_http(tmp_path / "log") as port:
+    with over_http(tmp_path / "log") as (port, _):
         listed, after = anyio.run(main, port)
     assert [tool.model_dump() for tool in listed] == [tool.model_dump() for tool in tools.values()]
     assert after.is_error
 
 
-def test_over_http_it_listens_on_loopback(tmp_path):
-    with over_http(tmp_path / "log") as port:
-        pass
-    said = re.findall(r"running on (\S+)", (tmp_path / "log").read_text())
-    assert said == [f"http://127.0.0.1:{port}"]
+def test_over_http_it_listens_on_loopback_and_ends_at_a_ctrl_c_without_a_traceback(tmp_path):
+    with over_http(tmp_path / "log") as (port, process):
+        process.send_signal(signal.SIGINT)
+        assert process.wait(GENEROUS_TIMEOUT_S) == 0
+    printed = (tmp_path / "log").read_text()
+    assert re.findall(r"running on (\S+)", printed) == [f"http://127.0.0.1:{port}"]
+    assert "Traceback" not in printed
 
 
 @pytest.mark.parametrize("words", [["--http"], ["--http", "x"], ["--port", "9000"], ["9000"]])

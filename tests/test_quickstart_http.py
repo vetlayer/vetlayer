@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -41,7 +42,6 @@ from test_proxy_http_clients import (
     with_its_address,
 )
 from test_readme_install import README, link_targets
-from url_servers import closed_port
 
 from vetlayer import config
 from vetlayer.guard import REFUSALS
@@ -105,6 +105,14 @@ def test_the_block_that_is_not_run_is_the_clone_and_nothing_more():
 # --- its commands ---------------------------------------------------------------------------------
 
 
+def two_free_ports() -> list[int]:
+    """Two ports that were free a moment ago, and are not the same."""
+    with socket.socket() as first, socket.socket() as second:
+        for one in (first, second):
+            one.bind(("127.0.0.1", 0))
+        return [one.getsockname()[1] for one in (first, second)]
+
+
 class Place:
     """A folder that has of the clone only what the page uses, and the ports for one run."""
 
@@ -113,8 +121,7 @@ class Place:
         shop_of_the_page = folder / "examples" / "bikeshop"
         shop_of_the_page.mkdir(parents=True)
         shutil.copy(ROOT / "examples" / "bikeshop" / "server.py", shop_of_the_page)
-        with closed_port() as first, closed_port() as second:
-            self.ports = {SERVER_PORT: first, LAYER_PORT: second}
+        self.ports = dict(zip((SERVER_PORT, LAYER_PORT), two_free_ports(), strict=True))
         self.env = {
             **os.environ,
             "UV_PROJECT": str(ROOT),
@@ -124,9 +131,8 @@ class Place:
         }
 
     def here(self, text: str) -> str:
-        for named, port in self.ports.items():
-            text = text.replace(named, str(port))
-        return text
+        """The text with the ports of this run; in one pass, for a free port can be `59102`."""
+        return re.sub(rf"\b(?:{'|'.join(self.ports)})\b", lambda m: str(self.ports[m[0]]), text)
 
     def run(self, block: str) -> str:
         """What a block prints; it has to end with 0."""

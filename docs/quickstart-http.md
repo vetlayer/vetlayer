@@ -29,7 +29,7 @@ uv sync
 
 Open three terminals in that folder.
 
-**Terminal 1: the server.** It is an invented bike shop with nine tools and no sign-in. Its data is made up and kept in memory.
+**Terminal 1: the server.** It is an invented bike shop with nine tools and no sign-in. Its data is made up and kept in memory. Leave it running.
 
 ```sh
 uv run python examples/bikeshop/server.py --http 9101
@@ -159,6 +159,8 @@ Run the layer on the same machine as the server. Make a folder `vetlayer-data` w
 uv run vetlayer proxy --upstream-url http://127.0.0.1:9101/mcp --listen 127.0.0.1:9102 --allow-host mcp.example.com --dir vetlayer-data --require-guard
 ```
 
+When a client has listed the tools and a name in your config is not among them, the layer prints a line about it.
+
 Use plain HTTP between the layer and the server: each request gets a connection of its own, so with TLS each one pays for a handshake. On a laptop the layer added about 1.4 ms to a request, and TLS to the server 1.0 to 1.7 ms more.
 
 Then check these points:
@@ -166,11 +168,11 @@ Then check these points:
 1. **Nobody can reach the server around the layer.** Let the server listen on `127.0.0.1`, or close its port to everyone else. A server that can be reached directly has no guard.
 2. **The load balancer sends everything to the layer.** The path stays the same. The layer relays the path of your MCP address and `/.well-known/`, and answers 404 to the rest. If your server has sign-in pages of its own, send exactly those paths, such as `/authorize` and `/token`, straight to the server. Do not do it the other way around, with only `/mcp` going to the layer: a server made with the MCP Python SDK reads `/%6dcp` as `/mcp`, and a call sent there would miss the guard.
 3. **The load balancer keeps `Host`.** The layer passes `Host` and `X-Forwarded-*` on as they came.
-4. **The layer accepts your name.** On `127.0.0.1` it takes only local names in `Host`, so `--allow-host` names yours. If browsers call your server from a web page, add `--allow-origin https://app.example.com` too. If the load balancer is on another machine, give `--listen` an IP address that it can reach. The layer then checks neither, and anyone who can reach that port can reach the server. The layer has no TLS of its own.
+4. **The layer accepts your name.** On `127.0.0.1` it takes only local names in `Host`, so `--allow-host` names yours. If browsers call your server from a web page, add `--allow-origin https://app.example.com` too. If the load balancer is on another machine, give `--listen` an IP address that it can reach. The layer then checks neither of the two, so leave `--allow-host` out, and anyone who can reach that port can reach the server. The layer has no TLS of its own.
 5. **The server accepts your name.** A server made with the MCP Python SDK that listens on `127.0.0.1` answers other names with a 421, unless its `transport_security` setting allows them. A server that trusts `X-Forwarded-*` only from the load balancer now has to trust the layer's address.
 6. **The guard can tell callers apart.** It goes by the `Authorization` header, or else by the session id. Without either, a guarded call is refused. `--allow-anonymous` counts all such callers as one, so each can confirm what another was asked.
 
-Sign-in works as before when `Host` is kept: it stays between the client and the server. It does not work on a laptop in front of a server that has its public address in its config, because the client sees another address and refuses. Put the layer only in front of the server that your clients' tokens are for: it passes them on.
+Sign-in works as before when `Host` is kept: it stays between the client and the server. It does not work on a laptop in front of a server that has its public address in its config, because the client sees another address and refuses. For a server elsewhere, a try on a laptop also needs `--rewrite-host`, so that the server gets its own name. Put the layer only in front of the server that your clients' tokens are for: it passes them on.
 
 ## Take it out again
 
@@ -185,7 +187,7 @@ Point the load balancer back at the server, then stop the layer with Ctrl-C or S
 - **More than one instance.** Run one. Tokens are in the memory of the instance that made them, so a confirmation that reaches another one is refused. This also happens during a rolling update.
 - **Deleting recordings.** They grow, and VetLayer deletes none, so plan how long you keep them. Files of recordings that have ended can be removed at any time. Recording stops when `sessions` reaches 10 GiB (`max_total_mb` under `[record]`) or the disk has less than 512 MiB free.
 - **Stopping writes when recording stops.** Requests go on, and so do confirmed calls of guarded tools.
-- **A limit on memory.** 500 POSTs at once with 4 MiB each took 2.6 GB.
+- **A limit on memory.** 500 POSTs at once with 4 MiB each took 2.6 GB in a test.
 - **More requests at once.** It takes 500 POSTs and 2,000 other requests, such as open streams. One more gets a 503 with `Retry-After`, and the server does not see it.
 - **Large bodies and slow answers.** A request body over 4 MiB gets a 413; `--max-body-mb` changes that. A server that has not begun its answer after 300 seconds is given up with a 504.
 - **Slow and idle connections.** The layer does not count connections, and a client that never finishes its request keeps its place. Cutting these off is the work of the load balancer.
