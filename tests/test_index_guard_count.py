@@ -197,69 +197,84 @@ def test_a_word_on_a_call_that_is_a_row_is_not_counted_outside(tmp_path):
     assert row["guard"] == "held"
 
 
-# An index of the version before.
+# An index of the versions before: 5, without the two columns of a lost message's word, and 6,
+# without the three of the guard's count. Each is refused and rebuilt.
 
-VERSION_FOUR = tuple(
-    statement.replace(
-        ", guard_passed_on INTEGER, held_outside_calls INTEGER NOT NULL,"
-        " confirmed_outside_calls INTEGER NOT NULL)",
-        ")",
-    )
-    for statement in SCHEMA
+LOST_COLUMNS = ", guard_unwritten INTEGER NOT NULL, guard_unsaid INTEGER NOT NULL"
+COUNT_SCHEMA = (
+    ", guard_passed_on INTEGER, held_outside_calls INTEGER NOT NULL,"
+    " confirmed_outside_calls INTEGER NOT NULL"
 )
+BEFORE = {
+    5: tuple(statement.replace(LOST_COLUMNS, "") for statement in SCHEMA),
+    6: tuple(statement.replace(COUNT_SCHEMA, "") for statement in SCHEMA),
+}
 
 
-def version_four(path: Path) -> None:
+def version_before(path: Path, version: int) -> None:
     connection = sqlite3.connect(path)
-    for statement in VERSION_FOUR:
+    for statement in BEFORE[version]:
         connection.execute(statement)
-    connection.execute("PRAGMA user_version = 4")
+    connection.execute(f"PRAGMA user_version = {version}")
     connection.commit()
     connection.close()
 
 
-def test_the_version_is_seven_and_the_index_before_it_differs_only_by_the_new_columns():
+def test_the_version_is_seven_and_the_indexes_before_it_differ_only_by_the_new_columns():
     assert SCHEMA_VERSION == 7
-    assert VERSION_FOUR[1:] == SCHEMA[1:]
-    assert VERSION_FOUR[0] != SCHEMA[0]
-    assert VERSION_FOUR[0].endswith("guard_unsaid INTEGER NOT NULL)")
+    for version, schema in BEFORE.items():
+        assert schema[1:] == SCHEMA[1:], version
+        assert schema[0] != SCHEMA[0], version
+    assert BEFORE[5][0].endswith("tool_lists INTEGER NOT NULL" + COUNT_SCHEMA + ")")
+    assert BEFORE[6][0].endswith("tool_lists INTEGER NOT NULL" + LOST_COLUMNS + ")")
 
 
-def test_an_index_of_version_four_is_refused_with_the_sentence_that_names_reindex(tmp_path):
-    version_four(tmp_path / "index.db")
+@pytest.mark.parametrize("version", [4, 5, 6])
+def test_an_index_of_a_version_before_is_refused_with_the_sentence_that_names_reindex(
+    tmp_path, version
+):
+    if version == 4:
+        sqlite3.connect(tmp_path / "index.db").execute("PRAGMA user_version = 4").connection.close()
+    else:
+        version_before(tmp_path / "index.db", version)
     with pytest.raises(IndexUnavailable) as caught:
         open_index(tmp_path / "index.db")
     assert str(caught.value) == UNUSABLE
 
 
-def test_reindex_replaces_an_index_of_version_four(tmp_path):
+@pytest.mark.parametrize("version", sorted(BEFORE))
+def test_reindex_replaces_an_index_of_a_version_before(tmp_path, version):
     session = guarded(tmp_path)
     outside(session, 5, "held")
+    session.recorder.lost("client")
     session.close(guard_passed_on=0)
-    version_four(tmp_path / "index.db")
+    version_before(tmp_path / "index.db", version)
     reindex(tmp_path)
     connection = open_index(tmp_path / "index.db")
     try:
         assert connection.execute("PRAGMA user_version").fetchone() == (7,)
-        found = connection.execute(f"SELECT {', '.join(COUNT_COLUMNS)} FROM sessions").fetchall()
-        assert found == [(0, 1, 0)]
+        columns = ", ".join(["guard_unsaid", *COUNT_COLUMNS])
+        found = connection.execute(f"SELECT {columns} FROM sessions").fetchall()
+        assert found == [(1, 0, 1, 0)]
     finally:
         connection.close()
 
 
-def test_the_report_rebuilds_an_index_of_version_four_beside_session_files(tmp_path):
+@pytest.mark.parametrize("version", sorted(BEFORE))
+def test_the_report_rebuilds_an_index_of_a_version_before_beside_session_files(tmp_path, version):
     session = guarded(tmp_path)
     outside(session, 5, "held")
     session.close(guard_passed_on=0)
-    version_four(tmp_path / "index.db")
+    version_before(tmp_path / "index.db", version)
     result = invoke("report", "--dir", str(tmp_path), "--json")
     assert result.exit_code == 0 and result.stderr == ""
     assert json.loads(result.stdout)["totals"]["sessions"] == 1
     assert counts_in_place(tmp_path) == [(0, 1, 0)]
 
 
-def test_the_report_refuses_an_index_of_version_four_without_session_files(tmp_path):
-    version_four(tmp_path / "index.db")
+@pytest.mark.parametrize("version", sorted(BEFORE))
+def test_the_report_refuses_an_index_of_a_version_before_without_session_files(tmp_path, version):
+    version_before(tmp_path / "index.db", version)
     result = invoke("report", "--dir", str(tmp_path))
     assert (result.exit_code, result.stdout) == (2, "")
     assert result.stderr == f"vetlayer: {UNUSABLE}\n"
@@ -309,6 +324,6 @@ def test_the_columns_stand_last_in_the_sessions_table(tmp_path):
         }
     finally:
         connection.close()
-    assert names[-4:] == ["tool_lists", *COUNT_COLUMNS]
+    assert names[-6:] == ["tool_lists", "guard_unwritten", "guard_unsaid", *COUNT_COLUMNS]
     assert kinds["guard_passed_on"] == ("INTEGER", 0)
     assert kinds["held_outside_calls"] == kinds["confirmed_outside_calls"] == ("INTEGER", 1)
