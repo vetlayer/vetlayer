@@ -82,13 +82,13 @@ either kind held in a session with a confirmed call. A call of either kind held 
 confirmed call was never confirmed. A held call counted as never confirmed may have been confirmed
 by a call that is not on record, and the report says so, a sentence for each reason, when a session
 in scope says its counts are not complete (a word it could not write), lost calls with no word of
-the guard, or has no closing line (a call after its last line), and only while some held call is
-counted as never confirmed. When a session ends, the stdio proxy writes its guard's own count of the
-calls it passed on, the calls it neither held nor refused (`sessions.guard_passed_on`). Per session
-in scope that has it, the report compares it with the calls it counts as passed on there, the rows
-passed on and the confirmed calls outside them, and states how many more the guard counted and how
-many more the recording shows; for a session without the count it states no difference and only
-counts the session.
+the guard, or has no closing line (a call after its last line), and only when such a session has a
+held call of its own counted as never confirmed. When a session ends, the stdio proxy writes its
+guard's own count of the calls it passed on, the calls it neither held nor refused
+(`sessions.guard_passed_on`). Per session in scope that has it, the report compares it with the
+calls it counts as passed on there, the rows passed on and the confirmed calls outside them, and
+states how many more the guard counted and how many more the recording shows; for a session without
+the count it states no difference and only counts the session.
 """
 
 import heapq
@@ -307,6 +307,15 @@ _GUARD_OPEN = (
     f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
     " AND ended IS NULL"
 )
+# The sessions of each reason a confirmation may be nowhere on record, by id.
+_GUARD_REASON_IDS = {
+    key: query.replace("SELECT COUNT(*)", "SELECT id", 1)
+    for key, query in (
+        ("incomplete_sessions", _GUARD_INCOMPLETE),
+        ("unsaid_sessions", _GUARD_UNSAID),
+        ("open_sessions", _GUARD_OPEN),
+    )
+}
 _GUARD_OTHER = (
     "SELECT g.cause, g.n FROM guard_other AS g CROSS JOIN sessions AS s ON s.id = g.session "
     "WHERE (? IS NULL OR s.last_event >= ?) AND "
@@ -559,6 +568,8 @@ class Scan:
     held_without_hash: int = 0
     not_known: int = 0
     lost_never: int = 0
+    # The sessions with a held call of their own counted as never confirmed.
+    never_sessions: set[str] = field(default_factory=set)
     confirmed_rows: set[str] = field(default_factory=set)
     # Per session recorded with the guard on, its calls passed on.
     passed_by_session: dict[str, int] = field(default_factory=dict)
@@ -603,6 +614,7 @@ def _scan(source: Source) -> Scan:
         # can have settled the held calls of one tool and arguments; a lost held call can have
         # been settled by any confirmed call of its session.
         confirmed_there = outside.get(session, 0)  # type: ignore[arg-type]
+        before = sum(scan.never_confirmed.values()) + scan.lost_never
         _never_confirmed(scan, waiting, confirmed_there + lost["confirmed"])
         for name, n in unhashed.items():
             scan.never_confirmed[name] = scan.never_confirmed.get(name, 0) + n
@@ -611,6 +623,8 @@ def _scan(source: Source) -> Scan:
             scan.not_known += lost["held"]
         else:
             scan.lost_never += lost["held"]
+        if sum(scan.never_confirmed.values()) + scan.lost_never > before:
+            scan.never_sessions.add(session)  # type: ignore[arg-type]
         waiting.clear()
         unhashed.clear()
         lost.update(held=0, confirmed=0)
@@ -999,7 +1013,8 @@ def guard(source: Source) -> dict[str, Any]:
     is there when a session in scope says that its counts of guarded calls are not complete,
     `unsaid_may_confirm` when one lost calls with no word of the guard (`unsaid_sessions`), and
     `open_may_confirm` when one has no closing line (`open_sessions`): each is a session where a
-    confirmation may be nowhere on record.
+    confirmation may be nowhere on record, and each flag is there only when such a session has a
+    held call of its own counted as never confirmed.
     `guard_count` compares the guard's own count of calls passed on with the recording's (see
     `_guard_count`), only when they differ or a session has no count."""
     if source._guard is None:
@@ -1029,6 +1044,8 @@ def guard(source: Source) -> dict[str, Any]:
                 open_outside += held_there
             else:
                 never_outside += held_there
+                if held_there:
+                    scan.never_sessions.add(session)
         source._guard = {
             "sessions": on,
             "held": held,
@@ -1074,6 +1091,8 @@ def guard(source: Source) -> dict[str, Any]:
         # A word that could not be written, a call lost with no word and a call after the last
         # line of a session with no closing line can each be a confirmation that is nowhere on
         # record, which no range covers.
+        # Each is said only of a session that has a held call of its own counted as never
+        # confirmed.
         never_confirmed = source._guard["never_confirmed"]
         if never_confirmed["never_confirmed"]:
             for reason, flag in (
@@ -1081,7 +1100,10 @@ def guard(source: Source) -> dict[str, Any]:
                 ("unsaid_sessions", "unsaid_may_confirm"),
                 ("open_sessions", "open_may_confirm"),
             ):
-                if reason in source._guard:
+                if reason not in source._guard:
+                    continue
+                query = source.connection.execute(_GUARD_REASON_IDS[reason], source.scope)
+                if any(name in scan.never_sessions for (name,) in query):
                     never_confirmed[flag] = True
         if on:
             source._guard["guarded_not_listed"] = _guarded_not_listed(source, on)

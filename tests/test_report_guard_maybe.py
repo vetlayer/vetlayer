@@ -1,6 +1,7 @@
 """A held call counted as never confirmed may have been confirmed by a call that is not on record.
 The report says so, one sentence for each reason a session in scope gives, only when the count of
-held calls never confirmed (its lower end, when it is a range) is above 0: a recording that says
+held calls never confirmed (its lower end, when it is a range) has a part in a session that gives
+that reason, a held call of that session counted as never confirmed: a recording that says
 its counts of guarded calls are not complete; a session that lost calls with no word of the guard
 (a loss that `session_end` counts and no event tells, or requests a recording says it missed); and
 a guarded session that has no closing line."""
@@ -130,11 +131,43 @@ def test_no_sentence_when_no_session_gives_a_reason(tmp_path):
     assert said(tmp_path) == dict.fromkeys(KEYS, False)
 
 
-def test_a_reason_in_one_session_is_said_beside_a_call_never_confirmed_in_another(tmp_path):
-    """The sentences are conditional on the session: a held call counted as never confirmed in a
-    session that gives a reason may have been confirmed there."""
+@pytest.mark.parametrize("reason", [*REASONS, "open"])
+def test_a_reason_in_another_session_than_the_call_never_confirmed_says_nothing(tmp_path, reason):
+    """A sentence says that this may have happened here: a session that gives the reason and
+    has no held call counted as never confirmed of its own gives no sentence."""
     held_then(tmp_path, number=1)
     session = guarded(tmp_path, 2)
+    if reason != "open":
+        REASONS[reason](session)
+        session.close()
+    assert data_of(tmp_path)["guard"]["never_confirmed"]["never_confirmed"] == 1
+    assert said(tmp_path) == dict.fromkeys(KEYS, False)
+
+
+@pytest.mark.parametrize("reason", [*REASONS, "open"])
+def test_a_reason_in_the_session_of_the_call_never_confirmed_is_said(tmp_path, reason):
+    """The same folder with the held call in the session that gives the reason, and a clean
+    session beside it."""
+    held_then(tmp_path, [] if reason == "open" else [reason], close=reason != "open", number=1)
+    session = guarded(tmp_path, 2)
+    session.close()
+    key = "guard_maybe_open" if reason == "open" else SAYS[reason]
+    assert said(tmp_path) == {name: name == key for name in KEYS}
+
+
+def test_a_reason_beside_a_call_never_confirmed_of_its_own_held_outside_the_rows(tmp_path):
+    """A call held on a line not recorded as a request, in a session with no confirmed call, is
+    that session's part of the lower end too."""
+    session = guarded(tmp_path, 1)
+    message = {
+        "jsonrpc": "2.0",
+        "id": "s1",
+        "method": "tools/call",
+        "params": {"name": "delete_ticket", "arguments": {"ticket_id": 1}},
+    }
+    session.recorder.message("client", message, guard="held")
     unsaid(session)
     session.close()
+    never = data_of(tmp_path)["guard"]["never_confirmed"]
+    assert never["never_confirmed"] == 1 and never["never_confirmed_tool_not_known"] == 1
     assert said(tmp_path) == {key: key == "guard_maybe_unsaid" for key in KEYS}
