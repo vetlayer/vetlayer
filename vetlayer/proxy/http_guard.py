@@ -73,10 +73,12 @@ and repeats the call.
 
 **What the recording is told.** A `Forward` or a `Reply` has a `Verdict`: the word, `held`,
 `confirmed` or `refused`, and the cause of a refusal. The causes are those of the guard. The layer's
-own sentences give `unreadable` for those about how a request is read, `caller` for those about who
-is asking, `declined` for a form that was not agreed to, and `unknown_token` or `expired` for a
-state. `misplaced`, `full` and `kept` have none, and a fault gives `internal`. A request that the
-server refused when it was asked about it has no word, only the status of the server.
+own sentences give `unreadable` for those about how a request is read, `not_a_message` for the
+one about a body that is no message (a blank one too), `unsafe_key` for the one about keys that
+change objects, `unknown_caller` for those about who is asking, `declined` for a form that was not
+agreed to, and `unknown_token` or `expired` for a state. `misplaced`, `full` and `kept` have none,
+and a fault gives `internal`. A request that the server refused when it was asked about it has no
+word, only the status of the server.
 
 The verdict also says whether the server has accepted this caller in this session. It has when the
 server was asked with the headers of this very request and said 2xx, or when the caller is known
@@ -271,7 +273,8 @@ class Verdict:
     hash of a caller.
 
     `word` is `held`, `confirmed` or `refused`, and `cause` goes with `refused`: one of the guard's
-    own, or `declined` or `caller` for the layer's sentences, or None for those that have none.
+    own, or `declined` or `unknown_caller` for the layer's sentences, or None for those that have
+    none.
     `accepted` says that the server has accepted this caller in this session: it was asked with the
     headers of this very request and said 2xx, or the caller is known here and the request names
     no session, or the session is what the caller is known by. A known caller that names another
@@ -803,14 +806,18 @@ class HttpGuard:
         if type(found) is not _Unasked:
             return self._vouched(found, headers, who)
         if found.nobody:
-            refused = _told(_refusal(found.message, SENTENCES["anonymous"]), "refused", "caller")
+            refused = _told(
+                _refusal(found.message, SENTENCES["anonymous"]), "refused", "unknown_caller"
+            )
             answer = await self._ask_the_server(headers, found, ask, refused)
             # Asked, and the server accepted nobody: that is still an answer of the server.
             return self._vouched(answer or refused, headers, who, asked=answer is None)
         refused = _told(_refusal(found.message, SENTENCES["full"]), "refused")
         if not (who.key in self._callers or self._has_room()):
             return self._vouched(refused, headers, who)
-        unaccepted = _told(_refusal(found.message, SENTENCES["not_accepted"]), "refused", "caller")
+        unaccepted = _told(
+            _refusal(found.message, SENTENCES["not_accepted"]), "refused", "unknown_caller"
+        )
         answer = await self._ask_the_server(headers, found, ask, unaccepted)
         if answer is not None:
             return self._vouched(answer, headers, who)
@@ -999,7 +1006,7 @@ class HttpGuard:
             reply = _error(None, INVALID_REQUEST, SENTENCES["names"])
             return _told(reply, "refused", "unreadable")
         if changes_objects(message):
-            return self._unclear(message, caller, "keys")
+            return self._unclear(message, caller, "keys", "unsafe_key")
         # A body that is no message is for the guard to refuse.
         if type(message) in (dict, list) and _has_a_message_on_a_line(body, self.limits.names):
             return self._unclear(message, caller, "lines")
@@ -1013,7 +1020,7 @@ class HttpGuard:
         if who.unclear == "anonymous":
             return _Unasked(message, tool, *_question(message), len(body), nobody=True)
         if who.unclear is not None:
-            return _told(_refusal(message, SENTENCES[who.unclear]), "refused", "caller")
+            return _told(_refusal(message, SENTENCES[who.unclear]), "refused", "unknown_caller")
         if not self._params_fit(headers, message, tool):
             return self._mismatch(message, caller)
         if caller is not None:
@@ -1027,12 +1034,14 @@ class HttpGuard:
             return self._refused(decision)
         return _Unasked(message, tool, *_question(message), len(body))
 
-    def _unclear(self, message: object, caller: _Caller | None, sentence: str) -> Reply:
+    def _unclear(
+        self, message: object, caller: _Caller | None, sentence: str, cause: str = "unreadable"
+    ) -> Reply:
         """For a request in which some server could read another message."""
         if caller is not None:
             caller.spend(message)
         reply = _error(message, INVALID_REQUEST, SENTENCES[sentence])
-        return _told(reply, "refused", "unreadable")
+        return _told(reply, "refused", cause)
 
     def _mismatch(self, message: object, caller: _Caller | None) -> Reply:
         if caller is not None:
@@ -1089,7 +1098,8 @@ class HttpGuard:
         if decision.cause == "not_a_message" or (
             decision.kind == "forward" and not _are_messages(message)
         ):
-            return _error(message, INVALID_REQUEST, SENTENCES["message"])
+            reply = _error(message, INVALID_REQUEST, SENTENCES["message"])
+            return _told(reply, "refused", "not_a_message")
         if decision.kind == "forward":
             return Forward(body, headers, self._listing(message, who))
         if decision.guard != "refused":

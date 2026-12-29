@@ -1359,7 +1359,9 @@ GUARD_CAUSE_MEANINGS = {
     ),
     "internal": "the guard could not check the line because of a fault of its own",
     "declined": "a person was asked and did not agree to the call",
-    "caller": "the proxy could not tell who was asking, or the upstream did not accept them",
+    "unknown_caller": (
+        "the proxy could not tell who was asking, or the upstream did not accept them"
+    ),
     OTHER: "a cause this version does not know, or no recorded cause",
 }
 CAUSE_MEANINGS = {

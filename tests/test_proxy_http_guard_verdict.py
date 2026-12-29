@@ -31,7 +31,7 @@ def test_a_caller_who_names_nobody_is_not_accepted_when_the_server_does_not_acce
     with rig(tmp_path) as shop:
         shop.shop.question = reply("500 Internal Server Error", body=b"zq")
         shop.send(call(), who=None)
-    assert verdicts[-1].cause == "caller" and verdicts[-1].accepted is False
+    assert verdicts[-1].cause == "unknown_caller" and verdicts[-1].accepted is False
 
 
 def test_a_caller_who_names_nobody_is_accepted_when_the_server_accepts_it_and_the_layer_does_not(
@@ -40,7 +40,7 @@ def test_a_caller_who_names_nobody_is_accepted_when_the_server_accepts_it_and_th
     """The server answered the question of the layer with a 2xx, and that is what counts."""
     with rig(tmp_path) as shop:
         shop.send(call(), who=None)
-    assert verdicts[-1].cause == "caller" and verdicts[-1].accepted is True
+    assert verdicts[-1].cause == "unknown_caller" and verdicts[-1].accepted is True
 
 
 def test_a_fault_is_told_as_accepted_for_a_caller_who_is_known_and_not_for_one_who_is_not(

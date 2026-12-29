@@ -169,15 +169,15 @@ def misplaced(shop) -> None:
 SENTENCES = {
     "body": Scene(body_, "unreadable", answered=False),
     "names": Scene(names, "unreadable", answered=False),
-    "message": Scene(message, "unreadable", answered=False),
-    "keys": Scene(keys, "unreadable"),
+    "message": Scene(message, "not_a_message", answered=False),
+    "keys": Scene(keys, "unsafe_key"),
     "lines": Scene(lines, "unreadable"),
     "query": Scene(query, "unreadable"),
     "values": Scene(values, "unreadable", answered=False),
     "headers": Scene(headers, "unreadable"),
-    "two_callers": Scene(two_callers, "caller"),
-    "anonymous": Scene(anonymous, "caller"),
-    "not_accepted": Scene(not_accepted, "caller"),
+    "two_callers": Scene(two_callers, "unknown_caller"),
+    "anonymous": Scene(anonymous, "unknown_caller"),
+    "not_accepted": Scene(not_accepted, "unknown_caller"),
     "full": Scene(full, None, options={"limits": {"callers": 1}}),
     "kept": Scene(kept, None, options={"limits": {"kept": 0}}),
     "declined": Scene(declined, "declined"),
@@ -258,13 +258,15 @@ CAUSES = {
     "other_arguments": (other_arguments, {}, True),
     "lookalike": (lookalike, {}, True),
     "unreadable": (unreadable, {}, False),
+    "not_a_message": (message, {}, False),
+    "unsafe_key": (keys, {}, True),
     "cap": (cap, {"config": {"max_calls": 1}}, True),
     "token_param_taken": (token_param_taken, {}, True),
 }
 
 
 def test_every_cause_of_the_guard_has_a_row():
-    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:10])
+    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:12])
 
 
 @pytest.mark.parametrize("cause", CAUSES)
@@ -593,4 +595,4 @@ def test_a_404_to_the_question_of_a_caller_with_no_session_ends_nothing(tmp_path
     (events,) = recordings(tmp_path)
     # The server did not refuse the call: it was not asked, and the caller has a recording.
     assert [e["kind"] for e in events].count("request") == 3 and events[-1]["kind"] == "session_end"
-    assert decisions(tmp_path) == [("refused", "caller")]
+    assert decisions(tmp_path) == [("refused", "unknown_caller")]

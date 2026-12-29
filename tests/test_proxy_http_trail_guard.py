@@ -44,7 +44,9 @@ def ended(events: list[dict]) -> bool:
 def test_a_refusal_for_a_caller_nobody_accepted_leaves_no_file(tmp_path):
     with desk(tmp_path, guard=True) as at:
         for number in range(300):
-            at.decide(call(number), "refused", "caller", answer=HELD, caller=f"c{number % 7}")
+            at.decide(
+                call(number), "refused", "unknown_caller", answer=HELD, caller=f"c{number % 7}"
+            )
             at.decide(call(number), "held", answer=HELD, session=f"s{number % 5}")
         assert at.said_nothing()
 
@@ -87,10 +89,12 @@ def test_a_stranger_the_layer_refused_does_not_have_the_session_after_it(tmp_pat
     with desk(tmp_path, guard=True) as at:
         at.ask(message(1), answer(1), **OPEN)
         for number in range(2, 6):
-            at.decide(call(number), "refused", "caller", answer=HELD, session="s-1", caller="b")
+            at.decide(
+                call(number), "refused", "unknown_caller", answer=HELD, session="s-1", caller="b"
+            )
         at.ask(message(6), answer(6), session="s-1", caller="b")
-        at.decide(call(7), "refused", "caller", answer=HELD, session="s-1", caller="b")
-        assert decisions(at) == [("request", "client", "refused", "caller")]
+        at.decide(call(7), "refused", "unknown_caller", answer=HELD, session="s-1", caller="b")
+        assert decisions(at) == [("request", "client", "refused", "unknown_caller")]
 
 
 # What the server said to the guard's own question
@@ -140,7 +144,7 @@ def test_a_request_that_the_server_refused_stays_out_whatever_is_said_after_it(t
     with desk(tmp_path, guard=True) as at:
         asked = at.begin(CALL, withheld=True, **OPEN)
         asked.refused_by_server(401)
-        asked.decided("refused", "caller", accepted=True)
+        asked.decided("refused", "unknown_caller", accepted=True)
         asked.replied(HELD)
         asked.ended(whole=True)
         assert at.said_nothing()
