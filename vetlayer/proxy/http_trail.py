@@ -1303,15 +1303,7 @@ class Trail:
         if again and not cut and group.recorder.word_missing:
             # It cannot be written, and nothing more is done with it: only its word, or, with
             # none, that it is lost.
-            told = {"guard": options["guard"], "cause": options.get("cause")}
-            self._call(
-                group,
-                "lost",
-                "client",
-                exchange=exchange.number,
-                after=False,
-                **(told if options.get("guard") in GUARD_WORDS else {}),
-            )
+            self._lose_message(group, exchange.number, options)
         written = not (group.recorder.failed or group.recorder.no_room)
         if not cut:
             self._after_a_call(group)
@@ -1323,9 +1315,7 @@ class Trail:
             self._leave(full)
             group = self._open(exchange.key)
             if group is None:
-                told = {"guard": options["guard"], "cause": options.get("cause")}
-                worded = options.get("guard") in GUARD_WORDS
-                self._call(full, "lost", "client", after=False, **(told if worded else {}))
+                self._lose_message(full, exchange.number, options)
                 if self._stop is not None:
                     self._call(full, "guard_incomplete", after=False)
             self._end_file(full)
@@ -1338,6 +1328,13 @@ class Trail:
         if written and self._stop is not None:
             self._start_again(group)
         return written
+
+    def _lose_message(self, group: _Group, number: int, options: dict[str, object]) -> None:
+        """A message of the client that cannot be written is told as lost, with its word and the
+        cause of a refusal if the guard decided about it, and nothing else of it."""
+        word = options.get("guard")
+        told = {"guard": word, "cause": options.get("cause")} if word in GUARD_WORDS else {}
+        self._call(group, "lost", "client", exchange=number, after=False, **told)
 
     def _keep_the_word(
         self, exchange: _Exchange, method: str, args: tuple, options: dict[str, object]
