@@ -134,6 +134,13 @@ GAP_FIXED = (
     "this test as one of a call recorded as a request and counted in the report, and take the "
     "gap out of this file's docstring."
 )
+REPORT_CHANGED = (
+    "The report's count of calls passed on, or its guard section, changed for the known gap "
+    "{gap!r}. If the report now counts this call as passed on, held or confirmed, the gap is "
+    "closed: rewrite this test as one of a call recorded as a request and counted in the report, "
+    "and take the gap out of this file's docstring. Otherwise update NOTHING_COUNTED to what the "
+    "report now says of a session where no call is counted."
+)
 NOTHING_COUNTED = {
     "passed on": 0,
     "guard": {
@@ -229,7 +236,7 @@ def test_known_gap_a_held_and_confirmed_call_is_recorded_as_other_events(tmp_pat
     session = a_session(tmp_path, gap, guarded=True)
     expected = [("request", None), (GAP_KIND, "held"), (GAP_KIND, "confirmed")]
     assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
-    assert report_numbers(tmp_path) == NOTHING_COUNTED, GAP_FIXED.format(gap=gap)
+    assert report_numbers(tmp_path) == NOTHING_COUNTED, REPORT_CHANGED.format(gap=gap)
 
 
 @pytest.mark.parametrize("gap", GAPS)
@@ -237,4 +244,4 @@ def test_known_gap_a_forwarded_unguarded_call_is_recorded_as_an_other_event(tmp_
     session = a_session(tmp_path, gap, guarded=False)
     expected = [("request", None), (GAP_KIND, None)]
     assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
-    assert report_numbers(tmp_path) == NOTHING_COUNTED, GAP_FIXED.format(gap=gap)
+    assert report_numbers(tmp_path) == NOTHING_COUNTED, REPORT_CHANGED.format(gap=gap)
