@@ -125,7 +125,7 @@ that say how a body is read.
 - What several clients share is written as if it were of one: the tools, and who the client is.
   One caller with two clients shares a recording too.
 - A new recording knows no tools: when the client does not list them again, its calls are written
-  as `<unlisted>`.
+  as `<unlisted>`, but those of a guarded tool, which have its name (see door 3 of `record.py`).
 - A client with a new token is a new caller.
 - A server that refuses callers with a 200 and an error inside looks to the relay like one that
   accepted them, so such callers can cause recordings.
