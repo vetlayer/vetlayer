@@ -615,10 +615,6 @@ class _Exchange(Unrecorded):
         if not taken:
             # Nothing of the exchange is recorded, so both sides miss something.
             self._form, self._untaken = None, True
-            if self.accepted:
-                self._trail.remember(
-                    self.key, self.caller, self.began
-                )  # it is known to be a caller
             if self.word is None:
                 self._trail.drop(self, "client", request=True)
             else:
@@ -869,6 +865,8 @@ class Trail:
         request, every later one. What a stop counts as missed has of those only the accepted ones,
         so it can be too low by the refused requests of who has the session."""
         accepted = exchange.accepted
+        if accepted and request:
+            self.remember(exchange.key, exchange.caller, exchange.began)  # a caller all the same
         what = _Drop(exchange.key, side, accepted, None if accepted else exchange.caller)
         with self._lock:
             if what not in self._dropped and len(self._dropped) >= self.limits.jobs:
@@ -892,7 +890,9 @@ class Trail:
         the server, and so the only one that can make its caller accepted. A held or refused call
         of a caller with no place is in no recording, as it is not when its message is not lost."""
         accepted = exchange.accepted
-        if not accepted:
+        if accepted:
+            self.remember(exchange.key, exchange.caller, exchange.began)  # a caller all the same
+        else:
             exchange.owes = exchange.word == "confirmed"
         what = _Drop(exchange.key, "client", accepted, None if accepted else exchange.caller)
         with self._lock:
@@ -1354,6 +1354,21 @@ class Trail:
         single = method == "message" and args[0] == "client" and type(args[1]) is not list
         return single and recorder.full and recorder.dropped > dropped
 
+    def _recorder(self, shared: bool, room: Callable[[int], bool] | None) -> Recorder:
+        return Recorder(
+            self._directory,
+            salt=self._salt,
+            allowlist=self._allowlist,
+            clock=lambda: self._at[0],
+            monotonic=lambda: self._at[1],
+            max_file_bytes=self._max_file_bytes,
+            transport="http",
+            shared=shared,
+            room=room,
+            token_param=self._token_param,
+            guarded_tools=self._guarded_tools,
+        )
+
     def _open(self, key: bytes, *, ending: bool = False) -> _Group | None:
         stop = self._stop
         if stop is not None and self._monotonic() < stop.retry:
@@ -1369,19 +1384,7 @@ class Trail:
                 self._say_at_times("recordings_full")
                 return None
             self._close(oldest)
-        recorder = Recorder(
-            self._directory,
-            salt=self._salt,
-            allowlist=self._allowlist,
-            clock=lambda: self._at[0],
-            monotonic=lambda: self._at[1],
-            max_file_bytes=self._max_file_bytes,
-            transport="http",
-            shared=key == SHARED,
-            room=self._gives_room,
-            token_param=self._token_param,
-            guarded_tools=self._guarded_tools,
-        )
+        recorder = self._recorder(key == SHARED, self._gives_room)
         if recorder.out_of_files:
             # Nothing is wrong with the recordings that are open, so they go on.
             if stop is not None:
@@ -1544,21 +1547,40 @@ class Trail:
         told = stop is not None and stop.cause == cause
         if stop is None:
             stop = self._stop = _Stop(cause, self._at[0])
+            if not self._groups and self._token_param is not None and cause != "write_failed":
+                self._say_a_stop_alone()
         stop.cause = cause
         for group in list(self._groups.values()):
-            try:
-                before, recorder = group.recorder.dropped, group.recorder
-                if not recorder.failed:
-                    recorder.note("recording_stopped")
-                if (recorder.failed or recorder.dropped > before) and not recorder.guard_unwritten:
-                    recorder.guard_incomplete()  # the closing line says it, for no note does
-            except Exception:
-                self.failures += 1
+            self._note_a_stop(group.recorder)
             self._close(group, "error" if group.recorder.failed else None)
             stop.closed[group.key] = group
         self._wait(stop)
         if not told:
             self._say(cause)
+
+    def _note_a_stop(self, recorder: Recorder) -> None:
+        """The note that recording stopped; if it cannot be written, the closing line says that
+        the counts are not complete, for it can still be written once."""
+        try:
+            before = recorder.dropped
+            if not recorder.failed:
+                recorder.note("recording_stopped")
+            if (recorder.failed or recorder.dropped > before) and not recorder.guard_unwritten:
+                recorder.guard_incomplete()
+        except Exception:
+            self.failures += 1
+
+    def _say_a_stop_alone(self) -> None:
+        """Recording stops and no recording is open to say so: one short file, of the shared key,
+        says it. It asks the budget for no room, and a disk that has none for it is the limit."""
+        try:
+            recorder = self._recorder(True, None)
+            if not recorder.out_of_files:
+                self._note_a_stop(recorder)
+                recorder.close(self._reason)
+                self._total += recorder.written
+        except Exception:
+            self.failures += 1
 
     def _wait(self, stop: _Stop) -> None:
         """Set when recording is tried again."""

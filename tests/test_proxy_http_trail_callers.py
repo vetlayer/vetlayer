@@ -86,3 +86,45 @@ def test_the_callers_remembered_for_a_session_are_bounded(tmp_path, monkeypatch)
     for number, caller in enumerate("bcd", start=2):
         at.ask(message(number), answer(number), session="s-1", caller=caller)
     assert len(at.trail._left[at.key("session", "s-1")]) <= 2
+
+
+def test_a_caller_whose_confirmed_call_was_accepted_after_its_request_was_lost_is_known(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.refuse = {"request"}
+    exchange = at.begin(tcall(2), withheld=True, session="s-1", caller="c")
+    exchange.decided("confirmed", accepted=False)  # lost; its word is owed
+    exchange.answered(200, "json")  # now the server has accepted it
+    exchange.ended(whole=True)
+    held_by(at, "c", queue=False)
+    assert counted(at.close(), "held") == 1
+
+
+def test_the_end_of_a_session_forgets_the_callers_heard_before_it(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.paused = True
+    ending = at.begin(b"", method="DELETE", session="s-1", caller="a")
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), session="s-1", caller="c")  # heard, and lost, before the end
+    ending.answered(200, "json")
+    ending.ended(whole=True)
+    at.refuse = set()
+    at.paused = False
+    at.go()
+    assert at.trail._left == {}
+
+
+def test_the_end_of_a_session_keeps_the_callers_heard_after_it(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.paused = True
+    ending = at.begin(b"", method="DELETE", session="s-1", caller="a")
+    ending.answered(200, "json")
+    ending.ended(whole=True)
+    at.refuse = {"request"}
+    at.ask(message(2), answer(2), session="s-1", caller="c")  # heard, and lost, after the end
+    at.refuse = set()
+    at.paused = False
+    at.go()
+    assert list(at.trail._left.get(at.key("session", "s-1"), {})) == [at.key("caller", "c")]

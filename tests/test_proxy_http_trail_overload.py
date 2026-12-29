@@ -126,3 +126,58 @@ def test_a_call_that_began_before_its_session_ended_keeps_its_word(
         if e["kind"] == "other" and e.get("reason") == "lost" and e.get("guard") == word
     ]
     assert len(told) == 1, files
+
+
+# A stop while no recording is open
+
+
+def stopped_notes(files) -> int:
+    return sum(
+        e.get("what") == "recording_stopped" for events in files for e in events if "what" in e
+    )
+
+
+@pytest.mark.parametrize("cause", ["disk_low", "budget_spent"])
+def test_a_stop_with_no_recording_open_is_said_in_a_short_one_of_its_own(
+    tmp_path, monkeypatch, cause
+):
+    at = Sync(tmp_path, monkeypatch)
+    at.trail._stop_recording(cause)
+    files = at.close()
+    assert len(files) == 1 and stopped_notes(files) == 1
+    assert files[0][-1]["kind"] == "session_end"  # and it is closed
+
+
+@pytest.mark.parametrize("cause", ["disk_low", "budget_spent"])
+def test_a_stop_is_said_once_not_at_each_try(tmp_path, monkeypatch, cause):
+    at = Sync(tmp_path, monkeypatch)
+    at.trail._stop_recording(cause)
+    at.trail._stop_recording(cause)
+    at.trail._stop_recording("budget_spent" if cause == "disk_low" else "disk_low")
+    assert stopped_notes(at.close()) == 1
+
+
+def test_a_stop_for_a_failed_write_opens_no_file(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.trail._stop_recording("write_failed")
+    assert not at.close()
+
+
+def test_a_stop_without_a_guard_opens_no_file(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch, guard=False)
+    at.trail._stop_recording("disk_low")
+    assert not at.close()
+
+
+def test_a_stop_with_a_recording_open_opens_no_other_file(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.trail._stop_recording("disk_low")
+    assert len(at.close()) == 1
+
+
+def test_the_short_file_of_a_stop_does_not_ask_the_budget_for_room(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    at.trail._budget = 0
+    at.trail._stop_recording("budget_spent")
+    assert stopped_notes(at.close()) == 1
