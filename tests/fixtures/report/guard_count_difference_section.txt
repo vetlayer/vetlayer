@@ -1,0 +1,47 @@
+9. The guard
+  With the guard on, the proxy decides about a call before it passes it on. For a held call it
+  made a proposal and a confirmation token in place of passing the call on; a confirmed call
+  carried such a token and was passed on; a refused call was not passed on, and got a refusal
+  where the proxy could answer it. The sections above that count calls passed on count confirmed
+  calls and leave held and refused ones out.
+
+  Sessions recorded with the guard on: 2 of 2
+  Calls held: 1
+  Calls confirmed: 1
+  Calls refused: 0
+
+  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
+  call can have been passed on and be missing from these counts.
+
+  Sessions with the guard's count of calls passed on: 2 of 2
+  Calls passed on by the guard's count: 3
+  Calls passed on as the recording shows them: 3
+  Calls passed on by the guard and not recorded as a call passed on: 1
+  Calls recorded as passed on beyond the guard's count: 1
+
+  When a session recorded with the guard on ends, the proxy writes how many tool calls its guard
+  passed on, the calls it neither held nor refused, which is what the counts above count as passed
+  on. A call the guard passed on that the recording does not show as passed on was recorded on a
+  line that is not a request for a tool call, was lost before it could be recorded, or is on a
+  line the index left out.
+
+  Tool           Held  Confirmed  Refused
+  delete_ticket     1          1        0
+
+  A held call counts as never confirmed when no later call in the same session, of the same tool
+  with the same arguments, was confirmed. This is counted from the recording, by tool and argument
+  hash; the value of a call's token parameter is not recorded.
+
+  Held calls never confirmed: 0 of 1
+
+  No held call is without a later confirmed call.
+
+  In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
+  without a decision of the guard.
+
+  In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
+
+  In sessions recorded with the guard on that hold a recorded tool list, every recorded name of a
+  guarded tool is in a recorded tool list of its session.
+
+  Sessions with the guard on and a recorded tool list: 2

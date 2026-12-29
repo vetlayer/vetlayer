@@ -1,0 +1,462 @@
+"""The report counts a call the guard held or confirmed whatever kind of event the recorder wrote
+for it, and compares the calls it counts as passed on with the guard's own count.
+
+A call the recorder cannot read plainly is an `other` event that carries the guard's word and
+no tool; here it is one whose params has a look-alike of `_meta`. The sessions are made by the
+real recorder, told what a guard decided, and indexed by the real index; the hostile rows are
+written into a database without constraints.
+
+The expected sections in `tests/fixtures/report/guard_count_*.txt` are written by running this
+file, `uv run python tests/test_report_guard_count.py`, never by hand.
+"""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+import recording
+from index_sessions import OK
+from report_sessions import day, run, started
+from test_report_guard import HELD, TOKEN, ask, guarded
+from test_report_hostile import LOOSE
+
+from vetlayer.index import MAX_COUNT, SCHEMA_VERSION, open_index, reindex
+from vetlayer.report import SENTENCES, Source, build_data, make_report, render_text
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "report"
+DELETE = {"ticket_id": 1}
+
+
+def outside(session, name: str, arguments: dict, word: str | None = None) -> None:
+    """One call the recorder writes as an `other` event, as the guard decided it, with the
+    answer of whoever answered."""
+    request_id = next(session.ids)
+    if word == "confirmed":
+        arguments = {**arguments, "confirm_token": TOKEN}
+    params = {"name": name, "arguments": arguments, "_Meta": {}}
+    message = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": params}
+    session.recorder.message("client", message, **({} if word is None else {"guard": word}))
+    answer = {"jsonrpc": "2.0", "id": request_id}
+    if word == "held":
+        session.recorder.message("proxy", {**answer, "result": HELD})
+    else:
+        session.recorder.message("server", {**answer, "result": OK})
+
+
+def data_of(directory: Path) -> dict:
+    return make_report(directory, None).data
+
+
+def section(text: str) -> str:
+    return text[text.index("9. The guard\n") :]
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def loose(path: Path, rows: list[tuple]) -> Path:
+    """A database without constraints holding sessions `(id, guard, guard_passed_on,
+    held_outside_calls, confirmed_outside_calls)`."""
+    connection = sqlite3.connect(path)
+    for statement in LOOSE:
+        connection.execute(statement)
+    for row in rows:
+        connection.execute(
+            "INSERT INTO sessions (id, started, last_event, tool_calls, errors, responses,"
+            " unpaired, guard, tool_lists, guard_passed_on, held_outside_calls,"
+            " confirmed_outside_calls) VALUES (?, ?, ?, 0, 0, 0, 0, ?, 0, ?, ?, ?)",
+            (row[0], "2026-03-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z", *row[1:]),
+        )
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    connection.commit()
+    connection.close()
+    return path
+
+
+def of(path: Path) -> tuple[dict, int]:
+    connection = open_index(path)
+    try:
+        source = Source(connection)
+        return build_data(source, path.parent), source.skipped
+    finally:
+        connection.close()
+
+
+def rewritten(directory: Path, edit) -> None:
+    for path in (directory / "sessions").glob("*.jsonl"):
+        events = [json.loads(text) for text in path.read_text().splitlines() if text]
+        edit(events)
+        path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+
+
+# Sessions, each as a proxy with the guard on would have it recorded.
+
+
+def held_and_confirmed(directory: Path, form: str, number: int = 1, count: int | None = 1):
+    """One guarded call held and then confirmed; `form` names which of the two lines the
+    recorder could not read plainly."""
+    session = guarded(directory, number)
+    first = outside if form in ("both", "first") else ask
+    second = outside if form in ("both", "confirmation") else ask
+    first(session, "delete_ticket", DELETE, "held")
+    second(session, "delete_ticket", DELETE, "confirmed")
+    session.close(**({} if count is None else {"guard_passed_on": count}))
+    return session
+
+
+def outside_section_sessions(directory: Path) -> None:
+    """Session 1: a call held and confirmed on lines not recorded as requests, a call held and
+    never confirmed, and an unguarded call. Session 2: a call held, and its confirmation on a
+    line not recorded as a request. Session 3: a call held and never confirmed. Each ends with
+    the guard's count, which agrees with the recording."""
+    one = guarded(directory, 1)
+    outside(one, "delete_ticket", DELETE, "held")
+    outside(one, "delete_ticket", DELETE, "confirmed")
+    ask(one, "post_tickets", {"subject": "bell"}, "held")
+    ask(one, "list_tickets", {"status": "open"})
+    one.close(guard_passed_on=2)
+    two = guarded(directory, 2)
+    ask(two, "delete_ticket", {"ticket_id": 2}, "held")
+    outside(two, "delete_ticket", {"ticket_id": 2}, "confirmed")
+    two.close(guard_passed_on=1)
+    three = guarded(directory, 3)
+    ask(three, "put_ticket_by_id", {"ticket_id": 3}, "held")
+    three.close(guard_passed_on=0)
+
+
+def difference_sessions(directory: Path) -> None:
+    """Session 1: the guard passed on three calls and the recording shows two, for one was on a
+    line the recorder could not read plainly and the guard decided nothing about. Session 2: the
+    recording shows a call passed on and the guard counted none."""
+    one = guarded(directory, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    outside(one, "get_tickets", {"status": "open"})
+    ask(one, "delete_ticket", DELETE, "held")
+    ask(one, "delete_ticket", DELETE, "confirmed")
+    one.close(guard_passed_on=3)
+    two = guarded(directory, 2)
+    ask(two, "list_tickets", {"status": "closed"})
+    two.close(guard_passed_on=0)
+
+
+def missing_sessions(directory: Path) -> None:
+    """Session 1 ends with the guard's count, session 2 ends without it, session 3 never ends;
+    a fourth session is recorded without the guard."""
+    one = guarded(directory, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    one.close(guard_passed_on=1)
+    two = guarded(directory, 2)
+    ask(two, "list_tickets", {"status": "open"})
+    two.close()
+    three = guarded(directory, 3)
+    ask(three, "get_tickets", {"status": "open"})
+    ask(three, "get_tickets", {"status": "closed"})
+    four = started(directory, day(4))
+    run(four, "list_tickets", {"status": "open"})
+    four.close()
+
+
+SECTIONS = {
+    "guard_count_outside_section.txt": outside_section_sessions,
+    "guard_count_difference_section.txt": difference_sessions,
+    "guard_count_missing_section.txt": missing_sessions,
+}
+
+
+def section_of(make, directory: Path) -> str:
+    make(directory)
+    return section(render_text(data_of(directory)))
+
+
+# Failure paths first: what a hostile index or recording cannot make the report say.
+
+
+@pytest.mark.parametrize("value", ["3", -1, 2.5, MAX_COUNT + 1, b"\x01"])
+def test_a_count_of_the_guard_that_cannot_be_used_leaves_the_row_out(tmp_path, value):
+    data, skipped = of(loose(tmp_path / "index.db", [("s1", 1, value, 0, 0)]))
+    assert skipped == 1
+    assert "guard_count" not in data["guard"]
+    assert "count of calls passed on" not in render_text(data)
+
+
+@pytest.mark.parametrize("column", [1, 2])
+@pytest.mark.parametrize("value", [None, "1", -1, 1.5, MAX_COUNT + 1, b"\x01"])
+def test_a_count_outside_the_calls_that_cannot_be_used_leaves_the_row_out(tmp_path, column, value):
+    row = [0, 1, 1]
+    row[column] = value
+    data, skipped = of(loose(tmp_path / "index.db", [("s1", 1, *row)]))
+    assert skipped == 1
+    assert (data["guard"]["held"], data["guard"]["confirmed"]) == (0, 0)
+    assert data["totals"]["tool_calls"] == 0 and "outside_requests" not in data["guard"]
+
+
+def test_the_counts_of_a_session_without_the_guard_flag_are_not_read(tmp_path):
+    data, skipped = of(loose(tmp_path / "index.db", [("s1", 0, 4, 2, 3), ("s2", None, 4, 2, 3)]))
+    assert skipped == 0
+    assert data["guard"]["sessions"] == 0 and data["totals"]["tool_calls"] == 0
+    assert SENTENCES["guard_none"] in render_text(data)
+
+
+def test_a_session_that_ended_without_the_guards_count_is_said_to_have_none(tmp_path):
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    outside(session, "get_tickets", {"status": "open"})
+    session.close()
+    found = data_of(tmp_path)["guard"]
+    assert found["guard_count"] == {
+        "sessions_with_count": 0,
+        "sessions_without_count": 1,
+        "passed_on_by_guard": 0,
+        "passed_on_recorded": 0,
+        "not_recorded": 0,
+        "recorded_beyond": 0,
+    }
+    text = flat(render_text(data_of(tmp_path)))
+    assert "Sessions with the guard's count of calls passed on: 0 of 1" in text
+    assert flat(SENTENCES["guard_count_missing"]) in text
+    assert "not recorded as a call" not in text
+
+
+def test_a_session_cut_off_before_its_end_has_no_count_and_no_difference(tmp_path):
+    held_and_confirmed(tmp_path, "both", count=5)
+
+    def cut(events):
+        assert events[-1]["kind"] == "session_end"
+        del events[-1]
+
+    rewritten(tmp_path, cut)
+    data = data_of(tmp_path)
+    assert data["guard"]["guard_count"]["sessions_without_count"] == 1
+    assert data["guard"]["guard_count"]["not_recorded"] == 0
+    assert (data["totals"]["tool_calls"], data["guard"]["held"]) == (1, 1)
+
+
+def test_a_word_on_an_event_of_the_server_is_not_counted(tmp_path):
+    held_and_confirmed(tmp_path, "both", count=0)
+
+    def edit(events):
+        for event in events:
+            if event.get("guard") in ("held", "confirmed"):
+                event["from"] = "server"
+
+    rewritten(tmp_path, edit)
+    data = data_of(tmp_path)
+    assert data["totals"]["tool_calls"] == 0
+    assert (data["guard"]["held"], data["guard"]["confirmed"]) == (0, 0)
+    assert "outside_requests" not in data["guard"] and "guard_count" not in data["guard"]
+    assert SENTENCES["guard_tools_empty"] in render_text(data)
+
+
+def test_words_of_a_recording_made_with_the_guard_off_are_not_counted(tmp_path):
+    held_and_confirmed(tmp_path, "both")
+
+    def edit(events):
+        del events[0]["guard"]
+
+    rewritten(tmp_path, edit)
+    data = data_of(tmp_path)
+    assert data["guard"]["sessions"] == 0 and data["totals"]["tool_calls"] == 0
+    assert SENTENCES["guard_none"] in render_text(data)
+
+
+def test_a_word_outside_the_guards_words_is_not_counted(tmp_path):
+    held_and_confirmed(tmp_path, "both", count=0)
+
+    def edit(events):
+        for event in events:
+            if event.get("guard") in ("held", "confirmed"):
+                event["guard"] = "allowed"
+
+    rewritten(tmp_path, edit)
+    data = data_of(tmp_path)
+    assert (data["totals"]["tool_calls"], data["guard"]["held"]) == (0, 0)
+
+
+# What the report says of calls on lines not recorded as a request.
+
+
+@pytest.mark.parametrize("form", ["both", "first", "confirmation"])
+def test_a_call_held_and_confirmed_by_any_form_is_passed_on_once_held_once_confirmed_once(
+    tmp_path, form
+):
+    held_and_confirmed(tmp_path, form)
+    data = data_of(tmp_path)
+    found = data["guard"]
+    assert data["totals"]["tool_calls"] == 1
+    assert data["totals"]["calls_answered_by_guard"] == 1
+    assert (found["held"], found["confirmed"], found["refused"]) == (1, 1, 0)
+    expected = {"both": (1, 1), "first": (1, 0), "confirmation": (0, 1)}[form]
+    assert (found["outside_requests"]["held"], found["outside_requests"]["confirmed"]) == expected
+    assert found["never_confirmed"]["never_confirmed"] == 0
+    assert found["never_confirmed"]["confirmation_not_known"] == 1
+    assert "guard_count" not in found
+    text = render_text(data)
+    assert "  Tool calls passed on: 1\n" in text
+    assert "Held calls never confirmed: 0 of 1" in text
+    assert "  Held calls whose confirmation is not known: 1\n" in text
+    assert SENTENCES["guard_never_none"] not in text
+
+
+def test_the_table_and_the_line_outside_it_add_up_to_the_counts(tmp_path):
+    outside_section_sessions(tmp_path)
+    data = data_of(tmp_path)
+    found = data["guard"]
+    assert found["outside_requests"] == {"held": 1, "confirmed": 2}
+    assert (found["held"], found["confirmed"]) == (4, 2)
+    assert sum(row["held"] for row in found["tools"]) + 1 == found["held"]
+    assert sum(row["confirmed"] for row in found["tools"]) + 2 == found["confirmed"]
+    assert data["totals"]["tool_calls"] == 3
+    assert data["totals"]["tool_calls_not_recorded_as_request"] == 2
+    text = render_text(data)
+    assert "  Of them, on lines not recorded as a request for a tool call: 2\n" in text
+    assert "  Calls on lines not recorded as a request, tool not known: held 1, confirmed 2\n" in (
+        text
+    )
+    assert flat(SENTENCES["guard_outside_calls"]) in flat(text)
+
+
+def test_a_held_call_whose_confirmation_may_be_outside_is_not_said_to_be_never_confirmed(
+    tmp_path,
+):
+    outside_section_sessions(tmp_path)
+    never = data_of(tmp_path)["guard"]["never_confirmed"]
+    # Session 1: post_tickets is held with a confirmation outside in its session, and the call
+    # held outside has no tool; session 2: the held call has its confirmation outside; session
+    # 3: put_ticket_by_id is held and nothing in its session was confirmed outside.
+    assert never == {
+        "held": 4,
+        "never_confirmed": 1,
+        "without_hash": 0,
+        "tools": [{"tool": "put_ticket_by_id", "held": 1, "never_confirmed": 1}],
+        "confirmation_not_known": 3,
+    }
+    text = flat(render_text(data_of(tmp_path)))
+    assert "Held calls never confirmed: 1 of 4" in text
+    assert "Held calls whose confirmation is not known: 3" in text
+    assert flat(SENTENCES["guard_never_unknown"]) in text
+    assert SENTENCES["guard_never_none"] not in text
+
+
+def test_a_held_call_without_a_hash_whose_session_has_a_confirmation_outside_is_not_known(
+    tmp_path,
+):
+    session = guarded(tmp_path, 1)
+    request_id = next(session.ids)
+    message = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call"}
+    message["params"] = {"name": "delete_ticket"}
+    session.recorder.message("client", message, guard="held")
+    outside(session, "delete_ticket", DELETE, "confirmed")
+    session.close(guard_passed_on=1)
+    never = data_of(tmp_path)["guard"]["never_confirmed"]
+    assert (never["never_confirmed"], never["without_hash"]) == (0, 0)
+    assert never["confirmation_not_known"] == 1
+
+
+def test_with_nothing_held_confirmed_or_refused_the_section_says_so_and_only_then(tmp_path):
+    session = guarded(tmp_path / "a", 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.close(guard_passed_on=1)
+    assert SENTENCES["guard_tools_empty"] in render_text(data_of(tmp_path / "a"))
+    session = guarded(tmp_path / "b", 1)
+    outside(session, "delete_ticket", DELETE, "held")
+    session.close(guard_passed_on=0)
+    text = render_text(data_of(tmp_path / "b"))
+    assert SENTENCES["guard_tools_empty"] not in text
+    assert "  Calls on lines not recorded as a request, tool not known: held 1, confirmed 0\n" in (
+        text
+    )
+
+
+def test_refused_lines_outside_the_calls_stay_as_they_are(tmp_path):
+    session = guarded(tmp_path, 1)
+    outside(session, "delete_ticket", DELETE, "refused")
+    session.close(guard_passed_on=0)
+    found = data_of(tmp_path)["guard"]
+    assert found["refused"] == 0 and "outside_requests" not in found
+    assert found["refused_outside_calls"] == [{"cause": "other", "count": 1}]
+
+
+# The guard's own count.
+
+
+def test_the_guards_count_and_the_recording_agree_and_nothing_is_said(tmp_path):
+    held_and_confirmed(tmp_path, "both", count=1)
+    text = render_text(data_of(tmp_path))
+    assert "guard's count" not in text
+
+
+def test_a_difference_is_stated_with_both_counts(tmp_path):
+    difference_sessions(tmp_path)
+    found = data_of(tmp_path)["guard"]
+    assert found["guard_count"] == {
+        "sessions_with_count": 2,
+        "sessions_without_count": 0,
+        "passed_on_by_guard": 3,
+        "passed_on_recorded": 3,
+        "not_recorded": 1,
+        "recorded_beyond": 1,
+    }
+    text = flat(render_text(data_of(tmp_path)))
+    assert "Calls passed on by the guard's count: 3" in text
+    assert "Calls passed on as the recording shows them: 3" in text
+    assert "Calls passed on by the guard and not recorded as a call passed on: 1" in text
+    assert "Calls recorded as passed on beyond the guard's count: 1" in text
+    assert flat(SENTENCES["guard_count"]) in text
+    assert flat(SENTENCES["guard_lost"]) in text
+
+
+def test_only_the_sessions_in_scope_are_compared(tmp_path):
+    difference_sessions(tmp_path)
+    data = make_report(tmp_path, "2026-03-02").data
+    assert data["guard"]["guard_count"]["not_recorded"] == 0
+    assert data["guard"]["guard_count"]["recorded_beyond"] == 1
+
+
+# The text as a whole, and the JSON.
+
+
+@pytest.mark.parametrize("name", SECTIONS)
+def test_the_section_is_the_expected_text(tmp_path, name):
+    assert section_of(SECTIONS[name], tmp_path) == (FIXTURES / name).read_text()
+
+
+def test_the_json_keys_of_the_part_outside_the_calls_are_there_only_when_needed(tmp_path):
+    outside_section_sessions(tmp_path / "a")
+    keys = list(data_of(tmp_path / "a")["guard"])
+    assert keys[-2:] == ["guarded_not_listed", "outside_requests"]
+    missing_sessions(tmp_path / "b")
+    assert list(data_of(tmp_path / "b")["guard"])[-1] == "guard_count"
+    session = guarded(tmp_path / "c", 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.close(guard_passed_on=1)
+    data = data_of(tmp_path / "c")
+    assert "outside_requests" not in data["guard"] and "guard_count" not in data["guard"]
+    assert "confirmation_not_known" not in data["guard"]["never_confirmed"]
+    assert "tool_calls_not_recorded_as_request" not in data["totals"]
+
+
+def test_the_section_is_ascii_within_the_width(tmp_path):
+    for place, make in enumerate(SECTIONS.values()):
+        text = section_of(make, tmp_path / str(place))
+        assert text.isascii() and all(len(line) <= 100 for line in text.splitlines())
+        assert "s_0" not in text
+
+
+def test_reindex_gives_the_same_report(tmp_path):
+    outside_section_sessions(tmp_path)
+    first = render_text(data_of(tmp_path))
+    reindex(tmp_path)
+    assert render_text(data_of(tmp_path)) == first
+
+
+if __name__ == "__main__":
+    import tempfile
+
+    for name, make in SECTIONS.items():
+        with tempfile.TemporaryDirectory() as folder:
+            saved = recording.START
+            (FIXTURES / name).write_text(section_of(make, Path(folder)), encoding="utf-8")
+            assert recording.START == saved
+        print(f"wrote {FIXTURES / name}")
