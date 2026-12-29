@@ -244,6 +244,11 @@ def call_id(shop) -> None:
     shop.send(call(name="get_ticket", number=None))
 
 
+def call_id_without_an_id(shop) -> None:
+    known(shop)
+    shop.send({key: value for key, value in call(name="get_ticket").items() if key != "id"})
+
+
 def cap(shop) -> None:
     known(shop)
     shop.send(call(name="get_ticket"))
@@ -294,6 +299,28 @@ def test_each_cause_of_the_guard_is_recorded_on_the_call_with_the_answer_after_i
         run(shop)
     assert decisions(tmp_path)[-1] == ("refused", cause)
     assert last_answer(tmp_path) == ("proxy" if answered else None)
+
+
+CALL_IDS = {
+    "with the id null": (call_id, "other"),
+    "with no id": (call_id_without_an_id, "notification"),
+}
+
+
+@pytest.mark.parametrize("what", CALL_IDS)
+def test_a_call_refused_for_its_id_is_recorded_with_its_cause(tmp_path, what):
+    """With an id the recorder writes the call as an `other` event, without one as a
+    `notification` event; either carries the cause, and the proxy answers nothing."""
+    run, kind = CALL_IDS[what]
+    with rig(tmp_path) as shop:
+        run(shop)
+        assert shop.shop.ran == shop.shop.others == []
+    events = sorted(written(tmp_path), key=lambda event: event["t"])
+    refused = [
+        (event["kind"], event["cause"]) for event in events if event.get("guard") == "refused"
+    ]
+    assert refused == [(kind, "call_id")]
+    assert last_answer(tmp_path) is None
 
 
 EXTRA_KEYS = {

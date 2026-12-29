@@ -1,11 +1,12 @@
 """With the guard on, a `tools/call` is passed on only with an id that is a str or an int.
 
-A `tools/call` without an id is a notification, and one with an id of null, a bool, a number with
-a fraction or an exponent, a list or an object is no request a peer agrees on: the recorder writes
-it as a `notification` or an `other` event, and the report counts it as no call passed on. The
-guard refuses every such call, guarded or not, cause `call_id`, after the checks of the message
-and before anything of `params` is read. Such a call has no readable id, so it is dropped. Any
-str and any int pass this rule; a guarded call still needs an id that pairing accepts (row 12a).
+A `tools/call` without an id is a notification, and one with an id of null, a bool, a number
+with a fraction or an exponent, a list or an object is no request a peer agrees on: the recorder
+writes it as a `notification` or an `other` event, and the report counts it as no call passed
+on. The guard refuses every such call, guarded or not, cause `call_id`, after the checks of the
+message and before the checks of `params`, its name and its arguments (row 7 of the guard's
+specification and after). Such a call has no readable id, so it is dropped. Any str and any int
+pass this rule; a guarded call still needs an id that pairing accepts (row 12a).
 """
 
 import pytest
@@ -60,7 +61,7 @@ PASSED_IDS = {
 }
 # What a guarded first call with each of `PASSED_IDS` gets: held when pairing accepts its id,
 # dropped `unreadable` otherwise (row 12a).
-GUARDED_TODAY = {
+GUARDED_DECISIONS = {
     "-1": "unreadable",
     "0": "held",
     "1": "held",
@@ -188,17 +189,38 @@ def test_the_line_of_an_unguarded_call_with_such_an_id_is_forwarded_as_the_clien
 
 
 @pytest.mark.parametrize("value", PASSED_IDS)
-def test_a_guarded_call_with_an_id_that_is_a_str_or_an_int_is_decided_as_before(value):
+def test_a_guarded_call_with_an_id_that_is_a_str_or_an_int_needs_one_that_pairing_accepts(value):
     tokens = Tokens()
     made = make(tokens=tokens)
     decision = made.decide(with_id(call("delete_ticket", ARGS), PASSED_IDS[value]))
-    if GUARDED_TODAY[value] == "held":
+    if GUARDED_DECISIONS[value] == "held":
         assert decision.guard == "held"
         assert tokens.made == 1
     else:
         assert_dropped(decision, "unreadable")
         assert decision.tool == "delete_ticket"
         assert tokens.made == 0
+
+
+# Only a `tools/call`
+
+OTHER_METHODS = ("ping", "tools/list", "notifications/initialized")
+
+
+@pytest.mark.parametrize("method", OTHER_METHODS)
+@pytest.mark.parametrize("value", ["no id", "null", "true", "1.5"])
+def test_a_message_of_another_method_with_such_an_id_is_forwarded(method, value):
+    made = make()
+    message = with_id({"jsonrpc": "2.0", "method": method}, REFUSED_IDS[value])
+    assert_forwarded(made.decide(message))
+    assert made.forwarded_calls == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+@pytest.mark.parametrize("value", ["no id", "null", "1.5"])
+def test_a_look_alike_of_tools_call_with_such_an_id_is_refused_as_a_look_alike(value):
+    message = with_id({"jsonrpc": "2.0", "method": "Tools/Call"}, REFUSED_IDS[value])
+    assert_dropped(make().decide(message), "lookalike")
 
 
 # Two faults on one line: the cause that is named
@@ -305,7 +327,7 @@ def spec() -> str:
     return " ".join((guard_module.__doc__ or "").split())
 
 
-def test_the_specification_no_longer_says_that_an_unguarded_call_needs_no_readable_id():
+def test_the_specification_does_not_say_that_an_unguarded_call_needs_no_readable_id():
     assert "It needs no readable id" not in spec()
 
 

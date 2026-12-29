@@ -108,12 +108,12 @@ off. The rows, in order:
    other than `tools/call`, and an answer, are forwarded: the guard decides the calls of
    `tools/call`, and every other request, every notification and every answer passes.
 7. A `tools/call` without an `id` that is exactly a str or exactly an int is refused, cause
-   `call_id`, whatever tool it names, before anything of `params` is read (see "Clear messages"
-   below). Such a call has no readable id, so the line is dropped. Then a `tools/call` is
-   refused, cause `unreadable`, unless `params` is exactly a dict, `name` exactly a str and
-   `arguments` exactly a dict or absent; and refused, cause `lookalike`, when `params` has a key
-   that looks like `name` or `arguments` without being it. The look-alike is named before a
-   `name` that is missing or of another type. Absent arguments are `{}`.
+   `call_id`, whatever tool it names, before the checks of `params` in this row and after it
+   (see "Clear messages" below). Such a call has no readable id, so the line is dropped. Then a
+   `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name` exactly
+   a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when `params`
+   has a key that looks like `name` or `arguments` without being it. The look-alike is named
+   before a `name` that is missing or of another type. Absent arguments are `{}`.
 8. A `name` that is not exactly a guarded one is refused, cause `lookalike`, when it has a
    character outside printable ASCII or looks like a guarded one. A tool name is compared more
    widely than a key (see "Tool names" below). A name that is exactly a guarded one is matched
