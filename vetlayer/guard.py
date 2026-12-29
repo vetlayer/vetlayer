@@ -40,18 +40,22 @@ dict with no `method` that is not an answer. `_check_version` refuses, as `jsonr
 message whose `jsonrpc` is not exactly "2.0": so, of what `_check_lookalike_message_key` and
 `_check_batch` refuse, a look-alike of `jsonrpc` at the top of a message without `jsonrpc`, and
 of what `_check_unsafe_keys` refuses, a key that changes objects inside the value of `jsonrpc`;
-and of what `_check_message` refuses, a value at the top that is neither a dict nor a list.
-`_check_message_keys` refuses, as `extra_key`, a message with a key at its top that does not
-belong to its kind: so, with `_check_message`, all that `_check_lookalike_message_key` refuses;
-of what `_check_unsafe_keys`, `_check_fold_cap` and `_check_plain` refuse, a key at the top of a
-message that changes objects, is too long or is outside printable ASCII; of what `_check_batch`
-refuses, an element with a look-alike key at its top; and of what `_check_message` refuses, a
-dict with no `method` and a key that an answer does not have, such as `params`. None of the
-three refuses a `method` that is a str, or anything below the top but the value of `jsonrpc`, so
-a look-alike method such as `Tools/Call`, a call at the top of a batch, a key that changes
-objects inside `params`, and a `method` that is too long or outside printable ASCII are stopped
-by their own check alone. One check, `_check_single_use`, refuses nothing itself: it is the step
-that spends a presented token. No flag, option or setting turns a check off. The rows, in order:
+and of what `_check_message` refuses, all of it but a dict with `jsonrpc` exactly "2.0" at its
+top and a batch of which every element at the top is such a dict, the empty batch included: so a
+value at the top that is neither a dict nor a list, a dict without that `jsonrpc` that is no
+message, and a batch with an element at its top that is not such a dict, such as `[5]` or a
+batch inside a batch. `_check_message_keys` refuses, as `extra_key`, a message with a key at its
+top that does not belong to its kind: so, with `_check_message`, all that
+`_check_lookalike_message_key` refuses; of what `_check_unsafe_keys`, `_check_fold_cap` and
+`_check_plain` refuse, a key at the top of a message that changes objects, is too long or is
+outside printable ASCII; of what `_check_batch` refuses, an element with a look-alike key at its
+top; and of what `_check_message` refuses, a dict with no `method` and a key that an answer does
+not have, such as `params`. None of the three refuses a `method` that is a str, or anything
+below the top but the value of `jsonrpc`, so a look-alike method such as `Tools/Call`, a call at
+the top of a batch, a key that changes objects inside `params`, and a `method` that is too long
+or outside printable ASCII are stopped by their own check alone. One check, `_check_single_use`,
+refuses nothing itself: it is the step that spends a presented token. No flag, option or setting
+turns a check off. The rows, in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
