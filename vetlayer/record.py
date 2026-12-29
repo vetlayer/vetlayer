@@ -1729,6 +1729,7 @@ class Recorder:
             and kind in _WORD_KINDS
             and fields.get("guard") in GUARD_WORDS
         ):
+            self._lost["client"] += 1  # a lost message of the client, told by its word below
             self._lose_word(fields["guard"], fields.get("cause"))
         elif (
             not written

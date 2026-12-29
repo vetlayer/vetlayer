@@ -60,6 +60,7 @@ def test_the_session_row(tmp_path):
         "guard": 0,
         "tool_lists": 2,
         "guard_unwritten": 0,
+        "guard_unsaid": 0,
     }
 
 
@@ -290,6 +291,7 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "guard",
             "tool_lists",
             "guard_unwritten",
+            "guard_unsaid",
         ],
         "calls": [
             "session",

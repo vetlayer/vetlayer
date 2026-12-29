@@ -43,7 +43,7 @@ def lists_of(directory) -> list[int]:
 
 
 def test_the_table_is_one_of_this_version():
-    assert SCHEMA_VERSION == 5
+    assert SCHEMA_VERSION == 6
     assert TABLE_NAMES[-2:] == ("guarded_tools", "built_from")
 
 

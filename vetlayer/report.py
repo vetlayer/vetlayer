@@ -244,6 +244,14 @@ _GUARD_INCOMPLETE = (
     f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
     " AND typeof(guard_unwritten) = 'integer' AND guard_unwritten > 0"
 )
+_GUARD_UNSAID = (
+    f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
+    " AND (typeof(guard_unsaid) != 'integer' OR guard_unsaid > 0)"
+)
+_GUARD_OPEN = (
+    f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
+    " AND ended IS NULL"
+)
 _GUARD_OTHER = (
     "SELECT g.cause, g.n FROM guard_other AS g CROSS JOIN sessions AS s ON s.id = g.session "
     "WHERE (? IS NULL OR s.last_event >= ?) AND "
@@ -873,6 +881,10 @@ def guard(source: Source) -> dict[str, Any]:
         (incomplete,) = source.connection.execute(_GUARD_INCOMPLETE, source.scope).fetchone()
         if type(incomplete) is int and incomplete > 0:
             source._guard["incomplete_sessions"] = incomplete
+        for key, query in (("unsaid_sessions", _GUARD_UNSAID), ("open_sessions", _GUARD_OPEN)):
+            (found,) = source.connection.execute(query, source.scope).fetchone()
+            if type(found) is int and found > 0:
+                source._guard[key] = found
         if on:
             source._guard["guarded_not_listed"] = _guarded_not_listed(source, on)
     return source._guard
@@ -1301,10 +1313,13 @@ SENTENCES = {
     "guard_lost": (
         "A call that the guard decided about, and whose message could not be recorded, is told by "
         "its word alone: it is counted here, and as <lost>, which is no tool, in the tables. A "
-        "confirmed one is among the calls passed on. A call that was lost with no word of the "
-        "guard is not counted, here or above, so a call that was let through can be missing from "
-        "these counts. A session that has no closing line is counted as far as it was written."
+        "confirmed one is among the calls passed on."
     ),
+    "guard_unsaid": (
+        "A call that was lost with no word of the guard is not counted, here or above, so a call "
+        "that was let through can be missing from these counts."
+    ),
+    "guard_open": "A session that has no closing line is counted as far as it was written.",
     "guard_incomplete": (
         "A recording says that its counts of guarded calls are not complete when it could not "
         "write the word of a call that the guard decided about. Such a session can have more held, "
@@ -1640,17 +1655,19 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
         f"  Calls confirmed: {found['confirmed']}",
         f"  Calls refused: {found['refused']}",
         "",
-        *_paragraph(SENTENCES["guard_lost"]),
-        "",
     ]
     if "lost" in found:
         lost = found["lost"]
         body += [
+            *_paragraph(SENTENCES["guard_lost"]),
+            "",
             "  Calls whose message was lost, told by their word: "
             f"{sum(lost.values())} (held {lost['held']}, confirmed {lost['confirmed']}, "
             f"refused {lost['refused']})",
             "",
         ]
+    if "unsaid_sessions" in found:
+        body += [*_paragraph(SENTENCES["guard_unsaid"]), ""]
     if "incomplete_sessions" in found:
         body += [
             *_paragraph(SENTENCES["guard_incomplete"]),
@@ -1659,6 +1676,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             f"{found['incomplete_sessions']}",
             "",
         ]
+    if "open_sessions" in found:
+        body += [*_paragraph(SENTENCES["guard_open"]), ""]
     if found["tools"]:
         show = _namer([row["tool"] for row in found["tools"]])
         rows = [

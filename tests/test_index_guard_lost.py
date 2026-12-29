@@ -21,8 +21,8 @@ def rows(directory, name="calls"):
     return table(directory / "index.db", name)
 
 
-def test_the_version_is_five():
-    assert SCHEMA_VERSION == 5
+def test_the_version_is_six():
+    assert SCHEMA_VERSION == 6
     assert LOST_CALL == "<lost>" and "<" in LOST_CALL  # no tool is written with that name
 
 

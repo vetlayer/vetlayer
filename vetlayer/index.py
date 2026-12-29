@@ -51,7 +51,12 @@ Tables (a `NULL` is an unknown):
   writes for a session of a proxy whose guard is on, else 0. `guard_unwritten` is the number
   that `session_end` gives as `guard_unwritten` when it is a positive integer (at most MAX_COUNT),
   else 0: how many words of lost guarded messages the recording could not write, so that its
-  counts of guarded calls are not complete. `tool_lists` is the number of
+  counts of guarded calls are not complete. `guard_unsaid` is, for a session with the guard on
+  (else 0), the losses that no event tells with a word: what `session_end` gives as `lost.client`
+  less the lost events that carry a word and less `guard_unwritten` (not below 0), plus the
+  requests that `recording_started_again` notes give as `missed`. A value that is there and
+  cannot be read (a `lost` that is no object, a `client` or a `missed` that is no integer from 0
+  to MAX_COUNT) counts as 1. `tool_lists` is the number of
   accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
   size marker names no tool and is not counted.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
@@ -182,7 +187,7 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 LOST_CALL = "<lost>"  # the `tool` of a lost message that the guard decided about; no tool has it
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
@@ -223,7 +228,8 @@ SCHEMA = (
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
     " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
     " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
-    " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL, guard_unwritten INTEGER NOT NULL)",
+    " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL, guard_unwritten INTEGER NOT NULL,"
+    " guard_unsaid INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
@@ -239,7 +245,7 @@ SCHEMA = (
     " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
     "CREATE TABLE built_from (files INTEGER NOT NULL, digest TEXT NOT NULL)",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (" + ", ".join(["?"] * 18) + ")"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
@@ -371,6 +377,22 @@ def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
     return None
 
 
+_NONE = object()  # a `session_end` that has no `lost` at all
+
+
+def _lost_client(value: object) -> int:
+    """What `session_end` gives as `lost.client`: the count, 0 when it tells none, and 1 when
+    it is there and cannot be read, which is a reason to say that something may be lost."""
+    if value is _NONE:
+        return 0
+    if not isinstance(value, dict):
+        return 1
+    if "client" not in value:
+        return 0
+    count = _count(value["client"])
+    return 1 if count is None else count
+
+
 def passed_on(guard: str | None) -> bool:
     """Whether a call was passed on to the server, by what the guard decided about it (None
     when it decided nothing). The answer to any other call, when it has one, is the proxy's
@@ -487,6 +509,9 @@ class _Session:
     guard: int = 0
     tool_lists: int = 0
     guard_unwritten: int = 0
+    lost_words: int = 0
+    lost_client: int = 0
+    missed: int = 0
     guard_other: dict[str, int] = field(default_factory=dict)
     guarded: dict[str, int] = field(default_factory=dict)
     late: bool = False
@@ -503,6 +528,17 @@ class _Session:
     _initialized: bool = False
     _identified: bool = False
     _ended: bool = False
+
+    @property
+    def guard_unsaid(self) -> int:
+        """How many losses, in a session recorded with the guard on, no event tells with a word:
+        what `session_end` counts as lost of the client, less the words that events tell and the
+        words that the recording says it could not write, and the requests that a recording
+        started again says were missed. A value that cannot be read counts as one. 0 when none."""
+        if not self.guard:
+            return 0
+        told = self.lost_words + self.guard_unwritten
+        return max(0, self.lost_client - told) + self.missed
 
     @property
     def protocol(self) -> str | None:
@@ -547,6 +583,9 @@ class _Session:
             return self._lost(event, moment)
         if kind == "note":
             what = event.get("what")
+            if what == "recording_started_again":
+                missed = _count(event.get("missed"))
+                self.missed += 1 if missed is None else missed
             return isinstance(what, str) and what in NOTES
         if kind == "session_end":
             self._ended = True
@@ -556,6 +595,7 @@ class _Session:
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
             self.guard_unwritten = _count(event.get("guard_unwritten"), 1) or 0
+            self.lost_client = _lost_client(event.get("lost", _NONE))
         return kind != "session_start"
 
     def _lost(self, event: dict[str, Any], moment: str | None) -> bool:
@@ -573,6 +613,7 @@ class _Session:
         if seq is None or seq in self._seqs or len(self.calls) >= MAX_CALLS_PER_SESSION:
             return False
         self._seqs.add(seq)
+        self.lost_words += 1
         call = _Call(seq, LOST_CALL, moment, None, None)
         call.guard = word
         if word == "refused":
@@ -960,6 +1001,7 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.guard,
             session.tool_lists,
             session.guard_unwritten,
+            session.guard_unsaid,
         ),
     )
     connection.executemany(

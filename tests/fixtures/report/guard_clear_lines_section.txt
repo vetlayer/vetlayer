@@ -10,12 +10,6 @@
   Calls confirmed: 0
   Calls refused: 1
 
-  A call that the guard decided about, and whose message could not be recorded, is told by its
-  word alone: it is counted here, and as <lost>, which is no tool, in the tables. A confirmed one
-  is among the calls passed on. A call that was lost with no word of the guard is not counted,
-  here or above, so a call that was let through can be missing from these counts. A session that
-  has no closing line is counted as far as it was written.
-
   Tool           Held  Confirmed  Refused
   <unlisted>        0          0        1
   delete_ticket     1          0        0
