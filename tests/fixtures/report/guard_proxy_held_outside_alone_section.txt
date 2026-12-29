@@ -10,9 +10,6 @@
   Calls confirmed: 0
   Calls refused: 0
 
-  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
-  call can have been passed on and be missing from these counts.
-
   Calls on lines not recorded as a request, tool not known: held 1, confirmed 0
 
   A tool call is not recorded as a request when the recorder cannot read its line plainly, for
@@ -24,7 +21,7 @@
   hash; the value of a call's token parameter is not recorded.
 
   Held calls never confirmed: 1 of 1
-  Of them, held on lines not recorded as a request: 1
+  Of them, with no tool on record (on lines not recorded as a request, or lost): 1
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.

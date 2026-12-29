@@ -10,8 +10,7 @@
   Calls confirmed: 0
   Calls refused: 0
 
-  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
-  call can have been passed on and be missing from these counts.
+  A session that has no closing line is counted as far as it was written.
 
   Sessions with the guard's count of calls passed on: 1 of 3
 

@@ -99,9 +99,6 @@ VetLayer report
   Calls confirmed: 1
   Calls refused: 0
 
-  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
-  call can have been passed on and be missing from these counts.
-
   Tool           Held  Confirmed  Refused
   delete_ticket     1          0        0
 
@@ -117,13 +114,14 @@ VetLayer report
 
   Held calls never confirmed: at least 0 and at most 1 of 1
 
-  The count is a range when a call was confirmed on a line not recorded as a request, or a call
-  held on such a line has a confirmed call in its session: such a line has no tool and no
-  arguments in the recording, so which held calls it settled is not known. A call confirmed on
-  such a line is one call, of one tool with one set of arguments, so by the definition above it
-  settles the held calls of at most one tool and arguments, and so at least as many held calls as
-  the lower end were never confirmed, whichever calls were confirmed there. A call held on such a
-  line may have been settled by any confirmed call of its session.
+  The count is a range when a call was confirmed on a line not recorded as a request or in a
+  message that was lost, or a call held on such a line or in such a message has a confirmed call
+  in its session: such a line or message has no tool and no arguments in the recording, so which
+  held calls it settled is not known. A call confirmed there is one call, of one tool with one set
+  of arguments, so by the definition above it settles the held calls of at most one tool and
+  arguments, and so at least as many held calls as the lower end were never confirmed, whichever
+  calls were confirmed there. A call held there may have been settled by any confirmed call of its
+  session.
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.
