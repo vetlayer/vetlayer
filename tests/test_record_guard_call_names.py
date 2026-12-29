@@ -263,3 +263,69 @@ def test_bikeshop_listed_names_are_unchanged(tmp_path):
     for t in BIKESHOP_TOOLS:
         session.call(t["name"])
     assert names(session) == [t["name"] for t in BIKESHOP_TOOLS]
+
+
+# The answer, the error facts, shared recordings, refused calls, shrunk events
+
+
+def test_the_allowlist_of_the_tool_stays_off_the_answer_to_a_named_unlisted_call(tmp_path):
+    allowlist = Allowlist.parse(["delete_ticket:result.owner", "delete_ticket:error.message"])
+    answers = [
+        {"result": {"owner": "zq-owner", "structuredContent": {"owner": "zq-owner"}}},
+        {"error": {"code": -1, "message": "zq-message"}},
+    ]
+    for number, answer in enumerate(answers):
+        for listed in (False, True):
+            session = guarded(tmp_path / f"{number}{listed}", allowlist=allowlist)
+            if listed:
+                session.list_tools()
+            request_id = session.call("delete_ticket", {"ticket_id": 7})
+            session.server({"jsonrpc": "2.0", "id": request_id, **answer})
+            marker = b"zq-owner" if "result" in answer else b"zq-message"
+            assert session.last()["tool"] == "delete_ticket"
+            # a control: the same allowlist keeps the value for a tool that was listed
+            assert (marker in session.raw()) is listed
+
+
+def test_the_called_name_is_not_a_tool_of_the_session_for_the_error_facts(tmp_path):
+    session = guarded(tmp_path)
+    session.list_tools([tool("get_bike", ["bike_id"])])
+    request_id = session.call("delete_ticket", {"ticket_id": 7})
+    session.result(request_id, error={"code": -1, "message": "delete_ticket failed"})
+    error = session.last()["error"]
+    assert error["names_called_tool"] is True
+    assert error["names_tool"] is False
+
+
+def test_a_shared_recording_names_the_guarded_tool(tmp_path):
+    session = guarded(tmp_path, shared=True, transport="http")
+    session.call("delete_ticket", {"ticket_id": 7})
+    session.call("get_bike", {"bike_id": 7})
+    assert names(session) == ["delete_ticket", UNLISTED]
+
+
+def test_a_refused_call_and_the_answer_of_the_proxy_are_named(tmp_path):
+    session = guarded(tmp_path, shared=True, transport="http")
+    message = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "delete_ticket", "arguments": {"ticket_id": 7}},
+    }
+    session.recorder.message("client", message, guard="refused", cause="used")
+    session.recorder.message("proxy", {"jsonrpc": "2.0", "id": 1, "result": {"content": []}})
+    request, response = call_events(session)[0], session.last()
+    assert request["tool"] == "delete_ticket" and request["guard"] == "refused"
+    assert response["from"] == "proxy" and response["tool"] == "delete_ticket"
+
+
+def test_an_event_shrunk_to_a_marker_does_not_give_its_names(tmp_path, monkeypatch):
+    import vetlayer.record as record
+
+    monkeypatch.setattr(record, "MAX_LINE_BYTES", 250)
+    name = "k" * 180
+    session = guarded(tmp_path, [name])
+    (event,) = session.of_kind("guard")
+    assert event["tools"] == record.TOO_LARGE
+    session.call(name)
+    assert names(session) == [UNLISTED]
