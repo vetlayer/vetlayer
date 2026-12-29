@@ -191,7 +191,8 @@ def test_a_word_is_taken_off_only_when_it_was_told_in_a_recording_that_is_still_
 
     def dying(self, folder):
         real(self, folder)
-        self._file = Once(self._file, after=dies_after)  # its start goes in, its guard event does not
+        # its start goes in; what comes after the first `dies_after` writes does not
+        self._file = Once(self._file, after=dies_after)
 
     monkeypatch.setattr(Recorder, "_open", dying)
     at.refuse = set()
