@@ -33,7 +33,8 @@ ANSWERED = {
     "a ping": (line({**ping(7), "x": 1}), 7),
     "an unguarded call": (line({**call("get_tickets", {}, 7), "x": 1}), 7),
     "a guarded call without a token": (line({**call("delete_ticket", ARGS, 7), "x": 1}), 7),
-    "the reference line": (line(REF), 9),
+    "the reference line, its target at the top": (line(REF), 9),
+    "a ping with an empty key": (line({**ping(7), "": 1}), 7),
 }
 
 
@@ -62,7 +63,7 @@ DROPPED_LINES = {
     "a batch of a notification": line(
         [{"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1}]
     ),
-    "the reference line without an id": line(
+    "the reference line, its target at the top, without an id": line(
         {key: value for key, value in REF.items() if key not in ("jsonrpc", "id")}
     ),
 }
@@ -99,9 +100,10 @@ def test_a_confirmation_that_differs_only_in_jsonrpc_and_id_is_confirmed(tmp_pat
     with Session(tmp_path, config()) as session:
         token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
         confirming = call("delete_ticket", {**ARGS, "confirm_token": token}, "other")
+        confirming["jsonrpc"] = "1.0"
         session.passes_rewritten(
             line(confirming),
-            line(call("delete_ticket", ARGS, "other")),
+            line({**call("delete_ticket", ARGS, "other"), "jsonrpc": "1.0"}),
             stub_line("other", "tools/call"),
         )
         outcome = session.finish()

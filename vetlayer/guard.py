@@ -238,11 +238,11 @@ them, are names like any other.
 
 The keys of a JSON-RPC message are `jsonrpc`, `id`, `method`, `params`, `result` and `error`
 (`only_message_keys`). A message, or an element at the top of a batch, with any other key at its
-top is refused, cause `extra_key`: such a key is where a reference (`$ref` pointing at an `$id`),
-or anything else a server might read, can sit outside what a proposal shows and binds. No message
-of the MCP SDK has another key there. The keys are compared exactly: a look-alike of `jsonrpc`,
-`id`, `method` or `params` is refused before, cause `lookalike`, and a key that the look-alike
-check does not fold to one of them, such as `json_rpc`, `Result` or `_meta`, is an extra key.
+top is refused, cause `extra_key`, so nothing stands at the top of a message beside its own
+keys. No message of the MCP SDK has another key there. The keys are compared exactly: a
+look-alike of `jsonrpc`, `id`, `method` or `params` is refused before, cause `lookalike`, and a
+key that the look-alike check does not fold to one of them, such as `json_rpc`, `Result` or
+`_meta`, is an extra key.
 
 A refusal for a key that changes objects or for an extra key is answered, as any refusal is,
 when the message has a readable id and a `method` that is a str. A refusal for the form is never
@@ -309,11 +309,11 @@ confirmation. `parse_message` has already refused repeated keys, numbers JSON ca
 lone surrogates, so the value is what a strict reader sees. The order of keys is not part of
 what is bound. `1` and `1.0` are different values, and so are `true` and `1`.
 
-Not bound: `_meta`, because a progress token differs from request to request; the id;
-`jsonrpc`, which the guard neither binds nor reads; and `result` and `error`, which a call
-cannot use. Those ride along on the confirmed call as the client sent them. So a confirmation
-may carry another `jsonrpc` than the held call did, or none, and the rewritten line carries what
-the confirmation carried. A message has no other key at its top (row 6).
+Not bound: `_meta`, because a progress token differs from request to request; the id; `jsonrpc`,
+which the guard neither binds nor reads; and `result` and `error`, which the guard neither binds
+nor shows. Those ride along on the confirmed call as the client sent them. So a confirmation may
+carry another `jsonrpc` than the held call did, or none, and the rewritten line carries what the
+confirmation carried. A message has no other key at its top (row 6).
 
 The forwarded line
 ==================
@@ -383,6 +383,9 @@ What the guard does not do
   call in those. Nor `result` and `error`: a `tools/call` that also has one of them is held and
   confirmed as a call, and they ride along unbound on the confirmed call. A message has no other
   key at its top.
+- It does not follow references (`$ref` and `$id`, and the like). A part it does not bind
+  (`_meta`, `jsonrpc`, the id, `result`, `error`) can hold the target of a reference that the
+  arguments point to, for a server that follows them.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
 - It does not know how a server reads numbers. A proposal shows a whole number with the digits the

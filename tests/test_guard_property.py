@@ -1606,9 +1606,9 @@ REF_LINE = {
 
 
 def key_beside_the_message(factory: Factory) -> Session:
-    """A key at the top beside the six: a reference a server may follow out of `params` to a
-    call the guard did not decide, a confirmation with a key the held call did not have, and
-    an answer and a notification that carry one."""
+    """A key at the top beside the six: the reference line, whose `$ref` in `params` points at
+    a call under a key at the top, a confirmation with a key the held call did not have, and an
+    answer and a notification that carry one."""
     session = Session(Setup(), factory)
     session.send(encode(REF_LINE))
     session.send(encode({**_confirming(session), "x": {"ticket_id": 8}}))

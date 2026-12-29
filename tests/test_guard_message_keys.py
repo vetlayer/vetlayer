@@ -1,11 +1,10 @@
 """With the guard on, a message has no key at its top beside those of a JSON-RPC message.
 
 No message of the MCP SDK has another key at the top: its four envelope types have exactly the
-fields `jsonrpc`, `id`, `method`, `params`, `result` and `error`. A key beside them is where a
-reference (`$ref` pointing at an `$id`), or anything else a server might read, can sit outside
-what a proposal shows and binds. So the guard refuses a message with any other key at its top,
-cause `extra_key`, after the checks of its form, and a confirmation can differ from the held call
-only in `jsonrpc` and `id`.
+fields `jsonrpc`, `id`, `method`, `params`, `result` and `error`. So the guard refuses a message
+with any other key at its top, cause `extra_key`, after the checks of its form, and nothing stands
+at the top of a message beside its own keys. A confirmation can differ from the held call in what
+the token does not bind: `jsonrpc`, the id, `params._meta`, and `result` and `error`.
 """
 
 import json
@@ -149,7 +148,7 @@ def test_a_confirmation_with_a_key_the_held_call_did_not_have_is_refused():
         assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-def test_a_confirmation_may_differ_from_the_held_call_in_jsonrpc_and_id_only():
+def test_a_confirmation_may_differ_from_the_held_call_in_jsonrpc_and_id():
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made, "delete_ticket", ARGS, request_id=1)
@@ -222,7 +221,7 @@ REF = {
 }
 
 
-def test_the_reference_line_is_refused():
+def test_the_reference_line_with_its_target_at_the_top_is_refused():
     made = make()
     assert_refused(made.decide_line(as_line(REF), 65536), "extra_key", 9)
     assert made.forwarded_calls == 0
@@ -364,3 +363,45 @@ def test_a_confirmation_may_add_a_result_or_an_error_which_ride_along_unbound():
         assert_confirmed(
             made.decide(message), "delete_ticket", {**call("delete_ticket", ARGS, 2), **extra}
         )
+
+
+# Every key is read, of every message
+
+ALL_SIX = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}, "result": 1, "error": 2}
+
+
+@pytest.mark.parametrize("place", [6, 7, 9])
+def test_a_key_after_all_six_is_read_in_a_message_and_in_a_batch(place):
+    """However many keys come before it, and when all six of them are there."""
+    keys = list(ALL_SIX.items()) + [(f"k{number}", number) for number in range(place - 6)]
+    message = dict(keys[:place] + [("x", 1)] + keys[place:])
+    assert list(message).index("x") == place
+    made = make()
+    assert_refused_with_an_error(made.decide(message), "extra_key", 1)
+    ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
+    assert_dropped(made.decide([ping, message]), "extra_key")
+    assert_dropped(made.decide([message]), "extra_key")
+
+
+def test_an_answer_with_a_null_id_is_held_to_the_six_keys():
+    made = make()
+    for answer in (
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "no"}, "x": 1},
+        {"jsonrpc": "2.0", "id": None, "result": {}, "x": 1},
+    ):
+        assert_dropped(made.decide(answer), "extra_key")
+        assert_dropped(made.decide([answer]), "extra_key")
+
+
+@pytest.mark.parametrize("method", sorted(sdk_method_names()))
+def test_no_method_of_the_sdk_may_carry_an_extra_key(method):
+    made = make()
+    params = {"name": "get_tickets", "arguments": {}} if method == "tools/call" else {}
+    request = {"jsonrpc": "2.0", "id": 4, "method": method, "params": params, "x": 1}
+    decision = made.decide(request)
+    assert decision.cause == "extra_key", decision
+    assert decision.kind == "answer"
+    notification = {"jsonrpc": "2.0", "method": method, "params": params, "x": 1}
+    assert_dropped(made.decide(notification), "extra_key")
+    in_a_batch = "unreadable" if method == "tools/call" else "extra_key"
+    assert_dropped(made.decide([notification]), in_a_batch)
