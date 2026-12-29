@@ -175,8 +175,9 @@ def test_an_abandoned_trail_does_nothing_at_the_end(tmp_path, monkeypatch):
 # 4. A new recording that dies while it opens
 
 
+@pytest.mark.parametrize("dies_after", [1, 2, 3])
 def test_a_word_is_taken_off_only_when_it_was_told_in_a_recording_that_is_still_open(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, dies_after
 ):
     at = Sync(tmp_path, monkeypatch)
     opened(at)
@@ -190,7 +191,7 @@ def test_a_word_is_taken_off_only_when_it_was_told_in_a_recording_that_is_still_
 
     def dying(self, folder):
         real(self, folder)
-        self._file = Once(self._file, after=1)  # its start goes in, its guard event does not
+        self._file = Once(self._file, after=dies_after)  # its start goes in, its guard event does not
 
     monkeypatch.setattr(Recorder, "_open", dying)
     at.refuse = set()
