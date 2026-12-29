@@ -1216,6 +1216,10 @@ SENTENCES = {
         "calls passed on count confirmed calls and leave held and refused ones out."
     ),
     "guard_none": "No session in scope was recorded with the guard on.",
+    "guard_lost": (
+        "A call that was lost before it could be recorded is not counted, here or above. So a "
+        "confirmed call can have been passed on and be missing from these counts."
+    ),
     "guard_tools_empty": "No request for a tool call was held, confirmed or refused.",
     "guard_causes": "Refused calls by cause, most frequent first.",
     "guard_outside": (
@@ -1540,6 +1544,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
         f"  Calls held: {found['held']}",
         f"  Calls confirmed: {found['confirmed']}",
         f"  Calls refused: {found['refused']}",
+        "",
+        *_paragraph(SENTENCES["guard_lost"]),
         "",
     ]
     if found["tools"]:
