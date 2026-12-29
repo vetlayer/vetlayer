@@ -1868,7 +1868,7 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
         ]
         if "never_confirmed_tool_not_known" in never:
             body.append(
-                "  Calls held on lines not recorded as a request and never confirmed: "
+                "  Of them, held on lines not recorded as a request: "
                 f"{never['never_confirmed_tool_not_known']}"
             )
         if never["without_hash"]:

@@ -24,7 +24,7 @@
   hash; the value of a call's token parameter is not recorded.
 
   Held calls never confirmed: 1 of 1
-  Calls held on lines not recorded as a request and never confirmed: 1
+  Of them, held on lines not recorded as a request: 1
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.

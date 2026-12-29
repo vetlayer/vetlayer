@@ -148,7 +148,7 @@ def test_a_call_held_outside_the_rows_in_a_session_with_no_confirmation_is_never
     assert "confirmation_not_known" not in never
     text = report(directory)
     assert "  Held calls never confirmed: 1 of 1\n" in text
-    assert "  Calls held on lines not recorded as a request and never confirmed: 1\n" in text
+    assert "  Of them, held on lines not recorded as a request: 1\n" in text
     expected = (FIXTURES / "guard_proxy_held_outside_alone_section.txt").read_text()
     assert section(text, 9) == expected
 
