@@ -1185,11 +1185,9 @@ class _GuardedRelay(_Relay):
         self.blank_lines = 0  # of the client; written by the thread that reads the client only
         # The words of the lost lines that the guard decided about, `(word, cause)`: a room of
         # their own, apart from the queue, of at most LOST_WORD_ROOM. The reader appends, the
-        # worker takes. `words_over` counts those that did not fit, and `words_lost` all the lines
-        # that were counted as lost with a word.
+        # worker takes. `words_over` counts those that did not fit.
         self.lost_words: deque[tuple[str, str | None]] = deque()
         self.words_over = 0
-        self.words_lost = 0
         # Lost lines of the client without a word have a counter of their own: the worker reads
         # it while the relay changes it, and never needs two counters to be read at one moment.
         self.plain_lost = 0
@@ -1433,7 +1431,6 @@ class _GuardedRelay(_Relay):
         if word is None:
             self.plain_lost += 1
             return
-        self.words_lost += 1
         if len(self.lost_words) < LOST_WORD_ROOM:
             self.lost_words.append((word, cause))
         else:

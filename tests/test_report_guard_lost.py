@@ -186,3 +186,15 @@ def guard_section(text: str) -> str:
 def test_the_guard_section_of_the_report_is_the_expected_text(tmp_path):
     lost_sessions(tmp_path)
     assert guard_section(render_text(data_of(tmp_path))) == SECTION.read_text()
+
+
+def test_a_lost_held_or_refused_call_is_no_lost_confirmation(tmp_path):
+    """Only a lost confirmed call may have confirmed a held one: held and refused ones went
+    nowhere."""
+    one = guarded(tmp_path, 1)
+    ask(one, "delete_ticket", {"ticket_id": 1}, "held")
+    lost(one, "held", times=2)
+    lost(one, "refused", "used")
+    one.close()
+    never = guard_of(tmp_path)["never_confirmed"]
+    assert never["never_confirmed"] == 1 and "lost_may_confirm" not in never

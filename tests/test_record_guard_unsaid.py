@@ -260,3 +260,23 @@ def test_a_fault_outside_the_items_of_a_message_that_is_told_again_owes_its_word
     session.recorder.message("client", CALL, guard="confirmed", lose_word=False)
     assert session.recorder.word_missing
     assert end_of(session)["guard_unsaid"] == 0
+
+
+def test_a_fault_in_an_item_of_a_message_of_the_server_is_not_one(tmp_path, monkeypatch):
+    session = guarded(tmp_path)
+
+    def broken(side, message):
+        raise RuntimeError("zq")
+
+    monkeypatch.setattr(session.recorder, "_response", broken)
+    session.recorder.message("server", {"jsonrpc": "2.0", "id": 9, "result": {}})
+    assert session.recorder.dropped >= 1 and end_of(session)["guard_unsaid"] == 0
+
+
+def test_a_message_with_a_field_that_is_too_large_is_written_shrunk_and_is_not_lost(tmp_path):
+    session = guarded(tmp_path)
+    session.recorder.message(
+        "client", {**CALL, "params": {"name": "delete_ticket", "arguments": {"note": "x" * 2**21}}}
+    )
+    ending = end_of(session)
+    assert ending["guard_unsaid"] == 0 and ending["lost"]["client"] == 0

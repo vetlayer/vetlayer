@@ -325,3 +325,26 @@ def test_a_lost_event_repeated_in_a_file_is_one_row(tmp_path):
 
     edited(tmp_path, twice)
     assert len(rows(tmp_path)) == 1
+
+
+def test_a_tool_listed_under_the_name_of_the_lost_calls_is_no_tool_either(tmp_path):
+    session = guarded(tmp_path)
+    session.list_tools([{"name": LOST_CALL, "inputSchema": {"type": "object"}}])
+    session.close()
+    reindex(tmp_path)
+    assert LOST_CALL not in [row["tool"] for row in table(tmp_path / "index.db", "tools_seen")]
+
+
+def test_a_cause_beside_a_word_that_is_not_refused_is_no_cause(tmp_path):
+    session = guarded(tmp_path)
+    session.recorder.lost("client", guard="held")
+    session.close()
+
+    def edit(events):
+        for event in events:
+            if event.get("reason") == "lost":
+                event["cause"] = "used"
+
+    rewritten(tmp_path, edit)
+    (row,) = rows(tmp_path)
+    assert (row["guard"], row["guard_cause"]) == ("held", None)

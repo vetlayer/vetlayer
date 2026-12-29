@@ -135,6 +135,11 @@ that say how a body is read.
 - A new recording knows no tools: when the client does not list them again, its calls are written
   as `<unlisted>`, but those of a guarded tool, which have its name (see door 3 of `record.py`).
 - A client with a new token is a new caller.
+- A client that leaves before the status line of its first call in a session counts as not
+  accepted, so its call is in no file, also when it ran at the server: nothing tells the trail
+  that the server accepted it.
+- A disk that takes no file at all, or refuses the first write of every file, cannot say anything:
+  that is the limit of what a stop and the end of the run can say.
 - A server that refuses callers with a 200 and an error inside looks to the relay like one that
   accepted them, so such callers can cause recordings.
 - Requests that run at the same time stand in the order in which their answers began; with a

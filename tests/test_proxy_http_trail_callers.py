@@ -128,3 +128,61 @@ def test_the_end_of_a_session_keeps_the_callers_heard_after_it(tmp_path, monkeyp
     at.paused = False
     at.go()
     assert list(at.trail._left.get(at.key("session", "s-1"), {})) == [at.key("caller", "c")]
+
+
+def test_a_word_kept_for_a_known_caller_is_marked_when_there_is_no_room_for_it(
+    tmp_path, monkeypatch
+):
+    """The caller is known only by what was heard of it: the word that has no room is a mark, and
+    the mark is for a request that has a place."""
+    from vetlayer.proxy import http_trail
+
+    monkeypatch.setattr(http_trail, "LOST_WORD_ROOM", 0)
+    at = Sync(tmp_path, monkeypatch, recordings=1, spare=60)
+    at.ask(message(1), answer(1), session="s-2", caller="x", gives="s-2")  # takes the one place
+    at.ask(message(2), answer(2), session="s-1", caller="c", gives="s-1")  # heard: no place
+    held_by(at, "c")
+    files = at.close()
+    assert sum(e.get("guard_unwritten", 0) for events in files for e in events) == 1
+
+
+def test_a_plain_message_that_cannot_be_written_is_one_that_the_closing_line_counts(
+    tmp_path, monkeypatch
+):
+    class Once:
+        def __init__(self, file):
+            self.file, self.done, self.parts = file, False, file.parts
+
+        def write(self, data):
+            if not self.done:
+                self.done = True
+                raise OSError(28, "No space left on device")
+            return self.file.write(data)
+
+        def close(self):
+            pass
+
+    at = Sync(tmp_path, monkeypatch)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    group = next(iter(at.trail._groups.values()))
+    group.recorder._file = Once(group.recorder._file)
+    at.ask(message(2, "tools/call", name="get_bike"), answer(2), session="s-1", caller="a")
+    files = at.close()
+    assert files[0][-1]["kind"] == "session_end" and files[0][-1]["guard_unsaid"] == 1
+
+
+def test_a_request_too_large_for_the_queue_is_kept_by_its_word_when_no_recording_is_open(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch, message=200)
+    at.trail._stop_recording("write_failed")  # nothing is open; a stop that opens no file
+    at.trail._stop.retry = 1e9
+    exchange = at.begin(
+        message(5, "tools/call", name="delete_ticket", arguments={"x": "y" * 400}),
+        withheld=True,
+        session="s-1",
+        caller="a",
+    )
+    exchange.decided("held", accepted=True)  # larger than the limit: it goes by its word
+    exchange.ended(whole=True)
+    assert at.trail._kept_words == 1
