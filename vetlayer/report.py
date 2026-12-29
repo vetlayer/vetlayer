@@ -1412,6 +1412,7 @@ GUARD_CAUSE_MEANINGS = {
         "notification has only jsonrpc, id, method and params, an answer only jsonrpc, id, "
         "result and error"
     ),
+    "jsonrpc_version": 'a message did not have "jsonrpc": "2.0" at its top',
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
         "the tool has a parameter of its own that the guard cannot tell from the confirmation "

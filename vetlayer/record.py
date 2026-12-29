@@ -438,6 +438,7 @@ GUARD_CAUSES = (
     "not_a_message",
     "unsafe_key",
     "extra_key",
+    "jsonrpc_version",
     "cap",
     "token_param_taken",
     "internal",

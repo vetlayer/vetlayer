@@ -103,6 +103,7 @@ TABLE: dict[str, Row] = {
     ),
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
     "message_keys": Row((("a key beside the message", "extra-key"),)),
+    "version": Row((("another jsonrpc version", "jsonrpc-version"),)),
     "lookalike_message_key": Row(
         (
             ("a look-alike top-level key", "guarded-unproven"),
@@ -563,7 +564,7 @@ def _holding_itself() -> list:
 
 
 # With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`,
-# or `_check_message_keys`, as `extra_key`.
+# `_check_version`, as `jsonrpc_version`, or `_check_message_keys`, as `extra_key`.
 BACKED_UP = [
     ("batch", [[_CALL]], "not_a_message"),
     ("batch", _holding_itself(), "not_a_message"),
@@ -577,6 +578,7 @@ BACKED_UP = [
         "not_a_message",
     ),
     ("batch", [dict(_CALL, method="ping", Method="tools/call")], "extra_key"),
+    ("batch", [{"JSONRPC": "2.0", "id": 1, "method": "ping"}], "jsonrpc_version"),
     ("lookalike_method", dict(_CALL, method=_Text("tools/call")), "not_a_message"),
     ("lookalike_method", dict(_CALL, method=object()), "not_a_message"),
     ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "Method": "tools/call"}, "not_a_message"),
@@ -587,6 +589,7 @@ BACKED_UP = [
         "extra_key",
     ),
     ("lookalike_message_key", {**_CALL, "Params": _CALL_PARAMS}, "extra_key"),
+    ("lookalike_message_key", {"JSONRPC": "2.0", "id": 1, "method": "ping"}, "jsonrpc_version"),
     (
         "unsafe_keys",
         {"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}},
@@ -598,12 +601,13 @@ BACKED_UP = [
         "not_a_message",
     ),
     ("unsafe_keys", {"jsonrpc": "2.0", "id": 1, "method": "ping", "__proto__": {}}, "extra_key"),
+    ("unsafe_keys", {"jsonrpc": {"__proto__": {}}, "id": 1, "method": "ping"}, "jsonrpc_version"),
     ("fold_cap", {"jsonrpc": "2.0", "id": 1, "method": "ping", "k" * 300: 1}, "extra_key"),
     ("plain", {"jsonrpc": "2.0", "id": 1, "method": "ping", "x\u00e9": 1}, "extra_key"),
 ]
 
-# With one check alone off, these lines pass `_check_message` and `_check_message_keys`: only
-# that check stops them.
+# With one check alone off, these lines pass `_check_message`, `_check_version` and
+# `_check_message_keys`: only that check stops them.
 NOT_BACKED_UP = [
     ("batch", [_CALL]),
     ("batch", [dict(_CALL, method="Tools/Call")]),
@@ -612,6 +616,8 @@ NOT_BACKED_UP = [
     ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "method": "ping", "params": {"__proto__": {}}}),
     ("fold_cap", {"jsonrpc": "2.0", "id": 1, "method": "k" * 300}),
     ("plain", {"jsonrpc": "2.0", "id": 1, "method": "p\u00efng"}),
+    ("version", {"jsonrpc": "1.0", "id": 1, "method": "ping"}),
+    ("version", {**_CALL, "jsonrpc": 2}),
 ]
 
 
@@ -635,7 +641,7 @@ def test_these_lines_of_a_check_that_is_off_are_refused_by_a_later_check(name, m
 def test_these_lines_of_a_check_that_is_off_are_refused_by_no_later_check(name, message):
     assert _guard().decide(message).guard in ("refused", "held")
     decision = _alone_off(name).decide(message)
-    assert decision.cause not in ("not_a_message", "extra_key")
+    assert decision.cause not in ("not_a_message", "jsonrpc_version", "extra_key")
     assert decision.guard in (None, "held")
 
 
@@ -654,6 +660,7 @@ def test_the_decision_says_which_checks_the_later_checks_back_up():
     paragraph = text[start : text.index(" 0. ", start)]
     for name in (
         "message",
+        "version",
         "message_keys",
         "ambiguous_line",
         "batch",

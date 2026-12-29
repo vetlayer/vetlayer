@@ -18,6 +18,7 @@ from test_guard_clear_lines import (
     PLACES,
     TOP_VALUES,
 )
+from test_guard_jsonrpc_version import KINDS, VALUES, with_version
 from test_guard_message_keys import (
     ERROR_EXTRA,
     NOTIFICATION_EXTRA,
@@ -30,6 +31,11 @@ from test_guard_method_fold import SPELLINGS, request
 from vetlayer.guard import REFUSALS, Guard
 from vetlayer.proxy.http_guard import SENTENCES
 
+# A guarded call and a confirmation are refused for their `jsonrpc` too, but a held answer and
+# a refusal both say that nothing was done, so they are tried in the tests of the stdio proxy.
+# A str subclass is no value of JSON, so no body can carry it.
+VERSION_KINDS = [kind for kind in KINDS if kind not in ("a guarded call", "a confirmation")]
+VERSION_VALUES = [value for value in VALUES if value != "a str subclass"]
 REFUSED: dict[str, Any] = {
     **{what: data for what, (data, _) in FIVE.items()},
     **{f"object: {what}": message for what, message in NOT_MESSAGES.items()},
@@ -46,6 +52,15 @@ REFUSED: dict[str, Any] = {
     "extra key: a result answer": RESULT_EXTRA,
     "extra key: an error answer": ERROR_EXTRA,
     "extra key: a batch element": [PING, PING_EXTRA],
+    **{
+        f"jsonrpc {value}: {kind}": with_version(KINDS[kind](None), VALUES[value])
+        for kind in VERSION_KINDS
+        for value in VERSION_VALUES
+    },
+    **{
+        f"jsonrpc {value}: a batch element": [PING, with_version(PING, VALUES[value])]
+        for value in VERSION_VALUES
+    },
 }
 PASSED: dict[str, Any] = {
     **MESSAGES,
