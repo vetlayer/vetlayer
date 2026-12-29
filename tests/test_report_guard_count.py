@@ -294,8 +294,7 @@ def test_a_call_held_and_confirmed_by_any_form_is_passed_on_once_held_once_confi
     assert "guard_count" not in found
     text = render_text(data)
     assert "  Tool calls passed on: 1\n" in text
-    assert "Held calls never confirmed: 0 of 1" in text
-    assert "  Held calls whose confirmation is not known: 1\n" in text
+    assert "  Held calls never confirmed: at least 0 and at most 1 of 1\n" in text
     assert SENTENCES["guard_never_none"] not in text
 
 
@@ -331,27 +330,31 @@ def test_a_held_call_whose_confirmation_may_be_outside_is_not_said_to_be_never_c
         "without_hash": 0,
         "tools": [{"tool": "put_ticket_by_id", "held": 1, "never_confirmed": 1}],
         "confirmation_not_known": 3,
+        "never_confirmed_at_most": 4,
     }
     text = flat(render_text(data_of(tmp_path)))
-    assert "Held calls never confirmed: 1 of 4" in text
-    assert "Held calls whose confirmation is not known: 3" in text
+    assert "Held calls never confirmed: at least 1 and at most 4 of 4" in text
+    assert "Tool Never confirmed, at least Held put_ticket_by_id 1 1" in text
     assert flat(SENTENCES["guard_never_unknown"]) in text
     assert SENTENCES["guard_never_none"] not in text
 
 
-def test_a_held_call_without_a_hash_whose_session_has_a_confirmation_outside_is_not_known(
-    tmp_path,
-):
-    session = guarded(tmp_path, 1)
-    request_id = next(session.ids)
-    message = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call"}
-    message["params"] = {"name": "delete_ticket"}
-    session.recorder.message("client", message, guard="held")
-    outside(session, "delete_ticket", DELETE, "confirmed")
-    session.close(guard_passed_on=1)
-    never = data_of(tmp_path)["guard"]["never_confirmed"]
-    assert (never["never_confirmed"], never["without_hash"]) == (0, 0)
-    assert never["confirmation_not_known"] == 1
+def test_a_held_call_without_a_hash_is_never_confirmed_beside_a_confirmation_outside(tmp_path):
+    """No later call can be matched with a held call that has no hash, so a call confirmed on a
+    line not recorded as a request cannot have settled it either."""
+    path = loose(tmp_path / "index.db", [("s1", 1, 1, 0, 1)])
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "INSERT INTO calls (session, seq, tool, ok, is_write, guard, guard_cause, args_hash)"
+        " VALUES ('s1', 1, 'delete_ticket', 0, 1, 'held', NULL, NULL)"
+    )
+    connection.commit()
+    connection.close()
+    data, skipped = of(path)
+    never = data["guard"]["never_confirmed"]
+    assert skipped == 0
+    assert (never["never_confirmed"], never["without_hash"]) == (1, 1)
+    assert "confirmation_not_known" not in never
 
 
 def test_with_nothing_held_confirmed_or_refused_the_section_says_so_and_only_then(tmp_path):

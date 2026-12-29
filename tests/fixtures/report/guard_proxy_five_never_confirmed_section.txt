@@ -1,0 +1,47 @@
+9. The guard
+  With the guard on, the proxy decides about a call before it passes it on. For a held call it
+  made a proposal and a confirmation token in place of passing the call on; a confirmed call
+  carried such a token and was passed on; a refused call was not passed on, and got a refusal
+  where the proxy could answer it. The sections above that count calls passed on count confirmed
+  calls and leave held and refused ones out.
+
+  Sessions recorded with the guard on: 1 of 1
+  Calls held: 6
+  Calls confirmed: 1
+  Calls refused: 0
+
+  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
+  call can have been passed on and be missing from these counts.
+
+  Tool           Held  Confirmed  Refused
+  delete_ticket     6          0        0
+
+  Calls on lines not recorded as a request, tool not known: held 0, confirmed 1
+
+  A tool call is not recorded as a request when the recorder cannot read its line plainly, for
+  example when its id is of the other kind than the client's earlier ids, a key of its params
+  looks like one the recorder reads, or the keys of its params are too long to be compared.
+
+  A held call counts as never confirmed when no later call in the same session, of the same tool
+  with the same arguments, was confirmed. This is counted from the recording, by tool and argument
+  hash; the value of a call's token parameter is not recorded.
+
+  Held calls never confirmed: at least 5 and at most 6 of 6
+
+  The count is a range when a call was confirmed on a line not recorded as a request, or a call
+  held on such a line has a confirmed call in its session: such a line has no tool and no
+  arguments in the recording, so which held calls it settled is not known. A call confirmed on
+  such a line is one call, of one tool with one set of arguments, so by the definition above it
+  settles the held calls of at most one tool and arguments, and so at least as many held calls as
+  the lower end were never confirmed, whichever calls were confirmed there. A call held on such a
+  line may have been settled by any confirmed call of its session.
+
+  Tool           Never confirmed, at least  Held
+  delete_ticket                          5     6
+
+  In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
+  without a decision of the guard.
+
+  In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
+
+  Sessions with the guard on and no recorded tool list: 1

@@ -25,8 +25,11 @@ carries the guard's word and no tool. A call held and confirmed is counted by th
 passed on once, held once and confirmed once, whether both of its lines took the route or, for a
 route by its id, only the first or only the confirmation: a route by params is taken by both
 lines or by neither, for the guard refuses a confirmation whose params differ from the held
-call's. A call forwarded is counted through the guard's count. The last tests run each route
-through the real stdio proxy: the server runs the call once, and the report agrees.
+call's. On every route the call is one with no recorded response, even where the server
+answered it: the recorder stops pairing the client's requests at the first line it writes as an
+`other` event, and the index pairs a response only with a request. A call forwarded is counted
+through the guard's count. The last tests run each route through the real stdio proxy: the
+server runs the call once, and the report agrees.
 """
 
 import itertools
@@ -231,6 +234,7 @@ def counted(data: dict) -> dict:
     found = data["guard"]
     return {
         "passed on": data["totals"]["tool_calls"],
+        "no response": data["totals"]["no_response"],
         "held": found["held"],
         "confirmed": found["confirmed"],
         "refused": found["refused"],
@@ -250,6 +254,7 @@ def test_a_call_held_and_confirmed_by_any_route_is_passed_on_held_and_confirmed_
     first_routed, second_routed = FORMS[form]
     assert counted(report_of(tmp_path)) == {
         "passed on": 1,
+        "no response": 1,
         "held": 1,
         "confirmed": 1,
         "refused": 0,
@@ -277,6 +282,7 @@ def test_an_unguarded_call_by_any_route_is_stated_as_passed_on_and_not_recorded(
     assert client_events(session) == [("request", None), (GAP_KIND, None)]
     assert counted(report_of(tmp_path)) == {
         "passed on": 0,
+        "no response": 0,
         "held": 0,
         "confirmed": 0,
         "refused": 0,
@@ -342,6 +348,7 @@ def test_through_the_proxy_the_server_runs_the_call_once_and_the_report_agrees(t
     first_routed, second_routed = FORMS[form]
     assert counted(data) == {
         "passed on": 1,
+        "no response": 1,
         "held": 1,
         "confirmed": 1,
         "refused": 0,

@@ -1,0 +1,162 @@
+"""Through the real stdio proxy, then `vetlayer reindex` and `vetlayer report`: what the report says
+of calls the guard held or confirmed on lines the recorder could not write as a request.
+
+Each session runs against the upstream that writes down every byte it receives, and ends by
+comparing that log and the client's stream, byte for byte, with what it expected. The expected
+texts in `tests/fixtures/report/guard_proxy_*.txt` are parts of the report with the session
+times left out; write them again by running this file, `uv run python
+tests/test_proxy_guard_report_count.py`, never by hand.
+"""
+
+import json
+import re
+from pathlib import Path
+
+from guard_proxy_support import Session, call, config, line, stub_line
+from test_cli import invoke
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "report"
+META = {"_Meta": {}}  # a look-alike of `_meta`: the recorder writes the call as an `other` event
+FAILED = {"isError": True, "content": [{"type": "text", "text": "no such ticket"}]}
+
+
+def tools_call(arguments: dict, request_id: object, params: dict | None = None) -> dict:
+    message = call("delete_ticket", arguments, request_id)
+    message["params"].update(params or {})
+    return message
+
+
+def confirm(session: Session, arguments: dict, request_id: object, held_id: object, **options):
+    """Hold the call, then confirm it; `params` go on both lines, `confirm_id` is the id of the
+    confirming line, and `answer` is what the upstream answers it with."""
+    params = options.get("params")
+    token = session.held(line(tools_call(arguments, held_id, params)), held_id)
+    confirming = tools_call({**arguments, "confirm_token": token}, request_id, params)
+    answer = options.get("answer")
+    session.passes_rewritten(
+        line(confirming),
+        line(tools_call(arguments, request_id, params)),
+        stub_line(request_id, "tools/call") if answer is None else answer,
+    )
+
+
+def failed_confirmed_call(tmp_path: Path) -> Path:
+    """A call held and confirmed with a look-alike of `_meta` on both lines; the server answers
+    the confirmed call with a tool error."""
+    reply = json.dumps({"jsonrpc": "2.0", "id": 3, "result": FAILED}).encode() + b"\n"
+    with Session(tmp_path, config(), answers={"3": reply.decode().rstrip("\n")}) as session:
+        session.works(1)
+        confirm(session, {"ticket_id": 7}, 3, 2, params=META, answer=reply)
+        session.finish()
+    return session.directory
+
+
+def five_never_confirmed(tmp_path: Path) -> Path:
+    """Five calls held and never confirmed, each with other arguments, and a sixth held and
+    confirmed with an id of the other kind on the confirming line."""
+    with Session(tmp_path, config()) as session:
+        session.works(1)
+        for number in range(1, 6):
+            session.held(line(tools_call({"ticket_id": number}, number + 1)), number + 1)
+        confirm(session, {"ticket_id": 6}, "c6", 7)
+        session.finish()
+    return session.directory
+
+
+def held_outside_alone(tmp_path: Path) -> Path:
+    """A call held with an id of the other kind, in a session where nothing is confirmed."""
+    with Session(tmp_path, config()) as session:
+        session.works(1)
+        session.held(line(tools_call({"ticket_id": 7}, "h2")), "h2")
+        session.works(3)
+        session.finish()
+    return session.directory
+
+
+def report(directory: Path, *options: str) -> str:
+    result = invoke("reindex", "--dir", str(directory))
+    assert result.exit_code == 0, result.stderr
+    result = invoke("report", "--dir", str(directory), *options)
+    assert result.exit_code == 0 and result.stderr == ""
+    return result.stdout
+
+
+def timeless(text: str) -> str:
+    return re.sub(r"session start: \S+", "session start: <time>", text)
+
+
+def section(text: str, number: int) -> str:
+    start = text.index(f"{number}. ")
+    end = text.find(f"\n{number + 1}. ", start)
+    return timeless(text[start : None if end < 0 else end + 1])
+
+
+CASES = {
+    "guard_proxy_failed_confirmed_totals.txt": (failed_confirmed_call, 1),
+    "guard_proxy_five_never_confirmed_section.txt": (five_never_confirmed, 9),
+    "guard_proxy_held_outside_alone_section.txt": (held_outside_alone, 9),
+}
+
+
+def produced(name: str, tmp_path: Path) -> str:
+    make, number = CASES[name]
+    return section(report(make(tmp_path)), number)
+
+
+# A call confirmed on a line not recorded as a request
+
+
+def test_a_confirmed_call_outside_the_rows_is_a_call_with_no_recorded_response(tmp_path):
+    directory = failed_confirmed_call(tmp_path)
+    (path,) = (directory / "sessions").glob("*.jsonl")
+    events = [json.loads(text) for text in path.read_text().splitlines()]
+    confirmed = [e for e in events if e.get("guard") == "confirmed"]
+    assert [e["kind"] for e in confirmed] == ["other"]
+    (answered,) = [e for e in events if e["kind"] == "response" and e.get("id") == 3]
+    # The answer, a tool error, is not paired with the call: the recorder cannot tell it is one.
+    assert answered["unpaired"] == "gap" and "error" not in answered
+    totals = json.loads(report(directory, "--json"))["totals"]
+    assert totals["tool_calls"] == 1 and totals["tool_calls_not_recorded_as_request"] == 1
+    assert (totals["errors"], totals["no_response"]) == (0, 1)
+    text = report(directory)
+    assert "  Calls passed on with no recorded response: 1\n" in text
+    assert section(text, 1) == (FIXTURES / "guard_proxy_failed_confirmed_totals.txt").read_text()
+
+
+# Never confirmed, when a confirmation may be on a line not recorded as a request
+
+
+def test_five_calls_no_confirmation_can_have_settled_are_never_confirmed(tmp_path):
+    directory = five_never_confirmed(tmp_path)
+    never = json.loads(report(directory, "--json"))["guard"]["never_confirmed"]
+    assert never["held"] == 6 and never["never_confirmed"] == 5
+    assert never["confirmation_not_known"] == 1 and never["never_confirmed_at_most"] == 6
+    assert never["tools"] == [{"tool": "delete_ticket", "held": 6, "never_confirmed": 5}]
+    text = report(directory)
+    assert "  Held calls never confirmed: at least 5 and at most 6 of 6\n" in text
+    expected = (FIXTURES / "guard_proxy_five_never_confirmed_section.txt").read_text()
+    assert section(text, 9) == expected
+
+
+def test_a_call_held_outside_the_rows_in_a_session_with_no_confirmation_is_never_confirmed(
+    tmp_path,
+):
+    directory = held_outside_alone(tmp_path)
+    never = json.loads(report(directory, "--json"))["guard"]["never_confirmed"]
+    assert (never["held"], never["never_confirmed"]) == (1, 1)
+    assert never["never_confirmed_tool_not_known"] == 1
+    assert "confirmation_not_known" not in never
+    text = report(directory)
+    assert "  Held calls never confirmed: 1 of 1\n" in text
+    assert "  Calls held on lines not recorded as a request and never confirmed: 1\n" in text
+    expected = (FIXTURES / "guard_proxy_held_outside_alone_section.txt").read_text()
+    assert section(text, 9) == expected
+
+
+if __name__ == "__main__":
+    import tempfile
+
+    for name in CASES:
+        with tempfile.TemporaryDirectory() as folder:
+            (FIXTURES / name).write_text(produced(name, Path(folder)), encoding="utf-8")
+        print(f"wrote {FIXTURES / name}")

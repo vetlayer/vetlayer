@@ -1,0 +1,12 @@
+1. Totals
+  Sessions: 1
+  Tool calls passed on: 1
+  Of them, on lines not recorded as a request for a tool call: 1
+  Calls passed on that returned an error: 0
+  Calls passed on with no recorded response: 1
+  Tool calls held or refused by the guard and not passed on: 1
+  Sessions in which pairing stopped: 1
+  Responses recorded as unpaired: 2
+  First session start: <time>
+  Last session start: <time>
+

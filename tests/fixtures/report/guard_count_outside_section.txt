@@ -28,16 +28,18 @@
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument
   hash; the value of a call's token parameter is not recorded.
 
-  Held calls never confirmed: 1 of 4
+  Held calls never confirmed: at least 1 and at most 4 of 4
 
-  Held calls whose confirmation is not known: 3
+  The count is a range when a call was confirmed on a line not recorded as a request, or a call
+  held on such a line has a confirmed call in its session: such a line has no tool and no
+  arguments in the recording, so which held calls it settled is not known. A call confirmed on
+  such a line is one call, of one tool with one set of arguments, so by the definition above it
+  settles the held calls of at most one tool and arguments, and so at least as many held calls as
+  the lower end were never confirmed, whichever calls were confirmed there. A call held on such a
+  line may have been settled by any confirmed call of its session.
 
-  A held call is counted here and not as never confirmed when its tool is not known, so no later
-  call can be matched with it, or when its session has a call confirmed on a line not recorded as
-  a request, which may be its confirmation.
-
-  Tool              Never confirmed  Held
-  put_ticket_by_id                1     1
+  Tool              Never confirmed, at least  Held
+  put_ticket_by_id                          1     1
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.
