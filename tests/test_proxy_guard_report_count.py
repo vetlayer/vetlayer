@@ -343,8 +343,8 @@ UNRECORDED_LINE = (
 )
 UNRECORDED_SENTENCE = (
     "Sections 2 to 7 are about the calls recorded as requests. A call passed on that is not "
-    "among them, because its line was written as another kind of event, was lost before it could "
-    "be recorded, or was left out by the index, has no tool and no arguments in what the report "
+    "among them, because its line was written as another kind of event, was lost with no word of "
+    "the guard, or was left out by the index, has no tool and no arguments in what the report "
     "reads, and is not counted there."
 )
 UNRECORDED_ONE = (

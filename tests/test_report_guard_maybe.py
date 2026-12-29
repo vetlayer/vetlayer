@@ -1,10 +1,10 @@
 """A held call counted as never confirmed may have been confirmed by a call that is not on record.
 The report says so, one sentence for each reason a session in scope gives, only when the count of
 held calls never confirmed (its lower end, when it is a range) has a part in a session that gives
-that reason, a held call of that session counted as never confirmed: a recording that says
-its counts of guarded calls are not complete; a session that lost calls with no word of the guard
-(a loss that `session_end` counts and no event tells, or requests a recording says it missed); and
-a guarded session that has no closing line."""
+that reason, a held call of that session counted as never confirmed: a recording that says its
+counts of guarded calls are not complete; a session that lost messages of the client with no word
+of the guard (a loss that `session_end` counts and no event tells, or requests a recording says
+it missed); and a guarded session that has no closing line."""
 
 import sqlite3
 from datetime import UTC, datetime
@@ -26,9 +26,9 @@ FLAGS = {
     "guard_maybe_open": "open_may_confirm",
 }
 UNSAID = (
-    "A held call counted as never confirmed in a session that lost calls with no word of the guard "
-    "may have been confirmed by one of them: such a call is not on record, so it cannot be matched "
-    "with it."
+    "A held call counted as never confirmed in a session that lost messages of the client with no "
+    "word of the guard may have been confirmed by one of them: such a call is not on record, so it "
+    "cannot be matched with it."
 )
 OPEN = (
     "A held call counted as never confirmed in a session that has no closing line may have been "
