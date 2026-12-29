@@ -21,8 +21,9 @@ and 7 count the calls that were passed on: the rows of `calls` whose `guard` is 
 A call is recorded before it is written to the server, so one whose write failed counts as passed
 on. Over stdio a session with the guard on has at most one: its lines are written to the server
 one by one, no batch with a call is passed on, and nothing is written to it after a write to it
-failed. A call is passed on whether or not the recorder could take its message: one that it could
-not take is told by its word alone, as below. Over HTTP a session can have more: each confirmed
+failed. A call is passed on whether or not the recorder could take its message, unless the config of
+a proxy over HTTP has `require_recording`: one that it could not take is told by its word alone, as
+below. Over HTTP a session can have more: each confirmed
 call whose connection to the server failed. A held or refused call is counted
 in a line of its own in the totals and in the section "The guard", so that a held call does not read
 as a tool error, nor a held call and the call that confirms it as a repeated call. A call that was
@@ -1486,6 +1487,9 @@ GUARD_CAUSE_MEANINGS = {
     "declined": "a person was asked and did not agree to the call",
     "unknown_caller": (
         "the proxy could not tell who was asking, or the upstream did not accept them"
+    ),
+    "not_recorded": (
+        "the call could not be recorded first, which require_recording in the config asks for"
     ),
     OTHER: "a cause this version does not know, or no recorded cause",
 }
