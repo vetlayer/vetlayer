@@ -516,6 +516,25 @@ def test_a_scope_line_says_a_session_without_the_count_may_have_more(tmp_path, c
     assert text.count(MAY_HAVE_MORE) == (0 if count else 6)
 
 
+def test_a_session_recorded_without_the_guard_does_not_say_a_session_may_have_more(tmp_path):
+    """The sentence is about sessions recorded with the guard on: a session recorded without
+    the guard has no count by design, and does not make the scope lines say it."""
+    session = guarded(tmp_path, 1)
+    outside(session, "post_tickets", {"ticket_id": 1}, "confirmed")
+    session.close(guard_passed_on=1)
+    plain = started(tmp_path, day(2))
+    run(plain, "list_tickets", {"status": "open"})
+    plain.close()
+    data = data_of(tmp_path)
+    assert (data["totals"]["sessions"], data["guard"]["sessions"]) == (2, 1)
+    assert "guard_count" not in data["guard"]
+    text = flat(render_text(data))
+    passed = f"{SCOPE} 1 call passed on (section 1) is not among them. "
+    assert text.count(passed) == 5
+    assert f"6. Tools listed and never called {LINES} 1 line of a confirmed call. " in text
+    assert MAY_HAVE_MORE not in text
+
+
 @pytest.mark.parametrize("count", [None, 0], ids=["without the count", "with the count"])
 def test_section_6_held_only_says_a_session_without_the_count_may_have_more(tmp_path, count):
     session = guarded(tmp_path, 1)
