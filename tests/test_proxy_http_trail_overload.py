@@ -137,7 +137,7 @@ def stopped_notes(files) -> int:
     )
 
 
-@pytest.mark.parametrize("cause", ["disk_low", "budget_spent"])
+@pytest.mark.parametrize("cause", ["disk_low", "budget_spent", "write_failed"])
 def test_a_stop_with_no_recording_open_is_said_in_a_short_one_of_its_own(
     tmp_path, monkeypatch, cause
 ):
@@ -157,10 +157,61 @@ def test_a_stop_is_said_once_not_at_each_try(tmp_path, monkeypatch, cause):
     assert stopped_notes(at.close()) == 1
 
 
-def test_a_stop_for_a_failed_write_opens_no_file(tmp_path, monkeypatch):
-    at = Sync(tmp_path, monkeypatch)
-    at.trail._stop_recording("write_failed")
-    assert not at.close()
+class Refusing:
+    """A file that refuses every write while `refuses` says so."""
+
+    def __init__(self, refuses):
+        self.refuses, self.parts = refuses, []
+
+    def write(self, data):
+        if self.refuses():
+            raise OSError(28, "No space left on device")
+        self.parts.append(bytes(data))
+        return len(data)
+
+    def close(self):
+        pass
+
+
+def test_a_first_write_that_fails_after_clean_recordings_is_said_in_a_short_file(
+    tmp_path, monkeypatch
+):
+    """The recordings of before are closed and say nothing, and the one that opens has no first
+    line: without the short file the report would read as if all were counted."""
+    at, bad = Sync(tmp_path, monkeypatch), [False]
+    fails = [1]  # how many files refuse all that is written to them
+
+    def open_in_memory(recorder, folder):
+        refuses = bad[0] and fails[0] > 0
+        fails[0] -= refuses
+        recorder._file = Refusing(lambda: refuses)
+        at.made.append(recorder)
+
+    monkeypatch.setattr(http_trail.Recorder, "_open", open_in_memory)
+    at.ask(message(1), answer(1), gives="s-1", **OPEN)
+    at.ask(method="DELETE", **OPEN)
+    bad[0] = True
+    at.decide(tcall(2), "confirmed", accepted=True, session="s-2", caller="b")
+    files = at.close()
+    assert [bool(events) for events in files] == [True, False, True]
+    assert stopped_notes(files) == 1
+
+
+@pytest.mark.parametrize("cause", ["disk_low", "budget_spent", "write_failed"])
+def test_a_stop_that_could_not_be_said_is_tried_again_once_at_the_end(tmp_path, monkeypatch, cause):
+    at, bad = Sync(tmp_path, monkeypatch), [True]
+
+    def open_in_memory(recorder, folder):
+        recorder._file = Refusing(lambda: bad[0])
+        at.made.append(recorder)
+
+    monkeypatch.setattr(http_trail.Recorder, "_open", open_in_memory)
+    at.trail._stop_recording(cause)
+    at.trail._stop_recording(cause)
+    assert len(at.made) == 1  # a try that fails again is no new stop
+    bad[0] = False
+    files = at.close()
+    assert len(files) == 2 and stopped_notes(files) == 1
 
 
 def test_a_stop_without_a_guard_opens_no_file(tmp_path, monkeypatch):

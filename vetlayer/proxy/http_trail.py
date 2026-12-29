@@ -138,8 +138,8 @@ that say how a body is read.
 - A client that leaves before the status line of its first call in a session counts as not
   accepted, so its call is in no file, also when it ran at the server: nothing tells the trail
   that the server accepted it.
-- A disk that takes no file at all, or refuses the first write of every file, cannot say anything:
-  that is the limit of what a stop and the end of the run can say.
+- When recording stops and no file can say so, a short one is tried at once and at the end of the
+  run. A disk that takes no first line either time cannot say anything: that is the limit.
 - A server that refuses callers with a 200 and an error inside looks to the relay like one that
   accepted them, so such callers can cause recordings.
 - Requests that run at the same time stand in the order in which their answers began; with a
@@ -663,6 +663,7 @@ class _Stop:
     since: datetime
     retry: float = 0.0  # not tried again before
     missed: int = 0  # requests that would have been recorded
+    said: bool = False  # a file that can be read says that recording stopped
     closed: dict[bytes, _Group] = field(default_factory=dict)
 
 
@@ -955,10 +956,9 @@ class Trail:
         the last recording that is open says that its counts are not complete, and stays open until
         then: with the time out (`_abandoned`) it has no closing line, and that says it. While
         recording is stopped no file is opened: the note `recording_stopped` in the recordings that
-        were open says it. Where nothing was open when recording stopped, a short file with the
-        note is opened for the two causes that leave room for one (`_stop_recording`); a disk that
-        takes no file at all is the limit. The sides of lost requests without a word that wait for
-        a recording (`_untold`) are not told here."""
+        were open says it, or a short file of its own (`_say_a_stop_alone`), which is tried here
+        again if it could not be written; a disk that takes no file at all is the limit. The sides
+        of lost requests without a word that wait for a recording (`_untold`) are not told here."""
         try:
             self._tell_drops()
         except Exception:
@@ -988,6 +988,8 @@ class Trail:
                 self.failures += 1
         if last is not None:
             self._close(last)
+        if self._stop is not None and not self._abandoned:
+            self._say_a_stop_alone(self._stop)
 
     def _tell_drops(self) -> None:
         """Tell the recordings what is missing, after all that was put before it, or keep it for
@@ -1550,25 +1552,27 @@ class Trail:
             self._at = self.now()
         except Exception:
             self.failures += 1
-        stop = self._stop
+        stop, new = self._stop, self._stop is None
         told = stop is not None and stop.cause == cause
         if stop is None:
             stop = self._stop = _Stop(cause, self._at[0])
-            if not self._groups and self._token_param is not None and cause != "write_failed":
-                self._say_a_stop_alone()
         stop.cause = cause
         for group in list(self._groups.values()):
-            self._note_a_stop(group.recorder)
+            self._note_a_stop(stop, group.recorder)
             self._close(group, "error" if group.recorder.failed else None)
             stop.closed[group.key] = group
+        if new:
+            self._say_a_stop_alone(stop)
         self._wait(stop)
         if not told:
             self._say(cause)
 
-    def _note_a_stop(self, recorder: Recorder) -> None:
+    def _note_a_stop(self, stop: _Stop, recorder: Recorder) -> None:
         """The note that recording stopped; if it cannot be written, the closing line says that
-        the counts are not complete, for it can still be written once."""
+        the counts are not complete, for it can still be written once. Without that line too the
+        file has no end, which says it as well; only one without its first line says nothing."""
         try:
+            stop.said = stop.said or recorder.written > 0
             before = recorder.dropped
             if not recorder.failed:
                 recorder.note("recording_stopped")
@@ -1577,13 +1581,16 @@ class Trail:
         except Exception:
             self.failures += 1
 
-    def _say_a_stop_alone(self) -> None:
-        """Recording stops and no recording is open to say so: one short file, of the shared key,
-        says it. It asks the budget for no room, and a disk that has none for it is the limit."""
+    def _say_a_stop_alone(self, stop: _Stop) -> None:
+        """With a guard, when no file says that recording stopped: one short file, of the shared
+        key, says it. It asks the budget for no room. It is tried when recording stops and once
+        more at the end of the run; a disk that takes it neither time is the limit."""
+        if stop.said or self._token_param is None:
+            return
         try:
             recorder = self._recorder(True, None)
             if not recorder.out_of_files:
-                self._note_a_stop(recorder)
+                self._note_a_stop(stop, recorder)
                 recorder.close(self._reason)
                 self._total += recorder.written
         except Exception:
