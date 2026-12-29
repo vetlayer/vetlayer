@@ -118,13 +118,22 @@ The doors:
    `<` or `>`, and `one_line` leaves it unchanged. A clean name is written exactly as listed.
    A tool entry that is not registered (an unclean name, a name that is not a string, an entry
    that is not a valid tool, an entry beyond the first 2000) is counted in the `tools` event's
-   `unclean` field and never written by name; its calls are `"<unlisted>"`. Properties with an
-   unclean name are counted per tool in `params_unclean`. The registry holds at most 2000
-   tools: a tool listed after that is written in its `tools` event but is not registered, so
-   its calls are `"<unlisted>"`. The `tools` event writes each tool's read/write class and its
-   declared top-level property names, never descriptions; when it would not fit one line it
-   gives up `params_unclean`, then the property lists, then the names (a size marker), and the
-   tools stay registered.
+   `unclean` field and never written by name; its calls are `"<unlisted>"` (a guarded tool
+   excepted, see below). Properties with an unclean name are counted per tool in
+   `params_unclean`. The registry holds at most 2000 tools: a tool listed after that is written
+   in its `tools` event but is not registered, so its calls are `"<unlisted>"` (a guarded tool
+   excepted). The `tools` event writes each tool's read/write class and its declared top-level
+   property names, never descriptions; when it would not fit one line it gives up
+   `params_unclean`, then the property lists, then the names (a size marker), and the tools stay
+   registered.
+
+   One exception, for the names of the guard (see "The guard"): a call whose name is exactly one
+   of the clean names that a `guard` event of this session was written with, whole, is written
+   with that name when no tool list of the session registered it. A look-alike is not that name.
+   The tool does not become known by it: such a call has no `class`, no declared keys and no
+   allowlist entry of its tool, and its arguments follow the rules for an unlisted tool. Its
+   answer, and the error facts of it, carry the name the call was written with. Without a
+   `token_param` there are no such names.
 4. Argument keys: a top-level key of a tool call's arguments is kept only when its exact
    characters are those of a clean property name the tool declared; it is written as declared.
    The other keys are counted under `<redacted:key>`.
@@ -337,6 +346,12 @@ the list `tools`: the recorder is given them as `guarded_tools` and writes them 
 user's own words, from the config, which bounds and checks them, so they have no door; a name
 there need not be one that a tool list of the session names. No names give no event, and
 neither do names without a `token_param`. Nothing else of the guard's config is written.
+
+A name there is also the one name that door 3 writes on a call that no tool list of the session
+names (a recording that starts in the middle of a client's work, over HTTP, holds such calls).
+Only the names that a `guard` event was written with, whole and not shrunk to a marker, and
+that are clean (as door 3 says), count; so a name that is in the config and not in the file is
+never written on a call, and the file holds every name it writes this way.
 
 `session_start` carries `"shared": true` when the recorder was made with `shared=True`, and has no
 `shared` key otherwise. The HTTP proxy does that for a recording of requests that nothing tells
@@ -1439,6 +1454,7 @@ class _Pending:
     call: bool = False
     tool: str | None = None
     called: str | None = None  # the name the call asked for, when it can be looked for in a text
+    shown: str | None = None  # the name written on the call and its answer, if it has one
     ambiguous: bool = False
     outstanding: int = 1
 
@@ -1510,6 +1526,7 @@ class Recorder:
         self._no_room = False
         self._views: dict[str | None, _View] = {}
         self._tools: dict[str, _Listed] = {}
+        self._guard_names: frozenset[str] = frozenset()  # of `guard` events written whole
         self._requested: dict[str, _Requests] = {side: _Requests() for side in _SIDES}
         self._exchanges: dict[int, _Requests] = {}
         self._asking: _Requests | None = None  # of the exchange whose message is recorded now
@@ -1556,8 +1573,11 @@ class Recorder:
             start["guard"] = True
         self._write("session_start", start)
         if token_param is not None:
+            kept: set[str] = set()
             for names in _name_lists(guarded_tools):
-                self._write("guard", {"tools": names})
+                if self._write("guard", {"tools": names}):
+                    kept.update(name for name in names if _is_clean(name))
+            self._guard_names = frozenset(kept)
 
     @property
     def dropped(self) -> int:
@@ -1661,8 +1681,9 @@ class Recorder:
         if self._next_stamp is not None:
             self._last_stamp = self._next_stamp
 
-    def _write(self, kind: str, fields: dict[str, object], *, final: bool = False) -> None:
-        """Write one event, or count it as dropped; never raises.
+    def _write(self, kind: str, fields: dict[str, object], *, final: bool = False) -> bool:
+        """Write one event, or count it as dropped; never raises. True when the event is in the
+        file just as it was given, with no field shrunk to a marker.
 
         After the first failed write, or once the file is full or an event had no room, events
         are only counted. The closing event (`final`) is always tried once, and room is left for
@@ -1676,26 +1697,30 @@ class Recorder:
         spared = final or kind == "note"  # from the question whether there is room
         if not final and (self._failed or self._truncated or (self._no_room and not spared)):
             self._dropped += 1
-            return
+            return False
         try:
             data = self._line(kind, fields)
+            whole = len(data) <= MAX_LINE_BYTES
             if len(data) > MAX_LINE_BYTES:
                 shrunk = {k: TOO_LARGE if k in _SHRINKABLE else v for k, v in fields.items()}
                 data = self._line(kind, shrunk)
                 if len(data) > MAX_LINE_BYTES:
                     self._dropped += 1
-                    return
+                    return False
             if self._room is not None and not spared and not self._room(len(data)):
                 self._no_room = True
                 self._dropped += 1
-                return
+                return False
             if not final and self._written + len(data) + TAIL_RESERVE > self._max_file_bytes:
                 self._truncated = True
                 self._dropped += 1
                 data = self._line("truncated", {})
+                whole = False
             self._emit(data)
+            return whole
         except Exception:
             self._dropped += 1
+            return False
 
     # Entry points
 
@@ -2130,6 +2155,10 @@ class Recorder:
             pending.call = True
             pending.tool = tool
             name = params.get("name")
+            pending.shown = tool
+            if tool is None and type(name) is str and name in self._guard_names:
+                # Only the name: the tool is not known, so no class, view or declared names.
+                event["tool"] = pending.shown = name
             pending.called = name if _is_clean(name) else None
         elif side == "client" and method == "initialize":
             if not self._identified["client"]:
@@ -2246,6 +2275,7 @@ class Recorder:
             pending, why = None, "ambiguous"
         call = pending is not None and pending.call
         tool = pending.tool if pending is not None else None
+        shown = pending.shown if pending is not None else None
         failed_result = call and type(result) is dict and result.get("isError") is True
         ok = error is None and not failed_result
         event: dict[str, object] = {"from": side, "id": response_id}
@@ -2254,7 +2284,7 @@ class Recorder:
         else:
             event["method"] = pending.method
         if call:
-            event["tool"] = tool if tool is not None else UNLISTED
+            event["tool"] = shown if shown is not None else UNLISTED
         event["ok"] = ok
         event["bytes"] = _encoded_size(error if error is not None else result)
         elapsed = self._elapsed_ms(pending)

@@ -179,7 +179,7 @@ def test_a_file_that_holds_no_recording_is_counted_with_them(tmp_path, command):
     assert command(directory).stderr == files_left_out_line(1, 3) + "\n"
 
 
-@pytest.mark.parametrize("command", [report, lint], ids=["report", "lint"])
+@each_command
 def test_past_the_cap_the_two_lines_do_not_count_a_file_twice(tmp_path, monkeypatch, command):
     directory = tmp_path / "rec"
     for _ in range(3):
@@ -193,21 +193,6 @@ def test_past_the_cap_the_two_lines_do_not_count_a_file_twice(tmp_path, monkeypa
     finally:
         first.chmod(0o600)
     assert result.stderr == f"{over_cap_line(3, 2)}\n{files_left_out_line(1, 2)}\n"
-
-
-def test_playbook_test_past_the_cap_counts_the_files_the_index_reads(tmp_path, monkeypatch):
-    directory = tmp_path / "rec"
-    for _ in range(3):
-        plain(directory)
-    first = sorted((directory / "sessions").iterdir())[0]
-    unreadable(first)
-    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
-        monkeypatch.setattr(f"{module}.MAX_FILES", 2)
-    try:
-        result = playbook(directory)
-    finally:
-        first.chmod(0o600)
-    assert result.stderr == files_left_out_line(1, 2) + "\n"
 
 
 @each_command

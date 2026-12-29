@@ -88,11 +88,13 @@ Tables (a `NULL` is an unknown):
 - `tools_seen`: one row per tool name that a `tools` event listed or a call named. `calls`
   and `errors` add up over the sessions; a tool listed and never called has `calls` 0.
   Beyond the design's columns, `listed` is 1 when some `tools` event listed it (0 for a name
-  only ever called by name, such as `<unlisted>`), and `is_write` comes from the most recent
-  `tools` event that listed it by name; a tool no `tools` event named (its event had shrunk to a
-  size marker) takes the class on its most recent call, and a listing wins over a call. The
-  most recent is by timestamp, then session id, then `seq`. `first_seen` and `last_seen` are the
-  earliest and latest timestamps of a listing or a call request.
+  only ever called by name, such as `<unlisted>` or a guarded tool that no tool list of the
+  session named: the recorder writes that name on its calls), and `is_write` comes from the
+  most recent `tools` event that listed it by name; a tool no `tools` event named (its event had
+  shrunk to a size marker) takes the class on its most recent call that has one (a call with no
+  class leaves it as it was), and a listing wins over a call. The most recent is by timestamp,
+  then session id, then `seq`. `first_seen` and `last_seen` are the earliest and latest
+  timestamps of a listing or a call request.
 - `session_tools`: beyond the design document, one row `(session, name)` for each tool name
   that some `tools` event of the session listed by name (the names `tools_seen` validates; a
   `tools` event that shrank to a size marker lists none). A session lists at most
@@ -418,7 +420,7 @@ class _Tool:
     listed: int = 0
     write: int | None = None
     listing: tuple[str, str, int] | None = None  # (t, session, seq) of the latest listing
-    call_write: int | None = None  # the class on the most recent call
+    call_write: int | None = None  # the class on the most recent call that has one
     call_key: tuple[str, str, int] | None = None
 
     def touch(self, moment: str | None) -> None:
@@ -595,7 +597,7 @@ class _Session:
             stat_.calls += 1
             stat_.touch(moment)
             key_ = (moment or "", self.id, seq)
-            if stat_.call_key is None or key_ > stat_.call_key:
+            if call.is_write is not None and (stat_.call_key is None or key_ > stat_.call_key):
                 stat_.call_key, stat_.call_write = key_, call.is_write
         if key is not None:
             self._open[key] = _Open("tools/call", call)
