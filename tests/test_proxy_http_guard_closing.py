@@ -118,8 +118,7 @@ def test_the_file_fills_at_the_confirmed_call_and_no_next_opens(tmp_path, why, m
 
 
 def test_the_rollover_when_the_disk_is_low(tmp_path):
-    disk = {"free": 2**40}
-    with rig(tmp_path, trail={"max_file_bytes": 3000, "free": lambda d: disk["free"]}) as s:
+    with rig(tmp_path, trail={"max_file_bytes": 3000}) as s:
         s.send(rpc("tools/list", {}, 1))
         number, tr = 2, trail()
         while True:
@@ -129,9 +128,11 @@ def test_the_rollover_when_the_disk_is_low(tmp_path):
             group = next(iter(tr._groups.values()))
             if 3000 - group.recorder.written - 512 - 750 < 330:
                 break
-        disk["free"] = 0
+        tr._free = lambda directory: 0
         s.send(with_token(call(number=number - 1), token))
         confirmed_calls(s, 50, 3)
+        idle(tr)
+        assert tr._stop is not None and tr._stop.cause == "disk_low"
         shop = s.shop
     assert told(tmp_path, shop)
 
