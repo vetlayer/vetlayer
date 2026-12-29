@@ -338,7 +338,8 @@ class Counted(NamedTuple):
     """`following` of `total` sessions, `skipped` index rows that could not be used, and
     `left_out` calls that the guard held or refused, which are no step; `files_left_out` of the
     `files_read` session files the index reads gave it no session (see
-    `vetlayer.report.files_left_out`)."""
+    `vetlayer.report.files_left_out`), and `files` is how many session files the folder holds,
+    more than `files_read` when the folder holds more than MAX_FILES."""
 
     following: int
     total: int
@@ -346,6 +347,7 @@ class Counted(NamedTuple):
     left_out: int = 0
     files_left_out: int = 0
     files_read: int = 0
+    files: int = 0
 
 
 def followed(tools: Sequence[str], calls: Iterable[Call]) -> tuple[int, int]:
@@ -383,8 +385,8 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
     """`followed` over the recordings in `directory`, as the report reads them: the index is
     rebuilt when it is stale and is otherwise opened read-only. `total` counts every session of
     the index, those with no tool call too, `skipped` the rows that could not be used, and
-    `left_out` the calls the guard held or refused, and how many of the session files the index
-    reads it left out.
+    `left_out` the calls the guard held or refused, how many of the session files the index
+    reads it left out, and how many session files the folder holds.
 
     Raises `ReportError` with the report's fixed sentences when the directory or the index
     cannot be used, and with `NO_SESSION` when the directory has no recorded session.
@@ -409,4 +411,4 @@ def count_followed(directory: Path, tools: Sequence[str]) -> Counted:
         connection.close()
     if type(total) is not int:
         total = 0
-    return Counted(following, total, source.skipped, left_out, files_left, read)
+    return Counted(following, total, source.skipped, left_out, files_left, read, files)
