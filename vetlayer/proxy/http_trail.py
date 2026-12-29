@@ -65,14 +65,16 @@ as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted befo
 by it. A confirmed call that was lost, for it did not fit, is told as `lost` with its word, and the
 report counts it as one of the confirmed calls, with no tool. The body of a 401 or 403 stays out,
 and the call does not count in the sentence about refused requests. The end of the run closes them.
-At most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
-seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is
-the same when a file cannot be opened because too many are open; the other recordings go on. A file
-that is full is closed, and the next message opens another. A single message of a client that
-filled a file is told again, once, as the first of the next, so that its answer pairs there; if it
-does not fit in an empty file either, it is lost. An answer of the server that does not fit stays
-lost, and so does a batch, because a part of it can be in the file already. The answer of the layer
-itself that fills a file is lost, as one of the server is.
+At most 1,000 are open, and fewer, but 100 at least, where the process may open so few files that
+they would be missing for requests. Each keeps in memory what the tool list says of each tool, about
+1 KB for a tool, and the ids it has seen. When another is needed, the one idle longest is closed if
+that is at least 60 seconds; otherwise the new one is not recorded, and a sentence says so, at most
+once an hour. It is the same when a file cannot be opened because too many are open; the other
+recordings go on. A file that is full is closed, and the next message opens another. A single
+message of a client that filled a file is told again, once, as the first of the next, so that its
+answer pairs there; if it does not fit in an empty file either, it is lost. An answer of the server
+that does not fit stays lost, and so does a batch, because a part of it can be in the file already.
+The answer of the layer itself that fills a file is lost, as one of the server is.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a plan
 for how long to keep them, and removes old ones themselves. A recording that has ended, one whose
@@ -130,7 +132,8 @@ without the option:
   kept until the server accepts it. Any other request that the server accepts gives it a place.
 - The request must be in the file whole. One that is told as `lost`, or that would be shortened to
   fit its line, is refused each time it is sent.
-- While 100 recordings are open and in use, the guarded calls of one more client are refused.
+- While 1,000 recordings are open and in use, or as many as the process may have, the guarded
+  calls of one more client are refused.
 
 What is told of such a call, in the file or later, is `refused` with `not_recorded`, never `held` or
 `confirmed`. The limit of that is a call that is in the file already when it is refused: the flush
@@ -276,7 +279,7 @@ Moment = tuple[datetime, float]  # of the clock on the wall and of the one for d
 class TrailLimits:
     """Bounds of the recording: counts, seconds and bytes."""
 
-    recordings: int = 100  # open at once
+    recordings: int = 1000  # open at once; `recordings_at_once` in http.py can give fewer
     callers: int = 16  # of a session, that are remembered
     idle: float = 30 * 60.0  # without a request, before the recording of a caller ends
     spare: float = 60.0  # idle, before a recording is closed to make room

@@ -134,6 +134,7 @@ MIB = 1024 * 1024
 MAX_BODY_MB = 1024
 OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
 SPARE_FILES = 100  # for what this process opens beside the requests and the recordings
+FEW_RECORDINGS = 100  # may be open at once however few files this process may open
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
 MAX_REFUSAL = MIB  # of the server's 401, 403 or 404 to the guard's question
@@ -1058,8 +1059,19 @@ class HttpProxy:
 
 def files_needed(limits: Limits) -> int:
     """The open files of all the requests that can be in flight, with two connections each, and
-    of what runs beside them. A connection without a request is not among them."""
-    return 2 * (limits.posts + limits.others) + TrailLimits().recordings + SPARE_FILES
+    of what runs beside them, with as few recordings as `recordings_at_once` ever gives. A
+    connection without a request is not among them."""
+    return 2 * (limits.posts + limits.others) + FEW_RECORDINGS + SPARE_FILES
+
+
+def recordings_at_once(limits: Limits, files: int | None) -> int:
+    """How many recordings may be open where this process may open `files`: as many as
+    `TrailLimits` says, but they take none that the requests need, for a request without a file
+    fails. `files` is None when there is no limit or nobody can tell."""
+    most = TrailLimits().recordings
+    if files is None:
+        return most
+    return max(FEW_RECORDINGS, min(most, files - files_needed(limits) + FEW_RECORDINGS))
 
 
 def raise_the_file_limit() -> int | None:
@@ -1119,6 +1131,7 @@ def relay_http(
         allowlist=allowlist,
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_total_bytes,
+        limits=TrailLimits(recordings=recordings_at_once(settings.limits, files)),
     )
     proxy = HttpProxy(settings, trail, guarded)
     caught: list[int] = []

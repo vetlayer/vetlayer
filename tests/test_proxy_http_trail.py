@@ -32,7 +32,7 @@ LOST_REQUEST = ("other", "client", "lost")
 
 def test_the_limits():
     limits = http_trail.TrailLimits()
-    assert (limits.recordings, limits.idle, limits.spare) == (100, 30 * 60, 60)
+    assert (limits.recordings, limits.idle, limits.spare) == (1000, 30 * 60, 60)
     assert (limits.message, limits.finish) == (16 * 1024 * 1024, 3)
     assert (limits.free, limits.free_again) == (512 * 1024 * 1024, 640 * 1024 * 1024)
     assert (limits.look, limits.recount, limits.retry, limits.quiet) == (5, 300, 60, 3600)

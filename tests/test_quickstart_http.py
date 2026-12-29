@@ -542,12 +542,13 @@ def test_who_counts_as_one_caller():
 
 def test_a_client_without_a_place_for_its_recording(tmp_path, capfd):
     limits = http_trail.TrailLimits()
+    files = http.files_needed(http.Limits()) - http.FEW_RECORDINGS + limits.recordings
     says(
-        f"More than {limits.recordings} recordings at once.",
-        f"When {limits.recordings} are open and none was idle for {limits.spare:.0f} seconds, a "
-        "new client is not recorded and the layer prints a line. The guard goes on. Of that "
-        "client's calls, a later recording counts only those the guard held, confirmed or "
-        "refused, as `<lost>` in place of the tool.",
+        f"More than {limits.recordings:,} recordings at once.",
+        f"(Under {files:,} open files: fewer, at least {http.FEW_RECORDINGS}.)",
+        f"When all are open and none idle for {limits.spare:.0f} seconds, a new client is not "
+        "recorded and the layer says so. The guard goes on. A later recording counts only that "
+        "client's held, confirmed and refused calls, as `<lost>` without the tool.",
     )
     with rig(tmp_path, trail={"recordings": 1}) as shop_behind:
         shop_behind.send(rpc("tools/list"))
