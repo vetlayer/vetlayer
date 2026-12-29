@@ -14,8 +14,8 @@
   call can have been passed on and be missing from these counts.
 
   Sessions with the guard's count of calls passed on: 2 of 2
-  Calls passed on by the guard's count: 3
-  Calls passed on as the recording shows them: 3
+  Calls passed on by the guard's count, in the sessions with the count: 3
+  Calls passed on as the recording shows them, in the sessions with the count: 3
   Calls passed on by the guard and not recorded as a call passed on: 1
   Calls recorded as passed on beyond the guard's count: 1
 
@@ -24,6 +24,10 @@
   on. A call the guard passed on that the recording does not show as passed on was recorded on a
   line that is not a request for a tool call, was lost before it could be recorded, or is on a
   line the index left out.
+
+  The guard counts every tool call it passes on before the proxy hands the line to the recorder,
+  so a recording shows more calls passed on than the guard's count only when its session file was
+  changed after the proxy wrote it, or holds more than the proxy wrote.
 
   Tool           Held  Confirmed  Refused
   delete_ticket     1          1        0

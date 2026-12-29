@@ -158,10 +158,24 @@ def missing_sessions(directory: Path) -> None:
     four.close()
 
 
+def partial_sessions(directory: Path) -> None:
+    """Session 1: the guard passed on two calls and the recording shows one, for one was on a
+    line the recorder could not read plainly. Session 2: a call passed on, and the session ends
+    without the guard's count."""
+    one = guarded(directory, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    outside(one, "get_tickets", {"status": "open"})
+    one.close(guard_passed_on=2)
+    two = guarded(directory, 2)
+    ask(two, "list_tickets", {"status": "closed"})
+    two.close()
+
+
 SECTIONS = {
     "guard_count_outside_section.txt": outside_section_sessions,
     "guard_count_difference_section.txt": difference_sessions,
     "guard_count_missing_section.txt": missing_sessions,
+    "guard_count_partial_section.txt": partial_sessions,
 }
 
 
@@ -402,12 +416,33 @@ def test_a_difference_is_stated_with_both_counts(tmp_path):
         "recorded_beyond": 1,
     }
     text = flat(render_text(data_of(tmp_path)))
-    assert "Calls passed on by the guard's count: 3" in text
-    assert "Calls passed on as the recording shows them: 3" in text
+    assert "Calls passed on by the guard's count, in the sessions with the count: 3" in text
+    assert "Calls passed on as the recording shows them, in the sessions with the count: 3" in text
     assert "Calls passed on by the guard and not recorded as a call passed on: 1" in text
     assert "Calls recorded as passed on beyond the guard's count: 1" in text
     assert flat(SENTENCES["guard_count"]) in text
+    assert flat(SENTENCES["guard_count_beyond"]) in text
     assert flat(SENTENCES["guard_lost"]) in text
+
+
+def test_the_totals_of_the_count_are_of_the_sessions_with_the_count(tmp_path):
+    partial_sessions(tmp_path)
+    data = data_of(tmp_path)
+    assert data["totals"]["tool_calls"] == 2
+    assert data["guard"]["guard_count"] == {
+        "sessions_with_count": 1,
+        "sessions_without_count": 1,
+        "passed_on_by_guard": 2,
+        "passed_on_recorded": 1,
+        "not_recorded": 1,
+        "recorded_beyond": 0,
+    }
+    text = flat(render_text(data))
+    assert "Sessions with the guard's count of calls passed on: 1 of 2" in text
+    assert "Calls passed on by the guard's count, in the sessions with the count: 2" in text
+    assert "Calls passed on as the recording shows them, in the sessions with the count: 1" in text
+    assert flat(SENTENCES["guard_count_missing"]) in text
+    assert flat(SENTENCES["guard_count_beyond"]) not in text
 
 
 def test_only_the_sessions_in_scope_are_compared(tmp_path):

@@ -1461,6 +1461,11 @@ SENTENCES = {
         "on was recorded on a line that is not a request for a tool call, was lost before it could "
         "be recorded, or is on a line the index left out."
     ),
+    "guard_count_beyond": (
+        "The guard counts every tool call it passes on before the proxy hands the line to the "
+        "recorder, so a recording shows more calls passed on than the guard's count only when its "
+        "session file was changed after the proxy wrote it, or holds more than the proxy wrote."
+    ),
     "guard_count_missing": (
         "The proxy writes the guard's count when a session ends, so a session that did not end has "
         "none, and so has one recorded by a proxy that does not write it. No difference is stated "
@@ -1915,8 +1920,10 @@ def _guard_count_lines(found: dict[str, int]) -> list[str]:
     ]
     if found["not_recorded"] or found["recorded_beyond"]:
         body += [
-            f"  Calls passed on by the guard's count: {found['passed_on_by_guard']}",
-            f"  Calls passed on as the recording shows them: {found['passed_on_recorded']}",
+            "  Calls passed on by the guard's count, in the sessions with the count: "
+            f"{found['passed_on_by_guard']}",
+            "  Calls passed on as the recording shows them, in the sessions with the count: "
+            f"{found['passed_on_recorded']}",
         ]
         if found["not_recorded"]:
             body.append(
@@ -1929,6 +1936,8 @@ def _guard_count_lines(found: dict[str, int]) -> list[str]:
                 f"{found['recorded_beyond']}"
             )
         body += ["", *_paragraph(SENTENCES["guard_count"])]
+        if found["recorded_beyond"]:
+            body += ["", *_paragraph(SENTENCES["guard_count_beyond"])]
     if found["sessions_without_count"]:
         body += ["", *_paragraph(SENTENCES["guard_count_missing"])]
     return body
