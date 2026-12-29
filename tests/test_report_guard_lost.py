@@ -55,7 +55,7 @@ def test_a_report_without_a_lost_call_has_no_word_of_them(tmp_path):
     one.close()
     found = guard_of(tmp_path)
     assert "lost" not in found and "incomplete_sessions" not in found
-    assert "maybe_confirmed" not in found["never_confirmed"]
+    assert "lost_may_confirm" not in found["never_confirmed"]
     text = render_text(data_of(tmp_path))
     assert "Calls whose message was lost" not in text and "not complete" not in text
 
@@ -120,16 +120,37 @@ def test_a_held_call_may_have_been_confirmed_by_a_lost_one_and_the_report_says_s
     never = guard_of(tmp_path)["never_confirmed"]
     # Session one: two held, two lost confirmed. Two: one held, one lost confirmed. Three: none.
     assert never["never_confirmed"] == 3
-    assert never["maybe_confirmed"] == 3
+    assert never["lost_may_confirm"] is True
+    text = " ".join(render_text(data_of(tmp_path)).split())
+    assert " ".join(SENTENCES["guard_maybe"].split()) in text
 
 
-def test_the_lost_confirmed_calls_of_a_session_cover_no_more_than_its_held_calls(tmp_path):
+def test_the_sentence_has_no_number_and_stands_with_held_calls_never_confirmed_only(tmp_path):
     one = guarded(tmp_path, 1)
-    ask(one, "delete_ticket", {"ticket_id": 1}, "held")
-    lost(one, "confirmed", times=5)
+    lost(one, "confirmed", times=5)  # a lost confirmed call, and no held call at all
     one.close()
     never = guard_of(tmp_path)["never_confirmed"]
-    assert never["never_confirmed"] == 1 and never["maybe_confirmed"] == 1
+    assert never["never_confirmed"] == 0 and "lost_may_confirm" not in never
+    assert "{n}" not in SENTENCES["guard_maybe"] and "maybe_confirmed" not in never
+
+
+def test_a_session_that_is_not_complete_may_have_lost_a_confirmation_too(tmp_path):
+    one = guarded(tmp_path, 1)
+    ask(one, "delete_ticket", {"ticket_id": 1}, "held")
+    one.recorder.guard_incomplete(2)
+    one.close()
+    assert guard_of(tmp_path)["never_confirmed"]["lost_may_confirm"] is True
+
+
+def test_held_calls_never_confirmed_in_clean_sessions_have_no_such_sentence(tmp_path):
+    one = guarded(tmp_path, 1)
+    ask(one, "delete_ticket", {"ticket_id": 1}, "held")
+    one.close()
+    never = guard_of(tmp_path)["never_confirmed"]
+    assert never["never_confirmed"] == 1 and "lost_may_confirm" not in never
+    assert " ".join(SENTENCES["guard_maybe"].split()) not in " ".join(
+        render_text(data_of(tmp_path)).split()
+    )
 
 
 # Not complete

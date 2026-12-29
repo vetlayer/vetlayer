@@ -902,8 +902,8 @@ class _Relay:
             for side in ("client", "server"):
                 count = self.drops[side]
                 if count != reported[side]:
-                    reported[side] = count
-                    if not self._call("lost", side):
+                    many, reported[side] = count - reported[side], count
+                    if not self._call("lost", side, count=many):
                         return False
             if self.note_pending and not noted:
                 noted = True
@@ -1185,12 +1185,14 @@ class _GuardedRelay(_Relay):
         self.blank_lines = 0  # of the client; written by the thread that reads the client only
         # The words of the lost lines that the guard decided about, `(word, cause)`: a room of
         # their own, apart from the queue, of at most LOST_WORD_ROOM. The reader appends, the
-        # worker takes. `words_over` counts those that did not fit; `words_told` those of them the
-        # recorder was told of, and `words_lost` all the lines that were counted as lost with a
-        # word, which the plain report of lost lines does not stand for.
+        # worker takes. `words_over` counts those that did not fit, and `words_lost` all the lines
+        # that were counted as lost with a word.
         self.lost_words: deque[tuple[str, str | None]] = deque()
         self.words_over = 0
         self.words_lost = 0
+        # Lost lines of the client without a word have a counter of their own: the worker reads
+        # it while the relay changes it, and never needs two counters to be read at one moment.
+        self.plain_lost = 0
         # The client line in hand is counted in `drops`; of the thread that reads the client only.
         self.counted = False
         self.deciding = threading.Lock()  # held for every call into the guard
@@ -1429,6 +1431,7 @@ class _GuardedRelay(_Relay):
         self.drops["client"] += 1
         word, cause = self.verdict
         if word is None:
+            self.plain_lost += 1
             return
         self.words_lost += 1
         if len(self.lost_words) < LOST_WORD_ROOM:
@@ -1491,10 +1494,10 @@ class _GuardedRelay(_Relay):
                 if not self._call("guard_incomplete", missing):
                     return False
             for side in ("client", "server"):
-                count = self.drops[side] - (self.words_lost if side == "client" else 0)
+                count = self.plain_lost if side == "client" else self.drops[side]
                 if count != reported[side]:
-                    reported[side] = count
-                    if not self._call("lost", side):
+                    many, reported[side] = count - reported[side], count
+                    if not self._call("lost", side, count=many):
                         return False
             if self.note_pending and not noted:
                 noted = True

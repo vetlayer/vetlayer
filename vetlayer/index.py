@@ -52,11 +52,14 @@ Tables (a `NULL` is an unknown):
   that `session_end` gives as `guard_unwritten` when it is a positive integer (at most MAX_COUNT),
   else 0: how many words of lost guarded messages the recording could not write, so that its
   counts of guarded calls are not complete. `guard_unsaid` is, for a session with the guard on
-  (else 0), the losses that no event tells with a word: what `session_end` gives as `lost.client`
-  less the lost events that carry a word and less `guard_unwritten` (not below 0), plus the
-  requests that `recording_started_again` notes give as `missed`. A value that is there and
-  cannot be read (a `lost` that is no object, a `client` or a `missed` that is no integer from 0
-  to MAX_COUNT) counts as 1. `tool_lists` is the number of
+  (else 0), what gives reason to say that a call can be missing from the counts: the number that
+  `session_end` gives as `guard_unsaid` (messages of the client that are in no file and have no
+  word there), plus the requests that `recording_started_again` notes give as `missed`, plus 1
+  for a `recording_stopped` note. A `session_end` of before, with no `guard_unsaid`, gives 1 when
+  its `lost.client` or `dropped` is above 0, or when the file has a `truncated` event. A value
+  that is there and cannot be read (not an integer from 0 to MAX_COUNT) counts as 1. A lost
+  message of the server alone is no reason. A tool named `LOST_CALL` is no tool, in a call or
+  in a tool list. `tool_lists` is the number of
   accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
   size marker names no tool and is not counted.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
@@ -367,8 +370,10 @@ def _text_facts(error: dict[str, Any]) -> tuple[int | None, bool | None, bool | 
 
 
 def _tool_name(value: object) -> str | None:
+    """A tool name that can be trusted; `LOST_CALL` is no name of a tool, so a file that has it
+    for one does not mix its calls with the lost ones."""
     text = _text(value)
-    return text if text and text.isprintable() else None
+    return text if text and text.isprintable() and text != LOST_CALL else None
 
 
 def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
@@ -378,6 +383,14 @@ def _count(value: object, low: int = 0, high: int = MAX_COUNT) -> int | None:
 
 
 _NONE = object()  # a `session_end` that has no `lost` at all
+
+
+def _unreadable_is_one(event: dict[str, Any], name: str) -> int:
+    """The count that `event` gives as `name`: 0 when there is none, and 1 when there is one that
+    cannot be read."""
+    if name not in event:
+        return 0
+    return _count(event[name]) or (0 if event[name] == 0 and type(event[name]) is int else 1)
 
 
 def _lost_client(value: object) -> int:
@@ -509,9 +522,10 @@ class _Session:
     guard: int = 0
     tool_lists: int = 0
     guard_unwritten: int = 0
-    lost_words: int = 0
-    lost_client: int = 0
+    unsaid: int = 0  # what the closing event says, or what a recording of before gives reason for
     missed: int = 0
+    stopped_notes: int = 0
+    cut: bool = False
     guard_other: dict[str, int] = field(default_factory=dict)
     guarded: dict[str, int] = field(default_factory=dict)
     late: bool = False
@@ -531,14 +545,14 @@ class _Session:
 
     @property
     def guard_unsaid(self) -> int:
-        """How many losses, in a session recorded with the guard on, no event tells with a word:
-        what `session_end` counts as lost of the client, less the words that events tell and the
-        words that the recording says it could not write, and the requests that a recording
-        started again says were missed. A value that cannot be read counts as one. 0 when none."""
+        """Of a session recorded with the guard on, what gives reason to say that a call that was
+        confirmed or let through can be missing from the counts: the `guard_unsaid` of its closing
+        event, the requests that a recording started again says were missed, and the note that a
+        recording stopped. 0 for a session without the guard, and when there is none. A lost
+        message of the server alone is no reason."""
         if not self.guard:
             return 0
-        told = self.lost_words + self.guard_unwritten
-        return max(0, self.lost_client - told) + self.missed
+        return self.unsaid + self.missed + self.stopped_notes
 
     @property
     def protocol(self) -> str | None:
@@ -586,6 +600,8 @@ class _Session:
             if what == "recording_started_again":
                 missed = _count(event.get("missed"))
                 self.missed += 1 if missed is None else missed
+            elif what == "recording_stopped":
+                self.stopped_notes = 1
             return isinstance(what, str) and what in NOTES
         if kind == "session_end":
             self._ended = True
@@ -594,8 +610,20 @@ class _Session:
                 self.stopped_client, self.stopped_server = _stopped(event["pairing_stopped"])
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
-            self.guard_unwritten = _count(event.get("guard_unwritten"), 1) or 0
-            self.lost_client = _lost_client(event.get("lost", _NONE))
+            self.guard_unwritten = _unreadable_is_one(event, "guard_unwritten")
+            if "guard_unsaid" in event:
+                self.unsaid = _unreadable_is_one(event, "guard_unsaid")
+            else:
+                # A recording of before says what it lost only in numbers.
+                self.unsaid = int(
+                    bool(
+                        _lost_client(event.get("lost", _NONE))
+                        or _unreadable_is_one(event, "dropped")
+                        or self.cut
+                    )
+                )
+        elif kind == "truncated":
+            self.cut = True
         return kind != "session_start"
 
     def _lost(self, event: dict[str, Any], moment: str | None) -> bool:
@@ -613,7 +641,6 @@ class _Session:
         if seq is None or seq in self._seqs or len(self.calls) >= MAX_CALLS_PER_SESSION:
             return False
         self._seqs.add(seq)
-        self.lost_words += 1
         call = _Call(seq, LOST_CALL, moment, None, None)
         call.guard = word
         if word == "refused":
@@ -764,7 +791,7 @@ class _Session:
         dropped = False
         for value in names:
             name = _text(value)
-            if not name or name in self.guarded:
+            if not name or name == LOST_CALL or name in self.guarded:
                 continue
             if len(self.guarded) >= MAX_SESSION_GUARDED:
                 dropped = True

@@ -188,3 +188,28 @@ def test_the_memory_of_a_flood_does_not_grow_with_its_size(relay):
         tracemalloc.stop()
     assert grown < 64 * 1024
     assert len(relay.lost_words) == LOST_WORD_ROOM
+
+
+def test_words_that_did_not_fit_do_not_hide_a_loss_without_a_word(relay, tmp_path):
+    """More words than there is room for are counted in a mark; lines forwarded with no word
+    that are lost after them are lost without a word, and the report says so."""
+    from vetlayer.record import Recorder
+    from vetlayer.report import make_report
+
+    relay.recorder = Recorder(
+        tmp_path / "rec",
+        salt=bytes(range(16, 48)),
+        token_param="confirm_token",
+        guarded_tools=["delete_ticket"],
+    )
+    fill(relay)
+    for _ in range(stdio.LOST_WORD_ROOM + 40):
+        over(relay, b"7", verdict=("confirmed", None))
+    for number in range(5):
+        over(relay, sized(number + 3, 60))  # forwarded, no word, lost
+    run_to_the_end(relay)
+    guard = make_report(tmp_path / "rec").data["guard"]
+    assert guard["incomplete_sessions"] == 1 and guard["unsaid_sessions"] == 1
+    (path,) = (tmp_path / "rec" / "sessions").glob("*.jsonl")
+    end = json.loads(path.read_text().splitlines()[-1])
+    assert end["guard_unsaid"] == 5 and end["guard_unwritten"] == 40

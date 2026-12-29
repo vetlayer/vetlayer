@@ -176,14 +176,14 @@ def test_a_started_again_note_with_no_requests_missed_is_no_reason(tmp_path):
 # A value that cannot be read is a reason to say it
 
 
-def _end(value):
+def _end(value, name="guard_unsaid"):
     def edit(events):
         for event in events:
             if event.get("kind") == "session_end":
                 if value is ABSENT:
-                    event.pop("lost", None)
+                    event.pop(name, None)
                 else:
-                    event["lost"] = value
+                    event[name] = value
 
     return edit
 
@@ -193,31 +193,46 @@ ABSENT = object()
 
 @pytest.mark.parametrize(
     "value",
-    [
-        {"client": "2", "server": 0},
-        {"client": -1, "server": 0},
-        {"client": True, "server": 0},
-        {"client": 1.5, "server": 0},
-        {"client": 10**12, "server": 0},
-        {"client": None, "server": 0},
-        [1, 2],
-        "lost",
-        7,
-        None,
-    ],
+    ["2", -1, True, 1.5, 10**30, None, [1, 2], {"a": 1}],
+    ids=["text", "negative", "true", "float", "huge", "null", "list", "object"],
 )
-def test_an_unreadable_loss_in_session_end_is_said(tmp_path, value):
+def test_an_unreadable_number_in_session_end_is_said(tmp_path, value):
     make(tmp_path)
     rewritten(tmp_path, _end(value))
     assert data_of(tmp_path)["guard"]["unsaid_sessions"] == 1
     assert said(tmp_path)["guard_unsaid"] is True
 
 
-@pytest.mark.parametrize("value", [ABSENT, {}, {"server": 4}, {"client": 0, "server": 0}])
-def test_a_session_end_that_tells_no_loss_of_the_client_is_no_reason(tmp_path, value):
-    make(tmp_path)
-    rewritten(tmp_path, _end(value))
+def test_a_number_above_zero_is_said_and_zero_is_not(tmp_path):
+    make(tmp_path, number=1)
+    rewritten(tmp_path, _end(0))
     assert "unsaid_sessions" not in data_of(tmp_path)["guard"]
+    rewritten(tmp_path, _end(4))
+    assert data_of(tmp_path)["guard"]["unsaid_sessions"] == 1
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [ABSENT, {}, {"server": 4}, {"client": 0, "server": 0}],
+    ids=["absent", "empty", "server only", "zero"],
+)
+def test_a_recording_of_before_that_tells_no_loss_of_the_client_is_no_reason(tmp_path, lost):
+    make(tmp_path)
+    rewritten(tmp_path, _end(ABSENT))
+    rewritten(tmp_path, _end(lost, "lost"))
+    assert "unsaid_sessions" not in data_of(tmp_path)["guard"]
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [{"client": 2}, {"client": "2"}, [1], "lost", 7, None],
+    ids=["two", "text", "list", "word", "seven", "null"],
+)
+def test_a_recording_of_before_with_a_loss_of_the_client_is_a_reason(tmp_path, lost):
+    make(tmp_path)
+    rewritten(tmp_path, _end(ABSENT))
+    rewritten(tmp_path, _end(lost, "lost"))
+    assert data_of(tmp_path)["guard"]["unsaid_sessions"] == 1
 
 
 @pytest.mark.parametrize("missed_value", ["3", -1, None, True, 2.5, 10**12, [3]])
@@ -307,3 +322,39 @@ def test_a_loss_without_a_word_beside_a_message_told_by_its_word_is_said(tmp_pat
     _message_without_room(tmp_path, 1)
     found = data_of(tmp_path)["guard"]
     assert found["lost"]["confirmed"] == 1 and found["unsaid_sessions"] == 1
+
+
+# What the report reads in the index
+
+
+def _stored(tmp_path, value):
+    """The sessions of an index in which the `guard_unsaid` of a guarded session is `value`."""
+    import sqlite3
+
+    from test_report_guard import loose
+
+    path = loose(tmp_path / "index.db", sessions=[("s_1", 1)])
+    connection = sqlite3.connect(path)
+    connection.execute("UPDATE sessions SET guard_unsaid = ?, ended = ?", (value, "2026-03-01"))
+    connection.commit()
+    connection.close()
+    from test_report_guard import of
+
+    return of(path)[0]["guard"]
+
+
+@pytest.mark.parametrize(
+    "value", ["x", 2.5, None, 3, b"1"], ids=["text", "float", "null", "3", "blob"]
+)
+def test_a_stored_number_that_is_not_an_integer_or_is_above_zero_is_a_reason(tmp_path, value):
+    assert _stored(tmp_path, value)["unsaid_sessions"] == 1
+
+
+def test_a_stored_zero_is_no_reason(tmp_path):
+    assert "unsaid_sessions" not in _stored(tmp_path, 0)
+
+
+def test_a_session_whose_closing_line_has_no_readable_reason_is_still_closed(tmp_path):
+    make(tmp_path)
+    rewritten(tmp_path, _end("zq-not-a-reason", "reason"))
+    assert "open_sessions" not in data_of(tmp_path)["guard"]

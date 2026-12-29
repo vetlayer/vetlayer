@@ -82,18 +82,20 @@ def test_nothing_of_the_request_is_in_the_file(sync):
     assert sorted(found) == ["from", "guard", "kind", "reason", "seq", "session", "t"]
 
 
-def test_a_stop_counts_the_request_as_missed_and_the_next_recording_says_it_is_not_complete(sync):
+def test_a_stop_counts_the_request_as_missed_and_the_next_recording_tells_its_word(sync):
     at = sync()
     opened(at)
     at.trail._stop_recording("budget_spent")
     at.refuse = {"request"}
-    at.decide(call(7), "confirmed", **OPEN)
+    at.decide(call(7), "confirmed", accepted=True, **OPEN)
     at.refuse = set()
     at.trail._stop.retry = 0.0
     at.ask(message(8), answer(8), **OPEN)
     files = at.close()
-    assert lost(files) == []
-    assert [end.get("guard_unwritten") for end in ends(files)] == [None, 1]
+    # Its word is kept, and told by the recording that starts again; nothing is marked.
+    assert lost(files) == [("confirmed", None)]
+    assert [end.get("guard_unwritten") for end in ends(files)] == [None, None]
+    assert [e["missed"] for e in files[1] if e.get("what") == "recording_started_again"] == [1]
 
 
 # Every way to lose one: the queue
@@ -217,7 +219,7 @@ def test_a_flood_of_lost_calls_uses_a_fixed_room_and_the_recording_says_it_is_no
     at.refuse = {"request"}
     count = LOST_WORD_ROOM + 300
     for number in range(count):
-        at.decide(call(number), "confirmed", **OPEN)
+        at.decide(call(number), "confirmed", accepted=True, **OPEN)
         assert len(at.trail._words) <= LOST_WORD_ROOM
     files = at.close()
     assert len(lost(files)) == LOST_WORD_ROOM

@@ -80,3 +80,21 @@ def test_nothing_of_a_lost_call_is_in_a_file(tmp_path, full):
         assert canary.encode() not in raw
     for number in (70, 71, 72):
         assert b'"id":%d' % number not in raw
+
+
+def test_a_confirmed_call_of_a_caller_new_to_its_recording_is_told_when_the_queue_is_full(
+    tmp_path, full
+):
+    """The queue takes nothing, the call is confirmed, runs, and its caller names a session that
+    the server accepts: the call is in no file, and its word is told once."""
+    from http_guard_support import SESSION
+
+    with rig(tmp_path, trail={"jobs": 2, "finish": 20}) as shop:
+        token = shop.hold(call(number=10))
+        shop.hold(call(number=12))
+        shop.hold(call(number=13))
+        shop.send(with_token(call(number=11), token), SESSION)
+        assert len(shop.shop.ran) == 1
+        full.set()
+    assert words(tmp_path).count("confirmed") == 1
+    assert make_report(tmp_path).data["guard"]["lost"]["confirmed"] == 1

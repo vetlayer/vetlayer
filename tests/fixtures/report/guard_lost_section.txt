@@ -12,7 +12,8 @@
 
   A call that the guard decided about, and whose message could not be recorded, is told by its
   word alone: it is counted here, and as <lost>, which is no tool, in the tables. A confirmed one
-  is among the calls passed on.
+  is among the calls passed on. A line told by its word alone counts as one call, also when it was
+  a batch or no call at all.
 
   Calls whose message was lost, told by their word: 7 (held 3, confirmed 3, refused 1)
 
@@ -40,9 +41,8 @@
 
   Held calls never confirmed: 3 of 4
 
-  A lost confirmed call has no arguments on record, so it can be the confirmation of a held call.
-  In the sessions that have one, at most 3 of the held calls above may have been confirmed by a
-  call whose message was lost.
+  A held call counted as never confirmed may have been confirmed by a call whose message was lost:
+  such a call has no arguments on record, so it cannot be matched with it.
 
   Tool           Never confirmed  Held
   delete_ticket                3     4

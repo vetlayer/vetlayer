@@ -86,7 +86,7 @@ def test_the_lost_confirmed_call_is_among_the_calls_passed_on(tmp_path, stall):
     session = run_session(tmp_path, stall)
     data = make_report(session.directory).data
     assert data["totals"]["tool_calls"] == 1
-    assert data["guard"]["never_confirmed"]["maybe_confirmed"] == 1
+    assert data["guard"]["never_confirmed"]["lost_may_confirm"] is True
 
 
 def test_a_clean_guarded_session_over_stdio_has_no_word_of_lost_calls(tmp_path):
