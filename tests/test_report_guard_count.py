@@ -480,6 +480,22 @@ def test_calls_the_guard_passed_on_and_not_recorded_are_named_in_each_form(
     assert PAIRING[unrecorded] in text
 
 
+def test_the_sentence_on_calls_not_recorded_follows_the_table_of_writes(tmp_path):
+    """A call to a write tool the guard did not decide, recorded as a request, so the table of
+    such calls prints; and a call the guard passed on that the recording does not show."""
+    session = guarded(tmp_path, 1)
+    ask(session, "post_tickets", {"subject": "bell"})
+    session.close(guard_passed_on=2)
+    data = data_of(tmp_path)
+    assert data["guard"]["writes_not_guarded"]["guard_on"] == [{"tool": "post_tickets", "calls": 1}]
+    assert data["guard"]["guard_count"]["not_recorded"] == 1
+    nine = render_text(data).split("\n9. ", 1)[1]
+    parts = [flat(part) for part in nine.split("\n\n")]
+    place = parts.index(flat(SENTENCES["guard_writes_on"]))
+    assert parts[place + 1] == "Tool Calls post_tickets 1"
+    assert parts[place + 2] == WRITES[1]
+
+
 MAY_HAVE_MORE = "A session without the guard's count (section 9) may have more."
 
 
