@@ -188,8 +188,11 @@ class Place:
         shop_of_the_page.mkdir(parents=True)
         shutil.copy(ROOT / "examples" / "bikeshop" / "server.py", shop_of_the_page)
         self.ports = dict(zip((SERVER_PORT, LAYER_PORT), two_free_ports(), strict=True))
+        # Without the settings of uv that this machine has: it can warn about one of them on stderr,
+        # before the line of the layer.
+        ours = {name: value for name, value in os.environ.items() if not name.startswith("UV_")}
         self.env = {
-            **os.environ,
+            **ours,
             "UV_PROJECT": str(ROOT),
             "UV_PROJECT_ENVIRONMENT": sys.prefix,
             "UV_NO_SYNC": "1",
@@ -543,11 +546,15 @@ def test_who_counts_as_one_caller():
 def test_a_client_without_a_place_for_its_recording(tmp_path, capfd):
     limits = http_trail.TrailLimits()
     files = http.files_needed(http.Limits()) - http.FEW_RECORDINGS + limits.recordings
+    room = 8 * MIB
+    assert http.recordings_at_once(http.Limits(), None, room) == limits.recordings
+    assert http.recordings_at_once(http.Limits(), None, room - MIB) < limits.recordings
     says(
         f"More than {limits.recordings:,} recordings at once.",
-        f"(Under {files:,} open files: fewer, at least {http.FEW_RECORDINGS}.)",
-        f"When all are open and none idle for {limits.spare:.0f} seconds, a new client is not "
-        "recorded and the layer says so. The guard goes on. A later recording counts only that "
+        f"(Under {files:,} open files or `max_total_mb = {room // MIB}`: fewer, at least "
+        f"{http.FEW_RECORDINGS}.)",
+        f"When all are open and none idle for {limits.spare:.0f} seconds, a new client goes "
+        "unrecorded, and the layer says so. The guard goes on. A later recording counts only that "
         "client's held, confirmed and refused calls, as `<lost>` without the tool.",
     )
     with rig(tmp_path, trail={"recordings": 1}) as shop_behind:

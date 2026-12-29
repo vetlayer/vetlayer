@@ -1130,7 +1130,8 @@ class Trail:
                 if group is None and not self._abandoned and self._stop is None:
                     if len(self._groups) > 1:
                         self._close(next(iter(self._groups.values())))
-                    group = self._open(SHARED, ending=True)
+                    if not self._abandoned:  # the time can end in that closing
+                        group = self._open(SHARED, ending=True)
                 if group is not None:
                     for key in list(self._untold_words):
                         for word, cause in self._untold_words.pop(key):

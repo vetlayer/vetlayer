@@ -197,7 +197,7 @@ Let the load balancer reach the server again (point 1), point it there, then sto
 
 - **More than one instance.** Run one. Tokens are in the memory of the instance that made them, so another one refuses them. An update that runs old and new side by side counts too.
 - **Deleting recordings.** They grow, and VetLayer deletes none, so plan how long you keep them. A file whose last line is a `session_end` can be removed at any time. Recording stops when `sessions` reaches 10 GiB (`max_total_mb` under `[record]`) or the disk has less than 512 MiB free.
-- **More than 1,000 recordings at once.** Each session, or caller without one, has its own. (Under 6,100 open files: fewer, at least 100.) When all are open and none idle for 60 seconds, a new client is not recorded and the layer says so. The guard goes on. A later recording counts only that client's held, confirmed and refused calls, as `<lost>` without the tool.
+- **More than 1,000 recordings at once.** Each session, or caller without one, has its own. (Under 6,100 open files or `max_total_mb = 8`: fewer, at least 100.) When all are open and none idle for 60 seconds, a new client goes unrecorded, and the layer says so. The guard goes on. A later recording counts only that client's held, confirmed and refused calls, as `<lost>` without the tool.
 - **Stopping all writes when recording stops.** Requests go on, guarded calls too. With `require_recording = true` under `[guard]`, guarded calls that cannot be recorded are refused.
 - **A limit on memory.** 500 POSTs at once with 4 MiB each took about 3 GB in a test.
 - **More requests at once.** It takes 500 POSTs and 2,000 other requests, such as open streams. One more gets a 503 with `Retry-After`, and the server does not see it.

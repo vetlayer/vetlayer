@@ -81,6 +81,15 @@ def test_what_is_owed_is_told_when_the_time_ends_among_the_closing(
     assert sum(ends(files)) == 4 and max(ends(files)) == 1
 
 
+def test_no_file_is_opened_when_the_time_ends_at_the_first_closing(tmp_path, monkeypatch, closes):
+    at = Sync(tmp_path, monkeypatch, recordings=MANY)
+    open_many(at)
+    owe(at)
+    closes.append(lambda: setattr(at.trail, "_abandoned", True))
+    files = at.close()
+    assert len(files) == MANY and sum(ends(files)) == 1
+
+
 @pytest.mark.parametrize("shared", ["no", "first", "last"])
 def test_every_recording_is_closed_once_and_the_word_is_told_once(tmp_path, monkeypatch, shared):
     at = Sync(tmp_path, monkeypatch, recordings=MANY + (shared != "no"))
