@@ -51,7 +51,7 @@ class FakeRecorder:
         finally:
             self.inside = False
 
-    def lost(self, side) -> None:
+    def lost(self, side, count=1) -> None:
         self._enter()
         self.messages.append((side, "LOST"))
         self.inside = False

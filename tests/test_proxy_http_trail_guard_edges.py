@@ -507,5 +507,5 @@ def test_the_docstrings_say_what_the_fixes_made_true():
         assert sentence in text, sentence
     assert "whatever the allowlist names" not in text
     said = " ".join(report.__doc__.split())
-    assert "Over HTTP it can have more: each confirmed call whose connection" in said
+    assert "Over HTTP a session can have more: each confirmed call whose connection" in said
     assert "held in one session and confirmed in another" in said
