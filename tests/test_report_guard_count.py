@@ -638,16 +638,42 @@ COUNT_SENTENCE = (
     "guard passed on, the calls it neither held nor refused, which is what the counts above count "
     "as passed on. A call the guard passed on that the recording does not show as passed on was "
     "recorded on a line that is not a request for a tool call, was lost with no word of the "
-    "guard, or is on a line the index left out."
+    "guard or with a word that could not be written, or is on a line the index left out."
+)
+UNRECORDED_SENTENCE = (
+    "Sections 2 to 7 are about the calls recorded as requests. A call passed on that is not "
+    "among them, because its line was written as another kind of event, was lost with no word of "
+    "the guard or with a word that could not be written, or was left out by the index, has no "
+    "tool and no arguments in what the report reads, and is not counted there."
 )
 
 
 def test_the_count_sentence_names_a_call_lost_with_no_word_as_a_cause_of_a_difference(tmp_path):
-    """A call lost with its word is a row of `<lost>`, recorded as passed on: only one lost with
-    no word can make the guard's count differ from the recording's."""
+    """A call lost with a word that was written is a row of `<lost>`, recorded as passed on: of
+    the lost calls, only one lost with no word or with a word that could not be written can make
+    the guard's count differ from the recording's."""
     assert SENTENCES["guard_count"] == COUNT_SENTENCE
     difference_sessions(tmp_path)
     assert COUNT_SENTENCE in flat(render_text(data_of(tmp_path)))
+
+
+def test_a_call_whose_word_could_not_be_written_is_named_as_a_cause_of_a_difference(tmp_path):
+    """The recorder lost a call the guard passed on and could not write its word: the session
+    says that its counts are not complete, it lost nothing with no word, and the guard's count
+    has the call. Both sentences that give the causes of the difference name this one."""
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.guard_incomplete(1)
+    session.close(guard_passed_on=2)
+    data = data_of(tmp_path)
+    found = data["guard"]
+    assert "unsaid_sessions" not in found and found["incomplete_sessions"] == 1
+    assert found["guard_count"]["not_recorded"] == 1
+    assert SENTENCES["outside_scope_unrecorded"] == UNRECORDED_SENTENCE
+    text = render_text(data)
+    totals = flat(text[: text.index("2. Tools\n")])
+    assert UNRECORDED_SENTENCE in totals
+    assert COUNT_SENTENCE in flat(section(text))
 
 
 def test_a_difference_is_stated_with_both_counts(tmp_path):

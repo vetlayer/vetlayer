@@ -14,9 +14,9 @@ VetLayer report
   Last session start: <time>
 
   Sections 2 to 7 are about the calls recorded as requests. A call passed on that is not among
-  them, because its line was written as another kind of event, was lost with no word of the guard,
-  or was left out by the index, has no tool and no arguments in what the report reads, and is not
-  counted there.
+  them, because its line was written as another kind of event, was lost with no word of the guard
+  or with a word that could not be written, or was left out by the index, has no tool and no
+  arguments in what the report reads, and is not counted there.
 
 2. Tools
   This section counts the calls recorded as requests. 2 calls passed on (section 1) are not among
@@ -121,8 +121,8 @@ VetLayer report
   When a session recorded with the guard on ends, the proxy writes how many tool calls its guard
   passed on, the calls it neither held nor refused, which is what the counts above count as passed
   on. A call the guard passed on that the recording does not show as passed on was recorded on a
-  line that is not a request for a tool call, was lost with no word of the guard, or is on a line
-  the index left out.
+  line that is not a request for a tool call, was lost with no word of the guard or with a word
+  that could not be written, or is on a line the index left out.
 
   A held call counts as never confirmed when no later call in the same session, of the same tool
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument
