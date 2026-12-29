@@ -68,6 +68,12 @@ EXPECTED = {
     + "this address is not loopback: who can reach this port can reach the server behind it.",
     "allow_host_unused": PREFIX
     + "--allow-host does nothing here: the Host header is only checked on a loopback address.",
+    "few_files": PREFIX + "this process may open only {0} files, too few for all the requests it "
+    "takes at once; when they run out, requests fail. Raise the hard limit of open files "
+    "(ulimit -Hn).",
+    "in_flight_full": PREFIX
+    + "too many requests are running at once; more of them get a 503 until "
+    "some have ended. This is said at most once an hour.",
     "connection": PREFIX + "a connection failed inside the relay; later ones are not reported.",
     "internal": PREFIX + "the relay stopped because of an internal error.",
 }

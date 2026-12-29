@@ -31,6 +31,14 @@ is not an MCP server, and without a guard no message changes what it relays.
   length it was not given.
 - An answer that the server gives before it has read a large body, such as a 401 right after the
   head, can be lost: the client then gets a 502, or waits as long as the server does not read.
+- At most 500 POSTs and 2,000 other requests are in flight, counted apart: from the head of a
+  request to the end of its answer, or until the client has gone and the exchange with the server
+  is closed. One that the layer answers itself counts too, unless it is refused for its `Host` or
+  its origin. One more than that gets a 503 before its body is read: the server gets nothing of
+  it, the guard decides nothing, and a confirmation token in it is not spent. Slow and idle
+  connections are the work of what stands in front of the layer: a client that never ends its
+  body keeps its place, and connections are not counted. When this process may open too few
+  files for that many requests, a sentence says so at start.
 - On a loopback address `Host` must be `localhost`, `127.0.0.1`, `[::1]`, the listen address as
   it was given or a name given with `--allow-host`, with any port or none. That is looked at
   before anything else, for every path. It is against a web page whose own name was made to point
@@ -58,10 +66,12 @@ import asyncio
 import contextlib
 import ipaddress
 import logging
+import math
 import re
 import signal
 import socket
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -87,7 +97,16 @@ from vetlayer.proxy.http_guard import (
     _values,
     names_a_message,
 )
-from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
+from vetlayer.proxy.http_trail import (
+    FREE_AGAIN,
+    MIN_FREE,
+    NO_KEEP,
+    RETRY,
+    Form,
+    Trail,
+    TrailLimits,
+    Unrecorded,
+)
 from vetlayer.proxy.stdio import _stderr_waits, say
 from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
@@ -107,6 +126,7 @@ __all__ = [
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
 OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
+SPARE_FILES = 100  # for what this process opens beside the requests and the recordings
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
 MAX_REFUSAL = MIB  # of the server's 401, 403 or 404 to the guard's question
@@ -138,6 +158,12 @@ DIAGNOSTICS: Final = {
     + "this address is not loopback: who can reach this port can reach the server behind it.",
     "allow_host_unused": _PREFIX
     + "--allow-host does nothing here: the Host header is only checked on a loopback address.",
+    "few_files": _PREFIX
+    + "this process may open only {0} files, too few for all the requests it takes at once; when "
+    "they run out, requests fail. Raise the hard limit of open files (ulimit -Hn).",
+    "in_flight_full": _PREFIX
+    + "too many requests are running at once; more of them get a 503 until some have ended. This "
+    "is said at most once an hour.",
     "connection": _PREFIX + "a connection failed inside the relay; later ones are not reported.",
     # The first two are those of the stdio proxy.
     "recording_off": _PREFIX + "recording is off: the session directory cannot be used.",
@@ -175,6 +201,7 @@ ANSWERS: Final = {
     405: b"VetLayer does not relay this method.\n",
     413: b"VetLayer does not relay a body of this size.\n",
     502: b"VetLayer got no answer from the server.\n",
+    503: b"VetLayer has too many requests at once to take this one now.\n",
     504: b"VetLayer got no answer from the server in time.\n",
 }
 
@@ -239,13 +266,17 @@ class StartRefused(Exception):
 
 @dataclass(frozen=True)
 class Limits:
-    """Bounds of the relay: bytes for the body of a request, seconds for the others."""
+    """Bounds of the relay: bytes for the body of a request, counts for the requests in flight,
+    seconds for the others."""
 
     body: int = 4 * MIB
+    posts: int = 500  # in flight at once
+    others: int = 2000  # requests of any other method in flight at once: most are open streams
     connect: float = 5.0  # to reach the server
     first_byte: float = 300.0  # from the start of the exchange to the server's status line
     shutdown: int = 2  # what an open stream gets after a signal
     discard: float = 2.0  # to read on after an answer that did not wait for the body
+    quiet: float = 3600.0  # before `in_flight_full` is said again
 
 
 @dataclass(frozen=True)
@@ -376,6 +407,8 @@ def _own_headers(status: int, close: bool, body: bytes | None = None) -> Headers
     headers = [(b"content-type", b"text/plain"), (b"content-length", b"%d" % length)]
     if status == 405:
         headers.append((b"allow", ", ".join(_METHODS).encode()))
+    if status == 503:
+        headers.append((b"retry-after", b"5"))
     return headers + ([_CLOSE] if close else [])
 
 
@@ -432,6 +465,27 @@ def _form(headers: Headers) -> Form | None:
     return forms.get(media.pop()) if len(media) == 1 else None
 
 
+class _Room:
+    """The places of the requests of one kind that are in flight. All of it runs in the event
+    loop, so nothing comes between a look and a step."""
+
+    def __init__(self, most: int) -> None:
+        self.most = most
+        self.taken: set[object] = set()
+
+    def take(self) -> object | None:
+        """A place, or None when all are taken."""
+        if len(self.taken) >= self.most:
+            return None
+        place = object()
+        self.taken.add(place)
+        return place
+
+    def give_back(self, place: object | None) -> None:
+        """A place that was given back is no longer there, so a second time does nothing."""
+        self.taken.discard(place)
+
+
 class _Relay:
     """The application the web server runs for each request; it gives header names in small
     letters, and the path before any decoding in `scope["raw_path"]`."""
@@ -443,26 +497,69 @@ class _Relay:
         self.trail = trail
         self.guard = guard
         self.limits = settings.limits
+        self.posts = _Room(self.limits.posts)
+        self.others = _Room(self.limits.others)
+        self._told = -math.inf  # when `in_flight_full` was said
         # Made once, because it reads the certificates; without TLS it is not used.
         self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
             return
+        refused = self._refusal(scope)
+        room = self.posts if scope["method"] == "POST" else self.others
+        place = None
+        if refused is None or refused.status != 403:
+            place = room.take()
+            if place is None:
+                refused = _Refused(503)
+                self._say_full()
+
+        async def sending(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                # The answer has ended, and the exchange with the server before it. The client's
+                # next request can already be here, so this place is not kept for the clean-up.
+                room.give_back(place)
+
+        try:
+            await self._run(scope, receive, sending, refused)
+        finally:
+            room.give_back(place)
+
+    def _refusal(self, scope: Any) -> _Refused | None:
+        """What the head of a request is refused for, if it is."""
+        try:
+            self._check(scope)
+            if _length(scope["headers"]) > self.limits.body:
+                raise _Refused(413)
+        except _Refused as refused:
+            return refused
+        return None
+
+    def _say_full(self) -> None:
+        now = time.monotonic()
+        if now - self._told >= self.limits.quiet and _say("in_flight_full"):
+            self._told = now
+
+    async def _run(self, scope: Any, receive: Any, send: Any, refused: _Refused | None) -> None:
+        """Answer a request that is refused, or relay it. When this ends, nothing of the request
+        is left: no exchange with the server and no answer to the client."""
         headers = scope["headers"]
         # The end of a body in chunks is a place where readers disagree, on line ends and on
         # trailers: nothing is read behind one.
         in_chunks = bool(_values(headers, b"transfer-encoding"))
         # A client that waits for a 100 has sent no body, and `receive` would ask for it.
         waits = any(b"100-continue" in value.lower() for value in _values(headers, b"expect"))
-        try:
-            self._check(scope, in_chunks)
-            if _length(headers) > self.limits.body:
-                raise _Refused(413)
+        body = None
+        if refused is None:
             waits = False
-            body = await self._read_body(receive)
-        except _Refused as refused:
-            close = refused.status in (400, 413) or in_chunks or _length(headers) > 0
+            try:
+                body = await self._read_body(receive)
+            except _Refused as too_long:
+                refused = too_long
+        if refused is not None:
+            close = refused.status in (400, 413, 503) or in_chunks or _length(headers) > 0
             discard = partial(_discard, receive, self.limits.discard)
             rest = discard if close and not waits else None
             await _answer(send, refused.status, body=refused.body, close=close, rest=rest)
@@ -478,8 +575,9 @@ class _Relay:
 
     # What is relayed
 
-    def _check(self, scope: Any, in_chunks: bool) -> None:
+    def _check(self, scope: Any) -> None:
         headers = scope["headers"]
+        in_chunks = bool(_values(headers, b"transfer-encoding"))
         on_loopback = self.settings.address.is_loopback
         if on_loopback and not all(map(self._is_ours, _values(headers, b"host"))):
             raise _Refused(403, HOST_REFUSED)
@@ -914,9 +1012,17 @@ class HttpProxy:
             _say("connection")
 
 
-def raise_the_file_limit() -> None:
+def files_needed(limits: Limits) -> int:
+    """The open files of all the requests that can be in flight, with two connections each, and
+    of what runs beside them. A connection without a request is not among them."""
+    return 2 * (limits.posts + limits.others) + TrailLimits().recordings + SPARE_FILES
+
+
+def raise_the_file_limit() -> int | None:
     """Allow this process more open files, as far as the system lets it: many shells give 256,
-    and each connection takes one, or two while it runs a request, and each recording one."""
+    and each connection takes one, or two while it runs a request, and each recording one.
+    Returns how many it may open now, or None when there is no limit or nobody can tell."""
+    soft = None
     try:
         import resource  # not on every system the package is imported on
 
@@ -924,8 +1030,10 @@ def raise_the_file_limit() -> None:
         most = OPEN_FILES if hard == resource.RLIM_INFINITY else min(hard, OPEN_FILES)
         if soft != resource.RLIM_INFINITY and soft < most:
             resource.setrlimit(resource.RLIMIT_NOFILE, (most, hard))
+            soft = most
+        return None if soft == resource.RLIM_INFINITY else soft
     except Exception:
-        pass
+        return soft
 
 
 def relay_http(
@@ -951,7 +1059,7 @@ def relay_http(
     except Exception:
         _say("internal")
         return 1
-    raise_the_file_limit()
+    files = raise_the_file_limit()
     trail = Trail(
         directory,
         say=_say,
@@ -975,6 +1083,8 @@ def relay_http(
             _say("not_loopback")
             if settings.hosts:
                 _say("allow_host_unused")
+        if files is not None and files < files_needed(settings.limits):
+            _say("few_files", files)
         proxy.run()
     except StartRefused:
         raise

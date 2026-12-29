@@ -273,9 +273,9 @@ def test_the_listen_address_is_accepted_as_it_was_written(listen, written, other
         "query_string": b"",
         "http_version": "1.1",
     }
-    relay._check(scope | {"headers": [(b"host", written.encode() + b":80")]}, False)
+    relay._check(scope | {"headers": [(b"host", written.encode() + b":80")]})
     with pytest.raises(http._Refused) as refused:
-        relay._check(scope | {"headers": [(b"host", other.encode())]}, False)
+        relay._check(scope | {"headers": [(b"host", other.encode())]})
     assert refused.value.status == 403
 
 
