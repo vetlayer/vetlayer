@@ -1143,9 +1143,10 @@ def playbook_test(
     tool is ever called. A tool in the list that the server lacks is critical; a server tool
     named in a code span of the text and missing from the list is a warning. With --dir, prints
     how many recorded sessions called the listed tools in the listed order, other calls allowed
-    between; none doing so is not a failure. Exits 1 when a finding is critical (with --fail-on
-    warning, also a warning), 2 when the file, the server or the recording directory cannot be
-    used or the recording directory has no recorded session, otherwise 0.
+    between; none doing so is not a failure. When the folder holds more session files than the
+    index reads, one line on stderr gives both counts. Exits 1 when a finding is critical (with
+    --fail-on warning, also a warning), 2 when the file, the server or the recording directory
+    cannot be used or the recording directory has no recorded session, otherwise 0.
     """
     if ctx.args:
         raise typer.BadParameter(
@@ -1169,6 +1170,8 @@ def playbook_test(
         except ReportError as exc:
             _say_files_of_no_session(exc)
             raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
+        if sessions.files > sessions.files_read:
+            typer.echo(over_cap_line(sessions.files, sessions.files_read), err=True)
         if sessions.files_left_out:
             typer.echo(files_left_out_line(sessions.files_left_out, sessions.files_read), err=True)
         if sessions.skipped:
