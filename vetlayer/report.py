@@ -84,7 +84,13 @@ from vetlayer.index import (
     passed_on,
     reindex,
 )
-from vetlayer.record import GUARD_CAUSES, GUARD_WORDS, UNLISTED, is_plain_identity
+from vetlayer.record import (
+    GUARD_CAUSES,
+    GUARD_WORDS,
+    MAX_GUARD_PASSED_ON,
+    UNLISTED,
+    is_plain_identity,
+)
 
 __all__ = [
     "LOCKED",
@@ -347,7 +353,7 @@ def _guard_count_row(row: tuple[Any, ...]) -> tuple[str, int | None, int, int] |
     session, count, held, confirmed = row
     if (
         isinstance(session, str)
-        and (count is None or _plain_count(count))
+        and (count is None or type(count) is int and 0 <= count <= MAX_GUARD_PASSED_ON)
         and _plain_count(held)
         and _plain_count(confirmed)
     ):

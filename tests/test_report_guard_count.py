@@ -22,6 +22,7 @@ from test_report_guard import HELD, TOKEN, ask, guarded
 from test_report_hostile import LOOSE
 
 from vetlayer.index import MAX_COUNT, SCHEMA_VERSION, open_index, reindex
+from vetlayer.record import MAX_GUARD_PASSED_ON
 from vetlayer.report import SENTENCES, Source, build_data, make_report, render_text
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "report"
@@ -187,12 +188,18 @@ def section_of(make, directory: Path) -> str:
 # Failure paths first: what a hostile index or recording cannot make the report say.
 
 
-@pytest.mark.parametrize("value", ["3", -1, 2.5, MAX_COUNT + 1, b"\x01"])
+@pytest.mark.parametrize("value", ["3", -1, 2.5, MAX_GUARD_PASSED_ON + 1, MAX_COUNT + 1, b"\x01"])
 def test_a_count_of_the_guard_that_cannot_be_used_leaves_the_row_out(tmp_path, value):
     data, skipped = of(loose(tmp_path / "index.db", [("s1", 1, value, 0, 0)]))
     assert skipped == 1
     assert "guard_count" not in data["guard"]
     assert "count of calls passed on" not in render_text(data)
+
+
+def test_the_largest_count_of_the_guard_is_used(tmp_path):
+    data, skipped = of(loose(tmp_path / "index.db", [("s1", 1, MAX_GUARD_PASSED_ON, 0, 0)]))
+    assert skipped == 0
+    assert data["guard"]["guard_count"]["passed_on_by_guard"] == MAX_GUARD_PASSED_ON
 
 
 @pytest.mark.parametrize("column", [1, 2])

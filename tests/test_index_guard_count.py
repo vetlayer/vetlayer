@@ -72,7 +72,7 @@ def ended_with(value: object):
 
 
 @pytest.mark.parametrize(
-    "value", ["3", -1, True, False, 3.0, None, [3], {"n": 3}, 2**53 + 1, 2**64, "", 1e300]
+    "value", ["3", -1, True, False, 3.0, None, [3], {"n": 3}, 2**53, 2**53 + 1, 2**64, "", 1e300]
 )
 def test_a_count_that_is_not_a_count_is_stored_as_unknown_and_the_line_still_counts(
     tmp_path, value

@@ -51,16 +51,15 @@ Tables (a `NULL` is an unknown):
   writes for a session of a proxy whose guard is on, else 0. `tool_lists` is the number of
   accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
   size marker names no tool and is not counted.
-  `guard_passed_on` is the `session_end` event's `guard_passed_on`, the number of `tools/call`
-  lines the guard of its proxy passed on, when the session is one with `guard` 1 and the value
-  is an integer from 0 to MAX_COUNT (not a boolean); else NULL, as it is for a session with no
+  `guard_passed_on` is the `session_end` event's `guard_passed_on`, the number of `tools/call` lines
+  the guard of its proxy passed on, when the session is one with `guard` 1 and the value is an
+  integer from 0 to MAX_GUARD_PASSED_ON (not a boolean); else NULL, as it is for a session with no
   `session_end` and for one whose proxy did not write the count. `held_outside_calls` and
   `confirmed_outside_calls` count the accepted `other` events of the client, in a session with
-  `guard` 1, that carry `held` or `confirmed`: calls the guard held or confirmed that the
-  recorder could not write as a request (the guard holds and confirms `tools/call` lines
-  alone, so such a word on a request of another method, a notification or an answer is not
-  counted, nor is one on an event of another side). They are no rows of `calls`, so their tool
-  is not known.
+  `guard` 1, that carry `held` or `confirmed`: calls the guard held or confirmed that the recorder
+  could not write as a request (the guard holds and confirms `tools/call` lines alone, so such a
+  word on a request of another method, a notification or an answer is not counted, nor is one on an
+  event of another side). They are no rows of `calls`, so their tool is not known.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
@@ -159,6 +158,7 @@ from vetlayer.record import (
     GUARD_WORDS,
     MAX_ERROR_CODE,
     MAX_ERROR_TEXT,
+    MAX_GUARD_PASSED_ON,
     MAX_KEPT_STRING,
     MAX_NAME,
     MAX_TOOLS,
@@ -574,7 +574,9 @@ class _Session:
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
             if self.guard:
-                self.guard_passed_on = _count(event.get("guard_passed_on"))
+                self.guard_passed_on = _count(
+                    event.get("guard_passed_on"), high=MAX_GUARD_PASSED_ON
+                )
         return kind != "session_start"
 
     def _request(self, event: dict[str, Any], moment: str | None) -> bool:
