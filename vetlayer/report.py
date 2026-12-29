@@ -16,24 +16,25 @@ outside every window and inside the report without one. Section 6 goes by sessio
 is listed when a session in scope has a `session_tools` row for it, and is never called when no
 call in scope names it.
 
-The guard. A call the proxy's guard held or refused was not passed on to the server. Sections 1
-to 5 and 7 count the calls that were passed on: the rows of `calls` whose `guard` is NULL or
+The guard. A call the proxy's guard held or refused was not passed on to the server. Sections 1 to
+5 and 7 count the calls that were passed on: the rows of `calls` whose `guard` is NULL or
 `confirmed`. A call is recorded before it is written to the server, so one whose write failed
-counts as passed on. Over stdio a session with the guard on has at most one: its lines are
-written one by one, no batch with a call is passed on, and nothing is forwarded after a failed
-write. Over HTTP it can have more: each confirmed call whose connection to the server failed. A
-held or refused call is counted in a line of its own in the totals and in the section "The
-guard", so that a held call does not read as a tool error, nor a held call and the call that
-confirms it as a repeated call. A call that was held in one session and confirmed in another, by
-the same caller, counts in its own session as one that was never confirmed. Section 6 takes a
-tool for called when any call names it, held and refused ones included, and section 8 counts
-the proxy's own answers among the responses. When a session in scope ran with the guard on, the
-sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report
-has no word of it but the one sentence of section 9.
-That section also names the tools of the guard list that no recorded tool list of their session
-names, over the sessions that hold a recorded tool list; a session without one shows nothing
-about them and is only counted. A guarded tool that no tool list names can still have calls: the
-recorder writes its name on them, so its row in "The guard" counts them, and it stays in that list.
+counts as passed on. Over stdio a session with the guard on has at most one: its lines are written
+one by one, no batch with a call is passed on, and nothing is forwarded after a failed write. Over
+HTTP it can have more: each confirmed call whose connection to the server failed. A held or
+refused call is counted in a line of its own in the totals and in the section "The guard", so that
+a held call does not read as a tool error, nor a held call and the call that confirms it as a
+repeated call. A call that was held in one session and confirmed in another, by the same caller,
+counts in its own session as one that was never confirmed. A confirmed call that was lost, for it
+did not fit in a recording and is told only as `lost`, is not among the confirmed calls the report
+counts. Section 6 takes a tool for called when any call names it, held and refused ones included,
+and section 8 counts the proxy's own answers among the responses. When a session in scope ran with
+the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without
+one the report has no word of it but the one sentence of section 9. That section also names the
+tools of the guard list that no recorded tool list of their session names, over the sessions that
+hold a recorded tool list; a session without one shows nothing about them and is only counted. A
+guarded tool that no tool list names can still have calls: the recorder writes its name on them, so
+its row in "The guard" counts them, and it stays in that list.
 """
 
 import heapq
@@ -1219,6 +1220,10 @@ SENTENCES = {
         "calls passed on count confirmed calls and leave held and refused ones out."
     ),
     "guard_none": "No session in scope was recorded with the guard on.",
+    "guard_lost": (
+        "A call that was lost before it could be recorded is not counted, here or above. So a "
+        "confirmed call can have been passed on and be missing from these counts."
+    ),
     "guard_tools_empty": "No request for a tool call was held, confirmed or refused.",
     "guard_causes": "Refused calls by cause, most frequent first.",
     "guard_outside": (
@@ -1543,6 +1548,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
         f"  Calls held: {found['held']}",
         f"  Calls confirmed: {found['confirmed']}",
         f"  Calls refused: {found['refused']}",
+        "",
+        *_paragraph(SENTENCES["guard_lost"]),
         "",
     ]
     if found["tools"]:

@@ -403,6 +403,20 @@ def test_the_counts_per_tool_and_in_total(shop):
     ]
 
 
+def test_the_section_says_that_a_lost_call_is_not_counted(tmp_path):
+    """Two calls were confirmed and passed on, and the second did not fit in the recording."""
+    session = guarded(tmp_path, 1)
+    ask(session, "delete_ticket", {"ticket_id": 1}, "confirmed")
+    session.recorder.lost("client")
+    session.close()
+    text = render_text(data_of(tmp_path))
+    assert "  Calls confirmed: 1\n" in text
+    section = flat(text[text.index("9. The guard") :])
+    counts, sentence = "Calls refused: 0", SENTENCES["guard_lost"]
+    assert "lost" in sentence and "not counted" in sentence and "confirmed" in sentence
+    assert f"{counts} {sentence}" in section, "it does not stand beside the counts"
+
+
 def test_refusals_are_counted_by_cause_most_frequent_first_then_by_name(shop):
     found = data_of(shop)["guard"]
     assert found["refused_by_cause"] == [

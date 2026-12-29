@@ -6,16 +6,19 @@ confirmation, unused and not expired. When the layer cannot tell, it does not fo
 
 The relay asks `HttpGuard.decide` about every POST before anything goes to the server, and gets a
 `Forward`, the exact bytes and headers to send, or a `Reply`, the answer to give. After a confirmed
-call the client's own bytes are not used any more. A fault anywhere here is a `Reply` too. A
-request without a body does not come here, so it does not depend on this module.
+call the client's own bytes are not used any more. A fault anywhere here is a `Reply` too. A request
+of another method, which has no body, is not decided here: of this module it needs only
+`names_a_message`. A POST with an empty body is, and is refused as no message.
 
 **Reading.** The body is read once, by `parse_message`, and what is decided is what was read. So a
 request is refused when a server could read another message in it: a `Content-Encoding`, a
 `Content-Type` that is not plain JSON in UTF-8, a header that repeats a part of the body and says
-something else, a header name that is another one when `_` is read as `-`, a body that is no message
+something else, a header name that is one of those the layer looks at (`_COMPARED`, `Mcp-Param-`)
+once `_` is read as `-`, a body that is no message
 of JSON-RPC and no list of them, a key that changes the object it is in for some servers
-(`vetlayer.guard.changes_objects`), a line of the body that could be a message of its own, a query
-or a cookie with a name of a message in it.
+(`vetlayer.guard.changes_objects`), a line of the body that could be a message of its own for a
+server that ends a line at LF, at CR, at CR LF or at each of them, a query or a cookie with a name
+of a message in it.
 
 What is assumed: the server reads the body as one JSON message in UTF-8, or as a list of them, and
 takes the method from `method` and the tool from `name` in `params`. A server that does otherwise
@@ -32,6 +35,11 @@ in; whatever else it says, the call is refused and nothing is kept. With `allow_
 callers are one: each can confirm what another was asked, and one that has many calls held pushes
 out the proposals of the others. A 404 goes to the client when the call is in a session, so that it
 starts a new one.
+
+A client whose token was refreshed is another caller, and what it was asked before is unknown then.
+There is room for `GuardLimits.callers` callers with open proposals. On a server that accepts any
+`Authorization`, one client can fill it with values it makes up; a new caller is then refused until
+proposals expire, and the callers that are known go on.
 
 A message that is no guarded call goes to the caller's `Guard` when there is one, because presenting
 a token spends it. Else it goes to one that is made for this message alone and forgotten, so that
@@ -56,7 +64,8 @@ client that writes its state anywhere else, such as inside `_meta`, sends it to 
 and it is not spent; it opens nothing for anybody but that caller. What the server had asked for
 itself, its own `requestState` and `inputResponses`, is shown and bound by the guard, kept here
 while the call is held, and put back. All that is kept has one bound for all callers together, and a
-call over it is refused. The room is given back when the form ends, which it does with its proposal.
+call over it is refused. The room is given back when the form ends, which it does with its proposal;
+for one that expired, when room is next asked for.
 
 A refused request spends the tokens and states of its caller that it carries, but for a body that
 nobody read, one with too many values or names, and a request that names two callers.
@@ -69,7 +78,8 @@ are held all the same. Two things are learned from it, for every caller: a guard
 parameter like the token's own is refused from then on, and which `Mcp-Param-` headers a guarded
 tool has. A guarded call may have only headers the tool declares, with the value of the argument.
 When its list was not seen here, it may have none: a client of the SDK then lists the tools again
-and repeats the call.
+and repeats the call. The layer adds such a header itself in one case: the guard has put the
+idempotency argument into a confirmed call, and the tool's schema wants that argument in a header.
 
 **What the recording is told.** A `Forward` or a `Reply` has a `Verdict`: the word, `held`,
 `confirmed` or `refused`, and the cause of a refusal. The causes are those of the guard. The layer's
@@ -439,52 +449,77 @@ def _reads_as(name: str, folds: frozenset[str]) -> bool:
     return fold_shown(name) in folds or not _known(name)
 
 
-_LINE_WITH_JSON = re.compile(r"(?:\A|[\r\n])[ \t]*([\[{][^\r\n]*)")
 _METHOD_FOLDED = frozenset({fold_shown("method")})
+_PARTS_OF_A_MESSAGE = frozenset(map(fold_shown, ("jsonrpc", "method", "params")))
+_WHITE = " \t\r\n"  # what JSON takes for white space
+
+# What a server may end a line at. One that knows only one of them reads the others as white space
+# inside a line, so a body has other lines for each kind of server. One that knows LF and CR both
+# has no line of its own here: what it reads begins after one of the two and has neither in it, so
+# the first value of a line that begins there for one of the first two is the same.
+_LINE_ENDS = ("\n", "\r", "\r\n")
 
 
 def _has_a_message_on_a_line(body: bytes, most: int) -> bool:
     """A server behind a bridge that writes the body to a process reads line by line. Whether it
-    could take one line for a message: the line begins with an object or a list, and there is a
-    key like `method` in it. What follows on the line does not count, since many parsers stop
-    after the first value. Comparing takes time, so more than `most` characters outside ASCII in
-    different names count as such a key."""
-    text = body.decode().strip(" \t\r\n")
-    if "\n" not in text and "\r" not in text:
-        return False
-    here: list[str] = []
-    decoder = json.JSONDecoder(object_pairs_hook=lambda items: here.extend(k for k, _ in items))
+    could take one line for a message, whatever it ends a line at: the first value on the line is
+    an object or a list, or a text that holds one, and there is a key like `method` in it. What
+    follows on the line does not count, since many parsers stop after the first value.
+
+    A key outside printable ASCII is in no message, so beside a key like another part of a message
+    it counts too; alone it is a name like any other. Comparing takes time, so more than `most`
+    characters outside ASCII in different names count as such a key."""
+    text = body.decode().strip(_WHITE)
     names: set[str] = set()
-    for line in _LINE_WITH_JSON.finditer(text):
-        here.clear()
-        try:
-            decoder.raw_decode(line[1])
-        except ValueError:
-            continue  # it goes on in the next line
-        except RecursionError:
-            return True
-        names.update(here)
-    return sum(len(name) for name in names if not name.isascii()) > most or any(
-        _reads_as(name, _METHOD_FOLDED) for name in names
+    beside: set[str] = set()  # those in an object with a key that is in no message
+
+    objects: list[list[str]] = []  # the keys of each object on the line in hand
+    decoder = json.JSONDecoder(
+        object_pairs_hook=lambda items: objects.append([name for name, _ in items])
     )
-
-
-_PARTS_OF_A_MESSAGE = frozenset(map(fold_shown, ("jsonrpc", "method", "params")))
+    seen: set[str] = set()
+    for ends in _LINE_ENDS:
+        lines = text.split(ends)
+        # With one line, it is the whole body, which the guard reads itself.
+        stack: list[Any] = lines if len(lines) > 1 else []
+        while stack:
+            item = stack.pop()
+            if type(item) is list:
+                stack.extend(item)
+                continue
+            line = item.strip(_WHITE) if type(item) is str else ""
+            if line[:1] not in ("{", "[", '"') or line in seen:
+                continue
+            seen.add(line)
+            objects.clear()
+            try:
+                stack.append(decoder.raw_decode(line)[0])
+            except ValueError:
+                continue  # it goes on in the next line
+            except RecursionError:
+                return True
+            for keys in objects:
+                names.update(keys)
+                if not all(name.isascii() and name.isprintable() for name in keys):
+                    beside.update(keys)
+    return sum(len(name) for name in names if not name.isascii()) > most or any(
+        _reads_as(name, _PARTS_OF_A_MESSAGE if name in beside else _METHOD_FOLDED) for name in names
+    )
 
 
 def names_a_message(query: bytes, headers: Headers) -> bool:
     """A name in the query or in the cookies is a part of a message, or one through which a
     JavaScript server writes to its objects. Nobody reads them for the guard, and a server that
     merges them with the body would run another message. The parsers split a name at brackets,
-    some at dots, and most drop a bracket in front, so its first part that is not empty counts."""
+    some at dots, and most drop a bracket in front, so its first part that is not empty counts.
+    White space around a part is dropped: each cookie but the first has some in front."""
     given = re.split(rb"[&;]", query)
     for cookies in _values(headers, b"cookie"):
         given += cookies.split(b";")
     for pair in given:
         name = unquote_to_bytes(pair.partition(b"=")[0].replace(b"+", b" "))
-        parts = [
-            part for part in re.split(r"[\[\].]+", name.decode(errors="replace")) if part.strip()
-        ]
+        split = map(str.strip, re.split(r"[\[\].]+", name.decode(errors="replace")))
+        parts = [part for part in split if part]
         if (
             (parts and _reads_as(parts[0], _PARTS_OF_A_MESSAGE))
             or "__proto__" in parts
@@ -586,7 +621,9 @@ _MARK = b"\xef\xbb\xbf"  # a byte order mark, which can stand before the first l
 
 def _with_event(stream: bytes, number: int, data: bytes) -> bytes:
     """An event stream with the data of its `number`th event, as `EventParser` counts them,
-    replaced. `data` is one line, and all other lines stay as they are."""
+    replaced. `data` is one line, and all other lines stay as they are. Of the lines after the first
+    that the old data was on, an empty comment is left: without it a CR before and an LF after
+    would be one line end, and the event would not end where it did."""
     parser, count = EventParser(len(stream)), 0
     event: list[tuple[int, int]] = []  # where the lines of the event in hand begin and end
     for line in _LINE.finditer(stream):
@@ -609,6 +646,8 @@ def _with_event(stream: bytes, number: int, data: bytes) -> bytes:
         elif not written:
             made.append(mark + b"data: " + data + line[len(mark) + len(text) :])
             written = True
+        else:
+            made.append(b":" + line[len(text) :])
     return b"".join([*made, stream[event[-1][1] :]])
 
 

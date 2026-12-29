@@ -7,7 +7,7 @@ before which."""
 import json
 
 import pytest
-from http_trail_support import NOTICE, Sync, answer, event, message, told
+from http_trail_support import NOTICE, Sync, answer, event, failure, message, told
 
 from vetlayer.proxy.http_trail import TrailLimits
 from vetlayer.record import Recorder
@@ -336,3 +336,167 @@ def test_the_text_says_where_a_kept_call_stands_and_which_requests_open_a_record
     ):
         assert sentence in text, sentence
     assert TrailLimits().held == 4 * 16 * 1024 * 1024
+
+
+# N1: a stream that goes on in a new file brings its caller there
+
+
+def _a_stream_that_fills_files(at, **who):
+    stream = at.begin(message(1, "ping"), **who)
+    stream.answered(200, "events")
+    for _ in range(14):
+        stream.part(event(NOTICE))
+        at.settle()
+    stream.part(event(answer(1)))
+    stream.ended(whole=True)
+    at.settle()
+
+
+@pytest.mark.parametrize("guard", [True, False])
+def test_a_stream_that_goes_on_in_a_new_file_makes_its_caller_one_of_that_file(
+    tmp_path, monkeypatch, guard
+):
+    at = Sync(tmp_path, monkeypatch, guard=guard, options={"max_file_bytes": 1500})
+    _a_stream_that_fills_files(at, **OPEN)
+    (group,) = at.trail._groups.values()
+    assert list(group.callers) == [at.key("caller", "a")]
+    at.ask(message(2), status=500, form=None, **OPEN)  # a caller of the session, not accepted now
+    at.ask(message(3), status=404, form=None, **OPEN)
+    assert not at.trail._groups
+    files = at.close()
+    assert {2, 3} <= {e["id"] for events in files for e in events if e["kind"] == "request"}
+
+
+def test_without_a_guard_a_session_whose_files_fill_up_is_recorded_as_before_the_guard(
+    tmp_path, monkeypatch
+):
+    """The files of `http/guard`, for a script in which the files fill up with what the server
+    says: the fixed expected output."""
+    at = Sync(tmp_path, monkeypatch, guard=False, options={"max_file_bytes": 1500})
+    _a_stream_that_fills_files(at, **OPEN)
+    at.ask(message(2), failure(2, -1), status=500, **OPEN)
+    at.ask(message(3), answer(3), session="s-1", caller="b")
+    at.ask(message(4), status=404, form=None, **OPEN)
+    at.ask(message(5), answer(5), session="s-1", caller="a")
+    files = at.close()
+    shown = [[(e["kind"], e.get("from"), e.get("id")) for e in events[1:]] for events in files]
+    note = ("notification", "server", None)
+    cut = [("truncated", None, None), ("session_end", None, None)]
+    assert shown[0][:1] == [("request", "client", 1)]
+    assert shown[2][-4:] == [("response", "server", 1), ("request", "client", 2)] + cut
+    assert shown[3] == [
+        ("request", "client", 3),
+        ("response", "server", 3),
+        ("request", "client", 5),
+        ("response", "server", 5),
+        ("session_end", None, None),
+    ]
+    assert note in shown[1] and len(files) == 4
+
+
+# N2: the recording that a kept call needs after its session ended
+
+
+def _two_late_calls(at):
+    first, second = (kept(at, number, session="s-2", caller="a") for number in (2, 3))
+    at.ask(b"", method="DELETE", session="s-2", caller="b")
+    return first, second
+
+
+def _open_for(at):
+    return {key: len(group.callers) for key, group in at.trail._groups.items()}
+
+
+def test_a_recording_for_late_calls_stays_open_until_the_last_of_them_ends(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    first, second = _two_late_calls(at)
+    for exchange in (first, second):
+        exchange.answered(200, "json")
+    first.part(answer(2))
+    first.ended(whole=True)
+    assert len(at.trail._groups) == 1  # the other call is still to come
+    second.part(answer(3))
+    second.ended(whole=True)
+    assert not at.trail._groups and not at.trail._left
+    files = at.close()
+    assert requests(files) == [(2, "confirmed"), (3, "confirmed")]
+    assert not [e for events in files for e in events if e.get("reason") == "lost"]
+
+
+def test_a_recording_that_someone_uses_meanwhile_is_not_closed_by_a_late_call(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch)
+    late = kept(at, 2, session="s-2", caller="a")
+    at.ask(b"", method="DELETE", session="s-2", caller="b")
+    late.answered(200, "events")
+    at.ask(message(10), answer(10), session="s-2", caller="b")  # the session id is used again
+    late.part(event(answer(2)))
+    late.ended(whole=True)
+    (group,) = at.trail._groups.values()
+    assert list(group.callers) == [at.key("caller", "b")]
+    at.decide(call(12), "held", accepted=False, answer=HELD, session="s-2", caller="b")
+    files = at.close()
+    assert (12, "held") in requests(files)
+
+
+def test_a_late_call_that_found_no_place_does_not_close_a_recording_that_another_opened(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch, recordings=1)
+    late = kept(at, 2, session="s-2", caller="a")
+    at.ask(b"", method="DELETE", session="s-2", caller="b")
+    at.ask(message(1), answer(1), session="s-7", caller="q")  # takes the only place
+    late.answered(200, "events")  # no recording can be opened for it
+    at.mono.value += 61
+    at.ask(message(10), answer(10), session="s-2", caller="b")
+    late.ended(whole=False)
+    assert list(_open_for(at).values()) == [1]  # the recording of b is open
+    at.decide(call(12), "held", accepted=False, answer=HELD, session="s-2", caller="b")
+    assert (12, "held") in requests(at.close())
+
+
+def test_a_late_call_that_found_no_place_does_not_keep_the_recording_of_the_next_open(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch, recordings=1)
+    first, second = _two_late_calls(at)
+    at.ask(message(1), answer(1), session="s-7", caller="q")  # takes the only place
+    first.answered(200, "json")  # no recording can be opened for it
+    first.ended(whole=False)
+    at.settle()
+    at.mono.value += 61  # now the place can be had
+    second.answered(200, "json")
+    second.part(answer(3))
+    assert list(_open_for(at).values()) == [0]
+    second.ended(whole=True)
+    assert not at.trail._groups and at.trail.failures == 0
+    assert (3, "confirmed") in requests(at.close())
+
+
+def test_a_caller_who_comes_back_between_two_late_calls_keeps_the_recording(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    first, second = _two_late_calls(at)
+    first.answered(200, "json")
+    first.part(answer(2))
+    first.ended(whole=True)
+    at.ask(message(10), answer(10), session="s-2", caller="b")  # a caller comes back
+    second.answered(200, "json")
+    second.part(answer(3))
+    second.ended(whole=True)
+    (group,) = at.trail._groups.values()
+    assert list(group.callers) == [at.key("caller", "b")]
+    files = at.close()
+    assert [(i, g) for i, g in requests(files)] == [(2, "confirmed"), (10, None), (3, "confirmed")]
+
+
+def test_the_text_says_what_a_withdrawn_caller_can_do_and_that_a_lost_call_is_not_counted():
+    from vetlayer import report
+    from vetlayer.proxy import http_trail
+
+    text = " ".join(http_trail.__doc__.split())
+    assert "A caller whose access was withdrawn" in text and "It runs nothing by it" in text
+    assert "A confirmed call that was lost" in text and "is not among the confirmed calls" in text
+    said = " ".join(report.__doc__.split())
+    assert "A confirmed call that was lost" in said
+    assert "is not among the confirmed calls the report counts" in said
