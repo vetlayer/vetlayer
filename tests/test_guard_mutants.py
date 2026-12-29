@@ -91,12 +91,11 @@ TABLE: dict[str, Row] = {
             ("a line over the cap", "oversize"),
             ("a line over the cap", "guarded-unproven"),
         ),
-        also_off=("message",),
+        also_off=("message", "version"),
     ),
     "unsafe_keys": Row((("a key that changes objects in a request", "changes-objects"),)),
     "message": Row(
         (
-            ("a call in a JSON string", "not-a-message"),
             ("a call under a method in a list", "not-a-message"),
             ("a batch that is empty or holds a number", "not-a-message"),
         )
@@ -363,10 +362,12 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
 NO_SEED_CATCHES = (PassesNamesThatFoldToNothing,)
 
 
-# A check that `_check_message_keys` backs up for a key at the top of a message that does not
-# belong to its kind, and not for its other lines: these scenarios are caught only when both
-# are off.
+# A check that a later one backs up on some of its lines and not on the others: these scenarios
+# are caught only when both are off. `_check_message_keys` backs up a key at the top of a message
+# that does not belong to its kind, and `_check_version` a value at the top that is not a dict
+# or a list, such as a JSON string, since it has no `jsonrpc`.
 TOGETHER: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("message", "version"): (("a call in a JSON string", "not-a-message"),),
     ("unsafe_keys", "message_keys"): (
         ("a call under __proto__ of an answer", "changes-objects"),
         ("a call under constructor.prototype of a notification", "changes-objects"),
@@ -522,31 +523,35 @@ def _without_these(names: tuple[str, ...]) -> type[Guard]:
 
 
 @pytest.mark.parametrize("names", TOGETHER, ids="+".join)
-def test_a_scenario_a_check_shares_with_the_message_keys_check_is_caught_with_both_off(names):
-    first, _ = names
+def test_a_scenario_a_check_shares_with_a_later_check_is_caught_with_both_off(names):
+    first, later = names
     for scenario, rule in TOGETHER[names]:
         assert scenario_problems(scenario, Guard) == []
         assert rule in rules(scenario_problems(scenario, _without_these(names))), scenario
         assert rule not in rules(scenario_problems(scenario, _without_these((first,)))), scenario
-        alone = rules(scenario_problems(scenario, _without_these(("message_keys",))))
+        alone = rules(scenario_problems(scenario, _without_these((later,))))
         assert rule not in alone, scenario
 
 
 def test_the_check_that_backs_up_the_ambiguous_line_check_drops_its_lines_by_another_cause():
     """`also_off` of `ambiguous_line` states this: with that check alone off, a line no strict
-    reader reads, and a line over the cap, are still dropped, as `not_a_message`."""
-    alone = type("GuardWithout_ambiguous_line_alone", (Guard,), {"_check_ambiguous_line": passes})
-    made = alone(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
+    reader reads, and a line over the cap, are still dropped, as `not_a_message`; with
+    `_check_message` off too, as `jsonrpc_version`."""
     repeated = b'{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/call","params":{}}\n'
-    for data, cap in ((repeated, 65536), (b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', 10)):
-        decision = made.decide_line(data, cap)
-        assert (decision.kind, decision.guard, decision.cause) == (
-            "drop",
-            "refused",
-            "not_a_message",
+    lines = ((repeated, 65536), (b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n', 10))
+    for off, cause in (
+        (("ambiguous_line",), "not_a_message"),
+        (("ambiguous_line", "message"), "jsonrpc_version"),
+    ):
+        methods = {"_check_" + name: passes for name in off}
+        made = type("GuardWithout_" + "_and_".join(off), (Guard,), methods)(
+            GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0
         )
-    assert TABLE["ambiguous_line"].also_off == ("message",)
-    assert repr(made).endswith("dropped=2)")
+        for data, cap in lines:
+            decision = made.decide_line(data, cap)
+            assert (decision.kind, decision.guard, decision.cause) == ("drop", "refused", cause)
+        assert repr(made).endswith("dropped=2)")
+    assert TABLE["ambiguous_line"].also_off == ("message", "version")
 
 
 class _Text(str):
@@ -579,6 +584,8 @@ BACKED_UP = [
     ),
     ("batch", [dict(_CALL, method="ping", Method="tools/call")], "extra_key"),
     ("batch", [{"JSONRPC": "2.0", "id": 1, "method": "ping"}], "jsonrpc_version"),
+    ("message", 5, "jsonrpc_version"),
+    ("message", '{"jsonrpc":"2.0","id":1,"method":"tools/call"}', "jsonrpc_version"),
     ("lookalike_method", dict(_CALL, method=_Text("tools/call")), "not_a_message"),
     ("lookalike_method", dict(_CALL, method=object()), "not_a_message"),
     ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "Method": "tools/call"}, "not_a_message"),

@@ -39,7 +39,8 @@ exactly a str; and of what `_check_lookalike_message_key` and `_check_unsafe_key
 dict with no `method` that is not an answer. `_check_version` refuses, as `jsonrpc_version`, a
 message whose `jsonrpc` is not exactly "2.0": so, of what `_check_lookalike_message_key` and
 `_check_batch` refuse, a look-alike of `jsonrpc` at the top of a message without `jsonrpc`, and
-of what `_check_unsafe_keys` refuses, a key that changes objects inside the value of `jsonrpc`.
+of what `_check_unsafe_keys` refuses, a key that changes objects inside the value of `jsonrpc`;
+and of what `_check_message` refuses, a value at the top that is neither a dict nor a list.
 `_check_message_keys` refuses, as `extra_key`, a message with a key at its top that does not
 belong to its kind: so, with `_check_message`, all that `_check_lookalike_message_key` refuses;
 of what `_check_unsafe_keys`, `_check_fold_cap` and `_check_plain` refuse, a key at the top of a
@@ -1665,6 +1666,8 @@ class Guard:
         if type(message) is not dict:
             if not self._check_message(message):
                 return self._refuse("not_a_message", message)
+            if not self._check_version(message):
+                return self._refuse("jsonrpc_version", message)
             return _FORWARD
         presented = self._spend_presented(message)
         if not self._check_unsafe_keys(message):
