@@ -11,7 +11,7 @@ from proxy_support import wait_until
 from recording import BIKESHOP_TOOLS, Clock, Mono
 
 from vetlayer.proxy import http_trail
-from vetlayer.record import Allowlist
+from vetlayer.record import Allowlist, Recorder
 
 
 def recordings(directory: Path) -> list[list[dict[str, Any]]]:
@@ -34,6 +34,13 @@ def said(events: list[dict[str, Any]]) -> list[tuple]:
     keys = ("from", "method", "id", "tool", "unpaired", "reason")
     inner = [event for event in events if event["kind"] not in ("session_start", "session_end")]
     return [(event["kind"], *(event[key] for key in keys if key in event)) for event in inner]
+
+
+def told(events: list[dict]) -> list[tuple]:
+    """What each event between the start and the end says of who sent it, and of what the guard
+    decided about it."""
+    inner = [e for e in events if e["kind"] not in ("session_start", "session_end", "guard")]
+    return [(e["kind"], e.get("from"), e.get("guard"), e.get("cause")) for e in inner]
 
 
 def message(number: Any = 1, method: str = "ping", **params: Any) -> bytes:
@@ -114,13 +121,34 @@ class Desk:
     def key(self, kind: str, *values: str) -> bytes | None:
         return self.trail.key(kind.encode(), [value.encode() for value in values])
 
-    def begin(self, body: bytes = b"", *, method: str = "POST", session="", caller=""):
+    def begin(
+        self, body: bytes = b"", *, method: str = "POST", session="", caller="", withheld=False
+    ):
         return self.trail.exchange(
             method,
             body,
             session=self.key("session", session) if session else None,
             caller=self.key("caller", caller) if caller else None,
+            withheld=withheld,
         )
+
+    def decide(
+        self,
+        body: bytes,
+        word: str | None,
+        cause: str | None = None,
+        *,
+        accepted: bool = False,
+        answer: bytes | None = None,
+        **who: str,
+    ) -> None:
+        """One whole exchange of a guarded request: the guard decided, and when the layer answers
+        itself, `answer` is what the client got."""
+        exchange = self.begin(body, withheld=True, **who)
+        exchange.decided(word, cause, accepted=accepted)
+        if answer is not None:
+            exchange.replied(answer)
+        exchange.ended(whole=True)
 
     def ask(
         self,
@@ -152,23 +180,102 @@ class Desk:
         return recordings(self.directory)
 
     def said_nothing(self) -> bool:
+        self.settle()
         self.trail.close()
         return not (self.directory / "sessions").exists()
 
     def said(self) -> list[list[tuple]]:
         """End the trail; what each recording then says."""
+        self.settle()
         self.trail.close()
         return [said(events) for events in self.files()]
 
 
 @contextmanager
 def desk(directory: Path, options: dict[str, Any] | None = None, **limits: Any) -> Iterator[Desk]:
-    """A desk whose trail runs; `disk` has what the disk says from the start."""
+    """A desk whose trail runs; `disk` has what the disk says from the start, and `guard` makes
+    the recordings those of a proxy whose guard is on."""
     disk = limits.pop("disk", {})
+    guard = limits.pop("guard", False)
     made = Desk(directory, http_trail.TrailLimits(**limits), **(options or {}))
     vars(made.disk).update(disk)
+    if guard:
+        made.trail.guarded("confirm_token", frozenset({"delete_ticket", "post_ticket"}))
     made.trail.start()
     try:
         yield made
     finally:
         made.trail.close()
+
+
+class _Memory:
+    """A file that is a list of the bytes written to it."""
+
+    def __init__(self) -> None:
+        self.parts: list[bytes] = []
+
+    def write(self, data) -> int:
+        self.parts.append(bytes(data))
+        return len(data)
+
+    def close(self) -> None:
+        pass
+
+
+class Sync(Desk):
+    """A trail whose worker is the caller: each job is done at once, in the order it was handed
+    over, and the recordings are in memory. There are no threads, no folder and no waiting, so a
+    test says exactly which job comes before which. `paused` keeps the jobs until `go`."""
+
+    def __init__(self, directory: Path, monkeypatch, *, guard: bool = True, **limits: Any) -> None:
+        options = limits.pop("options", None) or {}
+        super().__init__(directory, http_trail.TrailLimits(**limits), **options)
+        self.made: list[Recorder] = []
+        made = self.made
+
+        def open_in_memory(recorder, folder) -> None:
+            recorder._file = _Memory()
+            made.append(recorder)
+
+        monkeypatch.setattr(Recorder, "_open", open_in_memory)
+        if guard:
+            self.trail.guarded("confirm_token", ("delete_ticket", "post_ticket"))
+        self.trail._salt = b"x" * 32
+        self.trail._size = lambda folder: sum(recorder.written for recorder in made)
+        self.queue: list[tuple] = []
+        self.paused = False
+        self.refuse: set[str] = set()  # kinds of job that the queue does not take
+
+        def submit(job: tuple, always: bool) -> bool:
+            if job[0] in self.refuse:
+                return False
+            self.queue.append(job)
+            if not self.paused:
+                self.go()
+            return True
+
+        self.trail.submit = submit
+
+    def go(self) -> None:
+        while self.queue:
+            job = self.queue.pop(0)
+            self.trail._tell_drops()
+            self.trail._do(*job[:-1])
+
+    def settle(self) -> None:
+        self.go()
+
+    def files(self) -> list[list[dict[str, Any]]]:
+        found = []
+        for recorder in self.made:
+            lines = b"".join(recorder._file.parts).splitlines()
+            found.append([json.loads(line) for line in lines if line])
+        return found
+
+    def close(self) -> list[list[dict[str, Any]]]:
+        """Do what waits, close every recording, and say what the files hold."""
+        self.go()
+        for group in list(self.trail._groups.values()):
+            self.trail._close(group)
+        self.trail.close()
+        return self.files()

@@ -87,6 +87,9 @@ VetLayer report
   Calls confirmed: 2
   Calls refused: 3
 
+  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
+  call can have been passed on and be missing from these counts.
+
   Tool           Held  Confirmed  Refused
   delete_ticket     3          2        3
   post_tickets      1          0        0
