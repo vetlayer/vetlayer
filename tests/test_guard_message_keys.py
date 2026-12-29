@@ -453,8 +453,8 @@ def test_every_envelope_the_sdk_writes_has_no_extra_key_and_jsonrpc_2_0(what, en
     decision = make().decide_line(data, 1 << 20)
     assert decision.cause not in ("extra_key", "jsonrpc_version"), what
     # Every request in this table has an int id, and the SDK's `JSONRPCRequest.id` is a strict
-    # int or a str, so no request it writes is refused for its id. A `tools/call` written as a
-    # notification has none, and is refused for that alone.
+    # int or a str, so no request it writes is refused with the cause `call_id`. A `tools/call`
+    # written as a notification has none, and is refused for that alone.
     if what.startswith("notification tools/call"):
         assert (decision.kind, decision.cause) == ("drop", "call_id"), what
     else:
