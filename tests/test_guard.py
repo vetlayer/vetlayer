@@ -236,7 +236,7 @@ def test_the_name_is_spelled_as_the_product_spells_it():
     assert "Vet" + "layer" not in source
 
 
-def test_the_causes_are_the_fixed_fourteen():
+def test_the_causes_are_the_fixed_fifteen():
     assert CAUSES == (
         "expired",
         "used",
@@ -249,6 +249,7 @@ def test_the_causes_are_the_fixed_fourteen():
         "unsafe_key",
         "extra_key",
         "jsonrpc_version",
+        "call_id",
         "cap",
         "token_param_taken",
         "internal",
@@ -256,7 +257,7 @@ def test_the_causes_are_the_fixed_fourteen():
     assert tuple(REFUSALS) == CAUSES
 
 
-def test_the_fourteen_refusals_are_these_sentences():
+def test_the_fifteen_refusals_are_these_sentences():
     assert dict(REFUSALS) == {
         "expired": (
             "Nothing was done. The confirmation token is too old and is now spent. "
@@ -318,6 +319,10 @@ def test_the_fourteen_refusals_are_these_sentences():
         "jsonrpc_version": (
             'Nothing was done. VetLayer passes on only messages that have "jsonrpc": "2.0" at '
             "their top. Send the message again with it."
+        ),
+        "call_id": (
+            "Nothing was done. A tool call needs an id that is a string or a whole number, and "
+            "this one has none. VetLayer does not pass on such a call. Send it again with an id."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -967,9 +972,7 @@ def raw_call(params: object = None, request_id: object = 1, **top: object) -> di
 def test_params_that_are_not_exactly_a_dict_are_unreadable(params):
     made = make()
     assert_refused(made.decide(raw_call(params)), "unreadable")
-    message = raw_call(params)
-    del message["id"]
-    assert_dropped(made.decide(message), "unreadable")
+    assert_dropped(made.decide(raw_call(params, request_id=2**31)), "unreadable")
 
 
 def test_params_that_are_null_are_unreadable():
@@ -1023,7 +1026,7 @@ def test_a_name_that_is_not_exactly_a_string_is_unreadable(name):
     made = make()
     assert_refused(made.decide(raw_call({"name": name, "arguments": {}})), "unreadable")
     assert_dropped(
-        made.decide(raw_call({"name": name, "arguments": {}}, request_id=None)), "unreadable"
+        made.decide(raw_call({"name": name, "arguments": {}}, request_id=2**31)), "unreadable"
     )
 
 
@@ -1081,7 +1084,7 @@ def test_a_name_that_looks_like_a_guarded_one_is_refused(name):
 
 def test_a_name_lookalike_without_a_readable_id_is_dropped():
     made = make()
-    assert_dropped(made.decide(call("DELETE_TICKET", {}, request_id=1.5)), "lookalike")
+    assert_dropped(made.decide(call("DELETE_TICKET", {}, request_id=2**31)), "lookalike")
     assert made.dropped == 1
 
 
@@ -1821,8 +1824,10 @@ def test_an_argument_name_in_the_letters_of_another_alphabet_is_a_different_name
 )
 def test_an_id_of_every_unreadable_kind_gets_no_answer(request_id):
     made = make()
-    assert_dropped(made.decide(call("DELETE_TICKET", {}, request_id=request_id)), "lookalike")
-    assert_dropped(made.decide(raw_call([], request_id=request_id)), "unreadable")
+    lookalike = made.decide(call("DELETE_TICKET", {}, request_id=request_id))
+    assert_dropped(lookalike, id_cause(request_id, "lookalike"))
+    unreadable = made.decide(raw_call([], request_id=request_id))
+    assert_dropped(unreadable, id_cause(request_id, "unreadable"))
     assert made.dropped == 2
 
 
@@ -1843,14 +1848,21 @@ def test_a_call_of_an_unguarded_tool_is_forwarded_and_counted():
     assert made.dropped == 0
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, "", True, [1]])
-def test_an_unguarded_call_needs_no_readable_id(request_id):
+@pytest.mark.parametrize("request_id", ["", " a", -1, 2**31, "x" * 300])
+def test_an_unguarded_call_needs_an_id_that_is_a_str_or_an_int_not_one_pairing_accepts(request_id):
     made = make()
     assert_forwarded(made.decide(call("get_tickets", {}, request_id=request_id)))
+    assert made.forwarded_calls == 1
+
+
+@pytest.mark.parametrize("request_id", [None, 1.5, True, [1]])
+def test_an_unguarded_call_without_an_id_that_is_a_str_or_an_int_is_dropped(request_id):
+    made = make()
+    assert_dropped(made.decide(call("get_tickets", {}, request_id=request_id)), "call_id")
     message = call("get_tickets", {})
     del message["id"]
-    assert_forwarded(made.decide(message))
-    assert made.forwarded_calls == 2
+    assert_dropped(made.decide(message), "call_id")
+    assert made.forwarded_calls == 0
 
 
 def test_an_unguarded_call_with_the_exact_token_parameter_is_forwarded():
@@ -1867,7 +1879,7 @@ def test_at_the_cap_an_unguarded_call_is_refused():
     decision = made.decide(call("get_tickets", request_id=3))
     assert_refused(decision, "cap", 3)
     assert decision.tool is None
-    assert_dropped(made.decide(call("get_tickets", request_id=None)), "cap")
+    assert_dropped(made.decide(call("get_tickets", request_id=2**31)), "cap")
     assert made.forwarded_calls == 2
     assert made.dropped == 1
 
@@ -2017,16 +2029,25 @@ def test_a_held_call_does_not_count_toward_the_cap():
     assert_forwarded(made.decide(call("get_tickets")))
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, True, "", " a", 2**31, [1], {"a": 1}, "x" * 300])
+def id_cause(request_id: object, cause: str) -> str:
+    """The cause of a call with this id that pairing does not accept: `call_id` when the id is
+    not exactly a str or an int, else the cause a later row gives it."""
+    return cause if type(request_id) in (str, int) else "call_id"
+
+
+@pytest.mark.parametrize(
+    "request_id", [None, 1.5, True, "", " a", -1, 2**31, [1], {"a": 1}, "x" * 300]
+)
 def test_a_guarded_call_without_a_readable_id_is_dropped_and_nothing_is_issued(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
     decision = made.decide(call("delete_ticket", {"ticket_id": 7}, request_id=request_id))
-    assert_dropped(decision, "unreadable")
-    assert decision.tool == "delete_ticket"
+    cause = id_cause(request_id, "unreadable")
+    assert_dropped(decision, cause)
+    assert decision.tool == ("delete_ticket" if cause == "unreadable" else None)
     message = call("delete_ticket", {"ticket_id": 7})
     del message["id"]
-    assert_dropped(made.decide(message), "unreadable")
+    assert_dropped(made.decide(message), "call_id")
     assert tokens.made == 0
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=2)"
 
@@ -2436,14 +2457,15 @@ def test_a_token_presented_to_a_tool_marked_taken_is_refused_and_spent():
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, True, "", [1], {"a": 1}, "x" * 300])
+@pytest.mark.parametrize("request_id", [None, 1.5, True, "", -1, [1], {"a": 1}, "x" * 300])
 def test_a_token_presented_without_a_readable_id_is_dropped_and_spent(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
     decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), request_id))
-    assert_dropped(decision, "unreadable")
-    assert decision.tool == "delete_ticket"
+    cause = id_cause(request_id, "unreadable")
+    assert_dropped(decision, cause)
+    assert decision.tool == ("delete_ticket" if cause == "unreadable" else None)
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=1)"
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
 
@@ -2560,9 +2582,14 @@ PRESENTING = {
     "no method": (_without("method"), "drop:not_a_message"),
     "a name in a list": (_named(["delete_ticket"]), "unreadable"),
     "no name": (_without("name", True), "unreadable"),
-    "no readable id": (_with("id", None), "drop:unreadable"),
+    "an id that is null": (_with("id", None), "drop:call_id"),
+    "an id pairing does not accept": (_with("id", 2**31), "drop:unreadable"),
     "no id on an unguarded tool": (
         lambda message: _named("get_tickets")(_without("id")(message)),
+        "drop:call_id",
+    ),
+    "an id pairing does not accept on an unguarded tool": (
+        lambda message: _named("get_tickets")(_with("id", -1)(message)),
         "forward call",
     ),
 }
@@ -2686,7 +2713,7 @@ def test_an_argument_that_looks_like_the_token_parameter_is_refused_on_every_cal
     assert_refused(decision, "lookalike")
     assert decision.tool == (name if name in GUARDED else None)
     assert MARK not in repr(decision.message)
-    assert_dropped(made.decide(call(name, {key: 1}, request_id=None)), "lookalike")
+    assert_dropped(made.decide(call(name, {key: 1}, request_id=-1)), "lookalike")
     assert made.forwarded_calls == 0
 
 
@@ -2842,6 +2869,10 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     del without_token["params"]["arguments"]["confirm_token"]
     assert_nothing_repeated(broken.decide(without_token), "internal")
     seen.add("internal")
+    without_id = made.decide({**marked("delete_ticket", MARKS["token"]), "id": None})
+    assert_dropped(without_id, "call_id")
+    assert not any(mark in repr(without_id) for mark in MARKS.values())
+    seen.add("call_id")
     made.decide(call("get_tickets"))
     check(marked("delete_ticket", MARKS["token"]), "cap")
     check(marked(MARKS["name"], MARKS["token"]), "cap")
@@ -3744,8 +3775,8 @@ def test_a_confirmation_with_a_value_no_parser_produces_is_unreadable(odd, place
 def test_a_guarded_call_with_an_id_no_parser_produces_is_dropped(request_id):
     made = make()
     decision = made.decide(call("delete_ticket", {"ticket_id": 7}, request_id=request_id))
-    assert_dropped(decision, "unreadable")
-    assert decision.tool == "delete_ticket"
+    assert_dropped(decision, "call_id")
+    assert decision.tool is None
 
 
 @pytest.mark.parametrize("switch", range(8))
@@ -3850,8 +3881,9 @@ def test_decide_never_raises_and_never_forwards_what_it_cannot_read(name):
 
 # The answer as a client of each protocol version reads it
 
-# `not_a_message` is never answered: a message with a `method` that is a str is a message.
-ANSWERS = ("held", *(cause for cause in CAUSES if cause != "not_a_message"))
+# `not_a_message` is never answered: a message with a `method` that is a str is a message. Nor
+# is `call_id`: a call refused for its id has no readable id.
+ANSWERS = ("held", *(cause for cause in CAUSES if cause not in ("not_a_message", "call_id")))
 RESULT_KEYS = ["content", "isError", "resultType"]
 
 
@@ -4182,8 +4214,8 @@ LONG_PLACES = {
         "lookalike",
         "held",
     ),
-    "an argument name of a call without an id": (
-        lambda long: call("get_tickets", {long: 1}, request_id=None),
+    "an argument name of a call with an id pairing does not accept": (
+        lambda long: call("get_tickets", {long: 1}, request_id=2**31),
         "drop:lookalike",
         "forward call",
     ),

@@ -94,7 +94,7 @@ PLACES = {
 
 def test_the_cause_stands_after_extra_key_and_has_its_sentence():
     assert CAUSES[CAUSES.index("extra_key") + 1] == "jsonrpc_version"
-    assert CAUSES[CAUSES.index("jsonrpc_version") + 1] == "cap"
+    assert CAUSES[CAUSES.index("jsonrpc_version") + 1] == "call_id"
     assert REFUSALS["jsonrpc_version"] == SENTENCE
     assert tuple(REFUSALS) == CAUSES
 

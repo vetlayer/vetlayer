@@ -6,9 +6,11 @@ import json
 from typing import Any
 
 import pytest
-from http_guard_support import FORMS, encoded, rig, text_of, with_answer, with_token
+from http_guard_support import FORMS, encoded, error_of, rig, text_of, with_answer, with_token
 from http_guard_support import call as http_call
 from test_guard import call, make
+from test_guard_call_id import KINDS as CALL_KINDS
+from test_guard_call_id import PASSED_IDS, REFUSED_IDS, with_id
 from test_guard_clear_lines import (
     ALLOWED,
     CHANGING,
@@ -38,6 +40,13 @@ from vetlayer.proxy.http_guard import SENTENCES
 # A str subclass is no value of JSON, so no body can carry it.
 VERSION_KINDS = [kind for kind in KINDS if kind not in ("a guarded call", "a confirmation")]
 VERSION_VALUES = [value for value in VALUES if value != "a str subclass"]
+# The same for a call refused for its id; and a value no parser makes cannot be in a body.
+CALL_ID_KINDS = [
+    kind
+    for kind in CALL_KINDS
+    if kind not in ("a guarded tool", "a confirmation with a valid token")
+]
+CALL_ID_VALUES = [value for value in REFUSED_IDS if "no parser makes it" not in value]
 REFUSED: dict[str, Any] = {
     **{what: data for what, (data, _) in FIVE.items()},
     **{f"object: {what}": message for what, message in NOT_MESSAGES.items()},
@@ -63,12 +72,21 @@ REFUSED: dict[str, Any] = {
         f"jsonrpc {value}: a batch element": [PING, with_version(PING, VALUES[value])]
         for value in VERSION_VALUES
     },
+    **{
+        f"call id {value}: {kind}": with_id(CALL_KINDS[kind](None), REFUSED_IDS[value])
+        for kind in CALL_ID_KINDS
+        for value in CALL_ID_VALUES
+    },
 }
 PASSED: dict[str, Any] = {
     **MESSAGES,
     **{f"{what}, in params": {**PING, "params": ALLOWED[what]} for what in ALLOWED},
     **{f"{what}, in arguments": call("get_tickets", ALLOWED[what]) for what in ALLOWED},
     "a batch of messages": [PING, *MESSAGES.values()],
+    **{
+        f"call id {value}": with_id(call("get_tickets", {}), PASSED_IDS[value])
+        for value in PASSED_IDS
+    },
 }
 
 
@@ -144,6 +162,38 @@ def test_a_known_callers_guarded_call_without_jsonrpc_2_0_runs_nothing(what):
             yes = with_answer(form_call, shop.ask(form_call))
             sent, again, then = without_version(yes), yes, SENTENCES["state"]
         assert text_of(shop.send(sent)) == REFUSALS["jsonrpc_version"]
+        assert shop.shop.ran == []
+        if again is not None:
+            assert text_of(shop.send(again)) == then
+        assert shop.shop.ran == []
+
+
+def without_id(message: dict) -> dict:
+    return {key: value for key, value in message.items() if key != "id"}
+
+
+@pytest.mark.parametrize("what", ["a guarded call", "a confirmation", "a form's yes"])
+@pytest.mark.parametrize("value", ["absent", None, True, 1.5])
+def test_a_known_callers_guarded_call_without_an_id_of_a_str_or_an_int_runs_nothing(what, value):
+    """The three that the table of calls refused for their id leaves out. Such a call has no id
+    to answer with, so it is a 400 without one. A confirmation, or a form's yes, refused for its
+    id is spent: the same one with an id after it is refused too."""
+
+    def changed(message: dict) -> dict:
+        return without_id(message) if value == "absent" else {**message, "id": value}
+
+    with rig() as shop:
+        shop.hold()
+        if what == "a guarded call":
+            sent, again, then = changed(http_call()), None, None
+        elif what == "a confirmation":
+            confirming = with_token(http_call(), shop.hold())
+            sent, again, then = changed(confirming), confirming, REFUSALS["used"]
+        else:
+            form_call = http_call(_meta=FORMS)
+            yes = with_answer(form_call, shop.ask(form_call))
+            sent, again, then = changed(yes), yes, SENTENCES["state"]
+        assert error_of(shop.send(sent)) == (None, -32600, REFUSALS["call_id"])
         assert shop.shop.ran == []
         if again is not None:
             assert text_of(shop.send(again)) == then
