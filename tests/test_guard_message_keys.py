@@ -463,22 +463,47 @@ def test_a_guarded_call_the_sdk_writes_is_held_and_its_confirmation_confirmed():
     assert decision.line == serialize(call("delete_ticket", dict(ARGS), 2))
 
 
-# Every key is read, of every message
+# Every key is read, of a message of each kind
 
-ALL_SIX = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}, "result": 1, "error": 2}
+FULL = {
+    "a request with its four keys": {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
+    "a result answer with its three": {"jsonrpc": "2.0", "id": 1, "result": {}},
+    "an error answer with its three": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {"code": 1, "message": "no"},
+    },
+}
 
 
-@pytest.mark.parametrize("place", [6, 7, 9])
-def test_a_message_with_all_six_keys_and_one_after_them_is_refused(place):
-    """However many keys come before the last, and when all six of them are there."""
-    keys = list(ALL_SIX.items()) + [(f"k{number}", number) for number in range(place - 6)]
-    message = dict(keys[:place] + [("x", 1)] + keys[place:])
-    assert list(message).index("x") == place
+@pytest.mark.parametrize("what", FULL)
+def test_a_message_with_every_key_of_its_kind_and_one_after_them_is_refused(what):
+    """The key after the last one of its kind is read, alone and in a batch."""
+    message = {**FULL[what], "x": 1}
     made = make()
-    assert_refused_with_an_error(made.decide(message), "extra_key", 1)
+    if "method" in message:
+        assert_refused_with_an_error(made.decide(message), "extra_key", 1)
+    else:
+        assert_dropped(made.decide(message), "extra_key")
     ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
     assert_dropped(made.decide([ping, message]), "extra_key")
     assert_dropped(made.decide([message]), "extra_key")
+
+
+def test_a_method_of_any_type_gives_the_keys_of_a_request_and_the_form_is_refused_first():
+    """`only_message_keys` reads whether `method` is there, not its type, so `{"method": None}`
+    has only keys of a request. It is still no message, and the guard names its form."""
+    assert only_message_keys({"method": None})
+    assert only_message_keys({"jsonrpc": "2.0", "id": 1, "method": None, "params": {}})
+    assert not only_message_keys({"jsonrpc": "2.0", "id": 1, "method": None, "result": {}})
+    made = make()
+    for message in (
+        {"method": None},
+        {"jsonrpc": "2.0", "id": 1, "method": None, "params": {}},
+        {"jsonrpc": "2.0", "id": 1, "method": None, "result": {}},
+    ):
+        assert not is_message(message)
+        assert_dropped(made.decide(message), "not_a_message")
 
 
 def test_an_answer_with_a_null_id_is_held_to_the_keys_of_its_kind():

@@ -394,8 +394,8 @@ What the guard does not do
 - It does not bind or show `_meta`, the id or `jsonrpc`; a confirmation may differ from the held
   call in those. A request has no other key at its top.
 - It does not follow references (`$ref` and `$id`, and the like). A part it does not bind
-  (`_meta`, `jsonrpc`, the id) can hold the target of a reference that the arguments point to,
-  for a server that follows them.
+  (`_meta`, `jsonrpc`) can hold the target of a reference that the arguments point to, for a
+  server that follows them.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
 - It does not know how a server reads numbers. A proposal shows a whole number with the digits the

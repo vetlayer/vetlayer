@@ -15,6 +15,7 @@ import pytest
 from guard_proxy_support import Session, call, config, line, ping, recorded, stub_line
 from test_cli import invoke
 
+from vetlayer import record
 from vetlayer.proxy.stdio import DIAGNOSTICS, GuardCounts
 
 ARGS = {"ticket_id": 7}
@@ -177,3 +178,61 @@ def test_a_batch_with_a_plain_message_first_carries_the_cause_on_that_messages_e
         session.finish()
     assert refused_in_recording(session) == [("request", "extra_key"), ("response", "extra_key")]
     assert_report(session.directory, passed_on=0, held=0, confirmed=0, extra=2)
+
+
+# An answer refused for `params` is a plain `response` event to the recorder, and carries the cause
+
+ANSWERS_WITH_PARAMS = {
+    "a result answer": {"jsonrpc": "2.0", "id": "srv-1", "result": {}, "params": {}},
+    "an error answer": {
+        "jsonrpc": "2.0",
+        "id": "srv-2",
+        "error": {"code": 1, "message": "no"},
+        "params": {},
+    },
+    "a null id": {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": 1, "message": "no"},
+        "params": {},
+    },
+}
+
+
+@pytest.mark.parametrize("name", ANSWERS_WITH_PARAMS)
+def test_an_answer_with_params_is_a_response_event_with_its_cause(tmp_path, capfd, name):
+    with Session(tmp_path, config()) as session:
+        session.works(1)
+        session.dropped(line(ANSWERS_WITH_PARAMS[name]))
+        session.works(2)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(dropped=1)
+    assert capfd.readouterr().err == DROPPED
+    assert [json.loads(text)["id"] for text in session.upstream.splitlines()] == [1, 2]
+    assert refused_in_recording(session) == [("response", "extra_key")]
+    assert_report(session.directory, passed_on=0, held=0, confirmed=0, extra=1)
+
+
+def test_an_answer_with_params_first_in_a_batch_is_a_response_event_with_its_cause(tmp_path, capfd):
+    notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    with Session(tmp_path, config()) as session:
+        session.works(1)
+        session.dropped(line([ANSWERS_WITH_PARAMS["a result answer"], notification]))
+        session.works(2)
+        outcome = session.finish()
+    assert outcome.guard == GuardCounts(dropped=1)
+    assert capfd.readouterr().err == DROPPED
+    assert [json.loads(text)["id"] for text in session.upstream.splitlines()] == [1, 2]
+    assert refused_in_recording(session) == [("response", "extra_key")]
+    assert_report(session.directory, passed_on=0, held=0, confirmed=0, extra=1)
+
+
+def test_the_recorders_description_says_which_event_an_answer_refused_for_params_gets():
+    text = " ".join(record.__doc__.split())
+    assert "since no such line is plain" not in text
+    assert (
+        "and of every single line it refused for a key at its top that does not belong to its "
+        "kind of message (`extra_key`), but for one: an answer whose extra key is `params` is "
+        "plain when the rest of it is, since the recorder reads the six keys and not the kinds, "
+        "and its event is then a `response` event that carries the cause."
+    ) in text

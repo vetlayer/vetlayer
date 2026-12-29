@@ -1258,7 +1258,9 @@ SENTENCES = {
         "calls passed on count confirmed calls and leave held and refused ones out."
     ),
     "guard_none": "No session in scope was recorded with the guard on.",
-    "guard_tools_empty": "No request for a tool call was held, confirmed or refused.",
+    "guard_tools_empty": (
+        "No line recorded as a request for a tool call was held, confirmed or refused."
+    ),
     "guard_causes": "Refused calls by cause, most frequent first.",
     "guard_outside": (
         "Lines of the client that the guard refused and that are not recorded as a request for a "

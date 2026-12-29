@@ -2012,7 +2012,7 @@ def test_a_held_call_does_not_count_toward_the_cap():
     assert_forwarded(made.decide(call("get_tickets")))
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, True, "", " a", 2**31, [1]])
+@pytest.mark.parametrize("request_id", [None, 1.5, True, "", " a", 2**31, [1], {"a": 1}, "x" * 300])
 def test_a_guarded_call_without_a_readable_id_is_dropped_and_nothing_is_issued(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -2431,7 +2431,7 @@ def test_a_token_presented_to_a_tool_marked_taken_is_refused_and_spent():
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, True, "", [1]])
+@pytest.mark.parametrize("request_id", [None, 1.5, True, "", [1], {"a": 1}, "x" * 300])
 def test_a_token_presented_without_a_readable_id_is_dropped_and_spent(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -2441,6 +2441,14 @@ def test_a_token_presented_without_a_readable_id_is_dropped_and_spent(request_id
     assert decision.tool == "delete_ticket"
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=1)"
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+def test_the_id_is_not_named_among_the_parts_that_can_hold_the_target_of_a_reference():
+    """The id of a guarded call or of a confirmation is a short integer or string, or the line is
+    dropped `unreadable`, as the tests of a call and of a token without a readable id show, so
+    it cannot hold a target."""
+    text = " ".join(guard_module.__doc__.split())
+    assert "A part it does not bind (`_meta`, `jsonrpc`) can hold the target of a reference" in text
 
 
 @pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
