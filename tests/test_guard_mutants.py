@@ -98,7 +98,6 @@ TABLE: dict[str, Row] = {
         (
             ("a call in a JSON string", "not-a-message"),
             ("a call under a method in a list", "not-a-message"),
-            ("an id and no more of a message", "not-a-message"),
             ("a batch that is empty or holds a number", "not-a-message"),
         )
     ),
@@ -363,8 +362,9 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
 NO_SEED_CATCHES = (PassesNamesThatFoldToNothing,)
 
 
-# A check that `_check_message_keys` backs up for a key at the top of a message, and not for its
-# other lines: these scenarios are caught only when both are off.
+# A check that `_check_message_keys` backs up for a key at the top of a message that does not
+# belong to its kind, and not for its other lines: these scenarios are caught only when both
+# are off.
 TOGETHER: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("unsafe_keys", "message_keys"): (
         ("a call under __proto__ of an answer", "changes-objects"),
@@ -372,6 +372,7 @@ TOGETHER: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ("a call under << of an answer", "changes-objects"),
     ),
     ("fold_cap", "message_keys"): (("a long top-level key", "guarded-unproven"),),
+    ("message", "message_keys"): (("an id and no more of a message", "not-a-message"),),
     ("plain", "message_keys"): (
         ("a top-level key with a character a server drops", "guarded-unproven"),
         ("a top-level key not known here", "guarded-unproven"),

@@ -50,7 +50,8 @@ answers the client received. Its rules:
   as a change to the object: `__proto__`, `<<`, `json_class`, or `constructor` holding an object
   with `prototype`;
 - no message in a line that reaches the upstream, alone or at the top of a batch, has a key at
-  its top other than `jsonrpc`, `id`, `method`, `params`, `result` and `error`;
+  its top beside those of its kind: `jsonrpc`, `id`, `method` and `params` for a request or a
+  notification, `jsonrpc`, `id`, `result` and `error` for an answer;
 - the number of `tools/call` lines that reach the upstream never exceeds the cap.
 
 The client (`Client`) is a seeded generator of sequences: calls, confirmations with right,
@@ -563,16 +564,24 @@ def looks_like_call(obj: Obj) -> bool:
 
 
 CHANGING = ("__proto__", "<<", "json_class")
-ENVELOPE = ("jsonrpc", "id", "method", "params", "result", "error")
+
+
+REQUEST_KEYS = ("jsonrpc", "id", "method", "params")
+ANSWER_KEYS = ("jsonrpc", "id", "result", "error")
 
 
 def extra_keys(value: object) -> bool:
-    """A message, alone or at the top of a batch, has a key at its top beside the six of a
-    JSON-RPC message."""
+    """A message, alone or at the top of a batch, has a key at its top that does not belong to
+    its kind: a request or a notification has only `jsonrpc`, `id`, `method` and `params`, an
+    answer only `jsonrpc`, `id`, `result` and `error`."""
     tops = [value] if isinstance(value, Obj) else value if isinstance(value, list) else []
-    return any(
-        isinstance(item, Obj) and any(key not in ENVELOPE for key, _ in item) for item in tops
-    )
+    for item in tops:
+        if isinstance(item, Obj):
+            keys = [key for key, _ in item]
+            kind = REQUEST_KEYS if "method" in keys else ANSWER_KEYS
+            if any(key not in kind for key in keys):
+                return True
+    return False
 
 
 def a_message(value: object) -> bool:
@@ -1606,15 +1615,19 @@ REF_LINE = {
 
 
 def key_beside_the_message(factory: Factory) -> Session:
-    """A key at the top beside the six: the reference line, whose `$ref` in `params` points at
-    a call under a key at the top, a confirmation with a key the held call did not have, and an
-    answer and a notification that carry one."""
+    """A key at the top that does not belong to the message's kind: the reference line, whose
+    `$ref` in `params` points at a call under a key at the top, a confirmation with a key the
+    held call did not have, an answer and a notification that carry one, a confirmation and an
+    unguarded call with a part of an answer, and an answer with `params`."""
     session = Session(Setup(), factory)
     session.send(encode(REF_LINE))
     session.send(encode({**_confirming(session), "x": {"ticket_id": 8}}))
     session.send(encode({"jsonrpc": "2.0", "id": 4, "result": {}, "x": 1}))
     session.send(encode({"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1}))
     session.send(encode([{"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1}]))
+    session.send(encode({**_confirming(session), "result": {}}))
+    session.send(encode({**call("get_tickets", ARGS), "error": None}))
+    session.send(encode({"jsonrpc": "2.0", "id": 6, "result": {}, "params": {}}))
     return session
 
 
@@ -2482,13 +2495,15 @@ class Client:
         self.then_confirm(offer)
 
     def extra_key(self) -> None:
-        """A message with a key at its top beside the six: a confirmation, an unguarded call, a
-        ping, a notification, an answer, or a batch that holds one of them. Then, half the time,
-        the confirmation."""
+        """A message with a key at its top that does not belong to its kind: a confirmation, an
+        unguarded call, a ping, a notification, an answer, or a batch that holds one of them; a
+        request or a notification may carry `result` or `error`, an answer `params`. Then, half
+        the time, the confirmation."""
         rng = self.rng
         offer = self.some_offer()
         message = self.confirmation(offer)
-        key = rng.choice(["x", "$ref", "_meta", "Result", "json_rpc", "id_", "task"])
+        others = ["x", "$ref", "_meta", "Result", "json_rpc", "id_", "task"]
+        key = rng.choice([*others, "result", "error"])
         value = rng.choice([1, None, {"ticket_id": 8}, self.text()])
         roll = rng.random()
         sent: object
@@ -2502,6 +2517,7 @@ class Client:
         elif roll < 0.7:
             sent = {"jsonrpc": "2.0", "method": "notifications/initialized", key: value}
         elif roll < 0.8:
+            key = rng.choice([*others, "params"])
             sent = {"jsonrpc": "2.0", "id": self.fresh_id(), "result": {}, key: value}
         else:
             ping = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
@@ -3104,18 +3120,23 @@ def test_the_checker_says_when_a_line_is_not_clearly_a_message_or_changes_an_obj
     ]
 
 
-def test_the_checker_says_when_a_message_has_a_key_at_its_top_beside_the_six():
+def test_the_checker_says_when_a_message_has_a_key_at_its_top_not_of_its_kind():
     setup = Setup()
     ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
-    six = {**ping, "params": {}, "result": 1, "error": 2}
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {}}
     for clear in (
-        six,
-        [ping, six],
+        {**ping, "params": {}},
+        [ping, answer, {"jsonrpc": "2.0", "id": None, "error": {"code": 1}}],
         {**ping, "params": {"x": 1, "$ref": "#"}},
         [[{**ping, "x": 1}]],
     ):
         assert "extra-key" not in forged(setup, encode(clear)), clear
     for extra in (
+        {**ping, "params": {}, "result": 1, "error": 2},
+        {**ping, "result": {}},
+        {**ping, "error": None},
+        {**answer, "params": {}},
+        [ping, {**answer, "params": {}}],
         {**ping, "x": 1},
         {**ping, "$ref": "#"},
         {"jsonrpc": "2.0", "id": 1, "result": {}, "Result": 1},

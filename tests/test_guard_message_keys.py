@@ -1,10 +1,11 @@
-"""With the guard on, a message has no key at its top beside those of a JSON-RPC message.
+"""With the guard on, a message has only the keys of its kind at its top.
 
-No message of the MCP SDK has another key at the top: its four envelope types have exactly the
-fields `jsonrpc`, `id`, `method`, `params`, `result` and `error`. So the guard refuses a message
-with any other key at its top, cause `extra_key`, after the checks of its form, and nothing stands
-at the top of a message beside its own keys. A confirmation can differ from the held call in what
-the token does not bind: `jsonrpc`, the id, `params._meta`, and `result` and `error`.
+A request or a notification has `jsonrpc`, `id`, `method` and `params`; an answer has
+`jsonrpc`, `id`, `result` and `error`. No message of the MCP SDK has another key at the top: its
+request and notification types have the first four fields and its answer types the others. So the
+guard refuses a message with any other key at its top, cause `extra_key`, after the checks of its
+form. A confirmation can differ from the held call in what the token does not bind: `jsonrpc`, the
+id and `params._meta`.
 """
 
 import json
@@ -32,10 +33,12 @@ import vetlayer.guard as guard_module
 from vetlayer.guard import CAUSES, REFUSALS, Guard, is_message, only_message_keys, serialize
 
 SIX = ("jsonrpc", "id", "method", "params", "result", "error")
+REQUEST_KEYS = ("jsonrpc", "id", "method", "params")
+ANSWER_KEYS = ("jsonrpc", "id", "result", "error")
 SENTENCE = (
-    "Nothing was done. This message has a key at its top that is not part of a JSON-RPC "
-    "message. VetLayer passes on only jsonrpc, id, method, params, result and error there. "
-    "Send it without that key."
+    "Nothing was done. This message has a key at its top that does not belong there. VetLayer "
+    "passes on only jsonrpc, id, method and params on a request or a notification, and only "
+    "jsonrpc, id, result and error on an answer. Send it without that key."
 )
 
 
@@ -56,11 +59,29 @@ def test_only_message_keys_is_public_beside_is_message():
     assert {"is_message", "changes_objects", "only_message_keys"} <= set(guard_module.__all__)
 
 
-@pytest.mark.parametrize("count", range(len(SIX) + 1))
-def test_each_of_the_six_keys_alone_and_together_is_no_extra_key(count):
-    for start in range(len(SIX)):
-        keys = [SIX[(start + step) % len(SIX)] for step in range(count)]
-        assert only_message_keys(dict.fromkeys(keys, 1))
+def subsets(keys: tuple[str, ...]) -> list[tuple[str, ...]]:
+    return [
+        tuple(key for number, key in enumerate(keys) if mask >> number & 1)
+        for mask in range(1 << len(keys))
+    ]
+
+
+def test_the_keys_of_a_kind_alone_and_together_are_no_extra_key():
+    for keys in subsets(("jsonrpc", "id", "params")):
+        assert only_message_keys(dict.fromkeys(("method", *keys), 1)), keys
+    for keys in subsets(ANSWER_KEYS):
+        assert only_message_keys(dict.fromkeys(keys, 1)), keys
+
+
+@pytest.mark.parametrize("key", ["result", "error"])
+def test_a_key_of_an_answer_beside_a_method_is_an_extra_key(key):
+    for keys in subsets(("jsonrpc", "id", "params")):
+        assert not only_message_keys(dict.fromkeys(("method", key, *keys), 1)), keys
+
+
+def test_params_without_a_method_is_an_extra_key():
+    for keys in subsets(ANSWER_KEYS):
+        assert not only_message_keys(dict.fromkeys(("params", *keys), 1)), keys
 
 
 @pytest.mark.parametrize(
@@ -79,7 +100,8 @@ def test_only_message_keys_reads_exactly_a_dict_with_exactly_str_keys(value):
 
 
 def test_only_message_keys_reads_the_keys_and_nothing_inside_them():
-    assert only_message_keys({"params": {"x": 1, "$ref": "#"}, "result": {"$id": "1"}})
+    assert only_message_keys({"method": "ping", "params": {"x": 1, "$ref": "#"}})
+    assert only_message_keys({"id": 1, "result": {"$id": "1", "method": "tools/call"}})
 
 
 # Each kind of message
@@ -158,21 +180,107 @@ def test_a_confirmation_may_differ_from_the_held_call_in_jsonrpc_and_id():
     assert_confirmed(made.decide(message), "delete_ticket", expected)
 
 
-def test_a_call_that_also_has_a_result_or_an_error_is_held_as_a_call():
-    """Both keys are among the six; a message with a `method` that is a str is a request."""
-    for extra in ({"result": {}}, {"error": {"code": 1}}, {"result": 1, "error": 2}):
+# A key of the other kind
+
+ANSWER_PARTS = {
+    "result": {"result": {}},
+    "error": {"error": {"code": 1, "message": "no"}},
+    "both": {"result": {}, "error": {"code": 1}},
+    "a null error": {"error": None},
+}
+
+
+@pytest.mark.parametrize("part", ANSWER_PARTS)
+@pytest.mark.parametrize("tool", ["delete_ticket", "get_tickets"])
+def test_a_call_with_a_part_of_an_answer_is_refused_and_not_held_or_forwarded(tool, part):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    decision = made.decide({**call(tool, ARGS, 4), **ANSWER_PARTS[part]})
+    assert_refused(decision, "extra_key", 4)
+    assert tokens.made == 0
+    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
+
+
+@pytest.mark.parametrize("part", ANSWER_PARTS)
+def test_another_request_with_a_part_of_an_answer_is_refused(part):
+    made = make()
+    message = {"jsonrpc": "2.0", "id": 5, "method": "ping", **ANSWER_PARTS[part]}
+    assert_refused_with_an_error(made.decide(message), "extra_key", 5)
+
+
+@pytest.mark.parametrize("part", ANSWER_PARTS)
+def test_a_notification_with_a_part_of_an_answer_is_dropped(part):
+    made = make()
+    message = {"jsonrpc": "2.0", "method": "notifications/initialized", **ANSWER_PARTS[part]}
+    assert_dropped(made.decide(message), "extra_key")
+    assert made.dropped == 1
+
+
+@pytest.mark.parametrize("answer", [{"result": {}}, {"error": {"code": 1, "message": "no"}}])
+def test_an_answer_with_params_is_dropped(answer):
+    made = make()
+    message = {"jsonrpc": "2.0", "id": 3, **answer, "params": {}}
+    assert_dropped(made.decide(message), "extra_key")
+    assert_dropped(made.decide({**message, "id": None}), "extra_key")
+
+
+OTHER_KIND = {
+    "a call with a result": {**call("get_tickets", {}, 4), "result": {}},
+    "a call with a null error": {**call("get_tickets", {}, 4), "error": None},
+    "a ping with an error": {"jsonrpc": "2.0", "id": 5, "method": "ping", "error": {"code": 1}},
+    "a notification with a result": {
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized",
+        "result": {},
+    },
+    "an answer with params": {"jsonrpc": "2.0", "id": 3, "result": {}, "params": {}},
+}
+
+
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+@pytest.mark.parametrize("what", OTHER_KIND)
+def test_a_batch_with_an_element_of_the_other_kind_is_dropped(what, place):
+    ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
+    answer = {"jsonrpc": "2.0", "id": 8, "result": {}}
+    element = OTHER_KIND[what]
+    batch = {
+        "first": [element, ping, answer],
+        "middle": [ping, element, answer],
+        "last": [ping, answer, element],
+    }[place]
+    made = make()
+    expected = "unreadable" if element.get("method") == "tools/call" else "extra_key"
+    assert_dropped(made.decide_line(as_line(batch), 65536), expected)
+
+
+def test_a_confirmation_with_a_result_is_refused_and_spends_its_proposal():
+    """As for any extra key: the spending step runs first, so the token is spent and a later
+    confirmation of the same call reads `used`."""
+    for part in ANSWER_PARTS.values():
         tokens = Tokens()
         made = make(tokens=tokens)
-        decision = made.decide({**call("delete_ticket", ARGS, 4), **extra})
-        assert (decision.kind, decision.guard, decision.tool) == ("answer", "held", "delete_ticket")
-        assert tokens.made == 1
+        hold(made, "delete_ticket", ARGS, request_id=1)
+        message = {**confirming("delete_ticket", ARGS, tokens.token(0), 2), **part}
+        assert_refused(made.decide(message), "extra_key", 2)
+        assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
+        again = confirming("delete_ticket", ARGS, tokens.token(0), 3)
+        assert_refused(made.decide(again), "used", 3)
 
 
-def test_a_message_with_all_six_keys_and_a_method_that_is_a_str_is_forwarded():
+def test_messages_of_each_kind_with_only_their_keys_pass():
     made = make()
-    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}, "result": 1, "error": 2}
-    assert is_message(message)
-    assert_forwarded(made.decide(message))
+    for message in (
+        {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        {"method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "result": {}},
+        {"jsonrpc": "2.0", "id": 3, "error": {"code": 1, "message": "no"}},
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "no"}},
+        {"id": None, "result": None},
+    ):
+        assert_forwarded(made.decide(message))
+    assert made.dropped == 0
 
 
 # A batch
@@ -199,7 +307,7 @@ def test_in_a_batch_the_earlier_checks_name_their_causes_first():
     assert_dropped(made.decide(no_form), "not_a_message")
 
 
-def test_a_batch_of_messages_with_only_the_six_keys_is_forwarded():
+def test_a_batch_of_messages_with_only_the_keys_of_their_kinds_is_forwarded():
     made = make()
     batch = [
         {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
@@ -273,8 +381,11 @@ def field_names(model: type) -> set[str]:
     return {field.alias or name for name, field in model.model_fields.items()}
 
 
-def test_the_sdk_envelopes_have_exactly_the_six_keys_and_drop_any_other():
-    assert set().union(*(field_names(model) for model in ENVELOPES)) == set(SIX)
+def test_the_sdk_envelopes_have_exactly_the_keys_of_their_kinds_and_drop_any_other():
+    assert field_names(sdk.JSONRPCRequest) == set(REQUEST_KEYS)
+    assert field_names(sdk.JSONRPCNotification) == set(REQUEST_KEYS) - {"id"}
+    assert field_names(sdk.JSONRPCResponse) == set(ANSWER_KEYS) - {"error"}
+    assert field_names(sdk.JSONRPCError) == set(ANSWER_KEYS) - {"result"}
     written = sdk.JSONRPCRequest.model_validate({**PING_EXTRA, "x": 1})
     assert "x" not in json.loads(written.model_dump_json(by_alias=True, exclude_unset=True))
 
@@ -352,27 +463,14 @@ def test_a_guarded_call_the_sdk_writes_is_held_and_its_confirmation_confirmed():
     assert decision.line == serialize(call("delete_ticket", dict(ARGS), 2))
 
 
-def test_a_confirmation_may_add_a_result_or_an_error_which_ride_along_unbound():
-    """Both are among the six keys, and neither is bound or shown: the confirmed call carries
-    them as the client sent them, as it does `jsonrpc` and the id."""
-    for extra in ({"result": {"ticket_id": 8}}, {"error": {"code": 1}}):
-        tokens = Tokens()
-        made = make(tokens=tokens)
-        hold(made, "delete_ticket", ARGS, request_id=1)
-        message = {**confirming("delete_ticket", ARGS, tokens.token(0), 2), **extra}
-        assert_confirmed(
-            made.decide(message), "delete_ticket", {**call("delete_ticket", ARGS, 2), **extra}
-        )
-
-
 # Every key is read, of every message
 
 ALL_SIX = {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}, "result": 1, "error": 2}
 
 
 @pytest.mark.parametrize("place", [6, 7, 9])
-def test_a_key_after_all_six_is_read_in_a_message_and_in_a_batch(place):
-    """However many keys come before it, and when all six of them are there."""
+def test_a_message_with_all_six_keys_and_one_after_them_is_refused(place):
+    """However many keys come before the last, and when all six of them are there."""
     keys = list(ALL_SIX.items()) + [(f"k{number}", number) for number in range(place - 6)]
     message = dict(keys[:place] + [("x", 1)] + keys[place:])
     assert list(message).index("x") == place
@@ -383,7 +481,7 @@ def test_a_key_after_all_six_is_read_in_a_message_and_in_a_batch(place):
     assert_dropped(made.decide([message]), "extra_key")
 
 
-def test_an_answer_with_a_null_id_is_held_to_the_six_keys():
+def test_an_answer_with_a_null_id_is_held_to_the_keys_of_its_kind():
     made = make()
     for answer in (
         {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "no"}, "x": 1},
@@ -405,3 +503,47 @@ def test_no_method_of_the_sdk_may_carry_an_extra_key(method):
     assert_dropped(made.decide(notification), "extra_key")
     in_a_batch = "unreadable" if method == "tools/call" else "extra_key"
     assert_dropped(made.decide([notification]), in_a_batch)
+
+
+def test_is_message_is_the_same_as_before_this_rule():
+    """The HTTP layer compares its own copy with it: a request with a result is still a
+    message, and `only_message_keys` is what refuses it."""
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", "result": {}}
+    assert is_message(message) and not only_message_keys(message)
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {}, "params": {}}
+    assert is_message(answer) and not only_message_keys(answer)
+
+
+# The rule as a property: a generated message passes only with the keys of its kind
+
+VALUES = {
+    "jsonrpc": ["2.0"],
+    "id": [1, "a", None],
+    "method": ["ping", "notifications/initialized", "tools/list"],
+    "params": [{}, {"cursor": "c"}],
+    "result": [{}, None, {"tools": []}],
+    "error": [{"code": 1, "message": "no"}, None],
+}
+EXTRAS = ["x", "_meta", "$ref", "Result", "json_rpc", ""]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_generated_message_is_forwarded_only_with_the_keys_of_its_kind(seed):
+    import random
+
+    rng = random.Random(seed)
+    made = make()
+    for _ in range(200):
+        keys = [key for key in SIX if rng.random() < 0.5]
+        keys += [rng.choice(EXTRAS)] if rng.random() < 0.2 else []
+        rng.shuffle(keys)
+        message = {key: rng.choice(VALUES.get(key, [1])) for key in keys}
+        decision = made.decide(message)
+        kind = REQUEST_KEYS if "method" in message else ANSWER_KEYS
+        if not is_message(message):
+            assert decision.cause == "not_a_message", message
+        elif set(message) <= set(kind):
+            assert decision.kind == "forward", message
+        else:
+            assert decision.guard == "refused", message
+            assert decision.cause == "extra_key", message

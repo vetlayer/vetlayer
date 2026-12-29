@@ -309,9 +309,10 @@ def test_the_thirteen_refusals_are_these_sentences():
             "with a prototype in it. Send it without that key."
         ),
         "extra_key": (
-            "Nothing was done. This message has a key at its top that is not part of a JSON-RPC "
-            "message. VetLayer passes on only jsonrpc, id, method, params, result and error "
-            "there. Send it without that key."
+            "Nothing was done. This message has a key at its top that does not belong there. "
+            "VetLayer passes on only jsonrpc, id, method and params on a request or a "
+            "notification, and only jsonrpc, id, result and error on an answer. Send it without "
+            "that key."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -848,8 +849,9 @@ def test_a_key_that_is_not_a_string_is_a_lookalike():
 
 
 @pytest.mark.parametrize("key", ["result", "error"])
-def test_a_top_level_key_that_looks_like_none_of_the_four_passes_when_it_is_of_a_message(key):
-    assert_forwarded(make().decide({"jsonrpc": "2.0", "id": 1, "method": "ping", key: {}}))
+def test_a_top_level_key_of_an_answer_on_a_request_is_an_extra_key_not_a_look_alike(key):
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", key: {}}
+    assert_refused_with_an_error(make().decide(message), "extra_key")
 
 
 @pytest.mark.parametrize("key", ["extra", "Result", "_meta", "name", "ids"])

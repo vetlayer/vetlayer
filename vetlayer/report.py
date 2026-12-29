@@ -1350,7 +1350,9 @@ GUARD_CAUSE_MEANINGS = {
         "(__proto__, <<, json_class, or constructor with a prototype in it)"
     ),
     "extra_key": (
-        "a message had a key at its top other than jsonrpc, id, method, params, result and error"
+        "a message had a key at its top that does not belong to its kind: a request or a "
+        "notification has only jsonrpc, id, method and params, an answer only jsonrpc, id, "
+        "result and error"
     ),
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (

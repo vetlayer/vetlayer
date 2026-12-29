@@ -37,15 +37,16 @@ inside a batch, a list that holds itself, a value of a type JSON does not have) 
 that is not exactly a str; of what `_check_lookalike_method` refuses, a `method` that is not
 exactly a str; and of what `_check_lookalike_message_key` and `_check_unsafe_keys` refuse, a
 dict with no `method` that is not an answer. `_check_message_keys` refuses, as `extra_key`, a
-message with a key at its top beside the six of a JSON-RPC message: so, with `_check_message`,
-all that `_check_lookalike_message_key` refuses; of what `_check_unsafe_keys`, `_check_fold_cap`
-and `_check_plain` refuse, a key at the top of a message that changes objects, is too long or is
-outside printable ASCII; and of what `_check_batch` refuses, an element with a look-alike key at
-its top. Neither refuses a `method` that is a str or anything below the top, so a look-alike
-method such as `Tools/Call`, a call at the top of a batch, a key that changes objects inside
-`params`, and a `method` that is too long or outside printable ASCII are stopped by their own
-check alone. One check, `_check_single_use`, refuses nothing itself: it is the step that spends
-a presented token. No flag, option or setting turns a check off. The rows, in order:
+message with a key at its top that does not belong to its kind: so, with `_check_message`, all
+that `_check_lookalike_message_key` refuses; of what `_check_unsafe_keys`, `_check_fold_cap` and
+`_check_plain` refuse, a key at the top of a message that changes objects, is too long or is
+outside printable ASCII; of what `_check_batch` refuses, an element with a look-alike key at its
+top; and of what `_check_message` refuses, a dict with no `method` and a key that an answer does
+not have, such as `params`. Neither refuses a `method` that is a str or anything below the top,
+so a look-alike method such as `Tools/Call`, a call at the top of a batch, a key that changes
+objects inside `params`, and a `method` that is too long or outside printable ASCII are stopped
+by their own check alone. One check, `_check_single_use`, refuses nothing itself: it is the step
+that spends a presented token. No flag, option or setting turns a check off. The rows, in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
@@ -61,8 +62,8 @@ a presented token. No flag, option or setting turns a check off. The rows, in or
    `method` that is or looks like `tools/call`, or a dict whose `method` is of a type JSON does
    not have, or is a value no parser produces (a type JSON does not have, a list met twice);
    cause `not_a_message` when it is empty or any element at its top is not a message (see
-   `is_message`); cause `extra_key` when an element at its top has a key beside the six of a
-   JSON-RPC message (see "Clear messages" below). Any other batch, one of requests without
+   `is_message`); cause `extra_key` when an element at its top has a key that does not belong
+   to its kind (see "Clear messages" below). Any other batch, one of requests without
    `tools/call`, notifications and answers, is forwarded. A batch is never answered and never
    rewritten.
 4. The spending step. A token is spent by any message that presents it, whatever the message
@@ -86,11 +87,12 @@ a presented token. No flag, option or setting turns a check off. The rows, in or
    and so is a `method` of a type JSON does not have. A method is compared as a tool name is,
    the underscore folded away too (see "Looks like" below). A dict that is not a message (see
    `is_message`) is refused, cause `not_a_message`: a `method` that is not a str, or no
-   `method` and not an answer. A message with a key at its top other than `jsonrpc`, `id`,
-   `method`, `params`, `result` and `error` is refused, cause `extra_key`. A message with a
-   `method` other than `tools/call`, and an answer, are forwarded: the guard decides the calls
-   of `tools/call`, and every other request, every notification and every answer passes. A
-   `tools/call` that also has `result` or `error` is decided as a call, by the rows below.
+   `method` and not an answer. A message with a key at its top that does not belong to its
+   kind is refused, cause `extra_key`: a request or a notification has only `jsonrpc`, `id`,
+   `method` and `params`, an answer only `jsonrpc`, `id`, `result` and `error`. A message with
+   a `method` other than `tools/call`, and an answer, are forwarded: the guard decides the
+   calls of `tools/call`, and every other request, every notification and every answer
+   passes.
 7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
@@ -236,13 +238,16 @@ notification, an answer or a batch, is refused, cause `unsafe_key`. A key that o
 these names as a part, such as `x__proto__`, a key in another case, and a value that is one of
 them, are names like any other.
 
-The keys of a JSON-RPC message are `jsonrpc`, `id`, `method`, `params`, `result` and `error`
-(`only_message_keys`). A message, or an element at the top of a batch, with any other key at its
-top is refused, cause `extra_key`, so nothing stands at the top of a message beside its own
-keys. No message of the MCP SDK has another key there. The keys are compared exactly: a
-look-alike of `jsonrpc`, `id`, `method` or `params` is refused before, cause `lookalike`, and a
-key that the look-alike check does not fold to one of them, such as `json_rpc`, `Result` or
-`_meta`, is an extra key.
+A message has only the keys of its kind (`only_message_keys`): a request or a notification, which
+has a `method` key, has only `jsonrpc`, `id`, `method` and `params`; an answer only `jsonrpc`,
+`id`, `result` and `error`. A message, or an element at the top of a batch, with any other key at
+its top is refused, cause `extra_key`, so nothing stands at the top of a message beside the keys
+of its kind. No message of the MCP SDK has another key there. A `tools/call` that also carries
+`result` or `error` is refused so: one SDK reads `tools/call` with `error` as an answer and with
+`result` as a request, so the guard cannot tell what a server makes of it. The keys are compared
+exactly: a look-alike of `jsonrpc`, `id`, `method` or `params` is refused before, cause
+`lookalike`, and a key that the look-alike check does not fold to one of them, such as
+`json_rpc`, `Result` or `_meta`, is an extra key.
 
 A refusal for a key that changes objects or for an extra key is answered, as any refusal is,
 when the message has a readable id and a `method` that is a str. A refusal for the form is never
@@ -309,11 +314,11 @@ confirmation. `parse_message` has already refused repeated keys, numbers JSON ca
 lone surrogates, so the value is what a strict reader sees. The order of keys is not part of
 what is bound. `1` and `1.0` are different values, and so are `true` and `1`.
 
-Not bound: `_meta`, because a progress token differs from request to request; the id; `jsonrpc`,
-which the guard neither binds nor reads; and `result` and `error`, which the guard neither binds
-nor shows. Those ride along on the confirmed call as the client sent them. So a confirmation may
-carry another `jsonrpc` than the held call did, or none, and the rewritten line carries what the
-confirmation carried. A message has no other key at its top (row 6).
+Not bound: `_meta`, because a progress token differs from request to request; the id; and
+`jsonrpc`, which the guard neither binds nor reads. Those ride along on the confirmed call as the
+client sent them. So a confirmation may carry another `jsonrpc` than the held call did, or none,
+and the rewritten line carries what the confirmation carried. A request has no other key at its
+top (row 6).
 
 The forwarded line
 ==================
@@ -364,7 +369,7 @@ What the guard does not do
 - It guards names. A tool that is not on the list passes, whatever it does.
 - It decides the calls of `tools/call` alone. Every other request, every notification and every
   answer is relayed, when it is clearly a message, has no key that changes objects and has no key
-  at its top beside the six of a JSON-RPC message.
+  at its top that does not belong to its kind.
 - It reads a line as `parse_message` does and takes a look-alike to be what `fold_shown` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
@@ -380,12 +385,10 @@ What the guard does not do
   person who goes by their shape, reads as the token parameter is another name to the guard. It is
   bound and shown like any argument, and a token under it is neither a confirmation nor spent.
 - It does not bind or show `_meta`, the id or `jsonrpc`; a confirmation may differ from the held
-  call in those. Nor `result` and `error`: a `tools/call` that also has one of them is held and
-  confirmed as a call, and they ride along unbound on the confirmed call. A message has no other
-  key at its top.
+  call in those. A request has no other key at its top.
 - It does not follow references (`$ref` and `$id`, and the like). A part it does not bind
-  (`_meta`, `jsonrpc`, the id, `result`, `error`) can hold the target of a reference that the
-  arguments point to, for a server that follows them.
+  (`_meta`, `jsonrpc`, the id) can hold the target of a reference that the arguments point to,
+  for a server that follows them.
 - It does not read `jsonrpc`. A message with another value there, or with none, is decided
   like one with "2.0", and the upstream gets that value as the client sent it.
 - It does not know how a server reads numbers. A proposal shows a whole number with the digits the
@@ -508,9 +511,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
             "with a prototype in it. Send it without that key."
         ),
         "extra_key": (
-            "Nothing was done. This message has a key at its top that is not part of a JSON-RPC "
-            "message. VetLayer passes on only jsonrpc, id, method, params, result and error "
-            "there. Send it without that key."
+            "Nothing was done. This message has a key at its top that does not belong there. "
+            "VetLayer passes on only jsonrpc, id, method and params on a request or a "
+            "notification, and only jsonrpc, id, result and error on an answer. Send it without "
+            "that key."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -716,14 +720,19 @@ def is_message(item: object) -> bool:
     return "id" in item and ("result" in item) != ("error" in item)
 
 
-_ENVELOPE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
+_REQUEST_KEYS = frozenset({"jsonrpc", "id", "method", "params"})
+_ANSWER_KEYS = frozenset({"jsonrpc", "id", "result", "error"})
 
 
 def only_message_keys(item: object) -> bool:
     """True when `item` is exactly a dict and every key at its top is exactly a str and one of
-    `jsonrpc`, `id`, `method`, `params`, `result` and `error`, the keys of a JSON-RPC message.
-    Only the keys at the top are read, nothing inside their values."""
-    return type(item) is dict and all(type(key) is str and key in _ENVELOPE_KEYS for key in item)
+    the keys of its kind: with a `method` key, `jsonrpc`, `id`, `method` and `params`, those of
+    a request or a notification; without one, `jsonrpc`, `id`, `result` and `error`, those of an
+    answer. Only the keys at the top are read, nothing inside their values."""
+    if type(item) is not dict:
+        return False
+    kind = _REQUEST_KEYS if "method" in item else _ANSWER_KEYS
+    return all(type(key) is str and key in kind for key in item)
 
 
 _CHANGING_KEYS = frozenset({"__proto__", "<<", "json_class"})
@@ -1914,7 +1923,7 @@ class Guard:
 
     def _check_message_keys(self, message: object) -> bool:
         """Every key at the top of the message, or of each element of the batch, is one of the
-        six keys of a JSON-RPC message (`only_message_keys`)."""
+        keys of its kind (`only_message_keys`)."""
         if type(message) is list:
             return all(only_message_keys(item) for item in message)
         return only_message_keys(message)

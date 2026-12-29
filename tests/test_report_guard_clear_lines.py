@@ -55,9 +55,11 @@ def test_the_json_report_counts_each_cause_once(tmp_path):
     ]
 
 
-def test_the_meaning_of_extra_key_names_the_six_keys():
+def test_the_meaning_of_extra_key_names_the_keys_of_each_kind():
     from vetlayer.report import GUARD_CAUSE_MEANINGS
 
     assert GUARD_CAUSE_MEANINGS["extra_key"] == (
-        "a message had a key at its top other than jsonrpc, id, method, params, result and error"
+        "a message had a key at its top that does not belong to its kind: a request or a "
+        "notification has only jsonrpc, id, method and params, an answer only jsonrpc, id, "
+        "result and error"
     )

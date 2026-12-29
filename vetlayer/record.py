@@ -270,11 +270,11 @@ stand last in the event, `guard` before `cause`, on whatever event the message p
 `request` event of a call or of another request; the `notification` or `response` event of a
 notification or an answer the guard refused for a key that changes objects (`unsafe_key`); or
 the `other` event of a line that is not plain, which is the event of every single line the guard
-refused for its form (`not_a_message`) or for a key at its top beside the six of a JSON-RPC
-message (`extra_key`), since no such line is plain. The guard decides a line as a whole, and a
-batch is one line with several events. In a batch that holds `tools/call` requests, the event of
-each of them carries the two fields and no other event of the batch does, so no `request` event
-of a call in a refused batch reads as one that was let through; in a batch without one (a
+refused for its form (`not_a_message`) or for a key at its top that does not belong to its kind
+of message (`extra_key`), since no such line is plain. The guard decides a line as a whole, and
+a batch is one line with several events. In a batch that holds `tools/call` requests, the event
+of each of them carries the two fields and no other event of the batch does, so no `request`
+event of a call in a refused batch reads as one that was let through; in a batch without one (a
 `tools/call` without an id is a notification), the first event of the batch carries them and no
 other, whatever its kind: a batch refused for its form, for a key that changes objects or for an
 extra key can have a `notification`, a `response` or an `other` event first. A line is therefore
