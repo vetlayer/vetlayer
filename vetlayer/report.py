@@ -22,9 +22,10 @@ A call is recorded before it is written to the server, so one whose write failed
 on. Over stdio a session with the guard on has at most one: its lines are written to the server one
 by one, no batch with a call is passed on, and nothing is written to it after a write to it failed.
 With `require_recording` a `confirmed` call that has no response may have been refused, when the
-flush of its file failed. So the section "The guard" has a sentence when a confirmed call has no
-response (`confirmed_no_response` in the JSON). One that the proxy answered itself was not sent, and
-the index has it as refused. A held one that was refused in that way counts as held. A call is
+flush of its file failed. So the section "The guard" has a sentence when the recording has no
+response that can be matched to a confirmed call, because there is none or it is unpaired
+(`confirmed_no_response` in the JSON counts them). One that the proxy answered itself was not sent,
+and the index has it as refused. A held one that was refused in that way counts as held. A call is
 passed on whether or not the recorder could take its message, unless the config of a proxy over HTTP
 has `require_recording`: one that it could not take is told by its word alone, as below. Over HTTP a
 session can have more: each confirmed call whose connection to the server failed. A held or refused
@@ -1335,8 +1336,8 @@ SENTENCES = {
         "that was confirmed or let through can be missing from these counts."
     ),
     "guard_no_response": (
-        "A confirmed call with no recorded response may not have been sent: the recording cannot "
-        "tell."
+        "A confirmed call may not have been sent when the recording has no response that can be "
+        "matched to it: the recording cannot tell."
     ),
     "guard_open": "A session that has no closing line is counted as far as it was written.",
     "guard_incomplete": (
