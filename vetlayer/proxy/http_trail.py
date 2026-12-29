@@ -65,9 +65,8 @@ refused with a 401 or 403 now) can still add rows to a recording it had been in,
 It runs nothing by it. A confirmed call that was lost, for it did not fit, is told as `lost` with
 its word, and the report counts it as one of the confirmed calls, with no tool. The body of a 401
 or 403 stays out, and the call does not count in the sentence about refused requests. The end
-of
-the run closes them. At most 100 are open: when another is needed, the one idle longest is closed if that is at least 60 seconds;
-otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is the same
+of the run closes them. At most 100 are open: when another is needed, the one idle longest is
+closed if that is at least 60 seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is the same
 when a file cannot be opened because too many are open; the other recordings go on. A file that is
 full is closed, and the next message opens another. A single message of a client that filled a file
 is told again, once, as the first of the next, so that its answer pairs there; if it does not fit
