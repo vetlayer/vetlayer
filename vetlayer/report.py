@@ -77,13 +77,15 @@ its session can have settled it, whichever call that was (see `_never_confirmed`
 one may have settled is counted apart, as one whose confirmation is not known, and so is a call of
 either kind held in a session with a confirmed call. A call of either kind held in a session with no
 confirmed call was never confirmed. A held call counted as never confirmed may have been confirmed
-by a call whose word the recording could not write, which the report says when a session in scope
-says its counts are not complete. When a session ends, the stdio proxy writes its guard's own count
-of the calls it passed on, the calls it neither held nor refused (`sessions.guard_passed_on`). Per
-session in scope that has it, the report compares it with the calls it counts as passed on there,
-the rows passed on and the confirmed calls outside them, and states how many more the guard counted
-and how many more the recording shows; for a session without the count it states no difference and
-only counts the session.
+by a call that is not on record, and the report says so, a sentence for each reason, when a session
+in scope says its counts are not complete (a word it could not write), lost calls with no word of
+the guard, or has no closing line (a call after its last line), and only while some held call is
+counted as never confirmed. When a session ends, the stdio proxy writes its guard's own count of the
+calls it passed on, the calls it neither held nor refused (`sessions.guard_passed_on`). Per session
+in scope that has it, the report compares it with the calls it counts as passed on there, the rows
+passed on and the confirmed calls outside them, and states how many more the guard counted and how
+many more the recording shows; for a session without the count it states no difference and only
+counts the session.
 """
 
 import heapq
@@ -990,8 +992,11 @@ def guard(source: Source) -> dict[str, Any]:
     `never_confirmed.confirmation_not_known` (only when there are any) and not among the calls
     never confirmed; a call of either kind held in a session with no confirmed call is never
     confirmed, and `never_confirmed.never_confirmed_tool_not_known` counts those (only when
-    there are any). `never_confirmed.lost_may_confirm` is there when calls are counted as never
-    confirmed and a session in scope says that its counts of guarded calls are not complete.
+    there are any). When calls are counted as never confirmed, `never_confirmed.lost_may_confirm`
+    is there when a session in scope says that its counts of guarded calls are not complete,
+    `unsaid_may_confirm` when one lost calls with no word of the guard (`unsaid_sessions`), and
+    `open_may_confirm` when one has no closing line (`open_sessions`): each is a session where a
+    confirmation may be nowhere on record.
     `guard_count` compares the guard's own count of calls passed on with the recording's (see
     `_guard_count`), only when they differ or a session has no count."""
     if source._guard is None:
@@ -1063,11 +1068,18 @@ def guard(source: Source) -> dict[str, Any]:
             (found,) = source.connection.execute(query, source.scope).fetchone()
             if type(found) is int and found > 0:
                 source._guard[key] = found
-        # A word that could not be written can be of a confirmation that is nowhere on record,
-        # which no range covers.
+        # A word that could not be written, a call lost with no word and a call after the last
+        # line of a session with no closing line can each be a confirmation that is nowhere on
+        # record, which no range covers.
         never_confirmed = source._guard["never_confirmed"]
-        if never_confirmed["never_confirmed"] and "incomplete_sessions" in source._guard:
-            never_confirmed["lost_may_confirm"] = True
+        if never_confirmed["never_confirmed"]:
+            for reason, flag in (
+                ("incomplete_sessions", "lost_may_confirm"),
+                ("unsaid_sessions", "unsaid_may_confirm"),
+                ("open_sessions", "open_may_confirm"),
+            ):
+                if reason in source._guard:
+                    never_confirmed[flag] = True
         if on:
             source._guard["guarded_not_listed"] = _guarded_not_listed(source, on)
         if held_outside or confirmed_outside:
@@ -1555,6 +1567,16 @@ SENTENCES = {
         "recording could not write, in a session whose counts of guarded calls are not complete: "
         "such a call is not on record, so it cannot be matched with it."
     ),
+    "guard_maybe_unsaid": (
+        "A held call counted as never confirmed in a session that lost calls with no word of the "
+        "guard may have been confirmed by one of them: such a call is not on record, so it cannot "
+        "be matched with it."
+    ),
+    "guard_maybe_open": (
+        "A held call counted as never confirmed in a session that has no closing line may have "
+        "been confirmed after the last line that was written: such a call is not on record, so it "
+        "cannot be matched with it."
+    ),
     "guard_tools_empty": (
         "No line recorded as a request for a tool call was held, confirmed or refused."
     ),
@@ -2040,8 +2062,13 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             )
         if "confirmation_not_known" in never:
             body += ["", *_paragraph(SENTENCES["guard_never_unknown"])]
-        if never.get("lost_may_confirm"):
-            body += ["", *_paragraph(SENTENCES["guard_maybe"])]
+        for flag, key in (
+            ("lost_may_confirm", "guard_maybe"),
+            ("unsaid_may_confirm", "guard_maybe_unsaid"),
+            ("open_may_confirm", "guard_maybe_open"),
+        ):
+            if never.get(flag):
+                body += ["", *_paragraph(SENTENCES[key])]
         if "held_unlisted" in never:
             body += ["", *_paragraph(SENTENCES["guard_never_unlisted"])]
         if never["tools"]:

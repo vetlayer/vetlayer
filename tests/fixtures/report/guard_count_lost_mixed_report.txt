@@ -179,6 +179,10 @@ VetLayer report
   recording could not write, in a session whose counts of guarded calls are not complete: such a
   call is not on record, so it cannot be matched with it.
 
+  A held call counted as never confirmed in a session that lost calls with no word of the guard
+  may have been confirmed by one of them: such a call is not on record, so it cannot be matched
+  with it.
+
   Tool              Never confirmed, at least  Held
   put_ticket_by_id                          1     1
 
