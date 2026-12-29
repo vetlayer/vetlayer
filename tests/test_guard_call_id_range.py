@@ -241,3 +241,74 @@ def test_an_unguarded_call_with_such_an_id_is_still_forwarded():
     made = make()
     assert made.decide(call("get_tickets", {}, request_id=2**31)).kind == "forward"
     assert made.forwarded_calls == 1
+
+
+# Earlier rows that still drop such a call. A refusal before row 12a is answered only with a
+# readable id, so a guarded-looking call with an id out of range that an earlier row refuses is
+# dropped: each line below, with the id 1, gets that cause as an answer.
+
+EARLIER = {
+    "row 3, a batch": (
+        '[{"jsonrpc":"2.0","id":@,"method":"tools/call","params":%}]',
+        "unreadable",
+    ),
+    "row 5, a key that changes objects": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":{"name":"delete_ticket",'
+        '"arguments":{"ticket_id":7,"x":{"__proto__":{}}}}}',
+        "unsafe_key",
+    ),
+    "row 5, a look-alike top-level key": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":%,"ID":5}',
+        "lookalike",
+    ),
+    "row 6, a look-alike method": (
+        '{"jsonrpc":"2.0","id":@,"method":"Tools/Call","params":%}',
+        "lookalike",
+    ),
+    "row 6, jsonrpc not 2.0": (
+        '{"jsonrpc":"1.0","id":@,"method":"tools/call","params":%}',
+        "jsonrpc_version",
+    ),
+    "row 6, an extra key": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":%,"x":1}',
+        "extra_key",
+    ),
+    "row 7, arguments that are a list": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":{"name":"delete_ticket",'
+        '"arguments":[7]}}',
+        "unreadable",
+    ),
+    "row 7, a look-alike key of params": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":{"name":"delete_ticket",'
+        '"Arguments":{}}}',
+        "lookalike",
+    ),
+    "row 8, a look-alike tool name": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":{"name":"DELETE_TICKET",'
+        '"arguments":{"ticket_id":7}}}',
+        "lookalike",
+    ),
+    "row 10, a look-alike of the token parameter": (
+        '{"jsonrpc":"2.0","id":@,"method":"tools/call","params":{"name":"delete_ticket",'
+        '"arguments":{"ticket_id":7,"Confirm_Token":"x"}}}',
+        "lookalike",
+    ),
+}
+PARAMS = '{"name":"delete_ticket","arguments":{"ticket_id":7}}'
+
+
+def earlier_line(template: str, request_id: str) -> bytes:
+    return template.replace("%", PARAMS).replace("@", request_id).encode() + b"\n"
+
+
+@pytest.mark.parametrize("what", EARLIER)
+def test_an_earlier_row_drops_a_call_with_an_id_out_of_range(what):
+    template, cause = EARLIER[what]
+    made = make()
+    assert_dropped(made.decide_line(earlier_line(template, "2147483648"), 1 << 20), cause)
+    assert made.dropped == 1 and made.forwarded_calls == 0
+    readable = make().decide_line(earlier_line(template, "1"), 1 << 20)
+    if what.startswith("row 3"):
+        assert_dropped(readable, cause)  # a batch is never answered
+    else:
+        assert (readable.kind, readable.cause) == ("answer", cause)
