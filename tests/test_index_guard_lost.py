@@ -171,3 +171,22 @@ def test_a_session_without_the_mark_has_none(tmp_path):
     session.close()
     (row,) = rows(tmp_path, "sessions")
     assert row["guard_unwritten"] == 0
+
+
+def test_a_session_without_the_guard_has_no_loss_without_a_word(tmp_path):
+    session = Session(tmp_path)
+    session.recorder.lost("client")
+    session.recorder.lost("client")
+    session.close()
+    (row,) = rows(tmp_path, "sessions")
+    assert row["guard"] == 0 and row["guard_unsaid"] == 0
+
+
+def test_a_guarded_session_counts_its_losses_without_a_word(tmp_path):
+    session = guarded(tmp_path)
+    session.recorder.lost("client")
+    session.recorder.lost("client", guard="held")
+    session.recorder.lost("server")
+    session.close()
+    (row,) = rows(tmp_path, "sessions")
+    assert row["guard"] == 1 and row["guard_unsaid"] == 1
