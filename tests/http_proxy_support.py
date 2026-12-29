@@ -201,7 +201,7 @@ class Answer:
 
 
 def request(
-    method: str, target: str, *headers: str, body: bytes = b"", host: str = "bikeshop.example"
+    method: str, target: str, *headers: str, body: bytes = b"", host: str = "localhost"
 ) -> bytes:
     """The bytes of a request with exactly these headers after `Host`. A body gets no length
     unless `headers` has one."""

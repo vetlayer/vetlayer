@@ -266,7 +266,7 @@ def relayed(running, data: bytes) -> Seen:
     return seen
 
 
-HOST = ("host", "bikeshop.example")
+HOST = ("host", "localhost")
 IDENTITY = ("accept-encoding", "identity")
 
 
@@ -441,7 +441,7 @@ def test_a_request_the_web_server_cannot_read_is_refused(running, headers):
 
 
 def test_a_chunked_body_in_an_old_request_is_refused(running):
-    data = b"POST /mcp HTTP/1.0\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+    data = b"POST /mcp HTTP/1.0\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
     refused(running, data, 400)
 
 

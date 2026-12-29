@@ -31,6 +31,11 @@ is not an MCP server, and without a guard no message changes what it relays.
   length it was not given.
 - An answer that the server gives before it has read a large body, such as a 401 right after the
   head, can be lost: the client then gets a 502, or waits as long as the server does not read.
+- On a loopback address `Host` must be `localhost`, `127.0.0.1`, `[::1]`, the listen address as
+  it was given or a name given with `--allow-host`, with any port or none. That is looked at
+  before anything else, for every path. It is against a web page whose own name was made to point
+  at this machine: for the browser the page and the relay are then one origin, and its GET names
+  none.
 - On a loopback address a request that names an origin must name one of this machine or an
   allowed one. That is against web pages, which name theirs with every POST; a request without
   an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
@@ -42,10 +47,11 @@ recording is told what the guard decided before the layer answers or goes on: a 
 told before it reaches the server, and a client that leaves before the decision leaves nothing.
 Whatever the recording does or fails to do, the client and the server get the same bytes.
 
-The answers of the relay itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
-sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an exception.
-A sentence is left out when stderr is full and nobody reads it. A request that still waits for the
-server's status line when the command ends gets a 500 of the web server, also with fixed text.
+The answers of the relay itself are the fixed bodies of `ANSWERS` and `HOST_REFUSED`, and what it
+prints are the fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the
+text of an exception. A sentence is left out when stderr is full and nobody reads it. A request that
+still waits for the server's status line when the command ends gets a 500 of the web server, also
+with fixed text.
 """
 
 import asyncio
@@ -89,6 +95,7 @@ from vetlayer.surface import _check_url
 __all__ = [
     "ANSWERS",
     "DIAGNOSTICS",
+    "HOST_REFUSED",
     "HttpProxy",
     "Limits",
     "Settings",
@@ -110,8 +117,8 @@ DIAGNOSTICS: Final = {
     "usage": _PREFIX
     + "give the server's address with --upstream-url and the address to listen on with "
     "--listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host, "
-    "--allow-origin, --require-guard and --allow-anonymous may be added; --stdio may not; nothing "
-    "else is accepted.",
+    "--allow-origin, --allow-host, --require-guard and --allow-anonymous may be added; --stdio may "
+    "not; nothing else is accepted.",
     "max_calls": _PREFIX + "[guard] in config.toml sets max_calls, which counts the calls of one "
     "session. Over HTTP no session is counted, so this limit would not hold: remove it.",
     "upstream_url": _PREFIX + "--upstream-url must be an http or https address with a host.",
@@ -122,11 +129,15 @@ DIAGNOSTICS: Final = {
     "brackets; a host name is not accepted.",
     "allow_origin": _PREFIX + "--allow-origin must be http or https, a host and an optional "
     "port, with nothing after it.",
+    "allow_host": _PREFIX + "--allow-host must be a host name or an IP address, without a scheme, "
+    "a port, a path or a wildcard.",
     "max_body_mb": _PREFIX + f"--max-body-mb must be a whole number from 1 to {MAX_BODY_MB}.",
     "bind": _PREFIX + "the address given with --listen cannot be used.",
     "listening": _PREFIX + "listening on port {0}.",
     "not_loopback": _PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
+    "allow_host_unused": _PREFIX
+    + "--allow-host does nothing here: the Host header is only checked on a loopback address.",
     "connection": _PREFIX + "a connection failed inside the relay; later ones are not reported.",
     # The first two are those of the stdio proxy.
     "recording_off": _PREFIX + "recording is off: the session directory cannot be used.",
@@ -167,13 +178,29 @@ ANSWERS: Final = {
     504: b"VetLayer got no answer from the server in time.\n",
 }
 
+# The body of a 403 for the name in `Host`.
+HOST_REFUSED: Final = (
+    b"VetLayer does not accept this Host header. "
+    b"To allow another name, start VetLayer with --allow-host NAME.\n"
+)
+
 _LISTEN = re.compile(r"(?:\[([0-9A-Fa-f:.]+)\]|([0-9.]+)):([0-9]{1,5})")
 _ORIGIN = re.compile(r"https?://(?:[A-Za-z0-9._~-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?")
+# A name, whose last part is not a number, for that is an IPv4 address in some spelling; or an IP
+# address, which is parsed too.
+_NAME = re.compile(
+    r"(?:[A-Za-z0-9_][A-Za-z0-9_-]*\.)*(?!(?:[0-9]+|0[Xx][0-9A-Fa-f]*)\.?$)"
+    r"[A-Za-z0-9_][A-Za-z0-9_-]*\.?"
+)
+_IP = re.compile(r"\[([0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)\]|([0-9A-Fa-f:.]+)")
 _MEGABYTES = re.compile(r"[0-9]{1,4}")
 _CLOSE = (b"connection", b"close")  # makes the web server end the connection after an answer
 _WELL_KNOWN = b"/.well-known/"
 _SEGMENT = re.compile(rb"[A-Za-z0-9._~-]+")
 _LOOPBACK_ORIGIN = re.compile(rb"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?")
+_LOOPBACK_HOSTS = frozenset({b"localhost", b"127.0.0.1", b"[::1]"})
+# A name without the dot at its end, or an address in brackets; then any port or none.
+_HOST = re.compile(rb"(?:(\[[^\]]+\])|([^:]+?)\.?)(?::[0-9]{1,5})?")
 _SESSION = b"mcp-session-id"
 _READS = ("GET", "HEAD", "OPTIONS")
 _METHODS = (*_READS, "POST", "DELETE")
@@ -223,13 +250,17 @@ class Limits:
 
 @dataclass(frozen=True)
 class Settings:
-    """What the command line says, checked. `host` is what `--rewrite-host` sends, else None."""
+    """What the command line says, checked. `host` is what `--rewrite-host` sends, else None.
+    `hosts` are the names, in small letters, that `Host` may have besides those that every loopback
+    address takes: the listen address as it was written, when it is loopback, and what
+    `--allow-host` gives."""
 
     upstream: httpx2.URL
     host: bytes | None
     address: ipaddress.IPv4Address | ipaddress.IPv6Address
     port: int
     origins: frozenset[bytes]
+    hosts: frozenset[bytes]
     limits: Limits = field(default_factory=Limits)
 
 
@@ -239,6 +270,7 @@ def read_settings(
     *,
     rewrite_host: bool = False,
     allow_origin: Sequence[str] = (),
+    allow_host: Sequence[str] = (),
     max_body_mb: str = "4",
 ) -> Settings:
     """Check the options of the command; raises only `StartRefused`, and looks up no name."""
@@ -248,6 +280,9 @@ def read_settings(
         found = _ORIGIN.fullmatch(origin)
         if found is None or int(found[1] or 0) > 65535:
             raise StartRefused("allow_origin")
+    hosts = {_read_host(name) for name in allow_host}
+    if address.is_loopback:
+        hosts.add(listen.rpartition(":")[0].lower().encode())
     if not _MEGABYTES.fullmatch(max_body_mb) or not 1 <= int(max_body_mb) <= MAX_BODY_MB:
         raise StartRefused("max_body_mb")
     return Settings(
@@ -256,6 +291,7 @@ def read_settings(
         address=address,
         port=port,
         origins=frozenset(origin.encode() for origin in allow_origin),
+        hosts=frozenset(hosts),
         limits=Limits(body=int(max_body_mb) * MIB),
     )
 
@@ -290,6 +326,22 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
         raise StartRefused("listen") from None
 
 
+def _read_host(text: str) -> bytes:
+    """A name or an IP address as a request names it: in small letters, without the dot at the
+    end of a name, and with brackets around an IPv6 address."""
+    if _NAME.fullmatch(text):
+        return text.lower().removesuffix(".").encode()
+    found = _IP.fullmatch(text)
+    if found is None:
+        raise StartRefused("allow_host")
+    try:
+        address = ipaddress.ip_address(found[1] or found[2])
+    except ValueError:
+        raise StartRefused("allow_host") from None
+    name = (found[1] or found[2]).lower()
+    return (name if address.version == 4 else f"[{name}]").encode()
+
+
 _saying = threading.Lock()
 
 
@@ -319,22 +371,24 @@ def _silent_libraries() -> Iterator[None]:
             logger.propagate = propagate
 
 
-def _own_headers(status: int, close: bool) -> Headers:
-    headers = [
-        (b"content-type", b"text/plain"),
-        (b"content-length", b"%d" % len(ANSWERS[status])),
-    ]
+def _own_headers(status: int, close: bool, body: bytes | None = None) -> Headers:
+    length = len(ANSWERS[status] if body is None else body)
+    headers = [(b"content-type", b"text/plain"), (b"content-length", b"%d" % length)]
     if status == 405:
         headers.append((b"allow", ", ".join(_METHODS).encode()))
     return headers + ([_CLOSE] if close else [])
 
 
-async def _answer(send: Any, status: int, *, close: bool = False, rest: Any = None) -> None:
-    """Send one of the layer's own answers; with `close`, the connection ends after it. `rest`
-    runs between the last byte of the answer and its end."""
-    headers = _own_headers(status, close)
+async def _answer(
+    send: Any, status: int, *, body: bytes | None = None, close: bool = False, rest: Any = None
+) -> None:
+    """Send one of the layer's own answers, with `body` in place of the one for its status; with
+    `close`, the connection ends after it. `rest` runs between the last byte of the answer and its
+    end."""
+    headers = _own_headers(status, close, body)
+    body = ANSWERS[status] if body is None else body
     await send({"type": "http.response.start", "status": status, "headers": headers})
-    await send({"type": "http.response.body", "body": ANSWERS[status], "more_body": True})
+    await send({"type": "http.response.body", "body": body, "more_body": True})
     if rest is not None:
         await rest()
     await send({"type": "http.response.body", "body": b"", "more_body": False})
@@ -350,11 +404,13 @@ async def _discard(receive: Any, seconds: float) -> None:
 
 
 class _Refused(Exception):
-    """The layer answers a request itself, with `status`."""
+    """The layer answers a request itself, with `status`, and with `body` when it is not the one
+    of `ANSWERS`."""
 
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, body: bytes | None = None) -> None:
         super().__init__()
         self.status = status
+        self.body = body
 
 
 def _named(headers: Headers) -> frozenset[bytes]:
@@ -409,7 +465,7 @@ class _Relay:
             close = refused.status in (400, 413) or in_chunks or _length(headers) > 0
             discard = partial(_discard, receive, self.limits.discard)
             rest = discard if close and not waits else None
-            await _answer(send, refused.status, close=close, rest=rest)
+            await _answer(send, refused.status, body=refused.body, close=close, rest=rest)
             return
         if body is not None:
             # A body comes with a POST only, and the check has let none pass but to the server's
@@ -424,12 +480,15 @@ class _Relay:
 
     def _check(self, scope: Any, in_chunks: bool) -> None:
         headers = scope["headers"]
+        on_loopback = self.settings.address.is_loopback
+        if on_loopback and not all(map(self._is_ours, _values(headers, b"host"))):
+            raise _Refused(403, HOST_REFUSED)
         at_upstream = scope["raw_path"] == self.settings.upstream.raw_path
         if not at_upstream and not self._reads_well_known(scope):
             raise _Refused(404)
         if scope["method"] not in _METHODS:
             raise _Refused(405)
-        if self.settings.address.is_loopback and not all(
+        if on_loopback and not all(
             _LOOPBACK_ORIGIN.fullmatch(origin) or origin in self.settings.origins
             for origin in _values(headers, b"origin")
         ):
@@ -442,6 +501,13 @@ class _Relay:
             or self._has_a_message_beside_a_body(scope)
         ):
             raise _Refused(400)
+
+    def _is_ours(self, host: bytes) -> bool:
+        """Whether the value of a `Host` header is a name of this machine or an allowed one, as
+        one of them is written: another spelling of an address is another name."""
+        found = _HOST.fullmatch(host)
+        name = found and (found[1] or found[2]).lower()
+        return name in _LOOPBACK_HOSTS or name in self.settings.hosts
 
     def _has_a_message_beside_a_body(self, scope: Any) -> bool:
         """Whether a request that comes without a body, and so not to the guard, could be read as
@@ -907,6 +973,8 @@ def relay_http(
         _say("listening", proxy.bind())
         if not settings.address.is_loopback:
             _say("not_loopback")
+            if settings.hosts:
+                _say("allow_host_unused")
         proxy.run()
     except StartRefused:
         raise
