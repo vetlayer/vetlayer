@@ -710,7 +710,28 @@ def test_the_files_for_every_place():
     ],
 )
 def test_recordings_take_no_file_from_the_requests(files, found):
-    assert http.recordings_at_once(http.Limits(), files) == found
+    assert http.recordings_at_once(http.Limits(), files, None) == found
+
+
+@pytest.mark.parametrize(
+    ("mib", "found"), [(1, 128), (2, 256), (7, 896), (8, 1000), (10_240, 1000), (None, 1000)]
+)
+def test_recordings_do_not_spend_the_budget_by_being_open(mib, found):
+    budget = None if mib is None else mib * http.MIB
+    assert http.recordings_at_once(http.Limits(), None, budget) == found
+    assert http.recordings_at_once(http.Limits(), 300, budget) == 100
+
+
+def test_many_clients_do_not_stop_the_recording_of_all_with_the_smallest_budget(tmp_path):
+    (tmp_path / "config.toml").write_text("[record]\nmax_total_mb = 1\n")
+    with server(always(OK)) as upstream, command(upstream.url, tmp_path) as proxy:
+        for number in range(1000):
+            who = f"Authorization: Bearer zq-{number}"
+            body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+            assert ask(proxy.port, post("/mcp", who, body=body)).status == 200
+        proxy.stop()
+        lines = proxy.err.decode().splitlines()
+    assert lines[-1] == EXPECTED["recordings_full"]
 
 
 @pytest.mark.parametrize(("files", "most"), [(300, 100), (5350, 250), (http.OPEN_FILES, 1000)])
