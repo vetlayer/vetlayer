@@ -1,28 +1,35 @@
-"""What the guard lets through as a call is a call to the recorder.
+"""Calls the guard lets through, and the events the recorder writes for them.
 
-Every single line with `method` exactly "tools/call" that the guard forwards, holds or confirms
-should be recorded as a `request` event: otherwise the report shows a call that ran as one that
-was not passed on, or never confirmed. The lines are every combination of the six keys of a
-message and of `x` and `_meta` at the top, with several values for `jsonrpc`, the id, the method
-and `params`, each decided by the guard and handed to a real `Recorder` as the stdio proxy hands
-it a client's line, with the guard's word and cause.
+The first two tests try the keys at the top of one line. The lines are every combination of the
+six keys of a message and of `x` and `_meta` at the top, with several values for `jsonrpc`, the
+id, the method and `params`: 10,240 lines, 2,560 of them with `method` exactly "tools/call". Each
+is decided by a fresh guard and handed, with the guard's word and cause, to a fresh `Recorder`,
+as the stdio proxy hands it a client's line. Of these lines, every call the guard forwards, holds
+or confirms is recorded as a `request` event, but for one kind, held here as it is so that no
+other kind joins it: a call of a tool that is not guarded, with no id or with an id that pairing
+does not accept. The guard forwards it, since such a call needs no readable id (row 11 of the
+guard's specification), and the recorder writes a `notification` event for it without an id, an
+`other` event with one.
 
-One kind of line is not recorded as a request, and is held here as it is so that no other kind
-joins it: a call of a tool that is not guarded, with no id or with an id that pairing does not
-accept. The guard forwards it, since such a call needs no readable id (row 11 of the guard's
-specification), and the recorder writes a `notification` event for it without an id, an `other`
-event with one.
+One line and a fresh recorder do not reach everything the recorder reads. The tests after them
+pin known gaps in a whole session with one recorder: calls that the guard holds and confirms, or
+forwards, and that the recorder writes as `other` events, so that the report counts them as
+neither passed on, held nor confirmed. Each pin asserts what is recorded today; it is no wanted
+behavior, and it fails when the recorder or the report starts to count such a call.
 """
 
 import itertools
 import json
 from pathlib import Path
 
+import pytest
 from recording import Session
 from test_guard import ARGS, Tokens, hold, make
+from test_proxy_guard_message_kinds import report_of
 
 from vetlayer.record import id_kind, parse_message
 
+GAP_KIND = "other"  # what the recorder writes for each call of a known gap below
 KEYS = ("jsonrpc", "id", "method", "params", "result", "error", "x", "_meta")
 UNGUARDED = {"name": "get_tickets", "arguments": {}}
 GUARDED = {"name": "delete_ticket", "arguments": ARGS}
@@ -111,3 +118,94 @@ def test_every_call_the_guard_lets_through_is_recorded_as_a_request(tmp_path: Pa
     }
     for message, kinds in wrong:
         assert kinds == (["other"] if "id" in message else ["notification"]), message
+
+
+# Known gaps in a whole session: what the guard lets through and the recorder writes as `other`
+
+GAP_FIXED = (
+    "The recorder now writes this call as a request: the known gap {gap!r} is closed. Rewrite "
+    "this test as one of a call recorded as a request and counted in the report, and take the "
+    "gap out of this file's docstring."
+)
+LONG_KEYS = {f"k{number:03d}" + "x" * 246: number for number in range(300)}
+GAPS = {
+    "an id of a str after an id of an int": {"ids": ("a", "b")},
+    "an id of an int after an id of a str": {"ping": "p"},
+    "a look-alike of _meta in params: _Meta": {"params": {"_Meta": {}}},
+    "a look-alike of _meta in params: _META": {"params": {"_META": {}}},
+    "a look-alike of _meta in params: _me ta": {"params": {"_me ta": {}}},
+    "a look-alike of _meta in params: _me-ta": {"params": {"_me-ta": {}}},
+    "keys of params of more than 65,536 characters": {"params": LONG_KEYS},
+}
+
+
+def tools_call(name: str, arguments: dict, request_id: object, params: dict) -> dict:
+    inner = {"name": name, "arguments": arguments, **params}
+    return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": inner}
+
+
+def told(decision: object) -> dict:
+    return {} if decision.guard is None else {"guard": decision.guard, "cause": decision.cause}
+
+
+def client_events(session: Session) -> list[tuple[str, str | None]]:
+    return [
+        (event["kind"], event.get("guard"))
+        for event in session.events()
+        if event.get("from") == "client"
+    ]
+
+
+def report_numbers(directory: Path) -> tuple[int, int, int]:
+    data = report_of(directory)
+    return data["totals"]["tool_calls"], data["guard"]["held"], data["guard"]["confirmed"]
+
+
+def a_session(directory: Path, gap: str, guarded: bool) -> Session:
+    """A ping, with the id 1 unless the gap names another, then the call: held and confirmed
+    when its tool is guarded, forwarded when it is not. Each line is decided by the guard and
+    handed to one recorder."""
+    shape = GAPS[gap]
+    first_id, second_id = shape.get("ids", (2, 3))
+    params = shape.get("params", {})
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    session = Session(directory)
+    ping_id = shape.get("ping", 1)
+    ping = {"jsonrpc": "2.0", "id": ping_id, "method": "ping"}
+    assert made.decide(ping).kind == "forward"
+    session.recorder.message("client", ping)
+    session.recorder.message("server", {"jsonrpc": "2.0", "id": ping_id, "result": {}})
+    if guarded:
+        first = tools_call("delete_ticket", ARGS, first_id, params)
+        decision = made.decide(first)
+        assert decision.guard == "held"
+        session.recorder.message("client", first, **told(decision))
+        arguments = {**ARGS, "confirm_token": tokens.token(0)}
+        second = tools_call("delete_ticket", arguments, second_id, params)
+        decision = made.decide(second)
+        assert decision.guard == "confirmed"
+        session.recorder.message("client", second, **told(decision))
+    else:
+        unguarded = tools_call("get_tickets", {}, first_id, params)
+        decision = made.decide(unguarded)
+        assert decision.kind == "forward"
+        session.recorder.message("client", unguarded, **told(decision))
+    session.close()
+    return session
+
+
+@pytest.mark.parametrize("gap", GAPS)
+def test_known_gap_a_held_and_confirmed_call_is_recorded_as_other_events(tmp_path, gap):
+    session = a_session(tmp_path, gap, guarded=True)
+    expected = [("request", None), (GAP_KIND, "held"), (GAP_KIND, "confirmed")]
+    assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
+    assert report_numbers(tmp_path) == (0, 0, 0), GAP_FIXED.format(gap=gap)
+
+
+@pytest.mark.parametrize("gap", GAPS)
+def test_known_gap_a_forwarded_unguarded_call_is_recorded_as_an_other_event(tmp_path, gap):
+    session = a_session(tmp_path, gap, guarded=False)
+    expected = [("request", None), (GAP_KIND, None)]
+    assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
+    assert report_numbers(tmp_path)[0] == 0, GAP_FIXED.format(gap=gap)
