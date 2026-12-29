@@ -320,9 +320,9 @@ def test_an_unguarded_call_with_such_an_id_is_still_forwarded():
     assert made.forwarded_calls == 1
 
 
-# Earlier rows that still drop such a call. A refusal before row 12a is answered only with a
-# readable id, so a guarded-looking call with an id out of range that an earlier row refuses is
-# dropped: each line below, with the id 1, gets that cause as an answer.
+# Earlier rows. A refusal before row 12a is answered with such an id written back as row 12a's
+# is, so a guarded-looking call with an id out of range that an earlier row refuses gets that
+# row's cause as an answer, as it does with the id 1. A batch is never answered.
 
 EARLIER = {
     "row 3, a batch": (
@@ -379,13 +379,19 @@ def earlier_line(template: str, request_id: str) -> bytes:
 
 
 @pytest.mark.parametrize("what", EARLIER)
-def test_an_earlier_row_drops_a_call_with_an_id_out_of_range(what):
+def test_an_earlier_row_answers_a_call_with_an_id_out_of_range(what):
     template, cause = EARLIER[what]
     made = make()
-    assert_dropped(made.decide_line(earlier_line(template, "2147483648"), 1 << 20), cause)
-    assert made.dropped == 1 and made.forwarded_calls == 0
+    decision = made.decide_line(earlier_line(template, "2147483648"), 1 << 20)
     readable = make().decide_line(earlier_line(template, "1"), 1 << 20)
+    assert made.forwarded_calls == 0
     if what.startswith("row 3"):
-        assert_dropped(readable, cause)  # a batch is never answered
+        assert_dropped(decision, cause)  # a batch is never answered
+        assert_dropped(readable, cause)
+        assert made.dropped == 1
     else:
+        assert (decision.kind, decision.cause) == ("answer", cause)
         assert (readable.kind, readable.cause) == ("answer", cause)
+        assert json.loads(decision.line)["id"] == 2147483648
+        assert decision.message == {**readable.message, "id": 2147483648}
+        assert made.dropped == 0

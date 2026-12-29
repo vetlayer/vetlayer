@@ -783,6 +783,26 @@ def _readable_id(message: object) -> bool:
     return id_kind(_member(message, "id")) is not None
 
 
+def _answered_id(message: object) -> Any:
+    """The id a refusal of `message` writes back, else `_ABSENT`. It is the id when `message` is
+    exactly a dict whose `id` is exactly an int or exactly a str that can be one line a strict
+    reader reads, within a bound: an int whose JSON has at most `MAX_ANSWERED_ID` characters
+    (this Python writes no int of more than 4300 digits at all), or a str that is strict UTF-8,
+    with no lone surrogate, whose JSON as `serialize` writes it has at most `MAX_ANSWERED_ID`
+    characters. Every id that pairing accepts is one."""
+    request_id = _member(message, "id")
+    if type(request_id) is not int and type(request_id) is not str:
+        return _ABSENT
+    try:
+        if type(request_id) is str:
+            request_id.encode("utf-8")
+        if len(json.dumps(request_id, ensure_ascii=True)) > MAX_ANSWERED_ID:
+            return _ABSENT
+    except ValueError:  # UnicodeEncodeError is one, and so is the int-to-str limit
+        return _ABSENT
+    return request_id
+
+
 def is_message(item: object) -> bool:
     """True when `item` is clearly a message: exactly a dict that is a request or a
     notification, whose `method` is exactly a str, or an answer, which has no `method`, has an
@@ -1859,7 +1879,7 @@ class Guard:
         value = _member(arguments, self._config.token_param)
         entry = presented.get(value) if type(value) is str else None
         if not self._check_readable_id(message):
-            return self._refuse_id_range(message, tool)
+            return self._refuse("call_id_range", message, tool)
         if not self._check_cap():
             return self._refuse("cap", message, tool)
         if not self._check_token_param_free(tool):
@@ -2213,41 +2233,23 @@ class Guard:
     # Refusing
 
     def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
-        """The refusal for `cause`: answered when the message has a readable id and a `method`
-        that is a str, else dropped. The answer is a tool result when the `method` is exactly
-        `tools/call`, else a JSON-RPC error. A line refused with cause `not_a_message` has no
-        `method` that is a str, so it is always dropped. The refusal of row 12a is answered
-        more widely, by `_refuse_id_range`."""
+        """The refusal for `cause`, whatever the row: answered when `_answered_id` gives the id
+        of the message and its `method` is exactly a str, else dropped. The answer is a tool
+        result when the `method` is exactly `tools/call`, else a JSON-RPC error, with the id
+        written back exactly as the client sent it, so the client does not wait. A message
+        refused with cause `not_a_message` has no `method` that is a str, so it is always
+        dropped."""
+        request_id = _answered_id(message)
         method = _member(message, "method")
-        if _readable_id(message) and type(method) is str:
-            form = _result if method == _CALL else _error
-            answer = form(_member(message, "id"), REFUSALS[cause])
-            return Decision("answer", answer, "refused", cause, tool, serialize(answer))
-        return self._drop(cause, tool)
-
-    def _refuse_id_range(self, message: dict[Any, Any], tool: str) -> Decision:
-        """The refusal of a guarded call whose id is exactly a str or an int that pairing does
-        not accept (row 12a), cause `call_id_range`: answered with the tool result of a refused
-        `tools/call`, its id written back as the client sent it, so the client does not wait.
-
-        The id is written back only when it can be one line a strict reader reads, within a
-        bound: an int whose JSON has at most MAX_ANSWERED_ID characters (this Python writes no
-        int of more than 4300 digits at all), or a str that is strict UTF-8, with no lone
-        surrogate, whose JSON as `serialize` writes it has at most MAX_ANSWERED_ID characters.
-        Any other id, and an answer that cannot be serialized, gives the drop."""
-        request_id = _member(message, "id")
-        if type(request_id) is not int and type(request_id) is not str:
-            return self._drop("call_id_range", tool)
+        if request_id is _ABSENT or type(method) is not str:
+            return self._drop(cause, tool)
+        form = _result if method == _CALL else _error
+        answer = form(request_id, REFUSALS[cause])
         try:
-            if type(request_id) is str:
-                request_id.encode("utf-8")
-            if len(json.dumps(request_id, ensure_ascii=True)) > MAX_ANSWERED_ID:
-                return self._drop("call_id_range", tool)
-            answer = _result(request_id, REFUSALS["call_id_range"])
             line = serialize(answer)
-        except ValueError:  # UnicodeEncodeError is one, and so is the int-to-str limit
-            return self._drop("call_id_range", tool)
-        return Decision("answer", answer, "refused", "call_id_range", tool, line)
+        except ValueError:
+            return self._drop(cause, tool)
+        return Decision("answer", answer, "refused", cause, tool, line)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:
         self._dropped += 1

@@ -194,7 +194,6 @@ def test_a_body_that_two_readers_could_read_differently_is_refused(body):
         (call(number=None), "call_id"),
         (call(number=True), "call_id"),
         (call(number=1.5, name="get_ticket"), "call_id"),
-        (call([7], number=2**31), "unreadable"),
         (call(number="x" * 2000), "call_id_range"),
         (call(number=10**1100), "call_id_range"),
         ({"Method": "tools/call"}, "lookalike"),
@@ -203,6 +202,33 @@ def test_a_body_that_two_readers_could_read_differently_is_refused(body):
 def test_what_the_guard_drops_is_a_400_without_an_id(message, cause):
     with rig() as shop:
         assert error_of(shop.send(message)) == (None, -32600, REFUSALS[cause])
+        assert shop.upstream.requests == []
+
+
+# A refusal of the guard, whatever its row, of a message with an id that pairing does not accept
+# and that is written back: the guard's own answer, with that id.
+OUT_OF_RANGE_REFUSALS = {
+    "arguments that are a list": (call([7]), "unreadable"),
+    "a look-alike tool name": (call(name="DELETE_TICKET"), "lookalike"),
+    "an extra key on a call": (call() | {"x": 1}, "extra_key"),
+    "an extra key on a ping": (rpc("ping") | {"x": 1}, "extra_key"),
+    "jsonrpc 1.0 on tools/list": (rpc("tools/list") | {"jsonrpc": "1.0"}, "jsonrpc_version"),
+}
+
+
+@pytest.mark.parametrize("number", [-1, 2**31, "", "caf\u00e9"])
+@pytest.mark.parametrize("what", OUT_OF_RANGE_REFUSALS)
+def test_a_refusal_of_any_row_with_an_id_out_of_range_is_answered_with_its_id(what, number):
+    message, cause = OUT_OF_RANGE_REFUSALS[what]
+    with rig() as shop:
+        answer = shop.send(message | {"id": number})
+        if message["method"] == "tools/call":
+            assert text_of(answer) == REFUSALS[cause]
+            written = json.loads(answer.body)["id"]
+        else:
+            written, code, said = error_of(answer, 200)
+            assert (code, said) == (-32600, REFUSALS[cause])
+        assert (type(written), written) == (type(number), number)
         assert shop.upstream.requests == []
 
 

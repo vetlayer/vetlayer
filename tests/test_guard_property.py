@@ -1027,8 +1027,13 @@ def _check_answer(setup, model, index, step, client, presented, say) -> None:
         if error_text(step.answer) is None:
             say(index, "answer-shape", "an answer to another method is not a JSON-RPC error")
             return
-        if not canonical_id(request_id) or not same(step.answer["id"], request_id):
-            say(index, "answer-shape", "an error does not echo a readable id of its line")
+        written = canonical_id(request_id) or id_written_back(request_id)
+        if not written or not same(step.answer["id"], request_id):
+            say(
+                index,
+                "answer-shape",
+                "an error does not echo an id of its line that is written back",
+            )
         return
     text = answer_text(step.answer)
     if text is None:
@@ -1038,8 +1043,10 @@ def _check_answer(setup, model, index, step, client, presented, say) -> None:
     readable = canonical_id(request_id) or out_of_range
     if not readable or not same(step.answer["id"], request_id):  # type: ignore[index]
         say(index, "answer-shape", "an answer does not echo a readable id of its line")
-    if out_of_range and text != REFUSALS["call_id_range"]:
-        say(index, "answer-shape", "a call with an id out of range got another answer")
+    if out_of_range and text not in REFUSALS.values():
+        say(
+            index, "answer-shape", "a call with an id out of range got an answer that is no refusal"
+        )
         return
     token = held_token(text)
     if token is None:
@@ -2957,6 +2964,39 @@ def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
                 assert (held_token(text) is not None) == (decision.guard == "held"), seed
                 if decision.guard != "held":
                     assert text in fixed, seed
+
+
+def test_a_refusal_is_answered_exactly_when_its_line_has_an_id_and_a_method_to_answer():
+    """A refusal is answered only when a strict reader read its line, within the cap of a line,
+    as one object with no key twice, whose `id` is an int or a str written back within the bound
+    and whose `method` is a str; the answer then has that id, in type and value. Every other
+    refusal is dropped."""
+    answered = dropped = 0
+    for seed in range(300):
+        session = Client(seed).run()
+        for step, decision in zip(session.steps, session.decisions, strict=True):
+            assert decision is not None
+            if decision.guard != "refused" or step.handmade:
+                continue
+            try:
+                asked = strict(step.line)
+            except NotStrict:
+                asked = None
+            if len(step.line) > session.setup.max_line:
+                asked = None
+            pairs = list(asked) if isinstance(asked, Obj) else []
+            keys = [key for key, _ in pairs]
+            request = dict(pairs) if len(set(keys)) == len(keys) else {}
+            request_id = request.get("id", MISSING)
+            to_answer = canonical_id(request_id) or id_written_back(request_id)
+            if to_answer and type(request.get("method")) is str:
+                assert decision.kind == "answer", (seed, step.line)
+                assert same(step.answer["id"], request_id), (seed, step.line)  # type: ignore[index]
+                answered += 1
+            else:
+                assert decision.kind == "drop", (seed, step.line)
+                dropped += 1
+    assert answered and dropped, (answered, dropped)
 
 
 def test_the_client_reaches_every_decision_and_every_cause():

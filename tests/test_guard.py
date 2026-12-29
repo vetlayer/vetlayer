@@ -980,7 +980,7 @@ def raw_call(params: object = None, request_id: object = 1, **top: object) -> di
 def test_params_that_are_not_exactly_a_dict_are_unreadable(params):
     made = make()
     assert_refused(made.decide(raw_call(params)), "unreadable")
-    assert_dropped(made.decide(raw_call(params, request_id=2**31)), "unreadable")
+    assert_refused(made.decide(raw_call(params, request_id=2**31)), "unreadable", 2**31)
 
 
 def test_params_that_are_null_are_unreadable():
@@ -1033,9 +1033,8 @@ def test_a_params_lookalike_is_named_before_a_missing_name():
 def test_a_name_that_is_not_exactly_a_string_is_unreadable(name):
     made = make()
     assert_refused(made.decide(raw_call({"name": name, "arguments": {}})), "unreadable")
-    assert_dropped(
-        made.decide(raw_call({"name": name, "arguments": {}}, request_id=2**31)), "unreadable"
-    )
+    decision = made.decide(raw_call({"name": name, "arguments": {}}, request_id=2**31))
+    assert_refused(decision, "unreadable", 2**31)
 
 
 def test_a_call_without_a_name_is_unreadable():
@@ -1090,10 +1089,10 @@ def test_a_name_that_looks_like_a_guarded_one_is_refused(name):
     assert made.forwarded_calls == 0
 
 
-def test_a_name_lookalike_without_a_readable_id_is_dropped():
+def test_a_name_lookalike_with_an_id_pairing_does_not_accept_is_answered_with_that_id():
     made = make()
-    assert_dropped(made.decide(call("DELETE_TICKET", {}, request_id=2**31)), "lookalike")
-    assert made.dropped == 1
+    assert_refused(made.decide(call("DELETE_TICKET", {}, request_id=2**31)), "lookalike", 2**31)
+    assert made.dropped == 0
 
 
 # Names that differ from `delete_ticket` only by what joins its words.
@@ -1830,13 +1829,18 @@ def test_an_argument_name_in_the_letters_of_another_alphabet_is_a_different_name
         StrSub("a"),
     ],
 )
-def test_an_id_of_every_unreadable_kind_gets_no_answer(request_id):
+def test_an_id_of_every_unreadable_kind_is_answered_only_when_it_is_an_int_or_a_str(request_id):
     made = make()
     lookalike = made.decide(call("DELETE_TICKET", {}, request_id=request_id))
-    assert_dropped(lookalike, id_cause(request_id, "lookalike"))
     unreadable = made.decide(raw_call([], request_id=request_id))
-    assert_dropped(unreadable, id_cause(request_id, "unreadable"))
-    assert made.dropped == 2
+    if type(request_id) in (int, str):
+        assert_refused(lookalike, "lookalike", request_id)
+        assert_refused(unreadable, "unreadable", request_id)
+        assert made.dropped == 0
+    else:
+        assert_dropped(lookalike, "call_id")
+        assert_dropped(unreadable, "call_id")
+        assert made.dropped == 2
 
 
 @pytest.mark.parametrize("request_id", [0, 7, 2**31 - 1, "a", "a b", "x" * 128, "~!"])
@@ -1887,9 +1891,9 @@ def test_at_the_cap_an_unguarded_call_is_refused():
     decision = made.decide(call("get_tickets", request_id=3))
     assert_refused(decision, "cap", 3)
     assert decision.tool is None
-    assert_dropped(made.decide(call("get_tickets", request_id=2**31)), "cap")
+    assert_refused(made.decide(call("get_tickets", request_id=2**31)), "cap", 2**31)
     assert made.forwarded_calls == 2
-    assert made.dropped == 1
+    assert made.dropped == 0
 
 
 def test_without_a_cap_calls_go_on():
@@ -2733,7 +2737,7 @@ def test_an_argument_that_looks_like_the_token_parameter_is_refused_on_every_cal
     assert_refused(decision, "lookalike")
     assert decision.tool == (name if name in GUARDED else None)
     assert MARK not in repr(decision.message)
-    assert_dropped(made.decide(call(name, {key: 1}, request_id=-1)), "lookalike")
+    assert_refused(made.decide(call(name, {key: 1}, request_id=-1)), "lookalike", -1)
     assert made.forwarded_calls == 0
 
 
@@ -4242,7 +4246,7 @@ LONG_PLACES = {
     ),
     "an argument name of a call with an id pairing does not accept": (
         lambda long: call("get_tickets", {long: 1}, request_id=2**31),
-        "drop:lookalike",
+        "id 2**31:lookalike",
         "forward call",
     ),
     "a key under params.arguments of another request": (
@@ -4282,6 +4286,8 @@ def assert_decided(decision: Decision, expected: str) -> None:
         assert_dropped(decision, expected.removeprefix("drop:"))
     elif expected.startswith("error:"):
         assert_refused_with_an_error(decision, expected.removeprefix("error:"))
+    elif expected.startswith("id 2**31:"):
+        assert_refused(decision, expected.removeprefix("id 2**31:"), 2**31)
     else:
         assert_refused(decision, expected)
 
