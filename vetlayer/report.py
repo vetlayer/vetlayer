@@ -24,25 +24,26 @@ which such a line does not have, and count the rows alone (section 6 counts held
 calls too); when there are such calls, the text says so under section 1 and at the head of each of
 these sections, and section 6 says so also when the only such lines are of held calls. The same is
 said when the guard's count has calls passed on that the recording does not show as calls passed on
-(`not_recorded` of the guard's count): section 1 gives their number, the sections that count the
-rows count them among the calls they leave out, and the sentences of section 9 on calls to write
-tools say they are not judged there. A call is recorded before it is written to the server, so one
-whose write failed counts as passed on. Over stdio a session with the guard on has at most one: its
-lines are written one by one, no batch with a call is passed on, and nothing is forwarded after a
-failed write. Over HTTP it can have more: each confirmed call whose connection to the server failed.
-A held or refused call is counted in a line of its own in the totals and in the section "The guard",
-so that a held call does not read as a tool error, nor a held call and the call that confirms it as
-a repeated call. A call that was held in one session and confirmed in another, by the same caller,
-counts in its own session as one that was never confirmed. A confirmed call that was lost, for it
-did not fit in a recording and is told only as `lost`, is not among the confirmed calls the report
-counts. Section 6 takes a tool for called when any call names it, held and refused ones included,
-and section 8 counts the proxy's own answers among the responses. When a session in scope ran with
-the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without
-one the report has no word of it but the one sentence of section 9. That section also names the
-tools of the guard list that no recorded tool list of their session names, over the sessions that
-hold a recorded tool list; a session without one shows nothing about them and is only counted. A
-guarded tool that no tool list names can still have calls: the recorder writes its name on them, so
-its row in "The guard" counts them, and it stays in that list.
+(`not_recorded` of the guard's count), for their lines were written as another kind of event, were
+lost before they could be recorded, or were left out by the index: section 1 gives their number, the
+sections that count the rows count them among the calls they leave out, and the sentences of section
+9 on calls to write tools say they are not judged there. A call is recorded before it is written to
+the server, so one whose write failed counts as passed on. Over stdio a session with the guard on
+has at most one: its lines are written one by one, no batch with a call is passed on, and nothing is
+forwarded after a failed write. Over HTTP it can have more: each confirmed call whose connection to
+the server failed. A held or refused call is counted in a line of its own in the totals and in the
+section "The guard", so that a held call does not read as a tool error, nor a held call and the call
+that confirms it as a repeated call. A call that was held in one session and confirmed in another,
+by the same caller, counts in its own session as one that was never confirmed. A confirmed call that
+was lost, for it did not fit in a recording and is told only as `lost`, is not among the confirmed
+calls the report counts. Section 6 takes a tool for called when any call names it, held and refused
+ones included, and section 8 counts the proxy's own answers among the responses. When a session in
+scope ran with the guard on, the sentences say what is counted (`GUARDED_SENTENCES`,
+`GUARDED_HEADINGS`); without one the report has no word of it but the one sentence of section 9.
+That section also names the tools of the guard list that no recorded tool list of their session
+names, over the sessions that hold a recorded tool list; a session without one shows nothing about
+them and is only counted. A guarded tool that no tool list names can still have calls: the recorder
+writes its name on them, so its row in "The guard" counts them, and it stays in that list.
 
 A call the guard held or confirmed on a line the recorder could not write as a request is an `other`
 event of the client that carries the guard's word and no tool; the index counts such events per
@@ -1489,9 +1490,9 @@ SENTENCES = {
     ),
     "outside_scope_unrecorded": (
         "Sections 2 to 7 are about the calls recorded as requests. A call passed on that is not "
-        "recorded as a request, because its line was written as another kind of event, was lost "
-        "before it could be recorded, or is on a line the index left out, has no tool and no "
-        "arguments in what the report reads, and is not counted there."
+        "among them, because its line was written as another kind of event, was lost before it "
+        "could be recorded, or was left out by the index, has no tool and no arguments in what "
+        "the report reads, and is not counted there."
     ),
     "outside_scope_held": (
         "Section 6 is about the calls recorded as requests: a call held on a line not recorded as "
