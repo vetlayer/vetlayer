@@ -209,3 +209,23 @@ def test_a_lost_message_with_a_word_is_one_whatever_the_count(tmp_path):
     session.recorder.lost("client", guard="held", count=5)
     ending = end_of(session)
     assert ending["guard_unsaid"] == 0 and ending["lost"]["client"] == 1
+
+
+def test_an_item_that_the_recorder_cannot_handle_is_counted(tmp_path, monkeypatch):
+    session = guarded(tmp_path)
+
+    def broken(side, message):
+        raise RuntimeError("zq")
+
+    monkeypatch.setattr(session.recorder, "_request", broken)
+    session.recorder.message("client", READ)
+    session.recorder.message("client", [READ, {**READ, "id": 3}])
+    assert end_of(session)["guard_unsaid"] == 3
+
+
+def test_a_message_told_by_its_word_alone_is_one_of_the_lost_messages_of_the_client(tmp_path):
+    session = guarded(tmp_path, max_file_bytes=3000)
+    fill(session)
+    session.recorder.message("client", CALL, guard="confirmed")
+    ending = end_of(session)
+    assert ending["lost"]["client"] == 1 and ending["guard_unsaid"] == 1  # the filling call

@@ -1890,7 +1890,6 @@ class Recorder:
         finally:
             self._guard_fields = {}
             self._guard_calls = False
-            self._lose_words = True
             self._sender = None
             self._asking = None
 
