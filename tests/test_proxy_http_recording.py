@@ -580,7 +580,10 @@ def test_a_recording_does_not_keep_an_exchange_alive(tmp_path, slow):
 # The command
 
 
-@pytest.mark.parametrize("key", ["recording_off", "salt_unusable"])
+ROOT_WRITES = pytest.mark.skipif(os.geteuid() == 0, reason="root can write in any directory")
+
+
+@pytest.mark.parametrize("key", [pytest.param("recording_off", marks=ROOT_WRITES), "salt_unusable"])
 def test_a_folder_that_cannot_be_used_is_told_once_and_relaying_goes_on(tmp_path, key):
     folder = tmp_path / "folder"
     folder.mkdir()

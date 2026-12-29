@@ -1,8 +1,9 @@
 """The HTTP proxy: a relay in front of one MCP server that is reached over HTTP.
 
 It relays, and `vetlayer.proxy.http_trail` records a copy of the messages: what is recorded and
-where is written there. There is no guard: `vetlayer proxy` refuses to start it when a guard is
-asked for. It is not an MCP server, and no message changes what it relays.
+where is written there. With a guard, `vetlayer.proxy.http_guard` decides about every POST before
+anything of it goes to the server: what it forwards, refuses, asks and changes is written there. It
+is not an MCP server, and without a guard no message changes what it relays.
 
 - Where it connects is fixed at start. No path, header or environment variable of a proxy
   changes it. Redirects are relayed, never followed.
@@ -10,7 +11,8 @@ asked for. It is not an MCP server, and no message changes what it relays.
   sent, for GET, HEAD, OPTIONS, POST and DELETE in just these letters, and plain paths under
   `/.well-known/`, for the first three. Another method at the first is a 405 of the layer, and
   everything else a 404. Only a POST can have a body: a server that does not look at the method
-  must not get a message that the layer did not see.
+  must not get a message that the layer did not see. With the guard on, a request whose query or
+  cookies have a name of a message in them is refused too, whatever its method.
 - Where two readers could disagree, the layer does not guess. A head with a bare LF or a folded
   line is refused, and so is a body framed in two ways. A connection ends after a body in
   chunks, and after an answer that did not wait for the body. After such an answer the layer
@@ -37,7 +39,7 @@ asked for. It is not an MCP server, and no message changes what it relays.
 The recording sees a part after the client was sent it, and nothing waits for it. When the folder
 cannot be used, a sentence says so and the relay goes on without a recording.
 
-The answers of the layer itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
+The answers of the relay itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
 sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an exception.
 A sentence is left out when stderr is full and nobody reads it. A request that still waits for the
 server's status line when the command ends gets a 500 of the web server, also with fixed text.
@@ -64,6 +66,17 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
+from vetlayer.guard import GuardConfig
+from vetlayer.proxy.http_guard import (
+    Forward,
+    Headers,
+    HttpGuard,
+    Listed,
+    Listing,
+    Reply,
+    _values,
+    names_a_message,
+)
 from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
 from vetlayer.proxy.stdio import _stderr_waits, say
 from vetlayer.record import Allowlist
@@ -80,23 +93,23 @@ __all__ = [
     "relay_http",
 ]
 
-Headers = list[tuple[bytes, bytes]]
-
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
 OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
+MAX_REFUSAL = MIB  # of the server's 401, 403 or 404 to the guard's question
 
 _PREFIX = "vetlayer proxy: "
 
 DIAGNOSTICS: Final = {
     "usage": _PREFIX
     + "give the server's address with --upstream-url and the address to listen on with "
-    "--listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host and "
-    "--allow-origin may be added; --stdio may not; nothing else is accepted.",
-    "guard": _PREFIX + "the guard does not work over HTTP yet; nothing was started, because the "
-    "config file has a [guard] table or --require-guard is given.",
+    "--listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host, "
+    "--allow-origin, --require-guard and --allow-anonymous may be added; --stdio may not; nothing "
+    "else is accepted.",
+    "max_calls": _PREFIX + "[guard] in config.toml sets max_calls, which counts the calls of one "
+    "session. Over HTTP no session is counted, so this limit would not hold: remove it.",
     "upstream_url": _PREFIX + "--upstream-url must be an http or https address with a host.",
     "upstream_url_parts": _PREFIX
     + "--upstream-url must not hold a user name, a password, a query or a fragment.",
@@ -132,6 +145,9 @@ DIAGNOSTICS: Final = {
     "no recording.",
     "write_failed": _PREFIX + "recording has stopped: a recording could not be written. Requests "
     f"are still relayed. Recording is tried again every {RETRY:.0f} seconds.",
+    "guarded_not_listed": _PREFIX  # as over stdio
+    + "at least one name in the guard's list is not in the server's tool list, so the tool you "
+    "meant may not be guarded; check the names in config.toml.",
     "recording_on": _PREFIX + "recording has started again.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
 }
@@ -171,6 +187,10 @@ _HOP_BY_HOP = frozenset(
         b"transfer-encoding",
         b"upgrade",
     }
+)
+# What a server says of the very bytes of an answer.
+_OF_THE_BODY = frozenset(
+    {b"content-length", b"etag", b"digest", b"content-digest", b"repr-digest", b"content-md5"}
 )
 # `HTTP2-Settings` offers HTTP/2, which is not taken up.
 _HOP_BY_HOP_REQUEST = _HOP_BY_HOP | {b"http2-settings"}
@@ -269,12 +289,12 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
 _saying = threading.Lock()
 
 
-def _say(key: str, *values: int) -> None:
+def _say(key: str, *values: int) -> bool:
     """Say a sentence, or leave it out when stderr takes nothing now: the event loop and the
-    recording's thread both say things, and neither may wait for somebody to read them."""
+    recording's thread both say things, and neither may wait for somebody to read them. True when
+    it was said."""
     with _saying:  # so that no other thread fills stderr between the look and the write
-        if not _stderr_waits():
-            say(DIAGNOSTICS[key].format(*values))
+        return not _stderr_waits() and say(DIAGNOSTICS[key].format(*values))
 
 
 @contextlib.contextmanager
@@ -333,10 +353,6 @@ class _Refused(Exception):
         self.status = status
 
 
-def _values(headers: Headers, name: bytes) -> list[bytes]:
-    return [value for key, value in headers if key.lower() == name]
-
-
 def _named(headers: Headers) -> frozenset[bytes]:
     """What `Connection` names, in small letters."""
     named = b",".join(_values(headers, b"connection")).split(b",")
@@ -360,9 +376,12 @@ class _Relay:
     """The application the web server runs for each request; it gives header names in small
     letters, and the path before any decoding in `scope["raw_path"]`."""
 
-    def __init__(self, settings: Settings, trail: Trail | None) -> None:
+    def __init__(
+        self, settings: Settings, trail: Trail | None, guard: HttpGuard | None = None
+    ) -> None:
         self.settings = settings
         self.trail = trail
+        self.guard = guard
         self.limits = settings.limits
         # Made once, because it reads the certificates; without TLS it is not used.
         self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
@@ -389,7 +408,12 @@ class _Relay:
             await _answer(send, refused.status, close=close, rest=rest)
             return
         if body is not None:
-            exchange = self._exchange(scope, body, send, close=in_chunks)
+            # A body comes with a POST only, and the check has let none pass but to the server's
+            # own path, so this is every message there is.
+            guarded = self.guard is not None and scope["method"] == "POST"
+            exchange = (self._guarded if guarded else self._exchange)(
+                scope, body, send, close=in_chunks
+            )
             await self._until_the_client_leaves(exchange, receive)
 
     # What is relayed
@@ -411,8 +435,18 @@ class _Relay:
             or not _named(headers) <= _HOP_BY_HOP_REQUEST | {b"close"}
             or not _values(headers, b"host")
             or (scope["method"] != "POST" and (in_chunks or _length(headers) > 0))
+            or self._has_a_message_beside_a_body(scope)
         ):
             raise _Refused(400)
+
+    def _has_a_message_beside_a_body(self, scope: Any) -> bool:
+        """Whether a request that comes without a body, and so not to the guard, could be read as
+        a message by its query or cookies. For a POST the guard says so itself."""
+        return (
+            self.guard is not None
+            and scope["method"] != "POST"
+            and names_a_message(scope["query_string"], scope["headers"])
+        )
 
     @staticmethod
     def _chunks_are_clear(scope: Any) -> bool:
@@ -452,6 +486,38 @@ class _Relay:
             more = message.get("more_body", False)
         return bytes(body)
 
+    # What the guard decides
+
+    async def _guarded(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
+        """Send on what the guard gives in place of the request, or answer what it says. Only a
+        `Forward` reaches the server."""
+        verdict = await self.guard.decide(
+            scope["headers"], body, partial(self._ask, scope), query=scope["query_string"]
+        )
+        if type(verdict) is Forward:
+            sent = {**scope, "headers": verdict.headers}
+            await self._exchange(sent, verdict.body, send, close=close, listing=verdict.listing)
+            return
+        headers = verdict.headers + ([_CLOSE] if close else [])
+        await send({"type": "http.response.start", "status": verdict.status, "headers": headers})
+        await send({"type": "http.response.body", "body": verdict.body, "more_body": False})
+
+    async def _ask(self, scope: Any, headers: Headers, body: bytes) -> tuple[int, Reply]:
+        """Send the guard's own question to the server the way every request goes there. Returns
+        the server's status, and for a 401, 403 or 404 what the client can get."""
+        async with httpx2.AsyncHTTPTransport(verify=self.tls) as transport:
+            request = self._request({**scope, "headers": headers}, body)
+            response = await transport.handle_async_request(request)
+            status = response.status_code
+            if status not in (401, 403, 404):
+                return status, Reply(status, [], b"")
+            told = bytearray()
+            async for part in response.stream:
+                told += part
+                if len(told) > MAX_REFUSAL:
+                    return status, Reply(502, _own_headers(502, False), ANSWERS[502])
+            return status, Reply(status, self._answer_headers(response.headers.raw), bytes(told))
+
     # The exchange with the server
 
     def _request(self, scope: Any, body: bytes) -> httpx2.Request:
@@ -485,9 +551,12 @@ class _Relay:
                 sent.append((name, value))
         return sent + [(name, value) for name, value in own.items() if name not in written]
 
-    async def _exchange(self, scope: Any, body: bytes, send: Any, *, close: bool) -> None:
+    async def _exchange(
+        self, scope: Any, body: bytes, send: Any, *, close: bool, listing: Listing | None = None
+    ) -> None:
         """Send the request and relay the answer. Returning in the middle of an answer makes the
-        web server break off the connection."""
+        web server break off the connection. With `listing`, the answer is a tool list, which the
+        guard reads first."""
         started = False
         status = 502
         noted = self._noted(scope, body)
@@ -500,6 +569,11 @@ class _Relay:
                 if not 200 <= response.status_code <= 599:
                     raise _Refused(502)
                 headers = self._answer_headers(response.headers.raw) + ([_CLOSE] if close else [])
+                parts = aiter(response.stream)
+                listed = None
+                if listing is not None and (form := self._form_of_a_list(response)) is not None:
+                    listed = await self.guard.read_list(listing, form, parts)
+                    headers = self._list_headers(headers, listed)
                 started = True
                 await send(
                     {
@@ -509,7 +583,15 @@ class _Relay:
                     }
                 )
                 self._note_answer(noted, response)
-                async for part in response.stream:
+                if listed is not None:
+                    # The client gets its own, and the recording what the server said.
+                    body = listed.given
+                    await send({"type": "http.response.body", "body": body, "more_body": True})
+                    noted.part(listed.sent)
+                    self.guard.tell()
+                    if listed.broken:
+                        raise _Refused(502)
+                async for part in parts:
                     await send({"type": "http.response.body", "body": part, "more_body": True})
                     noted.part(part)
                 noted.ended(whole=True)
@@ -524,6 +606,21 @@ class _Relay:
             noted.ended(whole=False)  # unless it has ended whole
         if not started:
             await _answer(send, status, close=close)
+
+    @staticmethod
+    def _form_of_a_list(response: httpx2.Response) -> Form | None:
+        """How the answer to a `tools/list` is read, None when it is not."""
+        headers = response.headers.raw
+        readable = 200 <= response.status_code <= 299 and not _values(headers, b"content-encoding")
+        return _form(headers) if readable else None
+
+    @staticmethod
+    def _list_headers(headers: Headers, listed: Listed) -> Headers:
+        """The headers of a list, which has another length and other digests when it changed."""
+        if listed.given == listed.sent:
+            return headers
+        kept = [(name, value) for name, value in headers if name.lower() not in _OF_THE_BODY]
+        return kept + ([(b"content-length", b"%d" % len(listed.given))] if listed.ended else [])
 
     # What the recording is told
 
@@ -630,16 +727,19 @@ class _Server(uvicorn.Server):
 
 class HttpProxy:
     """The relay with its listening socket: `bind`, then `run`, which returns after `stop`.
-    Without a `trail` nothing is recorded."""
+    Without a `trail` nothing is recorded, and without a `guard` nothing is guarded."""
 
-    def __init__(self, settings: Settings, trail: Trail | None = None) -> None:
+    def __init__(
+        self, settings: Settings, trail: Trail | None = None, guard: HttpGuard | None = None
+    ) -> None:
         self.settings = settings
         self.trail = trail
+        self.guard = guard
         self._told = False
         self._socket: socket.socket | None = None
         self._server = _Server(
             uvicorn.Config(
-                _Relay(settings, trail),
+                _Relay(settings, trail, guard),
                 http=_Protocol,
                 ws="none",
                 lifespan="off",
@@ -686,6 +786,8 @@ class HttpProxy:
                 asyncio.run(self._serve())
             reason = "close"
         finally:
+            if self.guard is not None:
+                self.guard.close()
             if self.trail is not None:
                 self.trail.close(reason)
 
@@ -725,11 +827,22 @@ def relay_http(
     allowlist: Allowlist = NO_KEEP,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_total_bytes: int | None = None,
+    guard: GuardConfig | None = None,
+    allow_anonymous: bool = False,
 ) -> int:
     """Listen, relay and record under `directory` until SIGINT or SIGTERM; the exit code of the
-    command.
+    command. With `guard`, the relay is guarded, and `allow_anonymous` counts all callers that
+    nothing tells apart as one.
 
-    Raises `StartRefused` when the address cannot be bound; nothing is written then."""
+    Raises `StartRefused` when the address cannot be bound; nothing is written then. A guard that
+    cannot be made starts nothing."""
+    try:
+        guarded = (
+            None if guard is None else HttpGuard(guard, say=_say, allow_anonymous=allow_anonymous)
+        )
+    except Exception:
+        _say("internal")
+        return 1
     raise_the_file_limit()
     trail = Trail(
         directory,
@@ -738,7 +851,7 @@ def relay_http(
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_total_bytes,
     )
-    proxy = HttpProxy(settings, trail)
+    proxy = HttpProxy(settings, trail, guarded)
     caught: list[int] = []
 
     def stop(number: int, frame: object) -> None:
