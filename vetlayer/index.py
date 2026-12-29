@@ -48,7 +48,10 @@ Tables (a `NULL` is an unknown):
   object, a side that is missing or that is neither null nor an object, a cause that is not a
   string in `CAUSES`). No text of a file reaches these columns except through those fixed sets.
   `guard` is 1 when the `session_start` event's `guard` is exactly `true`, which the recorder
-  writes for a session of a proxy whose guard is on, else 0. `tool_lists` is the number of
+  writes for a session of a proxy whose guard is on, else 0. `guard_unwritten` is the number
+  that `session_end` gives as `guard_unwritten` when it is a positive integer (at most MAX_COUNT),
+  else 0: how many words of lost guarded messages the recording could not write, so that its
+  counts of guarded calls are not complete. `tool_lists` is the number of
   accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
   size marker names no tool and is not counted.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
@@ -67,6 +70,14 @@ Tables (a `NULL` is an unknown):
   `sessions.responses`.
   Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
   `t` (the request's timestamp).
+  A message of the client that the guard decided about and that could not be recorded is told by
+  the recorder as an `other` event with `reason` `lost`, the word and, for a refusal, the cause.
+  Of a session with the guard on, each such event with one of the three words is a row of its own,
+  with `tool` `LOST_CALL` (`<lost>`, which no tool is written with), the word, the cause and
+  `guarded`, `confirmed` as for any call, and NULL for all else: it has no response, class or
+  hash, and its place among the calls is where the recorder wrote it, which is near where the
+  message would have stood. It is no tool: it is in no row of `tools_seen`. A lost event without
+  a word, or of a session without the guard, is no row.
 - `guard_other`: beyond the design document, one row `(session, cause, n)` per session and
   cause: how many accepted events of the session that are no row of `calls`, whatever their
   kind, carry `guard` `refused`: an `other` event, a request that is not a `tools/call`, a
@@ -158,6 +169,7 @@ from vetlayer.record import (
 
 __all__ = [
     "SCHEMA",
+    "LOST_CALL",
     "SCHEMA_VERSION",
     "IndexLocked",
     "IndexUnavailable",
@@ -170,7 +182,8 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+LOST_CALL = "<lost>"  # the `tool` of a lost message that the guard decided about; no tool has it
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
 MAX_DISTINCT_TOOLS = 100_000
@@ -210,7 +223,7 @@ SCHEMA = (
     " client_version TEXT, protocol TEXT, tool_calls INTEGER NOT NULL, errors INTEGER NOT NULL,"
     " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
     " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
-    " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL)",
+    " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL, guard_unwritten INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
@@ -226,7 +239,7 @@ SCHEMA = (
     " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
     "CREATE TABLE built_from (files INTEGER NOT NULL, digest TEXT NOT NULL)",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
@@ -473,6 +486,7 @@ class _Session:
     unpaired: int = 0
     guard: int = 0
     tool_lists: int = 0
+    guard_unwritten: int = 0
     guard_other: dict[str, int] = field(default_factory=dict)
     guarded: dict[str, int] = field(default_factory=dict)
     late: bool = False
@@ -529,6 +543,8 @@ class _Session:
             return self._tools(event, moment)
         if kind == "guard":
             return self._guarded(event.get("tools"))
+        if kind == "other":
+            return self._lost(event, moment)
         if kind == "note":
             what = event.get("what")
             return isinstance(what, str) and what in NOTES
@@ -539,7 +555,30 @@ class _Session:
                 self.stopped_client, self.stopped_server = _stopped(event["pairing_stopped"])
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
+            self.guard_unwritten = _count(event.get("guard_unwritten"), 1) or 0
         return kind != "session_start"
+
+    def _lost(self, event: dict[str, Any], moment: str | None) -> bool:
+        """An `other` event. One that tells a lost message of the client with a word of the
+        guard, in a session with the guard on, is a call of its own: see `LOST_CALL`."""
+        word = _guard_word(event)
+        if (
+            word is None
+            or not self.guard
+            or event.get("reason") != "lost"
+            or event.get("from") != "client"
+        ):
+            return True
+        seq = _count(event.get("seq"))
+        if seq is None or seq in self._seqs or len(self.calls) >= MAX_CALLS_PER_SESSION:
+            return False
+        self._seqs.add(seq)
+        call = _Call(seq, LOST_CALL, moment, None, None)
+        call.guard = word
+        if word == "refused":
+            call.guard_cause = _guard_cause(event)
+        self.calls.append(call)
+        return True
 
     def _request(self, event: dict[str, Any], moment: str | None) -> bool:
         method = event.get("method")
@@ -920,6 +959,7 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.unpaired,
             session.guard,
             session.tool_lists,
+            session.guard_unwritten,
         ),
     )
     connection.executemany(
