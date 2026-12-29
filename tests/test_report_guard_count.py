@@ -745,9 +745,17 @@ def test_an_unguarded_call_lost_with_no_word_is_on_one_side_of_the_difference_al
     assert "lost" not in found["guard"]
 
 
+UNSAID_COUNT = (
+    "A call that was lost with no word of the guard is not counted in the recording's counts, here "
+    "or above, so a call that was confirmed or let through can be missing from them; the guard's "
+    "own count below has it when it was a call passed on."
+)
+
+
 def test_a_call_lost_with_no_word_is_said_to_be_missing_and_the_guards_count_has_it(tmp_path):
-    """#84's sentence that a call can be missing from the counts and the guard's own count, which
-    has that call, stand side by side: the recording's counts leave it out, the guard's has it."""
+    """The sentence that a call can be missing from the counts stands before the guard's own
+    count, which has that call: the recording's counts leave it out, the guard's has it, and the
+    sentence says both."""
     session = guarded(tmp_path, 1)
     ask(session, "list_tickets", {"status": "open"})
     session.recorder.lost("client")
@@ -759,10 +767,29 @@ def test_a_call_lost_with_no_word_is_said_to_be_missing_and_the_guards_count_has
         "(section 9)\n" in text
     )
     guard = section(text)
-    unsaid = guard.index(" ".join(SENTENCES["guard_unsaid"].split()[:6]))
+    assert SENTENCES["guard_unsaid_count"] == UNSAID_COUNT
+    assert UNSAID_COUNT in flat(guard) and flat(SENTENCES["guard_unsaid"]) not in flat(guard)
+    unsaid = guard.index(" ".join(UNSAID_COUNT.split()[:6]))
     count = guard.index("  Calls passed on by the guard and not recorded as a call passed on: 1\n")
     assert unsaid < count
     assert flat(SENTENCES["guard_count"]) in flat(guard)
+
+
+@pytest.mark.parametrize("count", [1, None])
+def test_without_a_difference_stated_a_call_lost_with_no_word_is_said_not_to_be_counted(
+    tmp_path, count
+):
+    """The lost message was no call the guard passed on (the count agrees), or the session has
+    no count: no difference is stated, and the sentence says flat that such a call is not
+    counted."""
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.lost("client")
+    session.close(**({} if count is None else {"guard_passed_on": count}))
+    found = data_of(tmp_path)["guard"]
+    assert not found.get("guard_count", {}).get("not_recorded")
+    guard = flat(section(render_text(data_of(tmp_path))))
+    assert flat(SENTENCES["guard_unsaid"]) in guard and UNSAID_COUNT not in guard
 
 
 LOST_SECTION_2 = (

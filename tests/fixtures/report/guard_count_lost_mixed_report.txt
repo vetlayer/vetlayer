@@ -129,8 +129,9 @@ VetLayer report
 
   Calls whose message was lost, told by their word: 2 (held 1, confirmed 1, refused 0)
 
-  A call that was lost with no word of the guard is not counted, here or above, so a call that was
-  confirmed or let through can be missing from these counts.
+  A call that was lost with no word of the guard is not counted in the recording's counts, here or
+  above, so a call that was confirmed or let through can be missing from them; the guard's own
+  count below has it when it was a call passed on.
 
   A recording says that its counts of guarded calls are not complete when it could not write the
   word of a call that the guard decided about. Such a session can have more held, confirmed or

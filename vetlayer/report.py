@@ -55,16 +55,19 @@ never confirmed as a call on a line not recorded as a request does (below). A re
 its counts are not complete (`session_end.guard_unwritten`) when it could not write such a word;
 those sessions are counted. A call that was lost with no word is not counted. The report says so,
 whatever the transport, only when a session in scope that ran with the guard lost something of the
-client without a word (`session_end.guard_unsaid`), missed requests, stopped recording, or has no
-closing line; a lost message of the server alone is no reason, for the sentence is about calls that
-are missing. Section 6 takes a tool for called when any call names it, held and refused ones
-included, and section 8 counts the proxy's own answers among the responses. When a session in scope
-ran with the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`);
-without one the report has no word of it but the one sentence of section 9. That section also names
-the tools of the guard list that no recorded tool list of their session names, over the sessions
-that hold a recorded tool list; a session without one shows nothing about them and is only counted.
-A guarded tool that no tool list names can still have calls: the recorder writes its name on them,
-so its row in "The guard" counts them, and it stays in that list.
+client without a word (`session_end.guard_unsaid`), missed requests or stopped recording; a lost
+message of the server alone is no reason, for the sentence is about calls that are missing. When the
+guard's count states a difference in the same report, the sentence says that the guard's own count
+has such a call when it was a call passed on. A session that has no closing line gets a sentence of
+its own, that it is counted as far as it was written. Section 6 takes a tool for called when any
+call names it, held and refused ones included, and section 8 counts the proxy's own answers among
+the responses. When a session in scope ran with the guard on, the sentences say what is counted
+(`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report has no word of it but the one
+sentence of section 9. That section also names the tools of the guard list that no recorded tool
+list of their session names, over the sessions that hold a recorded tool list; a session without one
+shows nothing about them and is only counted. A guarded tool that no tool list names can still have
+calls: the recorder writes its name on them, so its row in "The guard" counts them, and it stays in
+that list.
 
 A call the guard held or confirmed on a line the recorder could not write as a request is an `other`
 event of the client that carries the guard's word and no tool; the index counts such events per
@@ -1556,6 +1559,11 @@ SENTENCES = {
         "A call that was lost with no word of the guard is not counted, here or above, so a call "
         "that was confirmed or let through can be missing from these counts."
     ),
+    "guard_unsaid_count": (
+        "A call that was lost with no word of the guard is not counted in the recording's counts, "
+        "here or above, so a call that was confirmed or let through can be missing from them; the "
+        "guard's own count below has it when it was a call passed on."
+    ),
     "guard_open": "A session that has no closing line is counted as far as it was written.",
     "guard_incomplete": (
         "A recording says that its counts of guarded calls are not complete when it could not "
@@ -1998,7 +2006,10 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             "",
         ]
     if "unsaid_sessions" in found:
-        body += [*_paragraph(SENTENCES["guard_unsaid"]), ""]
+        # When the guard's count below states a difference, it can have such a call.
+        compared = found.get("guard_count", {})
+        stated = compared.get("not_recorded") or compared.get("recorded_beyond")
+        body += [*_paragraph(SENTENCES["guard_unsaid_count" if stated else "guard_unsaid"]), ""]
     if "incomplete_sessions" in found:
         body += [
             *_paragraph(SENTENCES["guard_incomplete"]),

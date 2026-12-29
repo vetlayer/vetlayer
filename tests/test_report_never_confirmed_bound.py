@@ -3,16 +3,19 @@ with the held calls whose confirmation is not known it covers every call never c
 row of the table by tool is a lower bound for its tool.
 
 By the report's definition a held call is confirmed when a later call of its session, of the same
-tool with the same arguments, was confirmed. A call the recorder could not write as a request has
-no tool and no arguments in the recording, so the report cannot always tell. Random sessions are
-made through the real `Guard` and a real `Recorder`: calls of a few tools and arguments held,
-held again, confirmed by each route and plainly, confirmations refused (`used`,
-`other_arguments`), sessions with a str id first and sessions that never end. A route can also
-be a message the recorder lost and told by the guard's word alone (`Recorder.lost`), a call of
-the tool `<lost>` in the report: held, confirmed or refused. The truth is worked out from what
-the guard decided, with every call's tool and arguments known, and the report must say no more
-than it: never confirmed <= truth <= never confirmed + not known, for each session alone, and
-for the sessions of a seed together; and it counts every held call.
+tool with the same arguments, was confirmed. A call the recorder could not write as a request has no
+tool and no arguments in the recording, so the report cannot always tell. Random sessions are made
+through the real `Guard` and a real `Recorder`: calls of a few tools and arguments held, held again,
+confirmed by each route and plainly, confirmations refused (`used`, `other_arguments`), sessions
+whose ping and calls have str ids, and sessions that never end. Every session starts with the
+tools/list of `guarded`, whose id is the int 1, so in a session of str ids the recorder writes a
+call with a str id as a call whose id is of the other kind than the client's first, an `other`
+event, and a call routed by the id, which then has an int id, as a request. A route can also be a
+message the recorder lost and told by the guard's word alone (`Recorder.lost`), a call of the tool
+`<lost>` in the report: held, confirmed or refused. The truth is worked out from what the guard
+decided, with every call's tool and arguments known, and the report must say no more than it: never
+confirmed <= truth <= never confirmed + not known, for each session alone, and for the sessions of a
+seed together; and it counts every held call.
 """
 
 import json
@@ -44,7 +47,8 @@ class Made:
     """One session of calls decided by a guard and handed to a recorder, as the stdio proxy hands
     them; `said` is every held and confirmed call in order, with its tool and arguments. The
     client's ids are ints, or with `str_first` strs; a route by the id gives a call an id of the
-    other kind."""
+    other kind. The session's first id is the int 1 of the tools/list of `guarded`, so with
+    `str_first` a call with a str id is of the other kind than that first id."""
 
     def __init__(self, directory: Path, number: int, str_first: bool = False) -> None:
         self.tokens = Tokens()
