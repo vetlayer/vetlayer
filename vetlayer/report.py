@@ -33,7 +33,8 @@ those that were never confirmed; and a lost confirmed call can be the confirmati
 of its session, which the report says. A recording says that its counts are not complete
 (`session_end.guard_unwritten`) when it could not write such a word; those sessions are counted.
 A call that was lost with no word is not counted. Section 6 takes a tool for called when any call
-names it, held and refused ones included, and section 8 counts the proxy's own answers among the
+names it, held and refused ones included, and section 8 counts the proxy's own answers among
+the
 responses. When a session in scope ran with the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without
 one the report has no word of it but the one sentence of section 9. That section also names the
 tools of the guard list that no recorded tool list of their session names, over the sessions that
