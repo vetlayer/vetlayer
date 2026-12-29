@@ -280,7 +280,10 @@ def test_a_confirmed_row_of_another_session_leaves_a_call_held_outside_never_con
     one.hold("delete_ticket", {"ticket_id": 1}, "id")
     one.close()
     two = Made(tmp_path, 2)
+    two.hold("delete_ticket", {"ticket_id": 1}, "id")
     two.hold("delete_ticket", {"ticket_id": 1}, "plain")
-    two.confirm(0, "plain")
+    two.confirm(1, "plain")
     two.close()
-    assert stated(tmp_path) == (2, 1, 0)
+    # Session 2's call held outside may have been settled by its confirmed row; session 1's call
+    # held outside has no confirmed call in its session.
+    assert stated(tmp_path) == (3, 1, 1)
