@@ -232,6 +232,18 @@ def test_a_refusal_of_any_row_with_an_id_out_of_range_is_answered_with_its_id(wh
         assert shop.upstream.requests == []
 
 
+def test_a_refusal_of_the_layer_itself_writes_back_only_an_id_that_pairing_accepts():
+    """The layer's own refusals, unlike the guard's, write an id back only when pairing accepts
+    it. Here a ping carries an answer to the layer's question: with the id 1 it gets a 200 with
+    that id, with the id 2**31 a 400 with `"id": null`."""
+    asked = rpc("ping", {"inputResponses": {http_guard.ANSWER: {}}})
+    with rig() as shop:
+        assert error_of(shop.send(asked), 200) == (1, -32600, SENTENCES["misplaced"])
+        out = shop.send(asked | {"id": 2**31})
+        assert error_of(out) == (None, -32600, SENTENCES["misplaced"])
+        assert shop.upstream.requests == []
+
+
 @pytest.mark.parametrize("number", [-1, 2**31, 2**63, "", " a", "x" * 129, "caf\u00e9"])
 def test_a_guarded_call_with_an_id_out_of_range_is_answered_with_its_id(number):
     with rig() as shop:
