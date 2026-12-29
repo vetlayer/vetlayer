@@ -83,6 +83,10 @@ SENTENCES = {
     "state": DONE_NOTHING + "VetLayer has no open question for this requestState: it was answered "
     "already, is too old, was given to another caller, or is from before a restart. Call the tool "
     "again without requestState and inputResponses, and the user is asked again.",
+    "not_recorded": DONE_NOTHING + "VetLayer passes a guarded call on only when it can record it "
+    "first, and this one could not be recorded. The call was not sent to the server. Try again "
+    "later with a new call, without a confirmation token or an answer to a form: the user has to "
+    "confirm it then.",
     "misplaced": DONE_NOTHING + "This request carries a requestState of VetLayer, or an answer to "
     "a question of VetLayer, where it does not belong. Send it again without them.",
 }

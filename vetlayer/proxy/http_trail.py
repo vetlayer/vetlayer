@@ -80,7 +80,8 @@ whose last line is a `session_end` or that an earlier run left without one, can 
 `sessions` at any time. One that is still open can be too, but what is written to it after that is
 gone with it and nobody is told, and the disk has its room back only when the recording ends.
 
-**When recording stops.** For one of three reasons; requests are relayed as before.
+**When recording stops.** For one of three reasons; requests are relayed as before, but for
+guarded calls with `require_recording` (see below).
 
 - The disk of the folder has less than 512 MiB free. It starts again at 640 MiB. That is looked at
   for each new recording, and every 5 seconds while one is written or recording is stopped for
@@ -103,6 +104,41 @@ that can still be written. The first recording after it has the note `recording_
 with the time of the stop and how many requests were not recorded, those of all callers together.
 So has the next one of each caller or session whose recording the stop had closed, for the last
 4096 of them. A sentence says each stop and each start.
+
+**When a guarded call has to be recorded.** With `require_recording = true` under `[guard]`, no
+confirmed call reaches the server unless its request, with the word `confirmed`, is in a recording
+and that file was flushed to the disk first. A call is held, and the user asked, only when its
+request with the word `held` is in a recording; that is not flushed. The relay waits for it
+(`on_record`), for up to 5 seconds (`TrailLimits.confirm`) and without holding up anything else:
+other requests neither wait nor change.
+
+A call that is not recorded first is refused with the cause `not_recorded`, and the token or the
+form it came with is used up. The reason does not matter: there is no recording at all, it has
+stopped, this write or the flush fails, the queue is full, no recording or no next file can be
+opened, the session has ended, the worker does not answer in time, something is at fault, or the
+proxy is ending. Three cases are stricter than without the option:
+
+- A caller that has no place in a recording yet is refused, where its confirmed call is otherwise
+  kept until the server accepts it. Any other request that the server accepts gives it a place.
+- The request must be in the file whole. One that is told as `lost`, or that would be shortened to
+  fit its line, is refused each time it is sent.
+- While 100 recordings are open and in use, the guarded calls of one more client are refused.
+
+What is told of such a call, in the file or later, is `refused` with `not_recorded`, never `held` or
+`confirmed`. The limit of that is a call that is in the file already when it is refused: the flush
+failed, the worker was in the middle of it when the time was up, or the proxy was told to end. The
+file can then say `confirmed` or `held`, and has the layer's refusal as the answer, if that can
+still be written.
+
+What this does not promise:
+
+- `confirmed` in a file does not prove that the call ran. The client can have left, or the server
+  can be down.
+- The answer of the server is recorded as any other. It can be lost, and the call has run then.
+- The flush is `os.fsync`. On macOS that does not empty the drive's own cache, so a loss of power
+  can still take the last lines.
+- The worker does the flush. A slow disk delays the recording of all other messages, never the
+  messages.
 
 **What is not recorded.** The layer's own answers, but those that the guard gives to a request of
 the client, and answers of another type. A guard answer that has no id answers no request, such as
@@ -147,12 +183,15 @@ that say how a body is read.
   confirmed call that was kept stands where its answer began. An event has
   the time its request came or its answer was sent, but never one before that of the event above.
 
-**The relay does not wait for it.** It hands over a copy after a part was sent. One thread owns
+**The relay does not wait for it**, but for a guarded call with `require_recording`. It hands
+over a copy after a part was sent. One thread owns
 every recorder. That thread shares the interpreter with the relay, so while it reads a message of
 many MiB other parts can be late by a fraction of a second. At the end it gets 3 seconds; what is
 not written by then is missing, and the files it did not close have no `session_end`.
 """
 
+import asyncio
+import contextlib
 import hashlib
 import hmac
 import itertools
@@ -209,6 +248,8 @@ TICK = 0.5  # how often the worker looks for idle recordings, in seconds
 OVERHEAD = 256  # what a job weighs beside its bytes
 ENDING = 1024  # bytes that are left under the budget for each open file, for its last two lines
 _ASKED = {True: {"lose_word": False}, False: {}}  # see `Trail._tell`
+# What is told of a guarded call that waited to be recorded and was not: it was not sent.
+_NOT_RECORDED = {"guard": "refused", "cause": "not_recorded"}
 SHARED = b"shared"  # the key of the requests that nothing tells apart
 UNKNOWN = 0  # the number of an exchange of which nothing is recorded
 
@@ -234,6 +275,7 @@ class TrailLimits:
     jobs: int = 4096  # that wait for the worker
     bytes: int = 2 * MAX_MESSAGE  # that wait for the worker, unless nothing else does
     finish: float = 3.0  # for the worker at the end
+    confirm: float = 5.0  # for the worker to record a guarded call that waits for that
     free: int = MIN_FREE  # that the disk must have
     free_again: int = FREE_AGAIN  # that it must have before recording starts again
     look: float = 5.0  # how long what the disk has is believed
@@ -413,6 +455,13 @@ class Unrecorded:
         request that goes on as it is. `accepted` says that the server has accepted this caller in
         this session."""
 
+    async def on_record(self, word: str, *, accepted: bool = False) -> bool:
+        """As `decided`, for a call that may only go on, or be asked about, when it is recorded:
+        whether the request is in a file with its word (`held` or `confirmed`) and, for
+        `confirmed`, the file on the disk. When it is not, the call counts as `refused` with
+        `not_recorded`, and so does one whose client leaves meanwhile."""
+        return False
+
     def replied(self, answer: bytes) -> None:
         """The layer answered the request itself, with these bytes, and the server got nothing."""
 
@@ -428,6 +477,43 @@ class _Flight:
     running: int = 0  # the event loop's
     late: int = 0  # the worker's: kept calls recorded after the end of the session, and running
     ended: int = 0  # the worker's: those that began before this step are of an ended session
+
+
+class _Promise:
+    """Between the event loop, where a call waits, and the worker, which records it. The loop makes
+    it, waits for its end and takes it back when it did not wait any longer."""
+
+    def __init__(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._end: asyncio.Future[bool] = self._loop.create_future()
+        self._lock = threading.Lock()  # of the next two, held for a moment
+        self._begun = self._taken_back = False
+
+    async def kept(self, seconds: float) -> bool:
+        """What the worker said, or False when it says nothing for so long."""
+        await asyncio.wait({self._end}, timeout=seconds)
+        return self._end.done() and self._end.result()
+
+    def take_back(self) -> None:
+        """The call is refused. When the worker is in the middle of it, that is too late for the
+        file."""
+        with self._lock:
+            self._taken_back = not self._begun
+
+    def begin(self) -> bool:
+        """The worker's turn; False when the call was refused already."""
+        with self._lock:
+            self._begun = True
+            return not self._taken_back
+
+    def settle(self, kept: bool) -> None:
+        """What the worker says; only the first time counts."""
+        with contextlib.suppress(RuntimeError):  # the loop has ended
+            self._loop.call_soon_threadsafe(self._settle, kept)
+
+    def _settle(self, kept: bool) -> None:
+        if not self._end.done():
+            self._end.set_result(kept)
 
 
 def _quiet(method: Callable[..., None]) -> Callable[..., None]:
@@ -490,6 +576,9 @@ class _Exchange(Unrecorded):
         self.told_word = False  # the worker's: the word of this request was told or kept
         self.late = False  # it was kept, and its session ended before it was recorded
         self.counted: _Group | None = None  # the recording whose callers its caller was added to
+        # For a call that waits to be recorded; `kept` says that it is, and on the disk if it must.
+        self.promise: _Promise | None = None
+        self.kept = False
         self._take_off(session or caller or SHARED)
 
     def _take_off(self, key: bytes) -> None:
@@ -548,6 +637,9 @@ class _Exchange(Unrecorded):
     def decided(
         self, word: str | None, cause: str | None = None, *, accepted: bool = False
     ) -> None:
+        self._decide(word, cause, accepted)
+
+    def _decide(self, word: str | None, cause: str | None, accepted: bool) -> None:
         if self._over or self._body is None:
             return
         self.word, self.cause = word, cause
@@ -558,6 +650,22 @@ class _Exchange(Unrecorded):
         if word is not None:
             # Before the request goes on: its token is spent, and it may run.
             self._hand_over_request()
+
+    async def on_record(self, word: str, *, accepted: bool = False) -> bool:
+        trail, kept = self._trail, False
+        try:
+            self.promise = _Promise()
+            self._decide(word, None, accepted)
+            # Without a worker nobody says anything, and at the end of the run nothing is sent.
+            handed = self._fixed and not self._untaken and not trail.off
+            if handed and not trail.ending:
+                kept = await self.promise.kept(trail.limits.confirm) and not trail.ending
+        except Exception:
+            trail.failures += 1
+        finally:
+            if not kept and self.promise is not None:
+                self.promise.take_back()
+        return kept
 
     @_quiet
     def replied(self, answer: bytes) -> None:
@@ -624,6 +732,8 @@ class _Exchange(Unrecorded):
                 self._trail.drop(self, "client", request=True)
             else:
                 # The guard decided about it: the word is told, in a room of its own.
+                if self.promise is not None:
+                    self.word, self.cause = _NOT_RECORDED["guard"], _NOT_RECORDED["cause"]
                 self._trail.lose_word(self)
             self._trail.drop(self, "server", request=True)
 
@@ -727,6 +837,7 @@ class Trail:
         self.refused = 0  # requests, by the server with a 401 or 403
         self._refused_kept = 0  # of those, calls that were kept for the server: the worker counts
         self.off = False
+        self.ending = False  # set when the proxy is told to end: no call that waits is sent then
         self.flying: dict[bytes, _Flight] = {}  # changed by the event loop only
         self.numbers = itertools.count(UNKNOWN + 1)  # of the exchanges
         self._directory = Path(directory)
@@ -921,6 +1032,7 @@ class Trail:
             self._salt = load_salt(self._directory)
         except Exception as error:
             self.off = True
+            self._give_up_the_jobs()
             self._say("salt_unusable" if isinstance(error, SaltRefused) else "recording_off")
             return
         try:
@@ -945,9 +1057,20 @@ class Trail:
                 self.failures += 1
             finally:
                 if job:
+                    if job[1].promise is not None and job[0] == "request":
+                        job[1].promise.settle(False)  # after a fault; else it was told already
                     self._done_bytes += job[-1]
                     self._done += 1
         self._finish()
+
+    def _give_up_the_jobs(self) -> None:
+        """Nothing is recorded: no call has to wait for it. One that is handed over after `off` was
+        set does not wait, see `on_record`."""
+        with contextlib.suppress(queue.Empty):
+            while True:
+                job = self._jobs.get_nowait()
+                if job and job[1].promise is not None:
+                    job[1].promise.settle(False)
 
     def _finish(self) -> None:
         """The run ends: tell what is due and close every recording, the last one last. What is
@@ -1111,7 +1234,13 @@ class Trail:
             self._request(exchange, body)
         self._at = at
         if kind == "request":
+            if exchange.promise is not None and not exchange.promise.begin():
+                # The relay did not wait any longer, and has refused the call.
+                exchange.word, exchange.cause = _NOT_RECORDED["guard"], _NOT_RECORDED["cause"]
+                exchange.promise = None
             self._request(exchange, data)
+            if exchange.promise is not None:
+                exchange.promise.settle(exchange.kept)
         elif kind == "own":
             self._own(exchange, data)
         elif kind == "unreadable":
@@ -1185,14 +1314,20 @@ class Trail:
     def _request(self, exchange: _Exchange, body: bytes | None) -> None:
         has_place = self._has_place(exchange)
         if not has_place:
-            if exchange.word == "confirmed" and exchange.waiting is None:
+            # One that has to be recorded first is not kept for the server: it does not get there.
+            if (
+                exchange.word == "confirmed"
+                and exchange.waiting is None
+                and exchange.promise is None
+            ):
                 self._wait_for_the_server(exchange, body)
             recorded = False
         elif body is None:
             # Told as lost, with the word the guard decided: nothing of the request.
-            recorded = self._tell(
-                exchange, "lost", "client", guard=exchange.word, cause=exchange.cause
-            )
+            told = {"guard": exchange.word, "cause": exchange.cause}
+            if exchange.promise is not None:
+                told = _NOT_RECORDED
+            recorded = self._tell(exchange, "lost", "client", **told)
         else:
             message = parse_message(body, line=False)
             recorded = message is BLANK or self._tell(
@@ -1284,10 +1419,14 @@ class Trail:
         While recording is stopped, only a request opens one."""
         if exchange.skipped:
             return False
+        # A call that has to be recorded first is not sent when it is not: `owed` is what is told
+        # of a message that does not get into a file.
+        first = exchange.promise is not None and method == "message" and args[0] == "client"
+        owed = _NOT_RECORDED if first else options
         if exchange.began < exchange.flight.ended:
             # It began before its session ended: it is not recorded, and if the guard decided
             # about it its word is kept for the next recording of its key.
-            self._keep_the_word(exchange, method, args, options)
+            self._keep_the_word(exchange, method, args, owed)
             return False
         if self._groups and self._monotonic() - self._looked >= self.limits.look:
             cause = self._no_room()
@@ -1298,7 +1437,7 @@ class Trail:
         if group is None and opens and (self._stop is None or args[0] == "client"):
             group = self._open(exchange.key)
         if group is None:
-            self._keep_the_word(exchange, method, args, options)
+            self._keep_the_word(exchange, method, args, owed)
             return False
         group.used = max(group.used, self._at[1])
         dropped = group.recorder.dropped
@@ -1306,14 +1445,24 @@ class Trail:
         # word is told as lost, by the trail: the recorder is asked not to do that itself.
         single = method == "message" and args[0] == "client" and type(args[1]) is not list
         again = single and self._token_param is not None
-        self._call(
-            group, method, *args, exchange=exchange.number, after=False, **options, **_ASKED[again]
-        )
+        if first:
+            missing = not self._record_first(group, exchange, args, options)
+        else:
+            self._call(
+                group,
+                method,
+                *args,
+                exchange=exchange.number,
+                after=False,
+                **options,
+                **_ASKED[again],
+            )
+            missing = again and group.recorder.word_missing
         cut = self._cut(group, method, args, dropped)
-        if again and not cut and group.recorder.word_missing:
+        if missing and not cut:
             # It cannot be written, and nothing more is done with it: only its word, or, with
             # none, that it is lost.
-            self._lose_message(group, exchange.number, options)
+            self._lose_message(group, exchange.number, owed)
         written = not (group.recorder.failed or group.recorder.no_room)
         guarded = self._token_param is not None
         if not cut or not guarded:
@@ -1329,7 +1478,7 @@ class Trail:
             group = self._open(exchange.key)
             if guarded:
                 if group is None:
-                    self._lose_message(full, exchange.number, options)
+                    self._lose_message(full, exchange.number, owed)
                     if self._stop is not None:
                         self._call(full, "guard_incomplete", after=False)
                 self._end_file(full)
@@ -1337,12 +1486,40 @@ class Trail:
                 return False
             # The same recording goes on, with who was heard of since.
             group.callers = callers | group.callers
-            self._call(group, method, *args, exchange=exchange.number, **options)
+            if first:
+                if not self._record_first(group, exchange, args, options):
+                    self._lose_message(group, exchange.number, owed)
+                self._after_a_call(group)
+            else:
+                self._call(group, method, *args, exchange=exchange.number, **options)
             told = group.recorder
             written = written and not (told.full or told.failed or told.no_room)
         if written and self._stop is not None:
             self._start_again(group)
         return written
+
+    def _record_first(
+        self, group: _Group, exchange: _Exchange, args: tuple, options: dict[str, object]
+    ) -> bool:
+        """Write the request of a call that waits for it, whole or not at all, and have the disk
+        take it when it is confirmed. Whether it is in the file; `kept` says whether the call may go
+        on. The recorder says so itself: that nothing failed is not enough."""
+        there = (
+            self._call(
+                group,
+                "message",
+                *args,
+                exchange=exchange.number,
+                after=False,
+                lose_word=False,
+                whole=True,
+                **options,
+            )
+            and group.recorder.request_written
+        )
+        if there:
+            exchange.kept = options["guard"] == "held" or group.recorder.flush()
+        return there
 
     def _lose_message(self, group: _Group, number: int, options: dict[str, object]) -> None:
         """A message of the client that cannot be written is told as lost, with its word and the
@@ -1458,17 +1635,21 @@ class Trail:
 
     def _call(
         self, group: _Group, method: str, *args: object, after: bool = True, **options: object
-    ) -> None:
+    ) -> bool:
         """Call a method of the recorder of a group, and then look at what became of it, unless
-        the caller has more to say to it first (`after` False) and looks itself."""
+        the caller has more to say to it first (`after` False) and looks itself. False when it was
+        not called, or raised."""
         if self._abandoned:
-            return
+            return False
+        done = True
         try:
             getattr(group.recorder, method)(*args, **options)
         except Exception:
             self.failures += 1
+            done = False
         if after:
             self._after_a_call(group)
+        return done
 
     def _after_a_call(self, group: _Group) -> None:
         self._count(group)

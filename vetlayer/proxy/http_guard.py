@@ -90,6 +90,11 @@ agreed to, and `unknown_token` or `expired` for a state. `misplaced`, `full` and
 and a fault gives `internal`. A request that the server refused when it was asked about it has no
 word, only the status of the server.
 
+With `require_recording`, what is held or confirmed here also has the refusal that takes its place
+when it cannot be recorded first (`unrecorded`), with the cause `not_recorded`. The relay finds out
+which of the two it is. The token or the state is used up by then. A proposal that nobody was shown
+stays here until it expires, and nobody has its token.
+
 The verdict also says whether the server has accepted this caller in this session. It has when the
 server was asked with the headers of this very request and said 2xx, or when the caller is known
 here and the request names no session, or the session is what the caller is known by. A known
@@ -207,6 +212,10 @@ SENTENCES: Final = {
     "state": _NOTHING + "VetLayer has no open question for this requestState: it was answered "
     "already, is too old, was given to another caller, or is from before a restart. Call the tool "
     "again without requestState and inputResponses, and the user is asked again.",
+    "not_recorded": _NOTHING + "VetLayer passes a guarded call on only when it can record it "
+    "first, and this one could not be recorded. The call was not sent to the server. Try again "
+    "later with a new call, without a confirmation token or an answer to a form: the user has to "
+    "confirm it then.",
     "misplaced": _NOTHING + "This request carries a requestState of VetLayer, or an answer to a "
     "question of VetLayer, where it does not belong. Send it again without them.",
 }
@@ -283,8 +292,8 @@ class Verdict:
     hash of a caller.
 
     `word` is `held`, `confirmed` or `refused`, and `cause` goes with `refused`: one of the guard's
-    own, or `declined` or `unknown_caller` for the layer's sentences, or None for those that have
-    none.
+    own, or `declined`, `unknown_caller` or `not_recorded` for the layer's sentences, or None for
+    those that have none.
     `accepted` says that the server has accepted this caller in this session: it was asked with the
     headers of this very request and said 2xx, or the caller is known here and the request names
     no session, or the session is what the caller is known by. A known caller that names another
@@ -302,23 +311,27 @@ class Verdict:
 class Forward:
     """What goes to the server in place of the request. With `listing`, the answer comes back to
     `HttpGuard.read_list`. A `verdict` is there for a confirmed call: the recording has the call
-    as the client sent it."""
+    as the client sent it. `unrecorded` is the answer for the case that the call cannot be
+    recorded first: with `require_recording` every confirmed call has one."""
 
     body: bytes = field(repr=False)
     headers: Headers = field(repr=False)
     listing: Listing | None = None
     verdict: Verdict | None = None
+    unrecorded: "Reply | None" = None
 
 
 @dataclass(frozen=True)
 class Reply:
     """What the client gets; the server gets nothing. Without a `verdict` nothing is recorded of
-    the request."""
+    the request. `unrecorded` is what the client gets in its place when the request cannot be
+    recorded first: with `require_recording` every held call has one."""
 
     status: int
     headers: Headers = field(repr=False)
     body: bytes = field(repr=False)
     verdict: Verdict | None = None
+    unrecorded: "Reply | None" = None
 
 
 # Sends a request to the server the way the relay does: the headers and the body, and back the
@@ -785,6 +798,7 @@ class HttpGuard:
         *,
         say: Callable[[str], object],
         allow_anonymous: bool = False,
+        require_recording: bool = False,
         limits: GuardLimits = GuardLimits(),
         clock: Callable[[], float] = time.monotonic,
         new_secret: Callable[[], str] = _new_token,
@@ -792,6 +806,7 @@ class HttpGuard:
         Guard(config, clock)  # a config no guard can be made with stops the start
         self.config = config
         self.limits = limits
+        self.require_recording = require_recording
         self._say = say
         self._allow_anonymous = allow_anonymous
         self._clock = clock
@@ -1161,7 +1176,18 @@ class HttpGuard:
     def _call(
         self, headers: Headers, message: dict[str, Any], tool: str, size: int, caller: _Caller
     ) -> Forward | Reply:
-        """A guarded call of a caller the server accepts, which came in a body of `size` bytes."""
+        """A guarded call of a caller the server accepts, which came in a body of `size` bytes. The
+        only place where a call is held or confirmed: with `require_recording`, each of these has
+        the answer for the case that it cannot be recorded."""
+        decided = self._hold_or_confirm(headers, message, tool, size, caller)
+        if self.require_recording and decided.verdict.word != "refused":
+            refused = _told(_refusal(message, SENTENCES["not_recorded"]), "refused", "not_recorded")
+            return replace(decided, unrecorded=refused)
+        return decided
+
+    def _hold_or_confirm(
+        self, headers: Headers, message: dict[str, Any], tool: str, size: int, caller: _Caller
+    ) -> Forward | Reply:
         self._mark(caller.guard)
         states = _states(message)
         params = message["params"]

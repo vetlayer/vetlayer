@@ -51,11 +51,15 @@ is not an MCP server, and without a guard no message changes what it relays.
   an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
   can reach the server.
 
-The recording sees a part after the client was sent it, and nothing waits for it. When the folder
+The recording sees a part after the client was sent it, and nothing waits for it, with the one
+exception below. When the folder
 cannot be used, a sentence says so and the relay goes on without a recording. With a guard, the
 recording is told what the guard decided before the layer answers or goes on: a confirmed call is
 told before it reaches the server, and a client that leaves before the decision leaves nothing.
-Whatever the recording does or fails to do, the client and the server get the same bytes.
+Whatever the recording does or fails to do, the client and the server get the same bytes. The
+exception is a guard with `require_recording`: a call that it held or confirmed waits until it is
+recorded, and is refused when it is not. No other request waits for it. See "When a guarded call
+has to be recorded" in `vetlayer.proxy.http_trail`.
 
 The answers of the relay itself are the fixed bodies of `ANSWERS` and `HOST_REFUSED`, and what it
 prints are the fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the
@@ -192,7 +196,22 @@ DIAGNOSTICS: Final = {
     + "at least one name in the guard's list is not in the server's tool list, so the tool you "
     "meant may not be guarded; check the names in config.toml.",
     "recording_on": _PREFIX + "recording has started again.",
+    "not_recorded": _PREFIX + "a call of a guarded tool was refused, because it could not be "
+    "recorded first and [guard] in config.toml has require_recording. This is said at most once an "
+    "hour.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
+}
+
+# With `require_recording`, the sentences of a stop say what is true for guarded calls.
+_RELAYED = "Requests are still relayed."
+STRICT: Final = {
+    key: text.replace(
+        _RELAYED,
+        "Requests are still relayed, but calls of guarded tools are refused until they can be "
+        "recorded again.",
+    )
+    for key, text in DIAGNOSTICS.items()
+    if _RELAYED in text
 }
 
 # The whole body of each answer the layer makes itself.
@@ -278,7 +297,7 @@ class Limits:
     first_byte: float = 300.0  # from the start of the exchange to the server's status line
     shutdown: int = 2  # what an open stream gets after a signal
     discard: float = 2.0  # to read on after an answer that did not wait for the body
-    quiet: float = 3600.0  # before `in_flight_full` is said again
+    quiet: float = 3600.0  # before `in_flight_full` or `not_recorded` is said again
 
 
 @dataclass(frozen=True)
@@ -386,12 +405,13 @@ def _written(text: str, address: ipaddress.IPv4Address | ipaddress.IPv6Address) 
 _saying = threading.Lock()
 
 
-def _say(key: str, *values: int) -> bool:
+def _say(key: str, *values: int, strict: bool = False) -> bool:
     """Say a sentence, or leave it out when stderr takes nothing now: the event loop and the
     recording's thread both say things, and neither may wait for somebody to read them. True when
-    it was said."""
+    it was said. `strict` is for a guard with `require_recording`."""
+    sentence = STRICT.get(key, DIAGNOSTICS[key]) if strict else DIAGNOSTICS[key]
     with _saying:  # so that no other thread fills stderr between the look and the write
-        return not _stderr_waits() and say(DIAGNOSTICS[key].format(*values))
+        return not _stderr_waits() and say(sentence.format(*values))
 
 
 @contextlib.contextmanager
@@ -509,7 +529,7 @@ class _Relay:
         self.limits = settings.limits
         self.posts = _Room(self.limits.posts)
         self.others = _Room(self.limits.others)
-        self._told = -math.inf  # when `in_flight_full` was said
+        self._told: dict[str, float] = {}  # when a sentence was said that can come often
         # Made once, because it reads the certificates; without TLS it is not used.
         self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
 
@@ -523,7 +543,7 @@ class _Relay:
             place = room.take()
             if place is None:
                 refused = _Refused(503)
-                self._say_full()
+                self._say_at_times("in_flight_full")
 
         async def sending(message: Any) -> None:
             await send(message)
@@ -547,10 +567,10 @@ class _Relay:
             return refused
         return None
 
-    def _say_full(self) -> None:
+    def _say_at_times(self, key: str) -> None:
         now = time.monotonic()
-        if now - self._told >= self.limits.quiet and _say("in_flight_full"):
-            self._told = now
+        if now - self._told.get(key, -math.inf) >= self.limits.quiet and _say(key):
+            self._told[key] = now
 
     async def _run(self, scope: Any, receive: Any, send: Any, refused: _Refused | None) -> None:
         """Answer a request that is refused, or relay it. When this ends there is no exchange with
@@ -673,15 +693,23 @@ class _Relay:
 
         The recording is told what the guard decided before the request goes on or the answer is
         sent, and never before the guard has decided: a client that leaves before that leaves
-        nothing. What it is told of a confirmed call is the call as the client sent it."""
+        nothing. What it is told of a confirmed call is the call as the client sent it.
+
+        With `require_recording`, a call that was held or confirmed waits here until it is
+        recorded. One that is not gets a refusal in place of what the guard decided."""
         noted = self._noted(scope, body, withheld=True)
         try:
             decided = await self.guard.decide(
                 scope["headers"], body, partial(self._ask, scope), query=scope["query_string"]
             )
             told = decided.verdict
+            waits = self.guard.require_recording and self._of(told)[0] in ("held", "confirmed")
+            if waits and not await noted.on_record(told.word, accepted=told.accepted):
+                self._say_at_times("not_recorded")
+                decided = decided.unrecorded
             if type(decided) is Forward:
-                noted.decided(*self._of(told), accepted=told is not None and told.accepted)
+                if not waits:
+                    noted.decided(*self._of(told), accepted=told is not None and told.accepted)
                 sent = {**scope, "headers": decided.headers}
                 await self._exchange(
                     sent, decided.body, send, close=close, listing=decided.listing, noted=noted
@@ -690,7 +718,8 @@ class _Relay:
             if told is not None and told.status is not None:
                 noted.refused_by_server(told.status)
             elif told is not None:
-                noted.decided(told.word, told.cause, accepted=told.accepted)
+                if not waits:
+                    noted.decided(told.word, told.cause, accepted=told.accepted)
                 noted.replied(decided.body)
             headers = decided.headers + ([_CLOSE] if close else [])
             await send(
@@ -1009,7 +1038,10 @@ class HttpProxy:
                 self.trail.close(reason)
 
     def stop(self) -> None:
-        """End `run`; may be called from another thread or a signal handler."""
+        """End `run`; may be called from another thread or a signal handler. A guarded call that
+        waits to be recorded is not sent any more."""
+        if self.trail is not None:
+            self.trail.ending = True
         self._server.should_exit = True
 
     async def _serve(self) -> None:
@@ -1056,16 +1088,25 @@ def relay_http(
     max_total_bytes: int | None = None,
     guard: GuardConfig | None = None,
     allow_anonymous: bool = False,
+    require_recording: bool = False,
 ) -> int:
     """Listen, relay and record under `directory` until SIGINT or SIGTERM; the exit code of the
-    command. With `guard`, the relay is guarded, and `allow_anonymous` counts all callers that
-    nothing tells apart as one.
+    command. With `guard`, the relay is guarded, `allow_anonymous` counts all callers that
+    nothing tells apart as one, and `require_recording` refuses a guarded call that cannot be
+    recorded first.
 
     Raises `StartRefused` when the address cannot be bound; nothing is written then. A guard that
     cannot be made starts nothing."""
     try:
         guarded = (
-            None if guard is None else HttpGuard(guard, say=_say, allow_anonymous=allow_anonymous)
+            None
+            if guard is None
+            else HttpGuard(
+                guard,
+                say=_say,
+                allow_anonymous=allow_anonymous,
+                require_recording=require_recording,
+            )
         )
     except Exception:
         _say("internal")
@@ -1073,7 +1114,7 @@ def relay_http(
     files = raise_the_file_limit()
     trail = Trail(
         directory,
-        say=_say,
+        say=partial(_say, strict=require_recording),
         allowlist=allowlist,
         max_file_bytes=max_file_bytes,
         max_total_bytes=max_total_bytes,
