@@ -18,13 +18,13 @@ VetLayer report
 
 2. Tools
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A session without the guard's count (section 9) may have more.
 
   No tool call was passed on.
 
 3. Pairs and triples of calls
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A session without the guard's count (section 9) may have more.
 
   No session has two tool calls passed on.
 
@@ -32,7 +32,7 @@ VetLayer report
 
 4. Sessions whose last tool call passed on returned an error
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A session without the guard's count (section 9) may have more.
 
   0 of 0 sessions with a tool call passed on.
 
@@ -40,14 +40,15 @@ VetLayer report
 
 5. Calls to write tools with no earlier read call
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A session without the guard's count (section 9) may have more.
 
   No call passed on to a tool VetLayer classes as a write came without an earlier call passed on
   to a tool it classes as a read.
 
 6. Tools listed and never called
   This section counts the calls recorded as requests. 1 call passed on by the guard and not
-  recorded as a call passed on (section 9) is not among them.
+  recorded as a call passed on (section 9) is not among them. A session without the guard's count
+  (section 9) may have more.
 
   Tools a tool list named that no recorded call used; calls the guard held or refused count as
   calls here.
@@ -62,7 +63,7 @@ VetLayer report
 
 7. Repeated identical calls
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A session without the guard's count (section 9) may have more.
 
   No call passed on was repeated with the same tool and the same arguments in a session.
 

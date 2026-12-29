@@ -2028,9 +2028,17 @@ def _guard_names(found: dict[str, Any]) -> list[str]:
     return body
 
 
-def _scoped(body: list[str], outside: int) -> list[str]:
+def _may_have_more(scope: str, without_count: bool) -> str:
+    """A scope line, and when a session in scope recorded with the guard on has no count of the
+    guard, the sentence that says the line's numbers leave that session's calls out."""
+    if not without_count:
+        return scope
+    return f"{scope} A session without the guard's count (section 9) may have more."
+
+
+def _scoped(body: list[str], outside: int, without_count: bool) -> list[str]:
     """The body of a section that counts the calls recorded as requests alone, headed by a line
-    that says so when `outside` calls passed on are on lines not recorded as a request."""
+    that says so when `outside` calls passed on are not among them."""
     if not outside:
         return body
     among = "1 call" if outside == 1 else f"{outside} calls"
@@ -2039,10 +2047,12 @@ def _scoped(body: list[str], outside: int) -> list[str]:
         f"This section counts the calls recorded as requests. {among} passed on (section 1) "
         f"{verb} not among them."
     )
-    return [*_paragraph(scope), "", *body]
+    return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
 
 
-def _scoped_listed(body: list[str], held: int, confirmed: int, unrecorded: int) -> list[str]:
+def _scoped_listed(
+    body: list[str], held: int, confirmed: int, unrecorded: int, without_count: bool
+) -> list[str]:
     """The body of section 6, which counts the calls recorded as requests, held ones too,
     headed by a line that says so when `held` and `confirmed` lines of calls the guard held or
     confirmed are not recorded as a request, or `unrecorded` calls the guard passed on are not
@@ -2061,7 +2071,7 @@ def _scoped_listed(body: list[str], held: int, confirmed: int, unrecorded: int) 
             f"This section counts the calls recorded as requests. {calls} (section 9) {verb} not "
             "among them."
         )
-        return [*_paragraph(scope), "", *body]
+        return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
     parts = []
     if held:
         parts.append("1 line of a held call" if held == 1 else f"{held} lines of held calls")
@@ -2082,7 +2092,7 @@ def _scoped_listed(body: list[str], held: int, confirmed: int, unrecorded: int) 
     )
     if unrecorded:
         scope += f" Nor {'is' if unrecorded == 1 else 'are'} {calls}."
-    return [*_paragraph(scope), "", *body]
+    return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
 
 
 def render_text(data: dict[str, Any]) -> str:
@@ -2107,6 +2117,7 @@ def render_text(data: dict[str, Any]) -> str:
     held_outside = lines_outside.get("held", 0)
     confirmed_outside = lines_outside.get("confirmed", 0)
     unrecorded = data["guard"].get("guard_count", {}).get("not_recorded", 0)
+    without_count = bool(data["guard"].get("guard_count", {}).get("sessions_without_count"))
     # The calls passed on that are not rows: those confirmed on lines not recorded as a request,
     # and those the guard's count has beyond what the recording shows, which counts them already.
     not_rows = min(MAX_COUNT, outside + unrecorded)
@@ -2176,7 +2187,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["tools_empty"])
-    lines += _section(2, _scoped(body, not_rows))
+    lines += _section(2, _scoped(body, not_rows, without_count))
     body = []
     for key in ("pairs", "triples"):
         items = data[key]
@@ -2188,7 +2199,7 @@ def render_text(data: dict[str, Any]) -> str:
             body += ["", *_sequence_lines(items, show)]
     if data["sequence_limit_reached"]:
         body += ["", *_paragraph(say["limit"])]
-    lines += _section(3, _scoped(body, not_rows))
+    lines += _section(3, _scoped(body, not_rows, without_count))
     ending = data["sessions_ending_in_error"]
     figure = (
         f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
@@ -2206,7 +2217,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = [figure, "", *_paragraph(say["ending_empty"])]
-    lines += _section(4, _scoped(body, not_rows), guarded)
+    lines += _section(4, _scoped(body, not_rows, without_count), guarded)
     if data["writes_without_prior_read"]:
         show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
         rows = [
@@ -2216,7 +2227,7 @@ def render_text(data: dict[str, Any]) -> str:
         body = [*_paragraph(say["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
     else:
         body = _paragraph(say["writes_empty"])
-    lines += _section(5, _scoped(body, not_rows))
+    lines += _section(5, _scoped(body, not_rows, without_count))
     never = data["never_called"]
     listed = f"  Tools listed: {never['listed']}"
     if never["tools"]:
@@ -2232,7 +2243,9 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = [listed, "", *_paragraph(say["never_empty"])]
-    lines += _section(6, _scoped_listed(body, held_outside, confirmed_outside, unrecorded))
+    lines += _section(
+        6, _scoped_listed(body, held_outside, confirmed_outside, unrecorded, without_count)
+    )
     if data["repeated_calls"]:
         show = _namer([row["tool"] for row in data["repeated_calls"]])
         rows = [
@@ -2251,7 +2264,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["repeats_empty"])
-    lines += _section(7, _scoped(body, not_rows))
+    lines += _section(7, _scoped(body, not_rows, without_count))
     lines += _section(8, _pairing_body(data["pairing"], _pairing_sentence(say, unrecorded)))
     lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"

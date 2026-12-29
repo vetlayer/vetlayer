@@ -361,6 +361,7 @@ WRITES_TWO = (
     "recorded as calls passed on and are not judged here; among them may be calls to tools "
     "VetLayer classes as a write that the guard does not guard."
 )
+MAY_HAVE_MORE = "A session without the guard's count (section 9) may have more."
 PAIRING_ONE = (
     "counted above as a call with no recorded response: whether it returned an error is not "
     "known. The 1 call the guard passed on that is not recorded as a call passed on is not "
@@ -437,7 +438,10 @@ def test_the_lines_count_only_what_the_count_shows(tmp_path):
     assert found["not_recorded"] == 1
     text = report(directory)
     assert "  Tool calls passed on: 0\n" + UNRECORDED_LINE.format(1) in text
-    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: UNRECORDED_ONE}
+    assert scoped(text) == {
+        **dict.fromkeys(ROWS_ALONE, f"{PASSED_ONE} {MAY_HAVE_MORE}"),
+        6: f"{UNRECORDED_ONE} {MAY_HAVE_MORE}",
+    }
     expected = (FIXTURES / "guard_proxy_one_without_the_count_report.txt").read_text()
     assert whole(text) == expected
 

@@ -480,6 +480,46 @@ def test_calls_the_guard_passed_on_and_not_recorded_are_named_in_each_form(
     assert PAIRING[unrecorded] in text
 
 
+MAY_HAVE_MORE = "A session without the guard's count (section 9) may have more."
+
+
+@pytest.mark.parametrize("count", [None, 1], ids=["without the count", "with the count"])
+def test_a_scope_line_says_a_session_without_the_count_may_have_more(tmp_path, count):
+    """A call confirmed on a line not recorded as a request, and nothing the count would add."""
+    session = guarded(tmp_path, 1)
+    outside(session, "post_tickets", {"ticket_id": 1}, "confirmed")
+    session.close(**({} if count is None else {"guard_passed_on": count}))
+    data = data_of(tmp_path)
+    assert data["guard"].get("guard_count", {}).get("not_recorded", 0) == 0
+    text = flat(render_text(data))
+    more = "" if count else f" {MAY_HAVE_MORE}"
+    passed = f"{SCOPE} 1 call passed on (section 1) is not among them.{more}"
+    assert text.count(passed + " ") == 5
+    six = f"6. Tools listed and never called {LINES} 1 line of a confirmed call.{more} "
+    assert six in text
+    assert text.count(MAY_HAVE_MORE) == (0 if count else 6)
+
+
+@pytest.mark.parametrize("count", [None, 0], ids=["without the count", "with the count"])
+def test_section_6_held_only_says_a_session_without_the_count_may_have_more(tmp_path, count):
+    session = guarded(tmp_path, 1)
+    outside(session, "delete_ticket", {"ticket_id": 1}, "held")
+    session.close(**({} if count is None else {"guard_passed_on": count}))
+    text = flat(render_text(data_of(tmp_path)))
+    more = "" if count is not None else f" {MAY_HAVE_MORE}"
+    assert f"6. Tools listed and never called {LINES} 1 line of a held call.{more} " in text
+    assert text.count(SCOPE) == 1
+    assert text.count(MAY_HAVE_MORE) == (0 if count is not None else 1)
+
+
+def test_no_scope_line_no_sentence_on_sessions_without_the_count(tmp_path):
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.close()
+    text = render_text(data_of(tmp_path))
+    assert SCOPE not in text and "may have more" not in text
+
+
 def test_a_held_call_without_a_hash_is_never_confirmed_beside_a_confirmation_outside(tmp_path):
     """No later call can be matched with a held call that has no hash, so a call confirmed on a
     line not recorded as a request cannot have settled it either."""
