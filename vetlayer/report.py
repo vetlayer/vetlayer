@@ -1330,7 +1330,9 @@ SENTENCES = {
         "held call. In the sessions that have one, at most {n} of the held calls above may have "
         "been confirmed by a call whose message was lost."
     ),
-    "guard_tools_empty": "No request for a tool call was held, confirmed or refused.",
+    "guard_tools_empty": (
+        "No line recorded as a request for a tool call was held, confirmed or refused."
+    ),
     "guard_causes": "Refused calls by cause, most frequent first.",
     "guard_outside": (
         "Lines of the client that the guard refused and that are not recorded as a request for a "
@@ -1465,6 +1467,11 @@ GUARD_CAUSE_MEANINGS = {
     "unsafe_key": (
         "a message had a key that some readers of JSON take for a change to the object it is in "
         "(__proto__, <<, json_class, or constructor with a prototype in it)"
+    ),
+    "extra_key": (
+        "a message had a key at its top that does not belong to its kind: a request or a "
+        "notification has only jsonrpc, id, method and params, an answer only jsonrpc, id, "
+        "result and error"
     ),
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (

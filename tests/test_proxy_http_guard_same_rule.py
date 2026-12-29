@@ -18,6 +18,13 @@ from test_guard_clear_lines import (
     PLACES,
     TOP_VALUES,
 )
+from test_guard_message_keys import (
+    ERROR_EXTRA,
+    NOTIFICATION_EXTRA,
+    OTHER_KIND,
+    PING_EXTRA,
+    RESULT_EXTRA,
+)
 from test_guard_method_fold import SPELLINGS, request
 
 from vetlayer.guard import REFUSALS, Guard
@@ -32,6 +39,13 @@ REFUSED: dict[str, Any] = {
     **{f"{key}, in a batch": [PING, {**PING, **CHANGING[key]}] for key in CHANGING},
     **{f"method {method}": request(method) for method in SPELLINGS},
     **{f"method {method}, in a batch": [PING, request(method)] for method in SPELLINGS},
+    **{f"other kind: {what}": message for what, message in OTHER_KIND.items()},
+    "extra key: a request": PING_EXTRA,
+    "extra key: a call": {**call("get_tickets", {}), "x": 1},
+    "extra key: a notification": NOTIFICATION_EXTRA,
+    "extra key: a result answer": RESULT_EXTRA,
+    "extra key: an error answer": ERROR_EXTRA,
+    "extra key: a batch element": [PING, PING_EXTRA],
 }
 PASSED: dict[str, Any] = {
     **MESSAGES,
