@@ -29,8 +29,7 @@ SENTENCE = (
     "Nothing was done. VetLayer holds or passes on a call of this tool only when its id is a "
     "whole number from 0 to 2147483647, or a string of 1 to 128 printable ASCII characters "
     "(U+0020 to U+007E) that does not start or end with a space. Any confirmation token in this "
-    "call is now spent. Send the call again with such an id and without a token, to get a new "
-    "proposal."
+    "call is now spent. Send the call again with such an id and without a token."
 )
 MEANING = (
     "a call of a guarded tool had an id that VetLayer does not answer with a proposal: a whole "
