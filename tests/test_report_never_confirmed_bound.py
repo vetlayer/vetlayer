@@ -24,7 +24,7 @@ import pytest
 from test_guard import Tokens, make
 from test_report_guard import guarded
 
-from vetlayer.report import make_report
+from vetlayer.report import SENTENCES, make_report, render_text
 
 TOOLS = ("delete_ticket", "post_tickets")
 # How a line is written: as a request, as an `other` event, or lost and told by its word alone.
@@ -314,6 +314,9 @@ def test_a_confirmed_row_of_another_session_leaves_a_call_held_outside_never_con
 
 
 def test_five_held_and_a_sixth_confirmed_in_a_lost_message(tmp_path):
+    """The lost confirmed call is told by its word, so the range covers it. The session is
+    closed, lost nothing without a word, and its counts are complete: no confirmation can be
+    off the record, and the report does not say that one may be."""
     made = Made(tmp_path, 1)
     for number in range(1, 7):
         made.hold("delete_ticket", {"ticket_id": number}, "plain")
@@ -321,6 +324,14 @@ def test_five_held_and_a_sixth_confirmed_in_a_lost_message(tmp_path):
     made.close()
     assert never_confirmed(made.said) == {"delete_ticket": 5, "post_tickets": 0}
     assert stated(tmp_path) == (6, 5, 1)
+    data = make_report(tmp_path).data
+    never = data["guard"]["never_confirmed"]
+    flags = ("lost_may_confirm", "unsaid_may_confirm", "open_may_confirm")
+    assert not any(flag in never for flag in flags)
+    text = " ".join(render_text(data).split())
+    for key in ("guard_maybe", "guard_maybe_unsaid", "guard_maybe_open"):
+        assert " ".join(SENTENCES[key].split()) not in text
+    assert "may have been confirmed" not in text
 
 
 def test_a_lost_held_call_with_no_confirmation_in_its_session_is_never_confirmed(tmp_path):
