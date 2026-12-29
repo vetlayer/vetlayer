@@ -1,0 +1,32 @@
+9. The guard
+  With the guard on, the proxy decides about a call before it passes it on. For a held call it
+  made a proposal and a confirmation token in place of passing the call on; a confirmed call
+  carried such a token and was passed on; a refused call was not passed on, and got a refusal
+  where the proxy could answer it. The sections above that count calls passed on count confirmed
+  calls and leave held and refused ones out.
+
+  Sessions recorded with the guard on: 1 of 1
+  Calls held: 0
+  Calls confirmed: 0
+  Calls refused: 0
+
+  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
+  call can have been passed on and be missing from these counts.
+
+  No line recorded as a request for a tool call was held, confirmed or refused.
+
+  Lines of the client that the guard refused and that are not recorded as a request for a tool
+  call, by cause.
+
+  Cause            Lines
+  jsonrpc_version      5
+
+  Meaning of the causes shown:
+    jsonrpc_version: a message did not have "jsonrpc": "2.0" at its top
+
+  In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
+  without a decision of the guard.
+
+  In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
+
+  Sessions with the guard on and no recorded tool list: 1
