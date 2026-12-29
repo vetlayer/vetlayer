@@ -121,6 +121,63 @@ def held_outside_listed(tmp_path: Path) -> Path:
     return session.directory
 
 
+def unguarded_unrecorded(tmp_path: Path, directory: Path | None = None) -> Path:
+    """With a recorded tool list and only `delete_ticket` guarded: one call of `post_tickets`
+    with an id of 2**31, which the guard passes on and the recorder writes as an `other`
+    event; the server runs it."""
+    guard = config(tools=frozenset({"delete_ticket"}))
+    with Session(tmp_path, guard, answers={"9": LISTED}, directory=directory) as session:
+        session.works(1)
+        list_tools(session)
+        data = line(call("post_tickets", {"ticket_id": 7}, 2**31))
+        session.passes(data, stub_line(2**31, "tools/call"))
+        session.finish()
+    return session.directory
+
+
+def both_kinds(tmp_path: Path) -> Path:
+    """With a recorded tool list: a call held as a request and confirmed with an id of the other
+    kind, then an unguarded call with an id of -1; the server runs both."""
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        session.works(1)
+        list_tools(session)
+        confirm(session, {"ticket_id": 7}, "c3", 2)
+        data = line(call("get_tickets", {"status": "open"}, -1))
+        session.passes(data, stub_line(-1, "tools/call"))
+        session.finish()
+    return session.directory
+
+
+def nothing_differs(tmp_path: Path) -> Path:
+    """With a recorded tool list: an unguarded call and a call held and confirmed, each recorded
+    as a request; the guard's count agrees with the recording."""
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        session.works(1)
+        list_tools(session)
+        data = line(call("get_tickets", {"status": "open"}, 2))
+        session.passes(data, stub_line(2, "tools/call"))
+        confirm(session, {"ticket_id": 7}, 4, 3)
+        session.finish()
+    return session.directory
+
+
+def one_without_the_count(tmp_path: Path) -> Path:
+    """The session of `unguarded_unrecorded`, and beside it the same session again whose end has
+    no count, as a proxy that does not write it would leave it."""
+    directory = tmp_path / "recording"
+    (tmp_path / "first").mkdir()
+    (tmp_path / "second").mkdir()
+    unguarded_unrecorded(tmp_path / "first", directory)
+    before = set((directory / "sessions").glob("*.jsonl"))
+    unguarded_unrecorded(tmp_path / "second", directory)
+    (path,) = set((directory / "sessions").glob("*.jsonl")) - before
+    events = [json.loads(text) for text in path.read_text().splitlines()]
+    assert events[-1]["kind"] == "session_end"
+    del events[-1]["guard_passed_on"]
+    path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    return directory
+
+
 def report(directory: Path, *options: str) -> str:
     result = invoke("reindex", "--dir", str(directory))
     assert result.exit_code == 0, result.stderr
@@ -151,6 +208,10 @@ CASES = {
     "guard_proxy_confirmed_twice_report.txt": (confirmed_twice, None),
     "guard_proxy_meta_both_listed_report.txt": (meta_both_listed, None),
     "guard_proxy_held_outside_listed_report.txt": (held_outside_listed, None),
+    "guard_proxy_unguarded_unrecorded_report.txt": (unguarded_unrecorded, None),
+    "guard_proxy_both_kinds_report.txt": (both_kinds, None),
+    "guard_proxy_nothing_differs_report.txt": (nothing_differs, None),
+    "guard_proxy_one_without_the_count_report.txt": (one_without_the_count, None),
 }
 # The sections that count the calls passed on and recorded as requests alone; section 6 counts
 # the calls recorded as requests, held ones too.
@@ -274,6 +335,104 @@ def test_a_call_held_outside_the_rows_alone_is_set_apart_in_section_6_alone(tmp_
     assert scoped(text) == {6: HELD_ONE}
     assert "\n  delete_ticket\n" in section(text, 6)
     expected = (FIXTURES / "guard_proxy_held_outside_listed_report.txt").read_text()
+    assert whole(text) == expected
+
+
+UNRECORDED_LINE = (
+    "  Calls passed on by the guard's count and not recorded as a call passed on: {} (section 9)\n"
+)
+UNRECORDED_SENTENCE = (
+    "Sections 2 to 7 are about the calls recorded as requests. A call passed on that is not "
+    "recorded as a request, because its line was written as another kind of event, was lost "
+    "before it could be recorded, or is on a line the index left out, has no tool and no "
+    "arguments in what the report reads, and is not counted there."
+)
+UNRECORDED_ONE = (
+    f"{SCOPE} 1 call passed on by the guard and not recorded as a call passed on (section 9) is "
+    "not among them."
+)
+WRITES_ONE = (
+    "This is judged from the calls recorded as requests. 1 call the guard passed on is not "
+    "recorded as a call passed on and is not judged here; it may be a call to a tool VetLayer "
+    "classes as a write that the guard does not guard."
+)
+WRITES_TWO = (
+    "This is judged from the calls recorded as requests. 2 calls the guard passed on are not "
+    "recorded as calls passed on and are not judged here; among them may be calls to tools "
+    "VetLayer classes as a write that the guard does not guard."
+)
+WRITES_NONE = (
+    "In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went "
+    "without a decision of the guard."
+)
+
+
+def paragraphs(text: str) -> list[str]:
+    return [flat(part) for part in text.split("\n\n")]
+
+
+def test_an_unguarded_call_not_recorded_as_a_call_is_set_apart_in_sections_1_to_7_and_9(tmp_path):
+    directory = unguarded_unrecorded(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert data["totals"]["tool_calls"] == 0
+    assert "tool_calls_not_recorded_as_request" not in data["totals"]
+    assert data["guard"]["guard_count"]["not_recorded"] == 1
+    assert "post_tickets" in data["never_called"]["tools"]
+    text = report(directory)
+    assert "  Tool calls passed on: 0\n" + UNRECORDED_LINE.format(1) in text
+    assert last(text, 1) == UNRECORDED_SENTENCE
+    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: UNRECORDED_ONE}
+    nine = paragraphs(section(text, 9))
+    assert nine[nine.index(WRITES_NONE) + 1] == WRITES_ONE
+    expected = (FIXTURES / "guard_proxy_unguarded_unrecorded_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_a_call_confirmed_outside_and_an_unguarded_call_not_recorded_are_counted_apart(tmp_path):
+    directory = both_kinds(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert data["totals"]["tool_calls"] == 1
+    assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
+    assert data["guard"]["guard_count"]["not_recorded"] == 1
+    assert data["guard"]["guard_count"]["passed_on_by_guard"] == 2
+    text = report(directory)
+    assert (
+        "  Of them, on lines not recorded as a request for a tool call: 1\n"
+        + UNRECORDED_LINE.format(1)
+        in text
+    )
+    assert last(text, 1) == UNRECORDED_SENTENCE
+    two = f"{SCOPE} 2 calls passed on (section 1) are not among them."
+    six = (
+        f"{LINES} 1 line of a confirmed call. Nor is 1 call passed on by the guard and not "
+        "recorded as a call passed on."
+    )
+    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, two), 6: six}
+    nine = paragraphs(section(text, 9))
+    assert nine[nine.index(WRITES_NONE) + 1] == WRITES_ONE
+    expected = (FIXTURES / "guard_proxy_both_kinds_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_a_session_whose_count_agrees_has_no_line_on_calls_not_recorded(tmp_path):
+    directory = nothing_differs(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert "guard_count" not in data["guard"] and data["totals"]["tool_calls"] == 2
+    text = report(directory)
+    assert "recorded as requests" not in text and "not recorded as a call" not in text
+    expected = (FIXTURES / "guard_proxy_nothing_differs_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_the_lines_count_only_what_the_count_shows(tmp_path):
+    directory = one_without_the_count(tmp_path)
+    found = json.loads(report(directory, "--json"))["guard"]["guard_count"]
+    assert (found["sessions_with_count"], found["sessions_without_count"]) == (1, 1)
+    assert found["not_recorded"] == 1
+    text = report(directory)
+    assert "  Tool calls passed on: 0\n" + UNRECORDED_LINE.format(1) in text
+    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: UNRECORDED_ONE}
+    expected = (FIXTURES / "guard_proxy_one_without_the_count_report.txt").read_text()
     assert whole(text) == expected
 
 

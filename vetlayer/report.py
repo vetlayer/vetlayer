@@ -22,24 +22,27 @@ and in section 1 also the calls confirmed on lines not recorded as a request, ea
 recorded response (see `totals`). Sections 2 to 7 need a call's tool or its place among the others,
 which such a line does not have, and count the rows alone (section 6 counts held and refused rows as
 calls too); when there are such calls, the text says so under section 1 and at the head of each of
-these sections, and section 6 says so also when the only such lines are of held calls. A call is
-recorded before it is written to the server, so one whose write failed counts as passed on. Over
-stdio a session with the guard on has at most one: its lines are written one by one, no batch with a
-call is passed on, and nothing is forwarded after a failed write. Over HTTP it can have more: each
-confirmed call whose connection to the server failed. A held or refused call is counted in a line of
-its own in the totals and in the section "The guard", so that a held call does not read as a tool
-error, nor a held call and the call that confirms it as a repeated call. A call that was held in one
-session and confirmed in another, by the same caller, counts in its own session as one that was
-never confirmed. A confirmed call that was lost, for it did not fit in a recording and is told only
-as `lost`, is not among the confirmed calls the report counts. Section 6 takes a tool for called
-when any call names it, held and refused ones included, and section 8 counts the proxy's own answers
-among the responses. When a session in scope ran with the guard on, the sentences say what is
-counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report has no word of it but the
-one sentence of section 9. That section also names the tools of the guard list that no recorded tool
-list of their session names, over the sessions that hold a recorded tool list; a session without one
-shows nothing about them and is only counted. A guarded tool that no tool list names can still have
-calls: the recorder writes its name on them, so its row in "The guard" counts them, and it stays in
-that list.
+these sections, and section 6 says so also when the only such lines are of held calls. The same is
+said when the guard's count has calls passed on that the recording does not show as calls passed on
+(`not_recorded` of the guard's count): section 1 gives their number, the sections that count the
+rows count them among the calls they leave out, and the sentences of section 9 on calls to write
+tools say they are not judged there. A call is recorded before it is written to the server, so one
+whose write failed counts as passed on. Over stdio a session with the guard on has at most one: its
+lines are written one by one, no batch with a call is passed on, and nothing is forwarded after a
+failed write. Over HTTP it can have more: each confirmed call whose connection to the server failed.
+A held or refused call is counted in a line of its own in the totals and in the section "The guard",
+so that a held call does not read as a tool error, nor a held call and the call that confirms it as
+a repeated call. A call that was held in one session and confirmed in another, by the same caller,
+counts in its own session as one that was never confirmed. A confirmed call that was lost, for it
+did not fit in a recording and is told only as `lost`, is not among the confirmed calls the report
+counts. Section 6 takes a tool for called when any call names it, held and refused ones included,
+and section 8 counts the proxy's own answers among the responses. When a session in scope ran with
+the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without
+one the report has no word of it but the one sentence of section 9. That section also names the
+tools of the guard list that no recorded tool list of their session names, over the sessions that
+hold a recorded tool list; a session without one shows nothing about them and is only counted. A
+guarded tool that no tool list names can still have calls: the recorder writes its name on them, so
+its row in "The guard" counts them, and it stays in that list.
 
 A call the guard held or confirmed on a line the recorder could not write as a request is an `other`
 event of the client that carries the guard's word and no tool; the index counts such events per
@@ -1484,6 +1487,12 @@ SENTENCES = {
         "recorded as a request has no tool and no arguments in the recording, and is not counted "
         "there."
     ),
+    "outside_scope_unrecorded": (
+        "Sections 2 to 7 are about the calls recorded as requests. A call passed on that is not "
+        "recorded as a request, because its line was written as another kind of event, was lost "
+        "before it could be recorded, or is on a line the index left out, has no tool and no "
+        "arguments in what the report reads, and is not counted there."
+    ),
     "outside_scope_held": (
         "Section 6 is about the calls recorded as requests: a call held on a line not recorded as "
         "a request has no tool and no arguments in the recording, and is not counted there."
@@ -1914,9 +1923,27 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
                 "",
                 *_table(["Tool", "Calls"], [[show(r["tool"]), str(r["calls"])] for r in rows_]),
             ]
+        if key == "guard_on" and (unrecorded := found.get("guard_count", {}).get("not_recorded")):
+            body += ["", *_paragraph(_writes_unrecorded(unrecorded))]
     if "guarded_not_listed" in found:
         body += _guard_names(found["guarded_not_listed"])
     return body
+
+
+def _writes_unrecorded(unrecorded: int) -> str:
+    """What the sentences on calls to write tools without a decision of the guard leave out: the
+    calls the guard passed on that the recording does not show as calls passed on."""
+    if unrecorded == 1:
+        return (
+            "This is judged from the calls recorded as requests. 1 call the guard passed on is not "
+            "recorded as a call passed on and is not judged here; it may be a call to a tool "
+            "VetLayer classes as a write that the guard does not guard."
+        )
+    return (
+        f"This is judged from the calls recorded as requests. {unrecorded} calls the guard passed "
+        "on are not recorded as calls passed on and are not judged here; among them may be calls "
+        "to tools VetLayer classes as a write that the guard does not guard."
+    )
 
 
 def _never_figure(never: dict[str, Any]) -> str:
@@ -1992,13 +2019,26 @@ def _scoped(body: list[str], outside: int) -> list[str]:
     return [*_paragraph(scope), "", *body]
 
 
-def _scoped_listed(body: list[str], held: int, confirmed: int) -> list[str]:
+def _scoped_listed(body: list[str], held: int, confirmed: int, unrecorded: int) -> list[str]:
     """The body of section 6, which counts the calls recorded as requests, held ones too,
     headed by a line that says so when `held` and `confirmed` lines of calls the guard held or
-    confirmed are not recorded as a request. A call held and confirmed on such lines is one call
-    on two lines, so the lines are counted and not the calls."""
-    if not (held or confirmed):
+    confirmed are not recorded as a request, or `unrecorded` calls the guard passed on are not
+    recorded as calls passed on. A call held and confirmed on such lines is one call on two
+    lines, so the lines are counted and not the calls."""
+    if not (held or confirmed or unrecorded):
         return body
+    calls = (
+        "1 call passed on by the guard and not recorded as a call passed on"
+        if unrecorded == 1
+        else f"{unrecorded} calls passed on by the guard and not recorded as calls passed on"
+    )
+    if not (held or confirmed):
+        verb = "is" if unrecorded == 1 else "are"
+        scope = (
+            f"This section counts the calls recorded as requests. {calls} (section 9) {verb} not "
+            "among them."
+        )
+        return [*_paragraph(scope), "", *body]
     parts = []
     if held:
         parts.append("1 line of a held call" if held == 1 else f"{held} lines of held calls")
@@ -2017,6 +2057,8 @@ def _scoped_listed(body: list[str], held: int, confirmed: int) -> list[str]:
         "This section counts the calls recorded as requests. Lines not recorded as a request are "
         f"not among them (section 9): {' and '.join(parts)}."
     )
+    if unrecorded:
+        scope += f" Nor {'is' if unrecorded == 1 else 'are'} {calls}."
     return [*_paragraph(scope), "", *body]
 
 
@@ -2041,7 +2083,19 @@ def render_text(data: dict[str, Any]) -> str:
     lines_outside = data["guard"].get("outside_requests", {})
     held_outside = lines_outside.get("held", 0)
     confirmed_outside = lines_outside.get("confirmed", 0)
-    scope_key = "outside_scope" if outside else "outside_scope_held" if held_outside else None
+    unrecorded = data["guard"].get("guard_count", {}).get("not_recorded", 0)
+    # The calls passed on that are not rows: those confirmed on lines not recorded as a request,
+    # and those the guard's count has beyond what the recording shows, which counts them already.
+    not_rows = min(MAX_COUNT, outside + unrecorded)
+    scope_key = (
+        "outside_scope_unrecorded"
+        if unrecorded
+        else "outside_scope"
+        if outside
+        else "outside_scope_held"
+        if held_outside
+        else None
+    )
     lines += _section(
         1,
         [
@@ -2053,6 +2107,14 @@ def render_text(data: dict[str, Any]) -> str:
                     f"{head['tool_calls_not_recorded_as_request']}"
                 ]
                 if "tool_calls_not_recorded_as_request" in head
+                else []
+            ),
+            *(
+                [
+                    "  Calls passed on by the guard's count and not recorded as a call passed on: "
+                    f"{unrecorded} (section 9)"
+                ]
+                if unrecorded
                 else []
             ),
             f"  Calls{passed} that returned an error: {head['errors']}",
@@ -2091,7 +2153,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["tools_empty"])
-    lines += _section(2, _scoped(body, outside))
+    lines += _section(2, _scoped(body, not_rows))
     body = []
     for key in ("pairs", "triples"):
         items = data[key]
@@ -2103,7 +2165,7 @@ def render_text(data: dict[str, Any]) -> str:
             body += ["", *_sequence_lines(items, show)]
     if data["sequence_limit_reached"]:
         body += ["", *_paragraph(say["limit"])]
-    lines += _section(3, _scoped(body, outside))
+    lines += _section(3, _scoped(body, not_rows))
     ending = data["sessions_ending_in_error"]
     figure = (
         f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
@@ -2121,7 +2183,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = [figure, "", *_paragraph(say["ending_empty"])]
-    lines += _section(4, _scoped(body, outside), guarded)
+    lines += _section(4, _scoped(body, not_rows), guarded)
     if data["writes_without_prior_read"]:
         show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
         rows = [
@@ -2131,7 +2193,7 @@ def render_text(data: dict[str, Any]) -> str:
         body = [*_paragraph(say["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
     else:
         body = _paragraph(say["writes_empty"])
-    lines += _section(5, _scoped(body, outside))
+    lines += _section(5, _scoped(body, not_rows))
     never = data["never_called"]
     listed = f"  Tools listed: {never['listed']}"
     if never["tools"]:
@@ -2147,7 +2209,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = [listed, "", *_paragraph(say["never_empty"])]
-    lines += _section(6, _scoped_listed(body, held_outside, confirmed_outside))
+    lines += _section(6, _scoped_listed(body, held_outside, confirmed_outside, unrecorded))
     if data["repeated_calls"]:
         show = _namer([row["tool"] for row in data["repeated_calls"]])
         rows = [
@@ -2166,7 +2228,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["repeats_empty"])
-    lines += _section(7, _scoped(body, outside))
+    lines += _section(7, _scoped(body, not_rows))
     lines += _section(8, _pairing_body(data["pairing"], say["pairing"]))
     lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"

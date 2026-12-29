@@ -43,6 +43,10 @@
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.
 
+  This is judged from the calls recorded as requests. 1 call the guard passed on is not recorded
+  as a call passed on and is not judged here; it may be a call to a tool VetLayer classes as a
+  write that the guard does not guard.
+
   In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
 
   In sessions recorded with the guard on that hold a recorded tool list, every recorded name of a

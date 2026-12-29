@@ -405,6 +405,66 @@ def test_section_6_names_the_held_and_the_confirmed_lines_not_among_its_calls(
     assert flat(SENTENCES[key]) in text and flat(SENTENCES[other]) not in text
 
 
+UNRECORDED_ONE = "1 call passed on by the guard and not recorded as a call passed on"
+UNRECORDED_TWO = "2 calls passed on by the guard and not recorded as calls passed on"
+UNRECORDED_FORMS = {
+    (0, 0, 1): f"{SCOPE} {UNRECORDED_ONE} (section 9) is not among them.",
+    (0, 0, 2): f"{SCOPE} {UNRECORDED_TWO} (section 9) are not among them.",
+    (1, 0, 1): f"{LINES} 1 line of a held call. Nor is {UNRECORDED_ONE}.",
+    (0, 2, 2): f"{LINES} 2 lines of confirmed calls. Nor are {UNRECORDED_TWO}.",
+    (
+        2,
+        1,
+        2,
+    ): f"{LINES} 2 lines of held calls and 1 of a confirmed call. Nor are {UNRECORDED_TWO}.",
+}
+WRITES = {
+    1: (
+        "This is judged from the calls recorded as requests. 1 call the guard passed on is not "
+        "recorded as a call passed on and is not judged here; it may be a call to a tool VetLayer "
+        "classes as a write that the guard does not guard."
+    ),
+    2: (
+        "This is judged from the calls recorded as requests. 2 calls the guard passed on are not "
+        "recorded as calls passed on and are not judged here; among them may be calls to tools "
+        "VetLayer classes as a write that the guard does not guard."
+    ),
+}
+
+
+@pytest.mark.parametrize(("held", "confirmed", "unrecorded"), UNRECORDED_FORMS)
+def test_calls_the_guard_passed_on_and_not_recorded_are_named_in_each_form(
+    tmp_path, held, confirmed, unrecorded
+):
+    session = guarded(tmp_path, 1)
+    for number in range(held):
+        outside(session, "delete_ticket", {"ticket_id": number}, "held")
+    for number in range(confirmed):
+        outside(session, "post_tickets", {"ticket_id": number}, "confirmed")
+    session.close(guard_passed_on=confirmed + unrecorded)
+    data = data_of(tmp_path)
+    assert data["guard"]["guard_count"]["not_recorded"] == unrecorded
+    text = flat(render_text(data))
+    passed = confirmed + unrecorded
+    among = (
+        "1 call passed on (section 1) is"
+        if passed == 1
+        else f"{passed} calls passed on (section 1) are"
+    )
+    assert text.count(f"{SCOPE} {among} not among them.") == 5
+    assert (
+        f"6. Tools listed and never called {UNRECORDED_FORMS[held, confirmed, unrecorded]} " in text
+    )
+    assert text.count(SCOPE) == 6
+    line = (
+        f"Calls passed on by the guard's count and not recorded as a call passed on: {unrecorded}"
+    )
+    assert f"{line} (section 9)" in text
+    assert flat(SENTENCES["outside_scope_unrecorded"]) in text
+    assert flat(SENTENCES["outside_scope"]) not in text
+    assert WRITES[unrecorded] in text
+
+
 def test_a_held_call_without_a_hash_is_never_confirmed_beside_a_confirmation_outside(tmp_path):
     """No later call can be matched with a held call that has no hash, so a call confirmed on a
     line not recorded as a request cannot have settled it either."""
