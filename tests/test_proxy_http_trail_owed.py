@@ -3,9 +3,12 @@ told once, in a recording that is still open when it is told; a mark that the co
 complete only when there is no room for the word; and, at the end of the run, one recording for
 all that is left. Every test runs the real trail on in-memory files."""
 
+import json
+
 import pytest
 from http_trail_support import Sync, answer, message
 
+from vetlayer import record
 from vetlayer.proxy import http_trail
 from vetlayer.record import Recorder
 
@@ -392,3 +395,32 @@ def test_a_refusal_of_a_request_too_large_to_keep_is_told_with_its_cause(tmp_pat
         if e.get("reason") == "lost" and e.get("guard")
     ]
     assert found == [("refused", "used")]
+
+
+def test_a_recording_that_rolled_over_to_the_next_file_and_lost_nothing_says_nothing(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch, options={"max_file_bytes": 3000})
+    opened(at)
+    for number in range(40):
+        at.ask(message(number), answer(number), **OPEN)
+    at.decide(tcall(500), "confirmed", accepted=True, answer=answer(500), **OPEN)
+    files = at.close()
+    assert len(files) >= 3
+    assert [end["guard_unsaid"] for end in endings(files)] == [0] * len(files)
+    assert not any(end.get("guard_unwritten") for end in endings(files))
+    assert len(words(files)) == 0
+    called = [e for events in files for e in events if e.get("guard") == "confirmed"]
+    assert len(called) == 1  # told again in the next file, once
+
+
+def test_a_batch_that_is_cut_and_not_told_again_is_counted(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch, options={"max_file_bytes": 3000})
+    opened(at)
+    group = at.trail._groups[at.key("session", "s-1")]
+    recorder = group.recorder
+    recorder._max_file_bytes = recorder.written + record.TAIL_RESERVE + recorder._reserve + 200
+    batch = json.dumps([json.loads(message(n)) for n in range(5)]).encode()
+    at.ask(batch, answer(1), **OPEN)
+    files = at.close()
+    assert sum(end["guard_unsaid"] for end in endings(files)) >= 1
