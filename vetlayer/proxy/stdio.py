@@ -222,8 +222,9 @@ when the session starts.
   room is counted in `words_over`, and the worker tells the recorder `guard_incomplete(n)`, so
   that `session_end` says that its counts of guarded calls are not complete. A line the guard did
   not decide about, one that was read and not decided, and one of the server are told as before.
-  A line over `MAX_LINE` that the guard decided about is told with its word too. A line, or a chunk of the server, on which handing over fails is lost in the same
-  way and counted in `Outcome.failures` too: what is relayed does not depend on it.
+  A line over `MAX_LINE` that the guard decided about is told with its word too. A line, or a
+  chunk of the server, on which handing over fails is lost in the same way and counted in
+  `Outcome.failures` too: what is relayed does not depend on it.
 - When the client is not read any more (the child closed its stdin, an answer of the proxy could
   not be written, or the session is stopped), the lines that were read with the last decided one
   and an unfinished one are not decided and reach nobody. The lines are told with one
