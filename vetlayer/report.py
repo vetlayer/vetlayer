@@ -53,6 +53,7 @@ from vetlayer.index import (
     CANNOT_READ,
     CAUSES,
     LOCKED,
+    LOST_CALL,
     MAX_COUNT,
     MAX_FILES,
     OTHER,
@@ -233,6 +234,10 @@ _ORPHAN_LISTINGS = (
 
 _GUARD_SESSIONS = (
     f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
+)
+_GUARD_INCOMPLETE = (
+    f"SELECT COUNT(*) FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
+    " AND typeof(guard_unwritten) = 'integer' AND guard_unwritten > 0"
 )
 _GUARD_OTHER = (
     "SELECT g.cause, g.n FROM guard_other AS g CROSS JOIN sessions AS s ON s.id = g.session "
@@ -436,6 +441,8 @@ class Scan:
     refused_causes: dict[str, int] = field(default_factory=dict)
     never_confirmed: dict[str, int] = field(default_factory=dict)
     held_without_hash: int = 0
+    maybe_confirmed: int = 0  # held calls that a lost confirmed call of their session may be
+    lost_confirmed: bool = False
     open_writes: dict[bool, dict[str, int]] = field(default_factory=lambda: {True: {}, False: {}})
 
 
@@ -466,8 +473,13 @@ def _scan(source: Source) -> Scan:
     run = 0
     sent = False  # the session has a call that was passed on to the server
     waiting: dict[tuple[str, str], int] = {}  # held calls not confirmed yet, by tool and hash
+    lost_confirmed = 0  # lost calls of the session that the guard confirmed
 
     def end_session() -> None:
+        # A lost confirmed call has no hash: it can be the confirmation of any held call that no
+        # other call confirmed, one for each. Those are still counted as never confirmed, and
+        # the report says how many of them may not be.
+        scan.maybe_confirmed += min(sum(waiting.values()), lost_confirmed)
         for (name, _), n in waiting.items():
             scan.never_confirmed[name] = scan.never_confirmed.get(name, 0) + n
         waiting.clear()
@@ -486,12 +498,15 @@ def _scan(source: Source) -> Scan:
             if session is not None:
                 end_session()
             session, one, two, read, previous, run = call.session, -1, -1, False, None, 0
-            sent, last_ok = False, None
+            sent, last_ok, lost_confirmed = False, None, 0
             seen.clear()
             wrote.clear()
             repeated.clear()
         if call.guard is not None:
             _guarded(scan, call, waiting)
+            if call.tool == LOST_CALL and call.guard == "confirmed":
+                lost_confirmed += 1
+                scan.lost_confirmed = True
         if not call.passed_on:
             continue
         sent = True
@@ -512,6 +527,10 @@ def _scan(source: Source) -> Scan:
         elif call.ok is None:
             stat[2] += 1
             scan.no_response += 1
+        if call.tool == LOST_CALL:
+            # Nothing is known of where it stood or what it did: no pair, run or last call.
+            two, one, last_ok, previous, run = -1, -1, None, None, 0
+            continue
         if one >= 0:
             _count_sequence(scan.pairs, one << _SHIFT | tool, scan)
             if two >= 0:
@@ -548,6 +567,8 @@ def _guarded(scan: Scan, call: Call, waiting: dict[tuple[str, str], int]) -> Non
     elif call.guard == "refused":
         cause = call.cause or OTHER
         scan.refused_causes[cause] = scan.refused_causes.get(cause, 0) + 1
+    elif call.tool == LOST_CALL:
+        pass  # a held call that was lost: nothing is known of its arguments, nor of its end
     elif call.args_hash is None:
         scan.held_without_hash += 1
         scan.never_confirmed[call.tool] = scan.never_confirmed.get(call.tool, 0) + 1
@@ -828,7 +849,7 @@ def guard(source: Source) -> dict[str, Any]:
             "refused_by_cause": _most(scan.refused_causes, "cause", "calls"),
             "refused_outside_calls": _most(outside, "cause", "count"),
             "never_confirmed": {
-                "held": sum(row["held"] for row in rows),
+                "held": sum(row["held"] for row in rows if row["tool"] != LOST_CALL),
                 "never_confirmed": sum(scan.never_confirmed.values()),
                 "without_hash": scan.held_without_hash,
                 "tools": never,
@@ -840,6 +861,13 @@ def guard(source: Source) -> dict[str, Any]:
         }
         if unlisted := scan.guarded.get(UNLISTED, [0])[0]:
             source._guard["never_confirmed"]["held_unlisted"] = unlisted
+        if lost := scan.guarded.get(LOST_CALL):
+            source._guard["lost"] = dict(zip(GUARD_WORDS, lost, strict=True))
+        if scan.lost_confirmed:
+            source._guard["never_confirmed"]["maybe_confirmed"] = scan.maybe_confirmed
+        (incomplete,) = source.connection.execute(_GUARD_INCOMPLETE, source.scope).fetchone()
+        if type(incomplete) is int and incomplete > 0:
+            source._guard["incomplete_sessions"] = incomplete
         if on:
             source._guard["guarded_not_listed"] = _guarded_not_listed(source, on)
     return source._guard
@@ -1266,8 +1294,21 @@ SENTENCES = {
     ),
     "guard_none": "No session in scope was recorded with the guard on.",
     "guard_lost": (
-        "A call that was lost before it could be recorded is not counted, here or above. So a "
-        "confirmed call can have been passed on and be missing from these counts."
+        "A call that the guard decided about, and whose message could not be recorded, is told by "
+        "its word alone: it is counted here, and as <lost>, which is no tool, in the tables. A "
+        "confirmed one is among the calls passed on. A call that was lost with no word of the "
+        "guard is not counted, here or above, so a call that was let through can be missing from "
+        "these counts. A session that has no closing line is counted as far as it was written."
+    ),
+    "guard_incomplete": (
+        "A recording says that its counts of guarded calls are not complete when it could not "
+        "write the word of a call that the guard decided about. Such a session can have more held, "
+        "confirmed or refused calls than are counted."
+    ),
+    "guard_maybe": (
+        "A lost confirmed call has no arguments on record, so it can be the confirmation of a "
+        "held call. In the sessions that have one, at most {n} of the held calls above may have "
+        "been confirmed by a call whose message was lost."
     ),
     "guard_tools_empty": "No request for a tool call was held, confirmed or refused.",
     "guard_causes": "Refused calls by cause, most frequent first.",
@@ -1597,6 +1638,22 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
         *_paragraph(SENTENCES["guard_lost"]),
         "",
     ]
+    if "lost" in found:
+        lost = found["lost"]
+        body += [
+            "  Calls whose message was lost, told by their word: "
+            f"{sum(lost.values())} (held {lost['held']}, confirmed {lost['confirmed']}, "
+            f"refused {lost['refused']})",
+            "",
+        ]
+    if "incomplete_sessions" in found:
+        body += [
+            *_paragraph(SENTENCES["guard_incomplete"]),
+            "",
+            "  Sessions whose counts of guarded calls are not complete: "
+            f"{found['incomplete_sessions']}",
+            "",
+        ]
     if found["tools"]:
         show = _namer([row["tool"] for row in found["tools"]])
         rows = [
@@ -1631,6 +1688,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
                 f"{never['without_hash']} of them {verb} no recorded argument hash, so no "
                 "later call could be matched with them."
             )
+        if never.get("maybe_confirmed"):
+            body += ["", *_paragraph(SENTENCES["guard_maybe"].format(n=never["maybe_confirmed"]))]
         if "held_unlisted" in never:
             body += ["", *_paragraph(SENTENCES["guard_never_unlisted"])]
         if never["tools"]:

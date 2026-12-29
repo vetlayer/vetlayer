@@ -1,0 +1,60 @@
+9. The guard
+  With the guard on, the proxy decides about a call before it passes it on. For a held call it
+  made a proposal and a confirmation token in place of passing the call on; a confirmed call
+  carried such a token and was passed on; a refused call was not passed on, and got a refusal
+  where the proxy could answer it. The sections above that count calls passed on count confirmed
+  calls and leave held and refused ones out.
+
+  Sessions recorded with the guard on: 3 of 3
+  Calls held: 7
+  Calls confirmed: 4
+  Calls refused: 1
+
+  A call that the guard decided about, and whose message could not be recorded, is told by its
+  word alone: it is counted here, and as <lost>, which is no tool, in the tables. A confirmed one
+  is among the calls passed on. A call that was lost with no word of the guard is not counted,
+  here or above, so a call that was let through can be missing from these counts. A session that
+  has no closing line is counted as far as it was written.
+
+  Calls whose message was lost, told by their word: 7 (held 3, confirmed 3, refused 1)
+
+  A recording says that its counts of guarded calls are not complete when it could not write the
+  word of a call that the guard decided about. Such a session can have more held, confirmed or
+  refused calls than are counted.
+
+  Sessions whose counts of guarded calls are not complete: 1
+
+  Tool           Held  Confirmed  Refused
+  <lost>            3          3        1
+  delete_ticket     4          1        0
+
+  Refused calls by cause, most frequent first.
+
+  Cause  Calls
+  used       1
+
+  Meaning of the causes shown:
+    used: the call carried a confirmation token that was already spent
+
+  A held call counts as never confirmed when no later call in the same session, of the same tool
+  with the same arguments, was confirmed. This is counted from the recording, by tool and argument
+  hash; the value of a call's token parameter is not recorded.
+
+  Held calls never confirmed: 3 of 4
+
+  A lost confirmed call has no arguments on record, so it can be the confirmation of a held call.
+  In the sessions that have one, at most 3 of the held calls above may have been confirmed by a
+  call whose message was lost.
+
+  Tool           Never confirmed  Held
+  delete_ticket                3     4
+
+  In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
+  without a decision of the guard.
+
+  In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
+
+  In sessions recorded with the guard on that hold a recorded tool list, every recorded name of a
+  guarded tool is in a recorded tool list of its session.
+
+  Sessions with the guard on and a recorded tool list: 3
