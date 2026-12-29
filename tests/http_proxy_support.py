@@ -338,11 +338,13 @@ def layer(
 ) -> Iterator[int]:
     """The port of a layer in front of `url`, which records when it has a `directory`. `changed`
     names what differs from the defaults: a field of `Limits`, or an option of the command;
-    `trail` has the options of the trail, and among them the fields of `TrailLimits`."""
+    `trail` has the options of the trail, and among them the fields of `TrailLimits`, and `guard`
+    is the `HttpGuard` of the layer."""
     from vetlayer.proxy import http, http_trail
 
     limits = {name: changed.pop(name) for name in list(changed) if hasattr(http.Limits(), name)}
     options = dict(changed.pop("trail", {}))
+    guard = changed.pop("guard", None)
     settings = http.read_settings(url, listen, **changed)
     trail = None
     if directory is not None:
@@ -351,7 +353,7 @@ def layer(
         options.setdefault("free", lambda directory: 2**40)  # not what this machine has
         trail = http_trail.Trail(directory, say=http._say, limits=bounds, **options)
     settings = replace(settings, limits=replace(settings.limits, **limits))
-    proxy = http.HttpProxy(settings, trail)
+    proxy = http.HttpProxy(settings, trail, guard)
     port = proxy.bind()
     thread = threading.Thread(target=proxy.run)
     thread.start()

@@ -298,6 +298,13 @@ A token works once. It is spent by the first message that presents it (row 4), n
 call it confirms, so no message that the guard decided without a fault of its own leaves a
 token it presented outstanding for a second presentation.
 
+A proposal also ends without a message of the client that presents its token, by two methods for a
+caller that serves many clients. `decline` spends the token of a proposal the person said no to, so
+it is `used` afterward. `drop_expired` forgets the proposals that are too old, and their tokens are
+`unknown_token` afterward, not `expired`. Neither forwards anything. They run outside the `try` of
+row 0: `drop_expired` raises when the clock raises or does not return a finite number, and then the
+proposals it had not come to are still outstanding.
+
 The binding
 ===========
 
@@ -1591,6 +1598,21 @@ class Guard:
             return self._decide(message)
         except Exception:
             return self._check_exception_refuses(message)
+
+    def decline(self, token: str) -> None:
+        """Spend the open proposal with this token, if there is one: the person said no."""
+        entry = self._find(token)
+        if entry is not None:
+            self._check_single_use(entry)
+
+    def drop_expired(self) -> int:
+        """Drop the proposals that have expired, and return how many are still open. A token
+        dropped here is refused as unknown afterward, not as expired. Raises when the clock does
+        not return a finite number."""
+        for serial, entry in list(self._outstanding.items()):
+            if not self._check_expiry(entry):
+                del self._outstanding[serial]
+        return len(self._outstanding)
 
     def _decide(self, message: object) -> Decision:
         """The rows of the decision, in the order the module's docstring gives them."""
