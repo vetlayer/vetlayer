@@ -25,7 +25,7 @@ VetLayer report
 
 3. Pairs and triples of calls
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A pair or a triple is not counted across a confirmed call told by the guard's word alone.
 
   No session has two tool calls passed on.
 
@@ -65,7 +65,7 @@ VetLayer report
 
 7. Repeated identical calls
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  them. A run ends at a confirmed call told by the guard's word alone.
 
   No call passed on was repeated with the same tool and the same arguments in a session.
 

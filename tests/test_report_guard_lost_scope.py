@@ -46,6 +46,8 @@ LOST_SECTION_6 = {
         "tools are not on record, so a tool listed here may have been called."
     ),
 }
+PAIRS = "A pair or a triple is not counted across a confirmed call told by the guard's word alone."
+RUNS = "A run ends at a confirmed call told by the guard's word alone."
 NOR_LOST = {
     1: (
         "Nor is 1 call told by the guard's word alone: its tool is not on record, so a tool "
@@ -107,24 +109,65 @@ def test_a_lost_confirmed_call_alone_is_named_by_the_sections_that_leave_it_out(
     assert "Sections 2 to 7" not in flat(text)
     assert {number: scope_of(text, number) for number in range(2, 8)} == {
         2: "",
-        3: f"{SCOPE} {among(1)} not among them.",
+        3: f"{SCOPE} {among(1)} not among them. {PAIRS}",
         4: "",
         5: f"{SCOPE} {among(1)} not among them.",
         6: LOST_SECTION_6[1],
-        7: f"{SCOPE} {among(1)} not among them.",
+        7: f"{SCOPE} {among(1)} not among them. {RUNS}",
     }
     assert "<lost>" in part(text, 2)
 
 
-def test_with_a_row_after_the_lost_call_section_3_says_the_lost_call_is_not_among_them(tmp_path):
+def test_with_a_row_after_the_lost_call_section_3_says_no_pair_is_counted_across_it(tmp_path):
     """A row, a lost confirmed call and a row: three calls passed on, and no pair or triple of
-    them is known, so section 3 finds none and says which call it left out."""
+    them is known. Section 3 finds none, and its scope line says both the call it left out and
+    that no pair is counted across that call, so "no session has two" reads true."""
     lost_alone(tmp_path, rows_after=1)
     text = render_text(data_of(tmp_path))
+    assert scope_of(text, 3) == f"{SCOPE} {among(1)} not among them. {PAIRS}"
     three = part(text, 3)
-    assert three.startswith(f"{SCOPE} {among(1)} not among them.")
     assert "No session has two tool calls passed on." in three
     assert "No session has three tool calls passed on." in three
+
+
+def test_two_rows_before_the_lost_call_are_a_pair_and_no_triple_is_counted_across_it(tmp_path):
+    """A row, a row, a lost confirmed call and a row: the two rows before it are a pair; no pair
+    or triple takes in the call after it."""
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    ask(session, "get_ticket_by_id", {"ticket_id": 1})
+    session.recorder.lost("client", guard="confirmed")
+    ask(session, "get_customers", {})
+    session.close(guard_passed_on=4)
+    text = render_text(data_of(tmp_path))
+    assert scope_of(text, 3) == f"{SCOPE} {among(1)} not among them. {PAIRS}"
+    three = part(text, 3)
+    assert "1 list_tickets > get_ticket_by_id" in three
+    assert "get_customers" not in three
+    assert "No session has three tool calls passed on." in three
+
+
+def test_a_run_of_identical_calls_ends_at_a_lost_confirmed_call(tmp_path):
+    """A row, a lost confirmed call and the same row: a repeat in the session, and a longest run
+    of 1, which the scope line of section 7 makes true."""
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.lost("client", guard="confirmed")
+    ask(session, "list_tickets", {"status": "open"})
+    session.close(guard_passed_on=3)
+    text = render_text(data_of(tmp_path))
+    assert scope_of(text, 7) == f"{SCOPE} {among(1)} not among them. {RUNS}"
+    assert "list_tickets 1 1 1" in part(text, 7)
+
+
+def test_without_a_lost_confirmed_call_no_clause_on_pairs_or_runs(tmp_path):
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.lost("client", guard="held")
+    outside(session, "delete_ticket", DELETE, "confirmed")
+    session.close(guard_passed_on=2)
+    text = flat(render_text(data_of(tmp_path)))
+    assert PAIRS not in text and RUNS not in text
 
 
 def test_two_lost_confirmed_calls_are_counted_in_each_scope_line(tmp_path):
@@ -134,8 +177,8 @@ def test_two_lost_confirmed_calls_are_counted_in_each_scope_line(tmp_path):
     session.recorder.lost("client", guard="confirmed")
     session.close(guard_passed_on=3)
     text = render_text(data_of(tmp_path))
-    for number in (3, 5, 7):
-        assert scope_of(text, number) == f"{SCOPE} {among(2)} not among them."
+    for number, clause in ((3, f" {PAIRS}"), (5, ""), (7, f" {RUNS}")):
+        assert scope_of(text, number) == f"{SCOPE} {among(2)} not among them.{clause}"
     assert scope_of(text, 6) == LOST_SECTION_6[2]
     assert scope_of(text, 2) == scope_of(text, 4) == ""
 
@@ -160,8 +203,8 @@ def test_beside_calls_outside_the_rows_each_section_counts_what_it_leaves_out(tm
     rows = 1 + unrecorded
     assert scope_of(text, 2) == f"{LOST_SECTION_2} {among(rows)} not among them."
     assert scope_of(text, 4) == f"{LOST_SECTION_4} {among(rows)} not among them."
-    for number in (3, 5, 7):
-        assert scope_of(text, number) == f"{SCOPE} {among(rows + 1)} not among them."
+    for number, clause in ((3, f" {PAIRS}"), (5, ""), (7, f" {RUNS}")):
+        assert scope_of(text, number) == f"{SCOPE} {among(rows + 1)} not among them.{clause}"
     nor = (
         " Nor is 1 call passed on by the guard and not recorded as a call passed on."
         if unrecorded
@@ -187,8 +230,8 @@ def test_a_call_held_outside_the_rows_beside_a_lost_confirmed_call_says_both(tmp
         "a request has no tool and no arguments in the recording, and is not counted there."
     )
     assert first.endswith(f"{held} {LOST_SECTION_1}")
-    for number in (3, 5, 7):
-        assert scope_of(text, number) == f"{SCOPE} {among(1)} not among them."
+    for number, clause in ((3, f" {PAIRS}"), (5, ""), (7, f" {RUNS}")):
+        assert scope_of(text, number) == f"{SCOPE} {among(1)} not among them.{clause}"
     assert scope_of(text, 6) == f"{LINES} 1 line of a held call. {NOR_LOST[1]}"
 
 
@@ -257,9 +300,19 @@ def lost_between_rows_report(directory: Path) -> None:
     lost_alone(directory, rows_after=1)
 
 
+def lost_after_two_rows_report(directory: Path) -> None:
+    session = guarded(directory, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    ask(session, "get_ticket_by_id", {"ticket_id": 1})
+    session.recorder.lost("client", guard="confirmed")
+    ask(session, "get_customers", {})
+    session.close(guard_passed_on=4)
+
+
 REPORTS = {
     "guard_lost_scope_alone_report.txt": lost_alone_report,
     "guard_lost_scope_between_rows_report.txt": lost_between_rows_report,
+    "guard_lost_scope_after_two_rows_report.txt": lost_after_two_rows_report,
 }
 
 
