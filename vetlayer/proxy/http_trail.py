@@ -893,7 +893,11 @@ class Trail:
         with self._lock:
             if len(self._words) < LOST_WORD_ROOM and exchange.word in GUARD_WORDS:
                 self._words.append((self._put, what, exchange.word, exchange.cause, exchange))
-            elif accepted:
+            else:
+                # Counted whether or not the server accepted it: whether its caller has a place in
+                # a recording is for the worker to say (`_tell_incomplete`). A confirmed call that
+                # is owed and is counted here is counted again when its 2xx comes, which makes the
+                # count too high, never too low: the recording is not complete either way.
                 if what not in self._overflow and len(self._overflow) >= self.limits.jobs:
                     what = _Drop(None, "client", accepted)
                 self._overflow[what] = self._overflow.get(what, 0) + 1
@@ -1224,7 +1228,12 @@ class Trail:
     def _tell(self, exchange: _Exchange, method: str, *args: object, **options: object) -> bool:
         """Call the recorder of an exchange; False when it has none, or could not write that.
         While recording is stopped, only a request opens one."""
-        if exchange.skipped or exchange.began < exchange.flight.ended:
+        if exchange.skipped:
+            return False
+        if exchange.began < exchange.flight.ended:
+            # It began before its session ended: it is not recorded, and if the guard decided
+            # about it its word is kept for the next recording of its key.
+            self._keep_the_word(exchange, method, args, options)
             return False
         if self._groups and self._monotonic() - self._looked >= self.limits.look:
             cause = self._no_room()
