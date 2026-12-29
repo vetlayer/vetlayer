@@ -6,7 +6,9 @@ of each session, the size of the answer to each tool call, and for each call ans
 the number of words of its text and whether the text names another tool or a parameter. A call that
 the proxy's guard held or refused never reached the server and is in none of the three; `left_out`
 is how many such calls there are, and with one or more the rules say that they are about the calls
-that were passed on. A tool name is one the index validated."""
+that were passed on. `files_left_out` is how many session files the index left out, as files that
+could not be read as a recording: what they hold is in none of the three. A tool name is
+one the index validated."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -42,6 +44,7 @@ class Recorded:
     answers: Iterable[Answer]
     errors: Iterable[ErrorFact]
     left_out: int = 0  # calls the guard held or refused, which are in none of the streams
+    files_left_out: int = 0  # session files the index left out: not readable or no recording
 
 
 class Checked(NamedTuple):

@@ -34,7 +34,9 @@ from vetlayer.proxy import stdio as proxy_stdio
 from vetlayer.recorded import SENTENCES, RecordingRun, run_recording_rules
 from vetlayer.render import MESSAGE_LIMIT, RecordingsNote, build_report, to_html, to_markdown
 from vetlayer.report import (
+    NoSessionError,
     ReportError,
+    files_left_out_line,
     left_out_line,
     make_report,
     over_cap_line,
@@ -185,16 +187,30 @@ def _recording_directory(
     return Path(from_recording[0])
 
 
+def _say_files_of_no_session(exc: ReportError) -> None:
+    """For a refusal of a directory with no recorded session, the lines on stderr that come
+    before its sentence: the files past the cap, then the files the index left out."""
+    if not isinstance(exc, NoSessionError):
+        return
+    if exc.files > exc.files_read:
+        typer.echo(over_cap_line(exc.files, exc.files_read), err=True)
+    if exc.files_read:
+        typer.echo(files_left_out_line(exc.files_read, exc.files_read), err=True)
+
+
 def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
     """R8, R12 and R14 over the recordings; a directory or index that cannot be used, or
     a directory with no recorded session, prints its fixed sentence and exits 2."""
     try:
         result = run_recording_rules(directory, max_calls, max_result_bytes)
     except ReportError as exc:
+        _say_files_of_no_session(exc)
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
     if result.files > result.files_read:
         typer.echo(over_cap_line(result.files, result.files_read), err=True)
+    if result.files_left_out:
+        typer.echo(files_left_out_line(result.files_left_out, result.files_read), err=True)
     if result.skipped:
         typer.echo(left_out_line(result.skipped), err=True)
     return result
@@ -962,8 +978,10 @@ def report(
     responses recorded as unpaired), and what the guard held, confirmed and refused in the sessions
     recorded with it on. A session is in the window when its last recorded event is at or after
     --since, and is then counted whole. When the folder holds more session files than the index
-    reads, one line on stderr gives both counts. Exits 0 when the report was made and 2 when the
-    directory or the index cannot be used or --since is not accepted.
+    reads, one line on stderr gives both counts. When the index left out session files that could
+    not be read as a recording, one line on stderr gives their number and the number of files the
+    index reads. Exits 0 when the report was made and 2 when the directory or the index cannot be
+    used or --since is not accepted.
     """
     if client is not None and len(client) > 1:
         typer.echo("vetlayer: --client may be given once.", err=True)
@@ -975,6 +993,11 @@ def report(
         raise typer.Exit(2) from None
     if result.session_files > result.session_files_read:
         typer.echo(over_cap_line(result.session_files, result.session_files_read), err=True)
+    if result.session_files_left_out:
+        typer.echo(
+            files_left_out_line(result.session_files_left_out, result.session_files_read),
+            err=True,
+        )
     left_out = result.skipped + (result.ids_left_out if as_json else 0)
     if left_out:
         typer.echo(left_out_line(left_out), err=True)
@@ -1162,7 +1185,10 @@ def playbook_test(
         try:
             sessions = count_followed(directory, book.tools)
         except ReportError as exc:
+            _say_files_of_no_session(exc)
             raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
+        if sessions.files_left_out:
+            typer.echo(files_left_out_line(sessions.files_left_out, sessions.files_read), err=True)
         if sessions.skipped:
             typer.echo(left_out_line(sessions.skipped), err=True)
     shown_name = standing_text(book.name)

@@ -17,8 +17,8 @@ something else, a header name that is one of those the layer looks at (`_COMPARE
 once `_` is read as `-`, a body that is no message
 of JSON-RPC and no list of them, a key that changes the object it is in for some servers
 (`vetlayer.guard.changes_objects`), a line of the body that could be a message of its own for a
-server that ends a line at LF, at CR, at CR LF or at each of them, a query or a cookie with a name
-of a message in it.
+server that ends a line at LF, at CR, at CR LF, at LF CR or at each of them, a query or a cookie
+with a name of a message in it.
 
 What is assumed: the server reads the body as one JSON message in UTF-8, or as a list of them, and
 takes the method from `method` and the tool from `name` in `params`. A server that does otherwise
@@ -457,7 +457,7 @@ _WHITE = " \t\r\n"  # what JSON takes for white space
 # inside a line, so a body has other lines for each kind of server. One that knows LF and CR both
 # has no line of its own here: what it reads begins after one of the two and has neither in it, so
 # the first value of a line that begins there for one of the first two is the same.
-_LINE_ENDS = ("\n", "\r", "\r\n")
+_LINE_ENDS = ("\n", "\r", "\r\n", "\n\r")
 
 
 def _has_a_message_on_a_line(body: bytes, most: int) -> bool:
