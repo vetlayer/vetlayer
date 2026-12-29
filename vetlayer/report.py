@@ -61,15 +61,16 @@ when a session in scope that ran with the guard lost something of the client wit
 alone is no reason, for the sentence is about calls that are missing. When the guard's count states
 a difference in the same report and a session that lost something with no word has the count itself
 (`unsaid_sessions_with_count`), the sentence says that the guard's own count has such a call when it
-was a call passed on. A session that has no closing line gets a sentence of its own, that it is
-counted as far as it was written. Section 6 takes a tool for called when any call names it, held and
-refused ones included, and section 8 counts the proxy's own answers among the responses. When a
-session in scope ran with the guard on, the sentences say what is counted (`GUARDED_SENTENCES`,
-`GUARDED_HEADINGS`); without one the report has no word of it but the one sentence of section 9.
-That section also names the tools of the guard list that no recorded tool list of their session
-names, over the sessions that hold a recorded tool list; a session without one shows nothing about
-them and is only counted. A guarded tool that no tool list names can still have calls: the recorder
-writes its name on them, so its row in "The guard" counts them, and it stays in that list.
+was a call passed on in a session with the count. A session that has no closing line gets a sentence
+of its own, that it is counted as far as it was written. Section 6 takes a tool for called when any
+call names it, held and refused ones included, and section 8 counts the proxy's own answers among
+the responses. When a session in scope ran with the guard on, the sentences say what is counted
+(`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report has no word of it but the one
+sentence of section 9. That section also names the tools of the guard list that no recorded tool
+list of their session names, over the sessions that hold a recorded tool list; a session without one
+shows nothing about them and is only counted. A guarded tool that no tool list names can still have
+calls: the recorder writes its name on them, so its row in "The guard" counts them, and it stays in
+that list.
 
 A call the guard held or confirmed on a line the recorder could not write as a request is an `other`
 event of the client that carries the guard's word and no tool; the index counts such events per
@@ -1594,7 +1595,7 @@ SENTENCES = {
     "guard_unsaid_count": (
         "A call that was lost with no word of the guard is not counted in the recording's counts, "
         "here or above, so a call that was confirmed or let through can be missing from them; the "
-        "guard's own count below has it when it was a call passed on."
+        "guard's own count below has it when it was a call passed on in a session with the count."
     ),
     "guard_open": "A session that has no closing line is counted as far as it was written.",
     "guard_incomplete": (

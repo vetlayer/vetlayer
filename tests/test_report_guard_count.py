@@ -791,7 +791,7 @@ def test_an_unguarded_call_lost_with_no_word_is_on_one_side_of_the_difference_al
 UNSAID_COUNT = (
     "A call that was lost with no word of the guard is not counted in the recording's counts, here "
     "or above, so a call that was confirmed or let through can be missing from them; the guard's "
-    "own count below has it when it was a call passed on."
+    "own count below has it when it was a call passed on in a session with the count."
 )
 
 
@@ -837,6 +837,29 @@ def test_the_count_is_promised_only_by_a_session_that_lost_a_message_and_has_the
     guard = flat(section(render_text(data_of(tmp_path))))
     assert flat(SENTENCES["guard_unsaid"]) in guard and UNSAID_COUNT not in guard
     assert "Sessions with the guard's count of calls passed on: 1 of 2" in guard
+
+
+def test_the_count_is_promised_only_for_the_sessions_that_have_it(tmp_path):
+    """Session 1 lost a message with no word and has no count; session 2 lost one too, has the
+    count and a difference. The sentence promises the guard's count for a call of a session with
+    the count, which is true of session 2's call and promises nothing for session 1's."""
+    one = guarded(tmp_path, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    one.recorder.lost("client")
+    one.close()
+    two = guarded(tmp_path, 2)
+    ask(two, "list_tickets", {"status": "closed"})
+    two.recorder.lost("client")
+    outside(two, "list_tickets", {"status": "open"})
+    two.close(guard_passed_on=2)
+    found = data_of(tmp_path)["guard"]
+    assert (found["unsaid_sessions"], found["unsaid_sessions_with_count"]) == (2, 1)
+    assert found["guard_count"]["not_recorded"] == 1
+    guard = flat(section(render_text(data_of(tmp_path))))
+    assert UNSAID_COUNT in guard and flat(SENTENCES["guard_unsaid"]) not in guard
+    assert guard.index(UNSAID_COUNT) < guard.index(
+        "Sessions with the guard's count of calls passed on: 1 of 2"
+    )
 
 
 @pytest.mark.parametrize("count", [1, None])

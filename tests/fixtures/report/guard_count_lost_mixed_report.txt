@@ -131,7 +131,7 @@ VetLayer report
 
   A call that was lost with no word of the guard is not counted in the recording's counts, here or
   above, so a call that was confirmed or let through can be missing from them; the guard's own
-  count below has it when it was a call passed on.
+  count below has it when it was a call passed on in a session with the count.
 
   A recording says that its counts of guarded calls are not complete when it could not write the
   word of a call that the guard decided about. Such a session can have more held, confirmed or
