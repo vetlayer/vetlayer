@@ -2,7 +2,9 @@
 parameter headers a guarded call may have after it."""
 
 import gzip
+import itertools
 import json
+import re
 
 import pytest
 from http_guard_support import (
@@ -214,7 +216,41 @@ def test_only_the_event_with_the_answer_changes(end, cut):
     changed = answer.body.removeprefix(before + b"id: 2" + end + b"data: ")
     data, rest = changed.split(end, 1)
     assert tools_of(data) == GIVEN
-    assert rest == b"retry: 9" + end + end + after
+    # A comment stands for each further line of data, so that the line ends stay as they were.
+    assert rest == b"retry: 9" + end + (b":" + end) * (len(lines) - 1) + end + after
+
+
+def events_of(body: bytes) -> list[bytes]:
+    """The data of each event, read as the standard says: a line ends at CR LF, LF or CR."""
+    found, data = [], []
+    for line in re.split(rb"\r\n|\n|\r", body)[:-1]:
+        name, _, value = line.partition(b":")
+        if name == b"data":
+            data.append(value.removeprefix(b" "))
+        elif not line:
+            found += [b"\n".join(data)] if data else []
+            data = []
+    return found
+
+
+@pytest.mark.parametrize("ends", list(itertools.product([b"\n", b"\r", b"\r\n"], repeat=4)))
+def test_a_stream_with_mixed_line_ends_keeps_its_events(ends):
+    """A line that is left out must not join the CR before it to the LF after it."""
+    first, second, third, blank = ends
+    body = listed()
+    cut = body.index(b",") + 1
+    odd = b"data: " + body[:cut] + first + b"data: " + body[cut:] + second
+    odd += b"data: " + third + blank
+    after = b"data: " + NOTICE + b"\n\n"
+    # A CR and then an LF are one line end, so here the server itself has sent no blank line.
+    if third + blank == b"\r\n":
+        odd += b"\n"
+    assert len(events_of(odd + after)) == 2
+    with rig() as shop:
+        stream(shop, odd + after)
+        answer = shop.send(LIST)
+    changed, notice = events_of(answer.body)
+    assert tools_of(changed) == GIVEN and notice == NOTICE
 
 
 def test_an_answer_that_is_the_first_line_of_a_stream():

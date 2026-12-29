@@ -2,6 +2,7 @@
 is a reader here: a function that reads a request as that server does. What it reads out of the
 requests that were forwarded is what the server would have run."""
 
+import itertools
 import json
 import re
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from http_proxy_support import Seen, ask, layer, post, request, server
 from test_proxy_http_guard_refusals import SENTENCES
 
 from vetlayer.guard import REFUSALS
+from vetlayer.proxy.http_guard import _has_a_message_on_a_line
 
 GUARDED = call()["params"]
 PING = rpc("ping")
@@ -391,6 +393,143 @@ def test_a_guarded_call_over_several_lines_is_held_and_confirmed():
         assert shop.shop.ran == [call()]
 
 
+# What a server may take for the end of a line. One that knows only one of them reads the others
+# as white space inside a line.
+LINE_ENDS = {"lf": "\n", "cr": "\r", "crlf": "\r\n"}
+
+
+def in_lines_that_end_with(end: str, twice: bool = False) -> Reader:
+    """`in_lines` for a server that ends a line at `end` alone. With `twice` it reads a text on a
+    line as JSON again."""
+
+    def read(seen: Seen) -> list[Any]:
+        found = []
+        for line in seen.body.decode().split(end):
+            try:
+                value, _ = json.JSONDecoder().raw_decode(line.strip())
+                while twice and type(value) is str:
+                    value = json.loads(value)
+            except ValueError:
+                continue
+            found += value if type(value) is list else [value]
+        return found
+
+    return read
+
+
+def on_a_line(text: str, end: str) -> bytes:
+    """A message with this value on lines of its own. An LF in `text` is a line end too."""
+    before = '{"jsonrpc":"2.0","id":1,"method":"notes/add","params":{"x":'
+    return f"{before}\n{text}\n}}}}".replace("\n", end).encode()
+
+
+@pytest.mark.parametrize(
+    ("ends", "inside"),
+    [
+        ("lf", "\r"),
+        ("lf", " \r\t\r"),
+        ("cr", "\n"),
+        ("cr", " \n\n"),
+        ("crlf", "\n"),
+        ("crlf", "\r"),
+        ("crlf", "\n\r"),
+    ],
+)
+@pytest.mark.parametrize("place", ['{"jsonrpc"', ',"method"', ',"arguments"', "}}"])
+@pytest.mark.parametrize("form", ["%s", "[%s]", "[\n%s,\n1]"])
+def test_a_message_on_a_line_with_another_line_end_in_it_is_refused(ends, inside, place, form):
+    end, line = LINE_ENDS[ends], json.dumps(call(), separators=(",", ":"))
+    assert place in line
+    body = on_a_line(form % "LINE", end)
+    line = line.replace(place, place[0] + inside + place[1:], 1)
+    body = body.replace(b"LINE", line.encode())
+    json.loads(body)
+    reader = in_lines_that_end_with(end)
+    assert run_by(reader, [Seen("POST", "/mcp", [], body)]) == ["delete_ticket"], "a wrong model"
+    with rig() as shop:
+        assert_refused(shop, reader, shop.send(body), "lines", 1)
+
+
+def test_a_line_that_only_a_reader_of_cr_lf_reads_whole_is_refused():
+    """It has a CR and an LF of its own in it, so a server that ends a line at either of the two, or
+    at both, reads it in parts."""
+    line = json.dumps(call(), separators=(",", ":")).replace(',"id"', ',\n"id"')
+    line = line.replace(',"params"', ',\r"params"')
+    assert "\n" in line and "\r" in line
+    body = on_a_line("LINE", "\r\n").replace(b"LINE", line.encode())
+    with rig() as shop:
+        assert_refused(shop, in_lines_that_end_with("\r\n"), shop.send(body), "lines", 1)
+
+
+@pytest.mark.parametrize(("before", "after"), list(itertools.permutations(LINE_ENDS.values(), 2)))
+def test_a_message_between_two_kinds_of_line_ends_is_refused(before, after):
+    """For a server that ends a line at each of them."""
+    body = on_a_line("LINE", "\n").replace(b"\nLINE\n", f"{before}{INSIDE}{after}".encode())
+    assert run_by(in_lines, [Seen("POST", "/mcp", [], body)]) == ["delete_ticket"]
+    with rig() as shop:
+        assert_refused(shop, in_lines, shop.send(body), "lines", 1)
+
+
+@pytest.mark.parametrize("ends", LINE_ENDS)
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("form", ["%s", "[\n%s,\n1]", "[1,\n%s]", "[%s]"])
+def test_a_text_on_a_line_that_holds_a_message_is_refused(ends, times, form):
+    end, text = LINE_ENDS[ends], json.dumps(call())
+    for _ in range(times):
+        text = json.dumps(text)
+    body = on_a_line(form % text, end)
+    with rig() as shop:
+        reader = in_lines_that_end_with(end, twice=True)
+        assert_refused(shop, reader, shop.send(body), "lines", 1)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"m\u0435thod":1,"params":{}}',  # a Cyrillic letter
+        '{"jsonrpc":"2.0","m\u0435thod":1}',
+        '{"method\\u0000":1,"params":{}}',
+        '{"method\\u0000x":1,"params":{}}',  # a server may stop reading at such a character
+        '[{"m\u0435thod":1,"params":{}}]',
+        '{"m\u0435thod":1,"Params":{}}',
+    ],
+)
+def test_a_name_that_no_message_has_beside_a_part_of_one_is_refused(line):
+    with rig() as shop:
+        assert error_of(shop.send(with_lines(line))) == (1, -32600, SENTENCES["lines"])
+        assert shop.upstream.requests == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        json.dumps(NESTED, indent=2).replace("\n", "\r\n").replace("\r\n", "\n", 3),
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n"x",\n"{\\"a\\":1}",\n"{"\n]}}',
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":[\n"method",\n"[]"\n]}}',
+        json.dumps(PING | {"params": {"note": json.dumps(call())}}, indent=1),
+        on_a_line('{"m\u0435thod":1,"other":{}}', "\n").decode(),
+        # A key counts only on a line with a whole value, whichever of the two lines is first.
+        on_a_line('[\n{"c":1},\n{"a":{"method":1},\n"b":1}\n]', "\n").decode(),
+        on_a_line('[\n{"a":{"method":1},\n"b":1},\n{"c":1}\n]', "\n").decode(),
+        on_a_line('{"a":{"params":1},"gr\u00f6\u00dfe":1}', "\n").decode(),
+    ],
+    ids=lambda body: json.dumps(body)[:60],
+)
+def test_other_lines_with_mixed_ends_or_texts_go_on(body):
+    with rig() as shop:
+        assert shop.send(body.encode()).status == 200
+        (seen,) = shop.upstream.requests
+        assert seen.body == body.encode()
+
+
+def test_a_line_too_deep_to_read_counts_as_a_message():
+    """`parse_message` refuses such a body before. If it ever reads deeper than this check, the
+    check must still say no."""
+    deep = b"[" * 200_000 + b"]" * 200_000
+    assert _has_a_message_on_a_line(b'{"a":\n' + deep + b"\n}", 65536)
+    assert not _has_a_message_on_a_line(b'{"a":\n[[1]]\n}', 65536)
+
+
 def test_the_names_on_the_lines_are_compared_up_to_a_limit():
     """Each character outside ASCII costs time, once."""
 
@@ -480,6 +619,13 @@ def test_a_call_in_the_query_is_refused(query, message):
         "%5f_proto__.b",
         "constructor[prototype][method]",
         "a.constructor.prototype.method",
+        "+__proto__[method]",
+        "%20__proto__%09",
+        "a[__proto__+]",
+        "a[+__proto__][b]",
+        "a[%0A__proto__]",
+        "constructor+[+prototype+][method]",
+        "a.+constructor.prototype%0D",
     ],
 )
 @pytest.mark.parametrize("form", ["{}=x", "{}", "a=1&{}=x", "a=1;{}=x&b"])
@@ -533,6 +679,7 @@ def test_a_token_in_a_request_with_such_a_query_is_spent():
     [
         ["method=tools/call; params[name]=delete_ticket"],
         ["a=1", "a=1;method=tools/call;params%5Bname%5D=delete_ticket"],
+        ["a=1; method=tools/call; params[name]=delete_ticket"],
     ],
 )
 def test_a_call_in_the_cookies_is_refused(cookies):
@@ -540,6 +687,27 @@ def test_a_call_in_the_cookies_is_refused(cookies):
     with rig() as shop:
         answer = shop.send(ANSWER, *(f"Cookie: {cookie}" for cookie in cookies))
         assert_refused(shop, with_the_query, answer, "query", 4)
+
+
+@pytest.mark.parametrize(
+    "cookie",
+    [
+        "__proto__=1",
+        "a=b;__proto__=1",
+        "a=b; __proto__=1",
+        "a=b;\t__proto__ =1",
+        "a=b; __proto__[method]=tools/call",
+        "a=b; c[__proto__ ][x]=1",
+        "a=b; constructor[prototype][x]=1",
+        "a=b; constructor [ prototype ]=1",
+    ],
+)
+def test_a_cookie_that_changes_objects_is_refused_wherever_it_stands(cookie):
+    with rig() as shop:
+        for headers in ([f"Cookie: {cookie}"], ["Cookie: a=1", f"Cookie: {cookie}"]):
+            answer = shop.send(PING, *headers)
+            assert error_of(answer) == (1, -32600, SENTENCES["query"])
+        assert shop.upstream.requests == []
 
 
 def test_any_other_cookie_goes_on():
