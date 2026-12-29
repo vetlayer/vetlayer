@@ -167,6 +167,31 @@ def test_a_session_at_its_cap_names_the_id_before_the_cap():
     assert_nothing_happened(made, tokens, forwarded=1)
 
 
+# Later rows: the id is named before row 12c and before the rows of the token, so a call that
+# one of them refuses is still answered with its id.
+
+LATER = {
+    "a tool marked as having the token parameter": ARGS,
+    "a token parameter that is a number": {**ARGS, "confirm_token": 5},
+    "a token parameter that is null": {**ARGS, "confirm_token": None},
+    "a token parameter that is a list": {**ARGS, "confirm_token": ["x"]},
+    "a token nobody was given": {**ARGS, "confirm_token": "nope"},
+}
+
+
+@pytest.mark.parametrize("what", LATER)
+def test_the_id_is_named_before_every_later_row(what):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    if what.startswith("a tool marked"):
+        made.mark_token_param_taken("delete_ticket")
+    decision = made.decide(guarded_call(2**31, LATER[what]))
+    assert decision.message == refusal(2**31, "call_id_range")
+    assert decision.tool == "delete_ticket"
+    assert made.dropped == 0
+    assert_nothing_happened(made, tokens)
+
+
 def test_a_line_with_such_an_id_is_refused_as_the_parsed_call_is():
     tokens = Tokens()
     made = make(tokens=tokens)
