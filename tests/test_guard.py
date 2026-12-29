@@ -236,7 +236,7 @@ def test_the_name_is_spelled_as_the_product_spells_it():
     assert "Vet" + "layer" not in source
 
 
-def test_the_causes_are_the_fixed_fifteen():
+def test_the_causes_are_the_fixed_sixteen():
     assert CAUSES == (
         "expired",
         "used",
@@ -250,6 +250,7 @@ def test_the_causes_are_the_fixed_fifteen():
         "extra_key",
         "jsonrpc_version",
         "call_id",
+        "call_id_range",
         "cap",
         "token_param_taken",
         "internal",
@@ -257,7 +258,7 @@ def test_the_causes_are_the_fixed_fifteen():
     assert tuple(REFUSALS) == CAUSES
 
 
-def test_the_fifteen_refusals_are_these_sentences():
+def test_the_sixteen_refusals_are_these_sentences():
     assert dict(REFUSALS) == {
         "expired": (
             "Nothing was done. The confirmation token is too old and is now spent. "
@@ -323,6 +324,13 @@ def test_the_fifteen_refusals_are_these_sentences():
         "call_id": (
             "Nothing was done. A tool call needs an id that is a string or a whole number, and "
             "this one has none. VetLayer does not pass on such a call. Send it again with an id."
+        ),
+        "call_id_range": (
+            "Nothing was done. VetLayer holds or passes on a call of this tool only when its id "
+            "is a whole number from 0 to 2147483647, or a string of 1 to 128 printable ASCII "
+            "characters (U+0020 to U+007E) that does not start or end with a space. Any "
+            "confirmation token in this call is now spent. Send the call again with such an id "
+            "and without a token, to get a new proposal."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -2029,27 +2037,39 @@ def test_a_held_call_does_not_count_toward_the_cap():
     assert_forwarded(made.decide(call("get_tickets")))
 
 
-def id_cause(request_id: object, cause: str) -> str:
+def id_cause(request_id: object, cause: str = "call_id_range") -> str:
     """The cause of a call with this id that pairing does not accept: `call_id` when the id is
-    not exactly a str or an int, else the cause a later row gives it."""
+    not exactly a str or an int, else the cause a later row gives it, by default that of a
+    guarded call refused for its id alone (row 12a)."""
     return cause if type(request_id) in (str, int) else "call_id"
+
+
+def assert_refused_for_its_id(decision: Decision, request_id: object) -> None:
+    """A guarded call without a readable id is answered with its id written back when the id
+    is a str or an int, and dropped otherwise."""
+    cause = id_cause(request_id)
+    if cause == "call_id_range":
+        assert_refused(decision, cause, request_id)
+        assert decision.tool == "delete_ticket"
+    else:
+        assert_dropped(decision, cause)
+        assert decision.tool is None
 
 
 @pytest.mark.parametrize(
     "request_id", [None, 1.5, True, "", " a", -1, 2**31, [1], {"a": 1}, "x" * 300]
 )
-def test_a_guarded_call_without_a_readable_id_is_dropped_and_nothing_is_issued(request_id):
+def test_a_guarded_call_without_a_readable_id_is_refused_and_nothing_is_issued(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
     decision = made.decide(call("delete_ticket", {"ticket_id": 7}, request_id=request_id))
-    cause = id_cause(request_id, "unreadable")
-    assert_dropped(decision, cause)
-    assert decision.tool == ("delete_ticket" if cause == "unreadable" else None)
+    assert_refused_for_its_id(decision, request_id)
     message = call("delete_ticket", {"ticket_id": 7})
     del message["id"]
     assert_dropped(made.decide(message), "call_id")
     assert tokens.made == 0
-    assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=2)"
+    dropped = 1 if id_cause(request_id) == "call_id_range" else 2
+    assert repr(made) == f"Guard(outstanding=0, spent=0, forwarded_calls=0, dropped={dropped})"
 
 
 def test_at_the_cap_a_guarded_call_is_refused_and_nothing_is_issued():
@@ -2458,22 +2478,21 @@ def test_a_token_presented_to_a_tool_marked_taken_is_refused_and_spent():
 
 
 @pytest.mark.parametrize("request_id", [None, 1.5, True, "", -1, [1], {"a": 1}, "x" * 300])
-def test_a_token_presented_without_a_readable_id_is_dropped_and_spent(request_id):
+def test_a_token_presented_without_a_readable_id_is_refused_and_spent(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
     decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), request_id))
-    cause = id_cause(request_id, "unreadable")
-    assert_dropped(decision, cause)
-    assert decision.tool == ("delete_ticket" if cause == "unreadable" else None)
-    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=1)"
+    assert_refused_for_its_id(decision, request_id)
+    dropped = 0 if id_cause(request_id) == "call_id_range" else 1
+    assert repr(made) == f"Guard(outstanding=0, spent=1, forwarded_calls=0, dropped={dropped})"
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
 
 
 def test_the_id_is_not_named_among_the_parts_that_can_hold_the_target_of_a_reference():
     """The id of a guarded call or of a confirmation is a short integer or string, or the line is
-    dropped `unreadable`, as the tests of a call and of a token without a readable id show, so
-    it cannot hold a target."""
+    refused, `call_id` or `call_id_range`, and never forwarded, as the tests of a call and of a
+    token without a readable id show, so it cannot hold a target."""
     text = " ".join(guard_module.__doc__.split())
     assert "A part it does not bind (`_meta`) can hold the target of a reference" in text
 
@@ -2583,7 +2602,7 @@ PRESENTING = {
     "a name in a list": (_named(["delete_ticket"]), "unreadable"),
     "no name": (_without("name", True), "unreadable"),
     "an id that is null": (_with("id", None), "drop:call_id"),
-    "an id pairing does not accept": (_with("id", 2**31), "drop:unreadable"),
+    "an id pairing does not accept": (_with("id", 2**31), "call_id_range"),
     "no id on an unguarded tool": (
         lambda message: _named("get_tickets")(_without("id")(message)),
         "drop:call_id",
@@ -2601,7 +2620,8 @@ def test_a_token_is_spent_by_any_call_that_presents_it(how):
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
-    decision = made.decide(change(confirming("delete_ticket", ARGS, tokens.token(0))))
+    sent = change(confirming("delete_ticket", ARGS, tokens.token(0)))
+    decision = made.decide(sent)
     if expected.startswith("forward"):
         assert_forwarded(decision)
     elif expected.startswith("drop:"):
@@ -2609,7 +2629,7 @@ def test_a_token_is_spent_by_any_call_that_presents_it(how):
     elif expected.startswith("error:"):
         assert_refused_with_an_error(decision, expected.removeprefix("error:"), 2)
     else:
-        assert_refused(decision, expected, 2)
+        assert_refused(decision, expected, sent["id"])
     assert repr(made).startswith("Guard(outstanding=0, spent=1, ")
     # The correct confirmation comes too late, whatever became of the first line.
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3)), "used", 3)
@@ -2873,6 +2893,11 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     assert_dropped(without_id, "call_id")
     assert not any(mark in repr(without_id) for mark in MARKS.values())
     seen.add("call_id")
+    out_of_range = made.decide({**marked("delete_ticket", MARKS["token"]), "id": 2**31})
+    assert_refused(out_of_range, "call_id_range", 2**31)
+    written = json.dumps(out_of_range.message) + repr(out_of_range)
+    assert not any(mark.upper() in written.upper() for mark in MARKS.values())
+    seen.add("call_id_range")
     made.decide(call("get_tickets"))
     check(marked("delete_ticket", MARKS["token"]), "cap")
     check(marked(MARKS["name"], MARKS["token"]), "cap")
@@ -3904,6 +3929,7 @@ def every_answer() -> dict[str, Decision]:
     found["unsafe_key"] = made.decide(call("delete_ticket", {**ARGS, "x": {"__proto__": {}}}))
     found["extra_key"] = made.decide({**call("delete_ticket", ARGS), "x": 1})
     found["jsonrpc_version"] = made.decide({**call("delete_ticket", ARGS), "jsonrpc": "1.0"})
+    found["call_id_range"] = made.decide(call("delete_ticket", ARGS, 2**31))
     made.mark_token_param_taken("post_tickets")
     found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tire"}))
 
@@ -3926,7 +3952,7 @@ def every_answer() -> dict[str, Decision]:
 def test_every_answer_of_the_guard_is_here_once_and_is_what_its_name_says():
     found = every_answer()
     assert sorted(found) == sorted(ANSWERS)
-    assert len(ANSWERS) == 14
+    assert len(ANSWERS) == 15
     for name, decision in found.items():
         assert decision.kind == "answer", name
         assert decision.guard == ("held" if name == "held" else "refused"), name

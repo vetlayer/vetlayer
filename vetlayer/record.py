@@ -467,6 +467,7 @@ GUARD_CAUSES = (
     "extra_key",
     "jsonrpc_version",
     "call_id",
+    "call_id_range",
     "cap",
     "token_param_taken",
     "internal",

@@ -1,0 +1,243 @@
+"""A guarded call with an id that is a str or an int that pairing does not accept (row 12a).
+
+Such a call is refused, cause `call_id_range`: never held, never forwarded, no token made and
+nothing counted as forwarded. It is answered with the tool result of a refused `tools/call`, its
+id written back exactly as the client sent it, so the client does not wait for an answer that
+never comes. When that id cannot be written back within a bound (`MAX_ANSWERED_ID`), or at all,
+the call is dropped instead, as every refusal without a readable id is.
+"""
+
+import json
+import sys
+
+import pytest
+from test_guard import (
+    ARGS,
+    Tokens,
+    assert_dropped,
+    call,
+    confirming,
+    hold,
+    make,
+    refusal,
+)
+
+from vetlayer import record, report
+from vetlayer.guard import CAUSES, MAX_ANSWERED_ID, REFUSALS, Guard, serialize
+
+SENTENCE = (
+    "Nothing was done. VetLayer holds or passes on a call of this tool only when its id is a "
+    "whole number from 0 to 2147483647, or a string of 1 to 128 printable ASCII characters "
+    "(U+0020 to U+007E) that does not start or end with a space. Any confirmation token in this "
+    "call is now spent. Send the call again with such an id and without a token, to get a new "
+    "proposal."
+)
+MEANING = (
+    "a call of a guarded tool had an id that VetLayer does not answer with a proposal: a whole "
+    "number below 0 or above 2147483647, or a string that is empty, longer than 128 characters, "
+    "with a character outside printable ASCII, or with a space at either end"
+)
+# Ids that are exactly an int or a str and that pairing does not accept, each written back.
+ANSWERED = {
+    "-1": -1,
+    "2**31": 2**31,
+    "2**63": 2**63,
+    "-(2**63)": -(2**63),
+    "an empty string": "",
+    "a string of 129 characters": "x" * 129,
+    "a leading space": " a",
+    "a trailing space": "a ",
+    "U+00E9": "caf\u00e9",
+    "U+0000": "a\u0000b",
+    "U+007F": "a\u007fb",
+    "an astral character": "\U0001f6b2",
+}
+# Ids that are such an int or str too, and that cannot be written back within the bound, or at
+# all: the call is dropped.
+DROPPED = {
+    "a 4,000-digit int": int("9" * 4000),
+    "a lone surrogate": "a\ud800b",
+    "a str of a megabyte": "x" * 2**20,
+    "an int past the digits Python writes": 10**5000,
+}
+
+
+def guarded_call(request_id: object, arguments: dict | None = None) -> dict:
+    return call("delete_ticket", ARGS if arguments is None else arguments, request_id=request_id)
+
+
+def assert_nothing_happened(made: Guard, tokens: Tokens, forwarded: int = 0) -> None:
+    assert tokens.made == 0
+    assert made.forwarded_calls == forwarded
+    assert made._outstanding == {}
+
+
+# The cause
+
+
+def test_the_cause_stands_right_after_call_id_and_has_its_sentence():
+    assert CAUSES[CAUSES.index("call_id") + 1] == "call_id_range"
+    assert CAUSES[CAUSES.index("call_id_range") + 1] == "cap"
+    assert REFUSALS["call_id_range"] == SENTENCE
+    assert tuple(REFUSALS) == CAUSES
+
+
+def test_the_recorder_knows_the_cause_and_the_report_says_what_it_means():
+    causes = record.GUARD_CAUSES
+    assert causes[causes.index("call_id") + 1] == "call_id_range"
+    assert causes[causes.index("call_id_range") + 1] == "cap"
+    assert report.GUARD_CAUSE_MEANINGS["call_id_range"] == MEANING
+
+
+def test_the_sentence_says_what_pairing_accepts():
+    """Each number of the sentence is the bound `record.id_kind` keeps."""
+    assert record.MAX_ID - 1 == 2147483647 and record.MAX_ID_TEXT == 128
+    assert record.id_kind(2147483647) == "int" and record.id_kind(2147483648) is None
+    assert record.id_kind(0) == "int" and record.id_kind(-1) is None
+    assert record.id_kind(" ") is None and record.id_kind("~ !") == "str"
+    assert record.id_kind("a" * 128) == "str" and record.id_kind("a" * 129) is None
+    assert record.id_kind("\x7f") is None and record.id_kind("\x1f") is None
+
+
+# Every path of a refusal: nothing goes on, no token, no hold, nothing counted
+
+
+@pytest.mark.parametrize("value", [*ANSWERED, *DROPPED])
+def test_a_guarded_first_call_with_such_an_id_is_refused_and_nothing_goes_on(value):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    request_id = {**ANSWERED, **DROPPED}[value]
+    decision = made.decide(guarded_call(request_id))
+    assert decision.guard == "refused" and decision.cause == "call_id_range"
+    assert decision.kind in ("answer", "drop")
+    assert decision.tool == "delete_ticket"
+    assert_nothing_happened(made, tokens)
+
+
+@pytest.mark.parametrize("value", DROPPED)
+def test_an_id_that_cannot_be_written_back_within_the_bound_is_dropped(value):
+    made = make()
+    assert_dropped(made.decide(guarded_call(DROPPED[value])), "call_id_range")
+    assert made.dropped == 1
+
+
+@pytest.mark.parametrize("value", ANSWERED)
+def test_a_confirmation_with_such_an_id_does_not_run_and_spends_its_token(value):
+    """The spending step runs before anything is decided (row 4): the token is spent by the
+    message that presents it, whatever becomes of it. So the confirmation with an id out of
+    range costs the token, and the same confirmation with a good id is refused as `used`; the
+    client is told so in the answer."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    token = tokens.token(0)
+    decision = made.decide(confirming("delete_ticket", ARGS, token, ANSWERED[value]))
+    assert decision.guard == "refused" and decision.cause == "call_id_range"
+    assert made.forwarded_calls == 0 and made._outstanding == {}
+    again = made.decide(confirming("delete_ticket", ARGS, token, 3))
+    assert again.cause == "used" and made.forwarded_calls == 0
+    assert tokens.made == 1
+
+
+def test_a_held_call_whose_confirmation_never_came_can_still_be_confirmed_after_one_out_of_range():
+    """An id out of range on a call without the token touches no proposal."""
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    made.decide(guarded_call(-1))
+    decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 5))
+    assert decision.guard == "confirmed" and made.forwarded_calls == 1
+
+
+@pytest.mark.parametrize("value", ["-1", "2**31", "an empty string"])
+def test_a_batch_with_such_a_call_is_dropped_as_every_batch_with_a_call(value):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    assert_dropped(made.decide([guarded_call(ANSWERED[value])]), "unreadable")
+    assert_nothing_happened(made, tokens)
+
+
+def test_a_session_at_its_cap_names_the_id_before_the_cap():
+    """Row 12a comes before row 12b."""
+    tokens = Tokens()
+    made = make(tokens=tokens, max_calls=1)
+    made.decide(call("get_tickets", {}))
+    decision = made.decide(guarded_call(2**31))
+    assert decision.cause == "call_id_range" and decision.kind == "answer"
+    assert_nothing_happened(made, tokens, forwarded=1)
+
+
+def test_a_line_with_such_an_id_is_refused_as_the_parsed_call_is():
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    line = json.dumps(guarded_call(2**31)).encode() + b"\n"
+    decision = made.decide_line(line, 1024)
+    assert decision.cause == "call_id_range" and decision.kind == "answer"
+    assert_nothing_happened(made, tokens)
+
+
+@pytest.mark.parametrize(
+    ("raw", "cause"),
+    [
+        (b'"a\\ud800b"', "unreadable"),  # a lone surrogate: no strict reader reads the line
+        (b"9" * 4301, "unreadable"),  # more digits than the reader turns into an int
+    ],
+)
+def test_a_line_whose_id_no_strict_reader_reads_is_dropped_before_any_row(raw, cause):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    line = (
+        b'{"jsonrpc":"2.0","id":'
+        + raw
+        + b',"method":"tools/call","params":{"name":"delete_ticket"}}\n'
+    )
+    assert_dropped(made.decide_line(line, 2**20), cause)
+    assert_nothing_happened(made, tokens)
+
+
+def test_the_limits_this_python_has_on_the_digits_of_an_int():
+    """The reader reads an int of at most 4300 digits, and `json.dumps` writes no more; an
+    int of 4000 digits is read, and is past `MAX_ANSWERED_ID`."""
+    assert sys.get_int_max_str_digits() == 4300
+    assert len(json.dumps(int("9" * 4000))) > MAX_ANSWERED_ID
+    with pytest.raises(ValueError):
+        json.dumps(10**5000)
+
+
+# The answer
+
+
+@pytest.mark.parametrize("value", ANSWERED)
+def test_such_a_call_is_answered_with_its_id_written_back(value):
+    made = make()
+    request_id = ANSWERED[value]
+    decision = made.decide(guarded_call(request_id))
+    assert decision.kind == "answer" and decision.guard == "refused"
+    assert decision.cause == "call_id_range" and decision.tool == "delete_ticket"
+    assert decision.message == refusal(request_id, "call_id_range")
+    assert decision.line == serialize(decision.message)
+    written = json.loads(decision.line)["id"]
+    assert type(written) is type(request_id) and written == request_id
+    assert made.dropped == 0
+
+
+def test_the_bound_is_on_the_id_as_it_is_written():
+    """An id is written back when its JSON, as `serialize` writes it, has at most
+    `MAX_ANSWERED_ID` characters; a character outside ASCII takes six or twelve there."""
+    assert MAX_ANSWERED_ID == 1024
+    fits = "x" * (MAX_ANSWERED_ID - 2)
+    assert make().decide(guarded_call(fits)).kind == "answer"
+    assert_dropped(make().decide(guarded_call(fits + "x")), "call_id_range")
+    escaped = "\u00e9" * ((MAX_ANSWERED_ID - 2) // 6)
+    assert make().decide(guarded_call(escaped)).kind == "answer"
+    assert_dropped(make().decide(guarded_call(escaped + "\u00e9")), "call_id_range")
+    digits = int("9" * MAX_ANSWERED_ID)
+    assert make().decide(guarded_call(digits)).kind == "answer"
+    assert_dropped(make().decide(guarded_call(digits * 10)), "call_id_range")
+    assert_dropped(make().decide(guarded_call(-digits)), "call_id_range")
+
+
+def test_an_unguarded_call_with_such_an_id_is_still_forwarded():
+    made = make()
+    assert made.decide(call("get_tickets", {}, request_id=2**31)).kind == "forward"
+    assert made.forwarded_calls == 1

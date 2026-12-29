@@ -194,13 +194,25 @@ def test_a_body_that_two_readers_could_read_differently_is_refused(body):
         (call(number=None), "call_id"),
         (call(number=True), "call_id"),
         (call(number=1.5, name="get_ticket"), "call_id"),
-        (call(number=2**31), "unreadable"),
+        (call([7], number=2**31), "unreadable"),
+        (call(number="x" * 2000), "call_id_range"),
+        (call(number=10**1100), "call_id_range"),
         ({"Method": "tools/call"}, "lookalike"),
     ],
 )
 def test_what_the_guard_drops_is_a_400_without_an_id(message, cause):
     with rig() as shop:
         assert error_of(shop.send(message)) == (None, -32600, REFUSALS[cause])
+        assert shop.upstream.requests == []
+
+
+@pytest.mark.parametrize("number", [-1, 2**31, 2**63, "", " a", "x" * 129, "caf\u00e9"])
+def test_a_guarded_call_with_an_id_out_of_range_is_answered_with_its_id(number):
+    with rig() as shop:
+        answer = shop.send(call(number=number))
+        assert text_of(answer) == REFUSALS["call_id_range"]
+        written = json.loads(answer.body)["id"]
+        assert (type(written), written) == (type(number), number)
         assert shop.upstream.requests == []
 
 
