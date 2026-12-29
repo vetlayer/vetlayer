@@ -626,7 +626,7 @@ def test_a_difference_is_stated_with_both_counts(tmp_path):
     assert "Calls recorded as passed on beyond the guard's count: 1" in text
     assert flat(SENTENCES["guard_count"]) in text
     assert flat(SENTENCES["guard_count_beyond"]) in text
-    assert flat(SENTENCES["guard_lost"]) in text
+    assert flat(SENTENCES["guard_lost"]) not in text  # no message was lost
 
 
 def test_the_totals_of_the_count_are_of_the_sessions_with_the_count(tmp_path):
@@ -654,6 +654,70 @@ def test_only_the_sessions_in_scope_are_compared(tmp_path):
     data = make_report(tmp_path, "2026-03-02").data
     assert data["guard"]["guard_count"]["not_recorded"] == 0
     assert data["guard"]["guard_count"]["recorded_beyond"] == 1
+
+
+# Beside the lost messages told by their word: a confirmed one is a call passed on in the
+# recording, a held or refused one is not, and a call lost with no word is not in the recording.
+
+
+def lost_sessions(directory: Path) -> None:
+    """Session 1: an unguarded call, a call held, its confirmation lost and told by its word, a
+    call held and lost, and a refusal lost. Session 2: a call confirmed on a line not recorded as
+    a request beside a lost confirmed call. Both end with the guard's count, which agrees."""
+    one = guarded(directory, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    ask(one, "delete_ticket", DELETE, "held")
+    one.recorder.lost("client", guard="confirmed")
+    one.recorder.lost("client", guard="held")
+    one.recorder.lost("client", guard="refused", cause="used")
+    one.close(guard_passed_on=2)
+    two = guarded(directory, 2)
+    outside(two, "delete_ticket", DELETE, "confirmed")
+    two.recorder.lost("client", guard="confirmed")
+    two.close(guard_passed_on=2)
+
+
+def test_a_lost_confirmed_call_is_recorded_as_passed_on_and_held_or_refused_ones_are_not(
+    tmp_path,
+):
+    lost_sessions(tmp_path)
+    data = data_of(tmp_path)
+    assert "guard_count" not in data["guard"]
+    assert data["totals"]["tool_calls"] == 4
+    text = render_text(data)
+    assert "guard's count" not in text
+
+
+@pytest.mark.parametrize(("count", "not_recorded", "beyond"), [(1, 0, 1), (3, 1, 0)])
+def test_a_lost_confirmed_call_counts_once_in_a_difference(tmp_path, count, not_recorded, beyond):
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.lost("client", guard="confirmed")
+    session.close(guard_passed_on=count)
+    compared = data_of(tmp_path)["guard"]["guard_count"]
+    assert (compared["passed_on_by_guard"], compared["passed_on_recorded"]) == (count, 2)
+    assert (compared["not_recorded"], compared["recorded_beyond"]) == (not_recorded, beyond)
+
+
+def test_an_unguarded_call_lost_with_no_word_is_on_one_side_of_the_difference_alone(tmp_path):
+    """The guard passed it on and counted it; the recorder lost its message and could write no
+    word for it, so the recording does not show it as passed on."""
+    session = guarded(tmp_path, 1)
+    ask(session, "list_tickets", {"status": "open"})
+    session.recorder.lost("client")
+    session.close(guard_passed_on=2)
+    found = data_of(tmp_path)
+    assert found["guard"]["guard_count"] == {
+        "sessions_with_count": 1,
+        "sessions_without_count": 0,
+        "passed_on_by_guard": 2,
+        "passed_on_recorded": 1,
+        "not_recorded": 1,
+        "recorded_beyond": 0,
+    }
+    assert found["totals"]["tool_calls"] == 1
+    assert found["guard"]["unsaid_sessions"] == 1
+    assert "lost" not in found["guard"]
 
 
 # The text as a whole, and the JSON.
