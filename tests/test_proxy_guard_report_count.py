@@ -14,6 +14,9 @@ from pathlib import Path
 
 from guard_proxy_support import Session, call, config, line, stub_line
 from test_cli import invoke
+from test_proxy_guard_recording import LISTED, list_tools
+
+from vetlayer.report import SENTENCES
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "report"
 META = {"_Meta": {}}  # a look-alike of `_meta`: the recorder writes the call as an `other` event
@@ -73,6 +76,30 @@ def held_outside_alone(tmp_path: Path) -> Path:
     return session.directory
 
 
+def confirmed_outside(tmp_path: Path) -> Path:
+    """With a recorded tool list: a call held as a request and confirmed with an id of the other
+    kind on the confirming line; the server runs it once."""
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        session.works(1)
+        list_tools(session)
+        confirm(session, {"ticket_id": 7}, "c3", 2)
+        session.finish()
+    return session.directory
+
+
+def confirmed_twice(tmp_path: Path, outside: bool = True) -> Path:
+    """With a recorded tool list: the same call held and confirmed as a request, then held again
+    and confirmed with an id of the other kind on the confirming line (as a request too, without
+    `outside`); the server runs it twice."""
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        session.works(1)
+        list_tools(session)
+        confirm(session, {"ticket_id": 7}, 3, 2)
+        confirm(session, {"ticket_id": 7}, "c5" if outside else 5, 4)
+        session.finish()
+    return session.directory
+
+
 def report(directory: Path, *options: str) -> str:
     result = invoke("reindex", "--dir", str(directory))
     assert result.exit_code == 0, result.stderr
@@ -86,21 +113,39 @@ def timeless(text: str) -> str:
 
 
 def section(text: str, number: int) -> str:
-    start = text.index(f"{number}. ")
+    start = text.index(f"\n{number}. ") + 1
     end = text.find(f"\n{number + 1}. ", start)
     return timeless(text[start : None if end < 0 else end + 1])
+
+
+def whole(text: str) -> str:
+    return timeless(text)
 
 
 CASES = {
     "guard_proxy_failed_confirmed_totals.txt": (failed_confirmed_call, 1),
     "guard_proxy_five_never_confirmed_section.txt": (five_never_confirmed, 9),
     "guard_proxy_held_outside_alone_section.txt": (held_outside_alone, 9),
+    "guard_proxy_confirmed_outside_report.txt": (confirmed_outside, None),
+    "guard_proxy_confirmed_twice_report.txt": (confirmed_twice, None),
 }
+# The sections that count the calls recorded as requests alone.
+ROWS_ALONE = (2, 3, 4, 5, 7)
 
 
 def produced(name: str, tmp_path: Path) -> str:
     make, number = CASES[name]
-    return section(report(make(tmp_path)), number)
+    text = report(make(tmp_path))
+    return whole(text) if number is None else section(text, number)
+
+
+def scope(calls: int) -> str:
+    """The line at the head of a section that counts the calls recorded as requests alone."""
+    among, verb = ("1 call", "is") if calls == 1 else (f"{calls} calls", "are")
+    return (
+        f"  This section counts the calls recorded as requests. {among} passed on (section 1) "
+        f"{verb} not among\n  them.\n"
+    )
 
 
 # A call confirmed on a line not recorded as a request
@@ -121,6 +166,50 @@ def test_a_confirmed_call_outside_the_rows_is_a_call_with_no_recorded_response(t
     text = report(directory)
     assert "  Calls passed on with no recorded response: 1\n" in text
     assert section(text, 1) == (FIXTURES / "guard_proxy_failed_confirmed_totals.txt").read_text()
+
+
+# The sections that count the calls recorded as requests alone
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_a_call_confirmed_outside_the_rows_is_set_apart_in_each_section_of_the_rows(tmp_path):
+    directory = confirmed_outside(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert data["totals"]["tool_calls"] == 1
+    assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
+    assert data["tools"] == [] and data["sessions_ending_in_error"]["sessions_with_calls"] == 0
+    text = report(directory)
+    assert flat(SENTENCES["outside_scope"]) in flat(section(text, 1))
+    for number in ROWS_ALONE:
+        heading, rest = section(text, number).split("\n", 1)
+        assert rest.startswith(scope(1) + "\n"), number
+    for number in (6, 8, 9):
+        assert "This section counts the calls recorded as requests" not in section(text, number)
+    expected = (FIXTURES / "guard_proxy_confirmed_outside_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_a_call_confirmed_as_a_request_and_again_outside_the_rows_is_set_apart(tmp_path):
+    directory = confirmed_twice(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert data["totals"]["tool_calls"] == 2
+    assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
+    assert data["pairs"] == [] and data["repeated_calls"] == []
+    text = report(directory)
+    for number in ROWS_ALONE:
+        assert section(text, number).split("\n", 1)[1].startswith(scope(1)), number
+    expected = (FIXTURES / "guard_proxy_confirmed_twice_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_a_report_with_no_call_outside_the_rows_says_nothing_of_them(tmp_path):
+    text = report(confirmed_twice(tmp_path, outside=False))
+    assert "recorded as requests" not in text
+    assert flat(SENTENCES["outside_scope"]) not in flat(text)
+    assert "No session has two tool calls passed on." not in text
 
 
 # Never confirmed, when a confirmation may be on a line not recorded as a request

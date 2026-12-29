@@ -360,6 +360,19 @@ def test_a_held_call_whose_confirmation_may_be_outside_is_not_said_to_be_never_c
     assert SENTENCES["guard_never_none"] not in text
 
 
+def test_each_section_of_the_rows_says_how_many_calls_passed_on_are_not_among_them(tmp_path):
+    outside_section_sessions(tmp_path)
+    data = data_of(tmp_path)
+    assert data["totals"]["tool_calls_not_recorded_as_request"] == 2
+    text = render_text(data)
+    scope = (
+        "  This section counts the calls recorded as requests. 2 calls passed on (section 1) are "
+        "not among\n  them.\n\n"
+    )
+    assert text.count(scope) == 5
+    assert flat(SENTENCES["outside_scope"]) in flat(text)
+
+
 def test_a_held_call_without_a_hash_is_never_confirmed_beside_a_confirmation_outside(tmp_path):
     """No later call can be matched with a held call that has no hash, so a call confirmed on a
     line not recorded as a request cannot have settled it either."""

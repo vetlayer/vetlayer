@@ -20,10 +20,11 @@ The guard. A call the proxy's guard held or refused was not passed on to the ser
 and 7 count the calls that were passed on: the rows of `calls` whose `guard` is NULL or `confirmed`,
 and in section 1 also the calls confirmed on lines not recorded as a request, each as one with no
 recorded response (see `totals`). Sections 2 to 5 and 7 need a call's tool or its place among the
-others, which such a line does not have, and count the rows alone. A call is recorded before it is
-written to the server, so one whose write failed counts as passed on. Over stdio a session with the
-guard on has at most one: its lines are written one by one, no batch with a call is passed on, and
-nothing is forwarded after a failed write. Over HTTP it can have more: each confirmed call whose
+others, which such a line does not have, and count the rows alone; when there are such calls, the
+text says so under section 1 and at the head of each of these sections. A call is recorded before it
+is written to the server, so one whose write failed counts as passed on. Over stdio a session with
+the guard on has at most one: its lines are written one by one, no batch with a call is passed on,
+and nothing is forwarded after a failed write. Over HTTP it can have more: each confirmed call whose
 connection to the server failed. A held or refused call is counted in a line of its own in the
 totals and in the section "The guard", so that a held call does not read as a tool error, nor a held
 call and the call that confirms it as a repeated call. A call that was held in one session and
@@ -1477,6 +1478,11 @@ SENTENCES = {
         "none, and so has one recorded by a proxy that does not write it. No difference is stated "
         "for a session without the count."
     ),
+    "outside_scope": (
+        "Sections 2 to 5 and 7 are about the calls recorded as requests: a call on a line not "
+        "recorded as a request has no tool and no arguments in the recording, and is not counted "
+        "there."
+    ),
     "guard_outside_calls": (
         "A tool call is not recorded as a request when the recorder cannot read its line plainly, "
         "for example when its id is of the other kind than the client's earlier ids, a key of its "
@@ -1967,6 +1973,20 @@ def _guard_names(found: dict[str, Any]) -> list[str]:
     return body
 
 
+def _scoped(body: list[str], outside: int) -> list[str]:
+    """The body of a section that counts the calls recorded as requests alone, headed by a line
+    that says so when `outside` calls passed on are on lines not recorded as a request."""
+    if not outside:
+        return body
+    among = "1 call" if outside == 1 else f"{outside} calls"
+    verb = "is" if outside == 1 else "are"
+    scope = (
+        f"This section counts the calls recorded as requests. {among} passed on (section 1) "
+        f"{verb} not among them."
+    )
+    return [*_paragraph(scope), "", *body]
+
+
 def render_text(data: dict[str, Any]) -> str:
     """The report as plain ASCII text ending in a newline."""
     head = data["totals"]
@@ -1984,6 +2004,7 @@ def render_text(data: dict[str, Any]) -> str:
         lines.append(_client_line(data))
     lines.append("")
     passed = " passed on" if guarded else ""
+    outside = head.get("tool_calls_not_recorded_as_request", 0)
     lines += _section(
         1,
         [
@@ -2011,6 +2032,7 @@ def render_text(data: dict[str, Any]) -> str:
             f"  Responses recorded as unpaired: {head['unpaired']}",
             f"  First session start: {_show(head['first_session_start'] or 'none')}",
             f"  Last session start: {_show(head['last_session_start'] or 'none')}",
+            *(["", *_paragraph(SENTENCES["outside_scope"])] if outside else []),
         ],
     )
     if data["tools"]:
@@ -2032,7 +2054,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["tools_empty"])
-    lines += _section(2, body)
+    lines += _section(2, _scoped(body, outside))
     body = []
     for key in ("pairs", "triples"):
         items = data[key]
@@ -2044,7 +2066,7 @@ def render_text(data: dict[str, Any]) -> str:
             body += ["", *_sequence_lines(items, show)]
     if data["sequence_limit_reached"]:
         body += ["", *_paragraph(say["limit"])]
-    lines += _section(3, body)
+    lines += _section(3, _scoped(body, outside))
     ending = data["sessions_ending_in_error"]
     figure = (
         f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
@@ -2062,7 +2084,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = [figure, "", *_paragraph(say["ending_empty"])]
-    lines += _section(4, body, guarded)
+    lines += _section(4, _scoped(body, outside), guarded)
     if data["writes_without_prior_read"]:
         show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
         rows = [
@@ -2072,7 +2094,7 @@ def render_text(data: dict[str, Any]) -> str:
         body = [*_paragraph(say["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
     else:
         body = _paragraph(say["writes_empty"])
-    lines += _section(5, body)
+    lines += _section(5, _scoped(body, outside))
     never = data["never_called"]
     listed = f"  Tools listed: {never['listed']}"
     if never["tools"]:
@@ -2107,7 +2129,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["repeats_empty"])
-    lines += _section(7, body)
+    lines += _section(7, _scoped(body, outside))
     lines += _section(8, _pairing_body(data["pairing"], say["pairing"]))
     lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"
