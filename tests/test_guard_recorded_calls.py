@@ -2,20 +2,27 @@
 
 The first two tests try the keys at the top of one line. The lines are every combination of the
 six keys of a message and of `x` and `_meta` at the top, with several values for `jsonrpc`, the
-id, the method and `params`: 10,240 lines, 2,560 of them with `method` exactly "tools/call". Each
-is decided by a fresh guard and handed, with the guard's word and cause, to a fresh `Recorder`,
-as the stdio proxy hands it a client's line. Of these lines, every call the guard forwards, holds
-or confirms is recorded as a `request` event, but for one kind, held here as it is so that no
-other kind joins it: a call of a tool that is not guarded, with no id or with an id that pairing
-does not accept. The guard forwards it, since such a call needs no readable id (row 11 of the
-guard's specification), and the recorder writes a `notification` event for it without an id, an
-`other` event with one.
+id, the method and `params`: 10,240 lines. Both tests decide only the 2,560 with `method`
+exactly "tools/call", each by a fresh guard: 2,548 are refused, 8 forwarded, 2 held and 2
+confirmed. In the second, only the 12 the guard does not refuse reach a recorder, each a fresh
+`Recorder` handed the line with the guard's word and cause, as the stdio proxy hands it a
+client's line. Of these 12, every call is recorded as a `request` event, but for one kind, held
+here as it is so that no other kind joins it: a call of a tool that is not guarded, with no id
+or with an id that pairing does not accept. The guard forwards it, since such a call needs no
+readable id (row 11 of the guard's specification), and the recorder writes a `notification`
+event for it without an id, an `other` event with one. Six of the 8 forwarded calls are of this
+kind.
 
 One line and a fresh recorder do not reach everything the recorder reads. The tests after them
-pin known gaps in a whole session with one recorder: calls that the guard holds and confirms, or
-forwards, and that the recorder writes as `other` events, so that the report counts them as
-neither passed on, held nor confirmed. Each pin asserts what is recorded today; it is no wanted
-behavior, and it fails when the recorder or the report starts to count such a call.
+pin known gaps in a whole session with one recorder of a proxy with the guard on: calls that the
+guard holds and confirms, or forwards, and that the recorder writes as `other` events, so that
+the report counts them as neither passed on, held nor confirmed. Each pin asserts what is
+recorded today, which is no wanted behavior: the kind and the guard's word of each event of the
+client, the calls the report counts as passed on, and the whole of the report's guard section.
+So a pin fails when the recorder writes such a call as another kind, when the report counts it
+as a call passed on, held or confirmed, and when the report counts the guard's `held` or
+`confirmed` on these events in any number of its guard section, among the lines refused outside
+calls or as a number of its own.
 """
 
 import itertools
@@ -127,6 +134,26 @@ GAP_FIXED = (
     "this test as one of a call recorded as a request and counted in the report, and take the "
     "gap out of this file's docstring."
 )
+NOTHING_COUNTED = {
+    "passed on": 0,
+    "guard": {
+        "sessions": 1,
+        "held": 0,
+        "confirmed": 0,
+        "refused": 0,
+        "tools": [],
+        "refused_by_cause": [],
+        "refused_outside_calls": [],
+        "never_confirmed": {"held": 0, "never_confirmed": 0, "without_hash": 0, "tools": []},
+        "writes_not_guarded": {"guard_on": [], "guard_off": []},
+        "guarded_not_listed": {
+            "sessions": 0,
+            "sessions_without_tool_list": 1,
+            "tools": [],
+            "more_tools": 0,
+        },
+    },
+}
 LONG_KEYS = {f"k{number:03d}" + "x" * 246: number for number in range(300)}
 GAPS = {
     "an id of a str after an id of an int": {"ids": ("a", "b")},
@@ -156,21 +183,23 @@ def client_events(session: Session) -> list[tuple[str, str | None]]:
     ]
 
 
-def report_numbers(directory: Path) -> tuple[int, int, int]:
+def report_numbers(directory: Path) -> dict[str, object]:
+    """What the report says of the session: the calls passed on, and the whole of its guard
+    section, so that a number of the guard that changes, or a number the section gains, shows."""
     data = report_of(directory)
-    return data["totals"]["tool_calls"], data["guard"]["held"], data["guard"]["confirmed"]
+    return {"passed on": data["totals"]["tool_calls"], "guard": data["guard"]}
 
 
 def a_session(directory: Path, gap: str, guarded: bool) -> Session:
     """A ping, with the id 1 unless the gap names another, then the call: held and confirmed
     when its tool is guarded, forwarded when it is not. Each line is decided by the guard and
-    handed to one recorder."""
+    handed to one recorder, one of a proxy with the guard on."""
     shape = GAPS[gap]
     first_id, second_id = shape.get("ids", (2, 3))
     params = shape.get("params", {})
     tokens = Tokens()
     made = make(tokens=tokens)
-    session = Session(directory)
+    session = Session(directory, token_param="confirm_token", guarded_tools=["delete_ticket"])
     ping_id = shape.get("ping", 1)
     ping = {"jsonrpc": "2.0", "id": ping_id, "method": "ping"}
     assert made.decide(ping).kind == "forward"
@@ -200,7 +229,7 @@ def test_known_gap_a_held_and_confirmed_call_is_recorded_as_other_events(tmp_pat
     session = a_session(tmp_path, gap, guarded=True)
     expected = [("request", None), (GAP_KIND, "held"), (GAP_KIND, "confirmed")]
     assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
-    assert report_numbers(tmp_path) == (0, 0, 0), GAP_FIXED.format(gap=gap)
+    assert report_numbers(tmp_path) == NOTHING_COUNTED, GAP_FIXED.format(gap=gap)
 
 
 @pytest.mark.parametrize("gap", GAPS)
@@ -208,4 +237,4 @@ def test_known_gap_a_forwarded_unguarded_call_is_recorded_as_an_other_event(tmp_
     session = a_session(tmp_path, gap, guarded=False)
     expected = [("request", None), (GAP_KIND, None)]
     assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
-    assert report_numbers(tmp_path)[0] == 0, GAP_FIXED.format(gap=gap)
+    assert report_numbers(tmp_path) == NOTHING_COUNTED, GAP_FIXED.format(gap=gap)

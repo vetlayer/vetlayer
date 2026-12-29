@@ -3138,18 +3138,22 @@ def test_meta_is_not_bound_a_progress_token_differs_from_request_to_request(held
     assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2, **sent))
 
 
+def jsonrpc_last(message: dict) -> dict:
+    return {**{key: value for key, value in message.items() if key != "jsonrpc"}, "jsonrpc": "2.0"}
+
+
 def test_the_rewritten_line_carries_jsonrpc_2_0():
     """A confirmation has "2.0" there, or it is refused (tests/test_guard_jsonrpc_version.py), so
     the line the upstream gets has it too, with the keys in the order the client sent them."""
     tokens = Tokens()
     made = make(tokens=tokens)
     assert hold(made, "delete_ticket", ARGS).message["jsonrpc"] == "2.0"
-    confirmation = confirming("delete_ticket", ARGS, tokens.token(0))
+    confirmation = jsonrpc_last(confirming("delete_ticket", ARGS, tokens.token(0)))
     decision = made.decide(confirmation)
-    assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2))
+    assert_confirmed(decision, "delete_ticket", jsonrpc_last(call("delete_ticket", ARGS, 2)))
     written = json.loads(decision.line)
     assert type(written["jsonrpc"]) is str and written["jsonrpc"] == "2.0"
-    assert list(written) == list(confirmation)
+    assert list(written) == ["id", "method", "params", "jsonrpc"]
     assert made.forwarded_calls == 1
 
 
