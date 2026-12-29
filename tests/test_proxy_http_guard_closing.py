@@ -8,7 +8,7 @@ import threading
 
 import pytest
 from http_guard_support import OTHER, call, rig, rpc, with_token
-from http_proxy_support import TRAILS
+from http_proxy_support import TRAILS, reply
 from http_trail_support import wait_until
 from test_proxy_http_recording import Slow
 
@@ -25,7 +25,9 @@ def trail():
 
 
 def idle(tr) -> None:
-    wait_until(lambda: tr._done == tr._put, what="the worker")
+    """No request runs and the worker has nothing left. That it has nothing is not enough: the
+    client has its answer a moment before the recording is told of it."""
+    wait_until(lambda: not tr.flying and tr._done == tr._put, what="the worker")
 
 
 def told(directory, shop) -> bool:
@@ -83,15 +85,19 @@ def test_a_failed_write_of_an_answer_then_confirmed_calls(tmp_path, monkeypatch)
 
 
 def full_for(s, size: int, cap: int) -> None:
-    """Fill with small notifications until a confirmed call no longer fits and the file is open."""
-    tr, number = trail(), 1000
+    """Fill the one open file until `size` bytes no longer fit. Each notification is one line,
+    smaller than `size`, and has no answer: an answer that fills the file closes it, and then no
+    recording is open before the next request."""
+    tr, before = trail(), None
+    s.shop.answers["notifications/zq"] = reply("202 Accepted")
     while True:
         idle(tr)
-        group = next(iter(tr._groups.values()))
+        (group,) = tr._groups.values()
+        assert before in (None, group), "the file was full too early"
+        before = group
         if cap - group.recorder.written - 512 - group.recorder._reserve < size:
             return
-        s.send(rpc("notifications/zq", None, number))
-        number += 1
+        s.send({"jsonrpc": "2.0", "method": "notifications/zq"})
 
 
 @pytest.mark.parametrize("why", ["disk", "budget", "open_fails", "too_many_files"])
@@ -118,20 +124,16 @@ def test_the_file_fills_at_the_confirmed_call_and_no_next_opens(tmp_path, why, m
 
 
 def test_the_rollover_when_the_disk_is_low(tmp_path):
-    disk = {"free": 2**40}
-    with rig(tmp_path, trail={"max_file_bytes": 3000, "free": lambda d: disk["free"]}) as s:
+    with rig(tmp_path, trail={"max_file_bytes": 3000}) as s:
+        tr = trail()
         s.send(rpc("tools/list", {}, 1))
-        number, tr = 2, trail()
-        while True:
-            token = s.hold(call(number=number))
-            number += 1
-            idle(tr)
-            group = next(iter(tr._groups.values()))
-            if 3000 - group.recorder.written - 512 - 750 < 330:
-                break
-        disk["free"] = 0
-        s.send(with_token(call(number=number - 1), token))
+        token = s.hold(call(number=2))
+        full_for(s, 185, 3000)
+        tr._free = lambda directory: 0
+        s.send(with_token(call(number=2), token))
         confirmed_calls(s, 50, 3)
+        idle(tr)
+        assert tr._stop is not None and tr._stop.cause == "disk_low"
         shop = s.shop
     assert told(tmp_path, shop)
 
@@ -161,14 +163,7 @@ def test_the_note_of_a_stop_does_not_fit(tmp_path):
     with rig(tmp_path, trail={"max_file_bytes": 4000}) as s:
         tr = trail()
         s.send(rpc("tools/list", {}, 1))
-        number = 3
-        while True:
-            idle(tr)
-            group = next(iter(tr._groups.values()))
-            if 4000 - group.recorder.written - 512 - 1000 < 130:
-                break
-            s.send(rpc("notifications/zq", None, number))
-            number += 1
+        full_for(s, 130, 4000)
         tr._free = lambda directory: 0
         tr._looked = -1e9
         confirmed_calls(s, 50, 3)
