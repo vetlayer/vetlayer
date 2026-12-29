@@ -1,12 +1,18 @@
-"""Drives examples/bikeshop/server.py over stdio with the SDK client."""
+"""Drives examples/bikeshop/server.py with the SDK client, over stdio and over HTTP."""
 
 import json
+import re
+import socket
+import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import anyio
 import pytest
 from mcp import Client, StdioServerParameters
+from url_servers import GENEROUS_TIMEOUT_S, closed_port
 
 SERVER = Path(__file__).resolve().parent.parent / "examples" / "bikeshop" / "server.py"
 TIMEOUT_SECONDS = 30
@@ -179,3 +185,67 @@ def test_unknown_id_is_an_error_result(tool):
 
 def _id_name(tool):
     return "customer_id" if "customer" in tool else "ticket_id"
+
+
+# --- over HTTP ------------------------------------------------------------------------------------
+
+
+def listens(port):
+    with socket.socket() as sock:
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+@contextmanager
+def over_http(log):
+    """The port of a fresh server started with `--http`; what it prints is in the file `log`."""
+    with closed_port() as port, log.open("wb") as printed:
+        process = subprocess.Popen(
+            [sys.executable, str(SERVER), "--http", str(port)],
+            stdin=subprocess.DEVNULL,
+            stdout=printed,
+            stderr=printed,
+        )
+    try:
+        deadline = time.monotonic() + GENEROUS_TIMEOUT_S
+        while not listens(port):
+            assert process.poll() is None, "the server ended"
+            assert time.monotonic() < deadline, "the server does not listen"
+            time.sleep(0.05)
+        yield port
+    finally:
+        process.kill()
+        process.wait(GENEROUS_TIMEOUT_S)
+
+
+def test_over_http_it_offers_the_same_tools_and_they_work(tools, tmp_path):
+    """The same names, descriptions and schemas, so a lint of it says the same."""
+
+    async def main(port):
+        with anyio.fail_after(TIMEOUT_SECONDS):
+            async with Client(f"http://127.0.0.1:{port}/mcp") as client:
+                listed = (await client.list_tools()).tools
+                await client.call_tool("delete_ticket", {"ticket_id": 3})
+                return listed, await client.call_tool("get_ticket_by_id", {"ticket_id": 3})
+
+    with over_http(tmp_path / "log") as port:
+        listed, after = anyio.run(main, port)
+    assert [tool.model_dump() for tool in listed] == [tool.model_dump() for tool in tools.values()]
+    assert after.is_error
+
+
+def test_over_http_it_listens_on_loopback(tmp_path):
+    with over_http(tmp_path / "log") as port:
+        pass
+    said = re.findall(r"running on (\S+)", (tmp_path / "log").read_text())
+    assert said == [f"http://127.0.0.1:{port}"]
+
+
+@pytest.mark.parametrize("words", [["--http"], ["--http", "x"], ["--port", "9000"], ["9000"]])
+def test_a_wrong_command_line_starts_nothing(words):
+    done = subprocess.run(
+        [sys.executable, str(SERVER), *words],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=GENEROUS_TIMEOUT_S,
+    )
+    assert done.returncode == 2 and done.stderr.startswith(b"usage: ")

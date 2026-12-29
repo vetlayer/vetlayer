@@ -1,13 +1,15 @@
-"""An invented bike-shop repair-ticketing server, speaking MCP over stdio.
+"""An invented bike-shop repair-ticketing server, speaking MCP over stdio or HTTP.
 
 The tool surface is deliberately poor: it is the lint target for VetLayer, and
 it is not an example of how to design a server. Endpoint-mirrored names,
 duplicate tools, loose parameter schemas, a long list of required parameters
 and an unconfirmed delete are all here on purpose. All data is made up.
 
-Run it with `python examples/bikeshop/server.py`.
+Run it with `python examples/bikeshop/server.py`. With `--http PORT` it listens at
+`http://127.0.0.1:PORT/mcp` instead.
 """
 
+import argparse
 import json
 from typing import Any
 
@@ -192,4 +194,10 @@ def post_ticket_comments(ticket_id: int, comment: str) -> str:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    parser = argparse.ArgumentParser(description="An invented bike shop, over stdio.")
+    parser.add_argument("--http", type=int, metavar="PORT", help="listen on 127.0.0.1:PORT instead")
+    port = parser.parse_args().http
+    if port is None:
+        mcp.run()
+    else:
+        mcp.run("streamable-http", host="127.0.0.1", port=port)
