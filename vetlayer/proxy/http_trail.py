@@ -50,18 +50,20 @@ moment, until the server accepts it with a 2xx; then it is recorded before anyth
 Without a 2xx it goes with the exchange; a kept call that the server refuses with a 401 or a 403
 counts as a refused request, for it is in no file. A 2xx wakes the worker at once, with the status
 line, and the call is recorded even when its session ended meanwhile: in a recording of its own,
-which ends with the exchange. What is kept counts in what the trail holds, and one that
-does not fit is told as `lost` when the 2xx comes.
-The body of a 401 or 403 stays out, and the call does not count in the sentence about refused
-requests. The end of the run closes them. At
-most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
-seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It
-is the same when a file cannot be opened because too many are open; the other recordings go on. A
-file that is full is closed, and the next message opens another. A single message of a client that
-filled a file is told again, once, as the first of the next, so that its answer pairs there; if it
-does not fit in an empty file either, it is lost. An answer of the server that does not fit stays
-lost, and so does a batch, because a part of it can be in the file already. The answer of the layer
-itself that fills a file is lost, as one of the server is.
+which ends with the exchange. What is kept counts in what the trail holds, and one that does not
+fit is told as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted before,
+refused with a 401 or 403 now) can still add rows to a recording it had been in, until that ends.
+It runs nothing by it. A confirmed call that was lost, for it did not fit, is told as `lost` and is
+not among the confirmed calls the report counts. The body of a 401 or 403 stays out, and the call
+does not count in the sentence about refused requests. The end of the run closes them. At most 100
+are open: when another is needed, the one idle longest is closed if that is at least 60 seconds;
+otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is the same
+when a file cannot be opened because too many are open; the other recordings go on. A file that is
+full is closed, and the next message opens another. A single message of a client that filled a file
+is told again, once, as the first of the next, so that its answer pairs there; if it does not fit
+in an empty file either, it is lost. An answer of the server that does not fit stays lost, and so
+does a batch, because a part of it can be in the file already. The answer of the layer itself that
+fills a file is lost, as one of the server is.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
 plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
@@ -405,6 +407,7 @@ class _Flight:
     """The exchanges that run for one key."""
 
     running: int = 0  # the event loop's
+    late: int = 0  # the worker's: kept calls recorded after the end of the session, and running
     ended: int = 0  # the worker's: those that began before this step are of an ended session
 
 
@@ -462,8 +465,8 @@ class _Exchange(Unrecorded):
         self.skipped = False
         # A confirmed call that had no place yet: its body and moment, until the server accepts it.
         self.waiting: tuple[bytes | None, Moment] | None = None
-        self.alone = False  # its recording is for this exchange only, and ends with it
-        self.counted = False  # its caller was added to the callers of the recording
+        self.late = False  # it was kept, and its session ended before it was recorded
+        self.counted: _Group | None = None  # the recording whose callers its caller was added to
         self._take_off(session or caller or SHARED)
 
     def _take_off(self, key: bytes) -> None:
@@ -916,11 +919,13 @@ class Trail:
             (body, self._at), exchange.waiting = exchange.waiting, None
             self._held -= len(body or b"")
             exchange.skipped = False
-            # It ran, whatever became of its session meanwhile. A recording that it needs for that
-            # is its own, and ends with it.
+            # It ran, whatever became of its session meanwhile. Such calls are counted for the
+            # session: they do not make their caller one of it, and a recording that only they
+            # needed ends with the last of them.
             if exchange.began < exchange.flight.ended:
                 exchange.began = exchange.flight.ended
-                exchange.alone = exchange.key not in self._groups
+                exchange.late = True
+                exchange.flight.late += 1
             self._request(exchange, body)
         self._at = at
         if kind == "request":
@@ -934,8 +939,13 @@ class Trail:
         elif kind == "end":
             self._end(exchange, data)
         group = self._groups.get(exchange.key)
-        if exchange.accepted and group is not None and not exchange.counted:
-            exchange.counted = True
+        if (
+            exchange.accepted
+            and group is not None
+            and exchange.counted is not group
+            and not exchange.late
+        ):
+            exchange.counted = group  # callers belong to a recording, not to an exchange
             self._add_a_caller(group, exchange.caller)
 
     def _add_a_caller(self, group: _Group, caller: bytes | None) -> None:
@@ -1042,9 +1052,10 @@ class Trail:
         if group is not None:
             group.used = max(group.used, self._at[1])
             self._call(group, "finish", exchange.number)
-        if exchange.alone and group is not None:
-            self._close(group)
-            self._left.pop(exchange.key, None)
+        if exchange.late:
+            exchange.flight.late -= 1
+            if group is not None and not group.callers and not exchange.flight.late:
+                self._close(group)  # nobody has the session: it was for such calls only
         if exchange.ends_session and self._has_place(exchange):
             exchange.flight.ended = max(exchange.flight.ended, exchange.ended_at)
             if group is not None:
