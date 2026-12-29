@@ -767,6 +767,7 @@ class Trail:
         # The callers of the sessions whose recording the trail closed, as far as it was not their
         # end: the next event of one of them may be a call that the server never answers.
         self._left: dict[bytes, dict[bytes | None, int]] = {}
+        self._loose = 0  # marks without a key that no recording has heard
         # The words of lost requests that the guard decided about. They have a room of their own,
         # of at most LOST_WORD_ROOM in the loop's `_words`, and as many that wait for a recording
         # to open (`_untold_words`): the queue and the memory limit that lost the request do not
@@ -966,8 +967,8 @@ class Trail:
         last = groups.pop() if groups else None
         for group in groups:
             self._close(group)
-        marks = {key: n for key, n in self._incomplete.items() if key is not None}
-        if self._untold_words or marks:
+        keyed = {key: n for key, n in self._incomplete.items() if key is not None}
+        if self._untold_words or keyed or self._loose:
             try:
                 group = last if last is not None and last.key == SHARED else None
                 if group is None and not self._abandoned and self._stop is None:
@@ -977,8 +978,8 @@ class Trail:
                         for word, cause in self._untold_words.pop(key):
                             self._kept_words -= 1
                             self._lose_word(group, word, cause)
-                    if count := sum(n for key, n in self._incomplete.items() if key is not None):
-                        self._incomplete = {k: n for k, n in self._incomplete.items() if k is None}
+                    if count := sum(keyed.values()) + self._loose:
+                        self._incomplete, self._loose = {}, 0
                         self._call(group, "guard_incomplete", count)
                     self._close(group)
                 elif last is not None:
@@ -1059,6 +1060,7 @@ class Trail:
         `count` requests could not be written. A mark without a key is for every recording, as a
         drop without one is: the open ones are told now."""
         group = self._groups.get(what.key) if what.key is not None else None
+        told_now = what.key is None and bool(self._groups)
         if what.key is None:
             for open_group in list(self._groups.values()):
                 self._call(open_group, "guard_incomplete", count)
@@ -1068,6 +1070,8 @@ class Trail:
             full = what.key not in self._incomplete and len(self._incomplete) >= self.limits.jobs
             key = None if full or what.key is None else what.key
             self._incomplete[key] = self._incomplete.get(key, 0) + count
+            if key is None and not told_now:
+                self._loose += count  # a mark without a key that no recording has heard yet
 
     def _lose_word(self, group: _Group, word: str, cause: str | None) -> None:
         self._call(group, "lost", "client", guard=word, cause=cause, exchange=UNKNOWN)
@@ -1418,6 +1422,7 @@ class Trail:
             count = self._incomplete.get(kept, 0)
             if count and key in self._groups:
                 self._call(self._groups[key], "guard_incomplete", count)
+                self._loose = 0 if kept is None else self._loose
                 if kept is not None and key in self._groups:
                     del self._incomplete[kept]
         return self._groups.get(key)

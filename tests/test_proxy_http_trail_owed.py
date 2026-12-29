@@ -428,3 +428,20 @@ def test_a_batch_that_is_cut_and_not_told_again_is_counted(tmp_path, monkeypatch
     at.ask(batch, answer(1), **OPEN)
     files = at.close()
     assert sum(end["guard_unsaid"] for end in endings(files)) >= 1
+
+
+def test_a_mark_without_a_key_that_no_recording_heard_is_told_at_the_end(tmp_path, monkeypatch):
+    at = Sync(tmp_path, monkeypatch)
+    opened(at)
+    at.trail._close(at.trail._groups[at.key("session", "s-1")])
+    at.trail._tell_incomplete(http_trail._Drop(None, "client", True), 2)  # nobody is open
+    assert marks(at.close()) == 2  # in the one recording that is opened for it
+
+
+def test_a_mark_without_a_key_that_a_recording_heard_is_not_told_again_at_the_end(
+    tmp_path, monkeypatch
+):
+    at = Sync(tmp_path, monkeypatch)
+    opened(at)
+    at.trail._tell_incomplete(http_trail._Drop(None, "client", True), 2)  # the open one hears it
+    assert marks(at.close()) == 2
