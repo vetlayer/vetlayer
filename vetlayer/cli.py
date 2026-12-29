@@ -187,14 +187,24 @@ def _recording_directory(
     return Path(from_recording[0])
 
 
+def _say_files_of_no_session(exc: ReportError) -> None:
+    """For a refusal of a directory with no recorded session, the lines on stderr that come
+    before its sentence: the files past the cap, then the files the index left out."""
+    if not isinstance(exc, NoSessionError):
+        return
+    if exc.files > exc.files_read:
+        typer.echo(over_cap_line(exc.files, exc.files_read), err=True)
+    if exc.files_read:
+        typer.echo(files_left_out_line(exc.files_read, exc.files_read), err=True)
+
+
 def _read_recording(directory: Path, max_calls: int, max_result_bytes: int) -> RecordingRun:
     """R8, R12 and R14 over the recordings; a directory or index that cannot be used, or
     a directory with no recorded session, prints its fixed sentence and exits 2."""
     try:
         result = run_recording_rules(directory, max_calls, max_result_bytes)
     except ReportError as exc:
-        if isinstance(exc, NoSessionError) and exc.files_read:
-            typer.echo(files_left_out_line(exc.files_read, exc.files_read), err=True)
+        _say_files_of_no_session(exc)
         typer.echo(f"vetlayer: {exc}", err=True)
         raise typer.Exit(2) from None
     if result.files > result.files_read:
@@ -1143,8 +1153,7 @@ def playbook_test(
         try:
             sessions = count_followed(directory, book.tools)
         except ReportError as exc:
-            if isinstance(exc, NoSessionError) and exc.files_read:
-                typer.echo(files_left_out_line(exc.files_read, exc.files_read), err=True)
+            _say_files_of_no_session(exc)
             raise _refuse_playbook(f"vetlayer: {exc}", headers) from None
         if sessions.files_left_out:
             typer.echo(files_left_out_line(sessions.files_left_out, sessions.files_read), err=True)

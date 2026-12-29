@@ -119,11 +119,13 @@ class ReportError(Exception):
 
 
 class NoSessionError(ReportError):
-    """The directory has no recorded session; the message is `NO_SESSION`. `files_read` is how
-    many session files the index reads, every one of them left out (0 without any)."""
+    """The directory has no recorded session; the message is `NO_SESSION`. `files` is how many
+    session files the sessions folder holds and `files_read` how many of them the index reads,
+    every one of those left out (both 0 without any)."""
 
-    def __init__(self, files_read: int = 0) -> None:
+    def __init__(self, files: int = 0, files_read: int = 0) -> None:
         super().__init__(NO_SESSION)
+        self.files = files
         self.files_read = files_read
 
 
@@ -560,7 +562,8 @@ def files_left_out(connection: sqlite3.Connection, files: int) -> tuple[int, int
     window. `files` is counted before a rebuild lists the folder, so a file added or deleted in
     between is miscounted in that one run and counted right in the next. Over a folder with no
     session row at all, `lint --from-recording` and `playbook test --dir` get `NoSessionError`,
-    which carries the count. Raises `ReportError` with `UNUSABLE` when the index cannot be read."""
+    which carries the number of files in the folder and the number the index reads. Raises
+    `ReportError` with `UNUSABLE` when the index cannot be read."""
     read = min(files, MAX_FILES)
     try:
         (rows,) = connection.execute(_ALL_SESSIONS).fetchone()
@@ -1140,7 +1143,7 @@ def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
         _rebuild(directory)
         connection = _with_a_session(_connect(directory / "index.db"))
     if connection is None:
-        raise NoSessionError(min(files, MAX_FILES))
+        raise NoSessionError(files, min(files, MAX_FILES))
     return connection, files
 
 

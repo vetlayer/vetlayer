@@ -272,8 +272,12 @@ def test_with_every_file_left_out_the_line_comes_before_the_refusal(tmp_path, co
     assert result.stderr == f"{files_left_out_line(3, 3)}\nvetlayer: {NO_SESSION}\n"
 
 
-@pytest.mark.parametrize("command", [lint, playbook], ids=["lint", "playbook"])
-def test_with_every_file_left_out_past_the_cap_the_count_is_of_the_files_read(
+@pytest.mark.parametrize(
+    "command",
+    [lint, playbook, lint_json, playbook_json],
+    ids=["lint", "playbook", "lint json", "playbook json"],
+)
+def test_with_every_file_left_out_past_the_cap_the_refusal_says_the_cap_first(
     tmp_path, monkeypatch, command
 ):
     directory = tmp_path / "rec"
@@ -283,6 +287,28 @@ def test_with_every_file_left_out_past_the_cap_the_count_is_of_the_files_read(
     for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
         monkeypatch.setattr(f"{module}.MAX_FILES", 2)
     result = command(directory)
+    assert (result.exit_code, result.stdout) == (2, "")
+    assert result.stderr == (
+        f"{over_cap_line(3, 2)}\n{files_left_out_line(2, 2)}\nvetlayer: {NO_SESSION}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [lint, playbook, lint_json, playbook_json],
+    ids=["lint", "playbook", "lint json", "playbook json"],
+)
+def test_with_every_file_left_out_at_the_cap_the_refusal_has_no_cap_line(
+    tmp_path, monkeypatch, command
+):
+    directory = tmp_path / "rec"
+    (directory / "sessions").mkdir(parents=True)
+    for name in ("a", "b"):
+        (directory / "sessions" / f"{name}.jsonl").write_text("not a recording\n")
+    for module in ("vetlayer.index", "vetlayer.report", "vetlayer.recorded"):
+        monkeypatch.setattr(f"{module}.MAX_FILES", 2)
+    result = command(directory)
+    assert (result.exit_code, result.stdout) == (2, "")
     assert result.stderr == f"{files_left_out_line(2, 2)}\nvetlayer: {NO_SESSION}\n"
 
 
