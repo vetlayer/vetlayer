@@ -4,8 +4,8 @@ A request or a notification has `jsonrpc`, `id`, `method` and `params`; an answe
 `jsonrpc`, `id`, `result` and `error`. No message of the MCP SDK has another key at the top: its
 request and notification types have the first four fields and its answer types the others. So the
 guard refuses a message with any other key at its top, cause `extra_key`, after the checks of its
-form. A confirmation can differ from the held call in what the token does not bind: `jsonrpc`, the
-id and `params._meta`.
+form. A confirmation can differ from the held call in what the token does not bind: the id and
+`params._meta`. Its `jsonrpc` is "2.0", as that of every message the guard passes on.
 """
 
 import json
@@ -30,7 +30,15 @@ from test_guard import (
 from test_guard_method_fold import sdk_method_names
 
 import vetlayer.guard as guard_module
-from vetlayer.guard import CAUSES, REFUSALS, Guard, is_message, only_message_keys, serialize
+from vetlayer.guard import (
+    CAUSES,
+    REFUSALS,
+    Guard,
+    is_message,
+    is_version_2,
+    only_message_keys,
+    serialize,
+)
 
 SIX = ("jsonrpc", "id", "method", "params", "result", "error")
 REQUEST_KEYS = ("jsonrpc", "id", "method", "params")
@@ -170,12 +178,11 @@ def test_a_confirmation_with_a_key_the_held_call_did_not_have_is_refused():
         assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-def test_a_confirmation_may_differ_from_the_held_call_in_jsonrpc_and_id():
+def test_a_confirmation_may_differ_from_the_held_call_in_its_id():
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made, "delete_ticket", ARGS, request_id=1)
     message = confirming("delete_ticket", ARGS, tokens.token(0), "other-id")
-    message["jsonrpc"] = "1.0"
     expected = {**message, "params": {"name": "delete_ticket", "arguments": dict(ARGS)}}
     assert_confirmed(made.decide(message), "delete_ticket", expected)
 
@@ -272,12 +279,12 @@ def test_messages_of_each_kind_with_only_their_keys_pass():
     for message in (
         {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
         {"jsonrpc": "2.0", "id": 1, "method": "ping"},
-        {"method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
         {"jsonrpc": "2.0", "id": 2, "result": {}},
         {"jsonrpc": "2.0", "id": 3, "error": {"code": 1, "message": "no"}},
         {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "no"}},
-        {"id": None, "result": None},
+        {"jsonrpc": "2.0", "id": None, "result": None},
     ):
         assert_forwarded(made.decide(message))
     assert made.dropped == 0
@@ -333,7 +340,7 @@ def test_the_reference_line_with_its_target_at_the_top_is_refused():
     made = make()
     assert_refused(made.decide_line(as_line(REF), 65536), "extra_key", 9)
     assert made.forwarded_calls == 0
-    without_id = {key: value for key, value in REF.items() if key not in ("jsonrpc", "id")}
+    without_id = {key: value for key, value in REF.items() if key != "id"}
     assert_dropped(made.decide_line(as_line(without_id), 65536), "extra_key")
 
 
@@ -439,11 +446,12 @@ def test_the_sdk_writes_an_envelope_of_every_kind():
 
 
 @pytest.mark.parametrize(("what", "envelope"), sdk_envelopes(), ids=lambda value: str(value))
-def test_every_envelope_the_sdk_writes_has_no_extra_key(what, envelope):
+def test_every_envelope_the_sdk_writes_has_no_extra_key_and_jsonrpc_2_0(what, envelope):
     data = written_by_the_sdk(envelope)
     assert only_message_keys(json.loads(data)), what
+    assert is_version_2(json.loads(data)), what
     decision = make().decide_line(data, 1 << 20)
-    assert decision.cause != "extra_key", what
+    assert decision.cause not in ("extra_key", "jsonrpc_version"), what
 
 
 def test_a_guarded_call_the_sdk_writes_is_held_and_its_confirmation_confirmed():
@@ -542,7 +550,7 @@ def test_is_message_is_the_same_as_before_this_rule():
 # The rule as a property: a generated message passes only with the keys of its kind
 
 VALUES = {
-    "jsonrpc": ["2.0"],
+    "jsonrpc": ["2.0", "2.0", "1.0", 2],
     "id": [1, "a", None],
     "method": ["ping", "notifications/initialized", "tools/list"],
     "params": [{}, {"cursor": "c"}],
@@ -567,6 +575,8 @@ def test_a_generated_message_is_forwarded_only_with_the_keys_of_its_kind(seed):
         kind = REQUEST_KEYS if "method" in message else ANSWER_KEYS
         if not is_message(message):
             assert decision.cause == "not_a_message", message
+        elif not is_version_2(message):
+            assert decision.cause == "jsonrpc_version", message
         elif set(message) <= set(kind):
             assert decision.kind == "forward", message
         else:

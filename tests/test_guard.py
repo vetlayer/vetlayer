@@ -236,7 +236,7 @@ def test_the_name_is_spelled_as_the_product_spells_it():
     assert "Vet" + "layer" not in source
 
 
-def test_the_causes_are_the_fixed_thirteen():
+def test_the_causes_are_the_fixed_fourteen():
     assert CAUSES == (
         "expired",
         "used",
@@ -248,6 +248,7 @@ def test_the_causes_are_the_fixed_thirteen():
         "not_a_message",
         "unsafe_key",
         "extra_key",
+        "jsonrpc_version",
         "cap",
         "token_param_taken",
         "internal",
@@ -255,7 +256,7 @@ def test_the_causes_are_the_fixed_thirteen():
     assert tuple(REFUSALS) == CAUSES
 
 
-def test_the_thirteen_refusals_are_these_sentences():
+def test_the_fourteen_refusals_are_these_sentences():
     assert dict(REFUSALS) == {
         "expired": (
             "Nothing was done. The confirmation token is too old and is now spent. "
@@ -313,6 +314,10 @@ def test_the_thirteen_refusals_are_these_sentences():
             "VetLayer passes on only jsonrpc, id, method and params on a request or a "
             "notification, and only jsonrpc, id, result and error on an answer. Send it without "
             "that key."
+        ),
+        "jsonrpc_version": (
+            'Nothing was done. VetLayer passes on only messages that have "jsonrpc": "2.0" at '
+            "their top. Send the message again with it."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -2448,7 +2453,7 @@ def test_the_id_is_not_named_among_the_parts_that_can_hold_the_target_of_a_refer
     dropped `unreadable`, as the tests of a call and of a token without a readable id show, so
     it cannot hold a target."""
     text = " ".join(guard_module.__doc__.split())
-    assert "A part it does not bind (`_meta`, `jsonrpc`) can hold the target of a reference" in text
+    assert "A part it does not bind (`_meta`) can hold the target of a reference" in text
 
 
 @pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
@@ -2776,16 +2781,16 @@ MARKS = {
 
 
 def marked(name: str, token: object, arguments: dict | None = None) -> dict:
-    """A call with a marker in every position a client chooses, the id aside. The one at the
-    top stands in `jsonrpc`, which the guard does not read; any other key there is an extra key."""
-    message = call(
+    """A call with a marker in every position a client chooses, the id and `jsonrpc` aside: a
+    message with any value but "2.0" in `jsonrpc` is refused for it, and any other key at the top
+    is an extra key. The marker at the top stands in a look-alike key, or in `jsonrpc` for the
+    refusal of its value."""
+    return call(
         name,
         {MARKS["key"]: MARKS["value"], **(arguments or {}), "confirm_token": token},
         request_id=5,
         **{MARKS["params"]: MARKS["params"]},
     )
-    message["jsonrpc"] = MARKS["top"]
-    return message
 
 
 def assert_nothing_repeated(decision: Decision, cause: str, answered=assert_refused) -> None:
@@ -2825,6 +2830,7 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     check(unreadable, "unreadable")
     check({**marked("delete_ticket", MARKS["token"]), "__proto__": MARKS["top"]}, "unsafe_key")
     check({**marked("delete_ticket", MARKS["token"]), MARKS["key"]: MARKS["top"]}, "extra_key")
+    check({**marked("delete_ticket", MARKS["token"]), "jsonrpc": MARKS["top"]}, "jsonrpc_version")
     not_a_message = {**marked("delete_ticket", MARKS["token"]), "method": [MARKS["top"]]}
     assert_dropped(made.decide(not_a_message), "not_a_message")
     seen.add("not_a_message")
@@ -3132,35 +3138,23 @@ def test_meta_is_not_bound_a_progress_token_differs_from_request_to_request(held
     assert_confirmed(decision, "delete_ticket", call("delete_ticket", ARGS, 2, **sent))
 
 
-@pytest.mark.parametrize("version", ["1.0", None, "absent"])
-def test_jsonrpc_is_neither_bound_nor_read_and_the_rewritten_line_has_the_confirmations(version):
-    """A limit, stated in the specification: a call held with "2.0" is confirmed by one with
-    another `jsonrpc`, with null or with none, and the upstream gets what the confirmation
-    carried there."""
+def jsonrpc_last(message: dict) -> dict:
+    return {**{key: value for key, value in message.items() if key != "jsonrpc"}, "jsonrpc": "2.0"}
+
+
+def test_the_rewritten_line_carries_jsonrpc_2_0():
+    """A confirmation has "2.0" there, or it is refused (tests/test_guard_jsonrpc_version.py), so
+    the line the upstream gets has it too, with the keys in the order the client sent them."""
     tokens = Tokens()
     made = make(tokens=tokens)
     assert hold(made, "delete_ticket", ARGS).message["jsonrpc"] == "2.0"
-    confirmation = confirming("delete_ticket", ARGS, tokens.token(0))
-    expected = call("delete_ticket", ARGS, 2)
-    for message in (confirmation, expected):
-        if version == "absent":
-            del message["jsonrpc"]
-        else:
-            message["jsonrpc"] = version
+    confirmation = jsonrpc_last(confirming("delete_ticket", ARGS, tokens.token(0)))
     decision = made.decide(confirmation)
-    assert_confirmed(decision, "delete_ticket", expected)
+    assert_confirmed(decision, "delete_ticket", jsonrpc_last(call("delete_ticket", ARGS, 2)))
     written = json.loads(decision.line)
-    assert written.get("jsonrpc", "absent") == version
-    assert list(written) == [key for key in ("jsonrpc", "id", "method", "params") if key in written]
+    assert type(written["jsonrpc"]) is str and written["jsonrpc"] == "2.0"
+    assert list(written) == ["id", "method", "params", "jsonrpc"]
     assert made.forwarded_calls == 1
-
-
-def test_a_first_call_without_jsonrpc_is_held_like_any_other():
-    made = make()
-    first = call("delete_ticket", ARGS)
-    del first["jsonrpc"]
-    assert made.decide(first).guard == "held"
-    assert made.decide({**call("delete_ticket", ARGS), "jsonrpc": "1.0"}).guard == "held"
 
 
 def test_a_held_call_says_what_it_carries_beside_its_arguments():
@@ -3507,8 +3501,8 @@ def test_the_specification_states_its_limits():
         "A `BaseException` that is not one",
         "The rewritten line can be over the cap.",
         "Not bound: `_meta`",
-        "`jsonrpc`, which the guard neither binds nor reads",
-        "the rewritten line carries what the confirmation carried",
+        'every message the guard passes on has `jsonrpc` exactly "2.0"',
+        'and the rewritten line carries "2.0"',
         "a token in a line no strict reader read (row 1)",
         "a fault before row 4 leaves every token of the message outstanding",
         "a fault in row 4 leaves those it had not come to",
@@ -3709,10 +3703,6 @@ PLACES = {
     "deep in an argument": lambda odd: call("delete_ticket", {"t": [0, {"a": [[{"b": odd}]]}]}),
     "_meta": lambda odd: call("delete_ticket", {"ticket_id": 7}, _meta={"k": odd}),
     "another key of params": lambda odd: call("delete_ticket", {"ticket_id": 7}, task=odd),
-    "the jsonrpc of the message": lambda odd: {
-        **call("delete_ticket", {"ticket_id": 7}),
-        "jsonrpc": odd,
-    },
     # Row 9 comes before row 10: the value is named, not the look-alike of the token key.
     "an argument beside a look-alike of the token key": lambda odd: call(
         "delete_ticket", {"ticket_id": 7, "target": odd, "Confirm_Token": "x"}
@@ -3734,7 +3724,7 @@ def test_a_guarded_call_with_a_value_no_parser_produces_is_unreadable(odd, place
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
 
 
-@pytest.mark.parametrize("place", ["_meta", "the jsonrpc of the message"])
+@pytest.mark.parametrize("place", ["_meta"])
 @pytest.mark.parametrize("odd", ODD)
 def test_a_confirmation_with_a_value_no_parser_produces_is_unreadable(odd, place):
     """Even where the value is in no part of the call that the token is bound to."""
@@ -3881,6 +3871,7 @@ def every_answer() -> dict[str, Decision]:
     found["unreadable"] = made.decide(call("delete_ticket", [7]))
     found["unsafe_key"] = made.decide(call("delete_ticket", {**ARGS, "x": {"__proto__": {}}}))
     found["extra_key"] = made.decide({**call("delete_ticket", ARGS), "x": 1})
+    found["jsonrpc_version"] = made.decide({**call("delete_ticket", ARGS), "jsonrpc": "1.0"})
     made.mark_token_param_taken("post_tickets")
     found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tire"}))
 
@@ -3903,7 +3894,7 @@ def every_answer() -> dict[str, Decision]:
 def test_every_answer_of_the_guard_is_here_once_and_is_what_its_name_says():
     found = every_answer()
     assert sorted(found) == sorted(ANSWERS)
-    assert len(ANSWERS) == 13
+    assert len(ANSWERS) == 14
     for name, decision in found.items():
         assert decision.kind == "answer", name
         assert decision.guard == ("held" if name == "held" else "refused"), name

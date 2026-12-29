@@ -64,7 +64,7 @@ DROPPED_LINES = {
         [{"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1}]
     ),
     "the reference line, its target at the top, without an id": line(
-        {key: value for key, value in REF.items() if key not in ("jsonrpc", "id")}
+        {key: value for key, value in REF.items() if key != "id"}
     ),
 }
 
@@ -96,14 +96,13 @@ def test_a_confirmation_with_an_extra_key_is_refused_and_spends_its_token(tmp_pa
     assert capfd.readouterr().err == ""
 
 
-def test_a_confirmation_that_differs_only_in_jsonrpc_and_id_is_confirmed(tmp_path, capfd):
+def test_a_confirmation_that_differs_only_in_its_id_is_confirmed(tmp_path, capfd):
     with Session(tmp_path, config()) as session:
         token = session.held(line(call("delete_ticket", ARGS, 1)), 1)
         confirming = call("delete_ticket", {**ARGS, "confirm_token": token}, "other")
-        confirming["jsonrpc"] = "1.0"
         session.passes_rewritten(
             line(confirming),
-            line({**call("delete_ticket", ARGS, "other"), "jsonrpc": "1.0"}),
+            line(call("delete_ticket", ARGS, "other")),
             stub_line("other", "tools/call"),
         )
         outcome = session.finish()
