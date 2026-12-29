@@ -981,9 +981,13 @@ class _Relay:
             if self.abandon.is_set() or recorder is None:
                 return
         try:
-            recorder.close(self.reason)
+            recorder.close(self.reason, **self._closing())
         except Exception:
             self.failures += 1
+
+    def _closing(self) -> dict[str, int]:
+        """What the closing event is given beside the reason: nothing here."""
+        return {}
 
     def _finish_recording(self) -> None:
         """Let the worker drain and close the recorder; abandon it after `Timings.recorder`."""
@@ -1224,6 +1228,15 @@ class _GuardedRelay(_Relay):
             self._stop_threads()
             self._finish_recording()
         return code
+
+    def _closing(self) -> dict[str, int]:
+        """The number of `tools/call` lines the guard passed on, for the closing event. It is
+        read without `deciding`, so a thread that still holds it cannot delay the close; a guard
+        that cannot give it gives nothing, and the event is written without it."""
+        try:
+            return {"guard_passed_on": self.guard.forwarded_calls}
+        except Exception:
+            return {}
 
     def counts(self) -> GuardCounts:
         with self.deciding:
