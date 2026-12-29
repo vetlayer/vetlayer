@@ -114,3 +114,17 @@ def test_the_help_of_playbook_test_says_the_line_as_that_of_report_does():
     for command in (["report"], ["playbook", "test"]):
         out = " ".join(invoke(*command, "--help").stdout.replace("\u2502", " ").split())
         assert sentence in out
+
+
+def test_the_help_of_playbook_test_says_the_files_left_out_after_the_cap_as_report_does():
+    cap = (
+        "When the folder holds more session files than the index reads, one line on stderr "
+        "gives both counts."
+    )
+    left_out = (
+        "When the index left out session files that could not be read as a recording, one line "
+        "on stderr gives their number and the number of files the index reads."
+    )
+    for command in (["report"], ["playbook", "test"]):
+        out = " ".join(invoke(*command, "--help").stdout.replace("\u2502", " ").split())
+        assert f"{cap} {left_out}" in out
