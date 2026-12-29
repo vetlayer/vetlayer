@@ -265,7 +265,8 @@ many requests, of all callers, were not recorded meanwhile.
 The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
 about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message
 produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when
-it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes). The two fields
+it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes, and `declined` and
+`unknown_caller`, which only the HTTP proxy writes). The two fields
 stand last in the event, `guard` before `cause`, on whatever event the message produces: the
 `request` event of a call or of another request; the `notification` or `response` event of a
 notification or an answer the guard refused for a key that changes objects (`unsafe_key`); or
@@ -282,10 +283,12 @@ carries them and no other, whatever its kind: a batch refused for its form, for 
 changes objects or for an extra key can have a `notification`, a `response` or an `other` event
 first. A line is therefore in the file with the guard's word once for each call it holds, or
 once. Both are fixed words chosen by the proxy, so they carry nothing from either peer and have
-no door. They are written only for a message of the client; a word or a cause outside the sets, a
-cause beside a word that is not `refused`, and either of them on a message that is not the
-client's are not written, the event is written without them, and the message is counted once in
-`dropped`.
+no door. The HTTP proxy tells the recorder the same things, so that a report does not care which
+proxy made the file; it writes `declined` and `unknown_caller` too, for sentences of its own that
+the guard does not have. They are written only for a message of the client; a word or a cause
+outside the sets, a cause beside a word that is not `refused`, and either of them on a message
+that is not the client's are not written, the event is written without them, and the message is
+counted once in `dropped`.
 
 The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
 answer to a call the guard holds, or to a call or another request it refuses. It is paired
@@ -405,7 +408,10 @@ MAX_UNANSWERED = 10_000  # written ids of requests of an exchange that are not u
 _STARTED_AGAIN = "recording_started_again"  # the only note with fields of its own
 NOTES = frozenset({"upstream_stdin_closed", "recording_stopped", _STARTED_AGAIN})
 GUARD_WORDS = ("held", "confirmed", "refused")
-# The causes of `vetlayer.guard.CAUSES`, which imports this module; a test holds the two equal.
+# The causes of `vetlayer.guard.CAUSES`, which imports this module, and then the two that only the
+# HTTP layer writes for its own sentences: `declined`, a person was asked and did not agree, and
+# `unknown_caller`, the layer could not tell who was asking or the server did not accept them. A
+# test holds the first twelve equal to the guard's, in order.
 GUARD_CAUSES = (
     "expired",
     "used",
@@ -420,6 +426,8 @@ GUARD_CAUSES = (
     "cap",
     "token_param_taken",
     "internal",
+    "declined",
+    "unknown_caller",
 )
 MAX_ID_TEXT = 128
 _MESSAGE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})

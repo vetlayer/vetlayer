@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -332,6 +333,9 @@ def command(url: str, directory: Path, *more: str, **options) -> Iterator[Comman
 # The layer inside this process, for a test that lowers a limit or reads the log
 
 
+TRAILS: list = []  # the trail of each layer made, the last one last
+
+
 @contextmanager
 def layer(
     url: str, directory: Path | None = None, *, listen: str = "127.0.0.1:0", **changed
@@ -354,12 +358,20 @@ def layer(
         trail = http_trail.Trail(directory, say=http._say, limits=bounds, **options)
     settings = replace(settings, limits=replace(settings.limits, **limits))
     proxy = http.HttpProxy(settings, trail, guard)
+    TRAILS.append(trail)
     port = proxy.bind()
     thread = threading.Thread(target=proxy.run)
     thread.start()
     try:
         yield port
     finally:
+        if trail is not None and trail._worker is not None:
+            # On a slow disk the worker is behind; the trail gives it only 3 seconds at the end.
+            deadline = time.monotonic() + 8
+            while trail._done != trail._put and time.monotonic() < deadline:
+                if not trail._worker.is_alive():
+                    break
+                time.sleep(0.01)
         proxy.stop()
         thread.join(WAIT)
         assert not thread.is_alive(), "the layer did not stop"
