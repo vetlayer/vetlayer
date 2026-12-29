@@ -236,7 +236,7 @@ def test_the_name_is_spelled_as_the_product_spells_it():
     assert "Vet" + "layer" not in source
 
 
-def test_the_causes_are_the_fixed_twelve():
+def test_the_causes_are_the_fixed_thirteen():
     assert CAUSES == (
         "expired",
         "used",
@@ -247,6 +247,7 @@ def test_the_causes_are_the_fixed_twelve():
         "unreadable",
         "not_a_message",
         "unsafe_key",
+        "extra_key",
         "cap",
         "token_param_taken",
         "internal",
@@ -254,7 +255,7 @@ def test_the_causes_are_the_fixed_twelve():
     assert tuple(REFUSALS) == CAUSES
 
 
-def test_the_twelve_refusals_are_these_sentences():
+def test_the_thirteen_refusals_are_these_sentences():
     assert dict(REFUSALS) == {
         "expired": (
             "Nothing was done. The confirmation token is too old and is now spent. "
@@ -306,6 +307,12 @@ def test_the_twelve_refusals_are_these_sentences():
             "Nothing was done. This message has a key that some servers do not read as a name "
             "but as a change to the object it is in: __proto__, <<, json_class, or constructor "
             "with a prototype in it. Send it without that key."
+        ),
+        "extra_key": (
+            "Nothing was done. This message has a key at its top that does not belong there. "
+            "VetLayer passes on only jsonrpc, id, method and params on a request or a "
+            "notification, and only jsonrpc, id, result and error on an answer. Send it without "
+            "that key."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -841,9 +848,16 @@ def test_a_key_that_is_not_a_string_is_a_lookalike():
     assert_refused(make().decide({**call("get_tickets"), 5: 1}), "lookalike")
 
 
-@pytest.mark.parametrize("key", ["extra", "result", "error", "Result", "_meta", "name", "ids"])
-def test_a_top_level_key_that_looks_like_none_of_the_four_passes(key):
-    assert_forwarded(make().decide({"jsonrpc": "2.0", "id": 1, "method": "ping", key: {}}))
+@pytest.mark.parametrize("key", ["result", "error"])
+def test_a_top_level_key_of_an_answer_on_a_request_is_an_extra_key_not_a_look_alike(key):
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", key: {}}
+    assert_refused_with_an_error(make().decide(message), "extra_key")
+
+
+@pytest.mark.parametrize("key", ["extra", "Result", "_meta", "name", "ids"])
+def test_a_top_level_key_that_looks_like_none_of_the_four_is_an_extra_key_not_a_look_alike(key):
+    message = {"jsonrpc": "2.0", "id": 1, "method": "ping", key: {}}
+    assert_refused_with_an_error(make().decide(message), "extra_key")
 
 
 # Row 5: the method
@@ -1210,10 +1224,11 @@ def test_only_a_tool_name_and_the_method_are_compared_without_their_underscores(
     arguments = {"confirmtoken": 1, "confirm-token": 2, "confirm__token": 3}
     assert_forwarded(made.decide(call("get_tickets", arguments)))
     assert_forwarded(made.decide(call("get_tickets", ARGS, na_me="x", arg_uments={})))
-    assert_forwarded(made.decide({**call("get_tickets", ARGS), "meth_od": "x", "i_d": 5}))
+    beside = {**call("get_tickets", ARGS), "meth_od": "x", "i_d": 5}
+    assert_refused(made.decide(beside), "extra_key")
     underscored = {**call("delete_ticket", ARGS), "method": "tools_/call"}
     assert_refused_with_an_error(made.decide(underscored), "lookalike")
-    assert made.forwarded_calls == 3
+    assert made.forwarded_calls == 2
     assert hold(made, arguments=arguments).tool == "delete_ticket"
     assert names_token_param(config(), "confirmtoken") is False
     assert record.fold("delete_ticket") == "delete_ticket"
@@ -1716,8 +1731,9 @@ def test_a_long_name_of_nothing_but_such_characters_is_not_folded():
             assert decision.cause == (None if passes else "lookalike")
             assert (decision.kind == "forward") is passes
     for name, passes in (("k" * 256, True), ("k" * 257, False), (" " * 257, False)):
+        top = make().decide({"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1})
+        assert top.cause == ("extra_key" if passes else "lookalike")
         for message in (
-            {"jsonrpc": "2.0", "id": 1, "method": "ping", name: 1},
             {"jsonrpc": "2.0", "id": 1, "method": name},
             call("get_tickets", ARGS, **{name: 1}),
             call(name, ARGS),
@@ -1756,11 +1772,14 @@ def test_a_request_with_an_ordinary_unknown_key_is_forwarded_as_the_client_sent_
     """`Decision("forward")` has no line of its own: the caller relays the client's bytes. An
     argument name may be in any script, a key of the message or of `params` may not."""
     more = {key: 2} if key.isascii() else {}
-    message = {**call("get_tickets", {key: 1, "ticket_id": 7}, **more), **more}
+    message = call("get_tickets", {key: 1, "ticket_id": 7}, **more)
     line = json.dumps(message, ensure_ascii=False).encode() + b"\n"
     made = make()
     assert_forwarded(made.decide_line(line, 65536))
     assert made.forwarded_calls == 1
+    if more:
+        assert_refused(made.decide({**message, **more}), "extra_key")
+        assert made.forwarded_calls == 1
 
 
 def test_an_argument_name_in_the_letters_of_another_alphabet_is_a_different_name():
@@ -1993,7 +2012,7 @@ def test_a_held_call_does_not_count_toward_the_cap():
     assert_forwarded(made.decide(call("get_tickets")))
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, True, "", " a", 2**31, [1]])
+@pytest.mark.parametrize("request_id", [None, 1.5, True, "", " a", 2**31, [1], {"a": 1}, "x" * 300])
 def test_a_guarded_call_without_a_readable_id_is_dropped_and_nothing_is_issued(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -2412,7 +2431,7 @@ def test_a_token_presented_to_a_tool_marked_taken_is_refused_and_spent():
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
-@pytest.mark.parametrize("request_id", [None, 1.5, True, "", [1]])
+@pytest.mark.parametrize("request_id", [None, 1.5, True, "", [1], {"a": 1}, "x" * 300])
 def test_a_token_presented_without_a_readable_id_is_dropped_and_spent(request_id):
     tokens = Tokens()
     made = make(tokens=tokens)
@@ -2422,6 +2441,14 @@ def test_a_token_presented_without_a_readable_id_is_dropped_and_spent(request_id
     assert decision.tool == "delete_ticket"
     assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=1)"
     assert_refused(made.decide(confirming("delete_ticket", ARGS, tokens.token(0))), "used", 2)
+
+
+def test_the_id_is_not_named_among_the_parts_that_can_hold_the_target_of_a_reference():
+    """The id of a guarded call or of a confirmation is a short integer or string, or the line is
+    dropped `unreadable`, as the tests of a call and of a token without a readable id show, so
+    it cannot hold a target."""
+    text = " ".join(guard_module.__doc__.split())
+    assert "A part it does not bind (`_meta`, `jsonrpc`) can hold the target of a reference" in text
 
 
 @pytest.mark.parametrize("key", TOKEN_KEY_LOOKALIKES)
@@ -2665,8 +2692,8 @@ def test_a_token_outside_the_arguments_is_not_a_token():
     in_params = call("delete_ticket", ARGS, confirm_token=tokens.token(0))
     assert made.decide(in_params).guard == "held"
     on_top = {**call("delete_ticket", ARGS), "confirm_token": tokens.token(0)}
-    assert made.decide(on_top).guard == "held"
-    assert repr(made) == "Guard(outstanding=3, spent=0, forwarded_calls=0, dropped=0)"
+    assert_refused(made.decide(on_top), "extra_key")
+    assert repr(made) == "Guard(outstanding=2, spent=0, forwarded_calls=0, dropped=0)"
 
 
 def test_the_causes_are_named_in_the_order_of_the_rows():
@@ -2749,14 +2776,15 @@ MARKS = {
 
 
 def marked(name: str, token: object, arguments: dict | None = None) -> dict:
-    """A call with a marker in every position a client chooses, the id aside."""
+    """A call with a marker in every position a client chooses, the id aside. The one at the
+    top stands in `jsonrpc`, which the guard does not read; any other key there is an extra key."""
     message = call(
         name,
         {MARKS["key"]: MARKS["value"], **(arguments or {}), "confirm_token": token},
         request_id=5,
         **{MARKS["params"]: MARKS["params"]},
     )
-    message[MARKS["top"]] = MARKS["top"]
+    message["jsonrpc"] = MARKS["top"]
     return message
 
 
@@ -2796,6 +2824,7 @@ def test_no_refusal_repeats_a_value_the_client_sent():
     unreadable["params"]["name"] = [MARKS["name"]]
     check(unreadable, "unreadable")
     check({**marked("delete_ticket", MARKS["token"]), "__proto__": MARKS["top"]}, "unsafe_key")
+    check({**marked("delete_ticket", MARKS["token"]), MARKS["key"]: MARKS["top"]}, "extra_key")
     not_a_message = {**marked("delete_ticket", MARKS["token"]), "method": [MARKS["top"]]}
     assert_dropped(made.decide(not_a_message), "not_a_message")
     seen.add("not_a_message")
@@ -2944,7 +2973,6 @@ def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing
     sent.insert(position, ("confirm_token", tokens.token(0)))
     message = {
         "id": "c-1",
-        "trace": {"span": 4},
         "params": {
             "_meta": {"progressToken": "p1"},
             "arguments": dict(sent),
@@ -2965,25 +2993,22 @@ def test_the_rewritten_call_is_the_clients_message_without_the_token_and_nothing
     assert decision.message["params"] is not message["params"]
     assert decision.message["params"]["arguments"] is not message["params"]["arguments"]
     assert decision.line == (
-        b'{"id":"c-1","trace":{"span":4},"params":{"_meta":{"progressToken":"p1"},'
+        b'{"id":"c-1","params":{"_meta":{"progressToken":"p1"},'
         b'"arguments":{"ticket_id":7,"note":{"z":1,"a":[1.0,null,"caf\\u00e9"]}},'
         b'"name":"delete_ticket","task":null},"method":"tools/call","jsonrpc":"2.0"}\n'
     )
     assert tokens.token(0).encode() not in decision.line
 
 
-def test_a_top_level_key_added_at_the_confirmation_is_not_bound():
-    """A limit, stated in the specification: the token binds the tool and `params`, `_meta`
-    aside. A key of the message itself that is not one the guard reads rides along."""
+def test_a_top_level_key_added_at_the_confirmation_is_refused_and_spends_the_token():
+    """The token binds the tool and `params`, `_meta` aside. A key of the message beside the six
+    of a JSON-RPC message is refused, so nothing rides along unbound but `jsonrpc` and the id."""
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
     message = {**confirming("delete_ticket", ARGS, tokens.token(0)), "trace": {"span": 4}}
-    decision = made.decide(message)
-    assert_confirmed(
-        decision, "delete_ticket", {**call("delete_ticket", ARGS, 2), "trace": {"span": 4}}
-    )
-    assert b'"trace":{"span":4}' in decision.line
+    assert_refused(made.decide(message), "extra_key", 2)
+    assert repr(made) == "Guard(outstanding=0, spent=1, forwarded_calls=0, dropped=0)"
 
 
 # The binding: what stands in `params` beside the arguments
@@ -3684,7 +3709,10 @@ PLACES = {
     "deep in an argument": lambda odd: call("delete_ticket", {"t": [0, {"a": [[{"b": odd}]]}]}),
     "_meta": lambda odd: call("delete_ticket", {"ticket_id": 7}, _meta={"k": odd}),
     "another key of params": lambda odd: call("delete_ticket", {"ticket_id": 7}, task=odd),
-    "another key of the message": lambda odd: {**call("delete_ticket", {"ticket_id": 7}), "x": odd},
+    "the jsonrpc of the message": lambda odd: {
+        **call("delete_ticket", {"ticket_id": 7}),
+        "jsonrpc": odd,
+    },
     # Row 9 comes before row 10: the value is named, not the look-alike of the token key.
     "an argument beside a look-alike of the token key": lambda odd: call(
         "delete_ticket", {"ticket_id": 7, "target": odd, "Confirm_Token": "x"}
@@ -3706,7 +3734,7 @@ def test_a_guarded_call_with_a_value_no_parser_produces_is_unreadable(odd, place
     assert repr(made) == "Guard(outstanding=0, spent=0, forwarded_calls=0, dropped=0)"
 
 
-@pytest.mark.parametrize("place", ["_meta", "another key of the message"])
+@pytest.mark.parametrize("place", ["_meta", "the jsonrpc of the message"])
 @pytest.mark.parametrize("odd", ODD)
 def test_a_confirmation_with_a_value_no_parser_produces_is_unreadable(odd, place):
     """Even where the value is in no part of the call that the token is bound to."""
@@ -3852,6 +3880,7 @@ def every_answer() -> dict[str, Decision]:
     found["lookalike"] = made.decide(call("Delete_Ticket", ARGS))
     found["unreadable"] = made.decide(call("delete_ticket", [7]))
     found["unsafe_key"] = made.decide(call("delete_ticket", {**ARGS, "x": {"__proto__": {}}}))
+    found["extra_key"] = made.decide({**call("delete_ticket", ARGS), "x": 1})
     made.mark_token_param_taken("post_tickets")
     found["token_param_taken"] = made.decide(call("post_tickets", {"subject": "flat tire"}))
 
@@ -3874,7 +3903,7 @@ def every_answer() -> dict[str, Decision]:
 def test_every_answer_of_the_guard_is_here_once_and_is_what_its_name_says():
     found = every_answer()
     assert sorted(found) == sorted(ANSWERS)
-    assert len(ANSWERS) == 12
+    assert len(ANSWERS) == 13
     for name, decision in found.items():
         assert decision.kind == "answer", name
         assert decision.guard == ("held" if name == "held" else "refused"), name
@@ -4134,12 +4163,12 @@ LONG_PLACES = {
     "a top-level key of a call": (
         lambda long: {**call("get_tickets", ARGS), long: 1},
         "lookalike",
-        "forward call",
+        "extra_key",
     ),
     "a top-level key of another request": (
         lambda long: {"jsonrpc": "2.0", "id": 1, "method": "ping", long: 1},
         "error:lookalike",
-        "forward",
+        "error:extra_key",
     ),
     "the method": (
         lambda long: {**call("get_tickets", ARGS), "method": long},
@@ -4185,7 +4214,7 @@ LONG_PLACES = {
     "a top-level key in a batch": (
         lambda long: [{"jsonrpc": "2.0", "id": 1, "method": "ping", long: 1}],
         "drop:unreadable",
-        "forward",
+        "drop:extra_key",
     ),
     "a method in a batch": (
         lambda long: [PING, {"jsonrpc": "2.0", "id": 1, "method": long}],

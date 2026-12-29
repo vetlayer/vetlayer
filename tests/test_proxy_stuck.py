@@ -478,7 +478,9 @@ def test_a_client_that_closed_one_of_its_streams_is_not_gone(held, monkeypatch, 
 # The other endings: a write that has begun goes on
 
 
-ONE_LINE = b'{"jsonrpc":"2.0","id":1,"method":"ping","pad":"' + b"p" * (PIPE + 40_000) + b'"}\n'
+ONE_LINE = (
+    b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"' + b"p" * (PIPE + 40_000) + b'"}}\n'
+)
 
 
 @pytest.mark.parametrize("leaves", [False, True], ids=["stops reading", "leaves"])

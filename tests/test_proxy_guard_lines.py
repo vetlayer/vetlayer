@@ -108,7 +108,7 @@ def test_a_last_line_without_a_newline_is_forwarded_without_one(tmp_path):
 
 def test_a_line_of_exactly_the_cap_is_forwarded(tmp_path, monkeypatch):
     monkeypatch.setattr(stdio, "MAX_LINE", 4096)
-    exact = line(ping(3))[:-2] + b',"pad":""}'
+    exact = line(ping(3))[:-2] + b',"params":{"pad":""}}'
     exact = exact.replace(b'"pad":""', b'"pad":"' + b"p" * (4096 - len(exact)) + b'"')
     assert len(exact) == 4096
     with Session(tmp_path, config()) as session:

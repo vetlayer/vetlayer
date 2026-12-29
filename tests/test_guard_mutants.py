@@ -93,28 +93,22 @@ TABLE: dict[str, Row] = {
         ),
         also_off=("message",),
     ),
-    "unsafe_keys": Row(
-        (
-            ("a call under __proto__ of an answer", "changes-objects"),
-            ("a call under constructor.prototype of a notification", "changes-objects"),
-            ("a call under << of an answer", "changes-objects"),
-            ("a key that changes objects in a request", "changes-objects"),
-        )
-    ),
+    "unsafe_keys": Row((("a key that changes objects in a request", "changes-objects"),)),
     "message": Row(
         (
             ("a call in a JSON string", "not-a-message"),
             ("a call under a method in a list", "not-a-message"),
-            ("an id and no more of a message", "not-a-message"),
             ("a batch that is empty or holds a number", "not-a-message"),
         )
     ),
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
+    "message_keys": Row((("a key beside the message", "extra-key"),)),
     "lookalike_message_key": Row(
         (
             ("a look-alike top-level key", "guarded-unproven"),
             ("a top-level key with a filler", "guarded-unproven"),
-        )
+        ),
+        also_off=("message_keys",),
     ),
     "lookalike_method": Row(
         (
@@ -153,7 +147,6 @@ TABLE: dict[str, Row] = {
             ("a long argument name on an unguarded call", "unclear-call"),
             ("a long tool name", "lookalike-name"),
             ("a long method", "guarded-unproven"),
-            ("a long top-level key", "guarded-unproven"),
             ("a long key in params", "guarded-unproven"),
         )
     ),
@@ -166,8 +159,6 @@ TABLE: dict[str, Row] = {
             ("a method with a character a server drops", "guarded-unproven"),
             ("a method with a NUL", "guarded-unproven"),
             ("a method not known here", "guarded-unproven"),
-            ("a top-level key with a character a server drops", "guarded-unproven"),
-            ("a top-level key not known here", "guarded-unproven"),
             ("a key in params with a character a server drops", "guarded-unproven"),
             ("a key in params not known here", "guarded-unproven"),
             ("a token under params with a character a server drops", "token-spent"),
@@ -371,6 +362,24 @@ WEAKENED: dict[type[Guard], tuple[tuple[str, str], ...]] = {
 NO_SEED_CATCHES = (PassesNamesThatFoldToNothing,)
 
 
+# A check that `_check_message_keys` backs up for a key at the top of a message that does not
+# belong to its kind, and not for its other lines: these scenarios are caught only when both
+# are off.
+TOGETHER: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("unsafe_keys", "message_keys"): (
+        ("a call under __proto__ of an answer", "changes-objects"),
+        ("a call under constructor.prototype of a notification", "changes-objects"),
+        ("a call under << of an answer", "changes-objects"),
+    ),
+    ("fold_cap", "message_keys"): (("a long top-level key", "guarded-unproven"),),
+    ("message", "message_keys"): (("an id and no more of a message", "not-a-message"),),
+    ("plain", "message_keys"): (
+        ("a top-level key with a character a server drops", "guarded-unproven"),
+        ("a top-level key not known here", "guarded-unproven"),
+    ),
+}
+
+
 def without(name: str) -> type[Guard]:
     """A guard with one check switched off, and the checks that back it up."""
     row = TABLE[name]
@@ -502,7 +511,24 @@ MUST_STILL_WORK = {
 
 def test_every_scenario_but_those_that_must_still_work_catches_a_row():
     used = {scenario for row in TABLE.values() for scenario, _ in row.caught_by}
+    used |= {scenario for pairs in TOGETHER.values() for scenario, _ in pairs}
     assert used == set(SCENARIOS) - MUST_STILL_WORK
+
+
+def _without_these(names: tuple[str, ...]) -> type[Guard]:
+    methods = {"_check_" + name: TABLE[name].off for name in names}
+    return type("GuardWithout_" + "_and_".join(names), (Guard,), methods)
+
+
+@pytest.mark.parametrize("names", TOGETHER, ids="+".join)
+def test_a_scenario_a_check_shares_with_the_message_keys_check_is_caught_with_both_off(names):
+    first, _ = names
+    for scenario, rule in TOGETHER[names]:
+        assert scenario_problems(scenario, Guard) == []
+        assert rule in rules(scenario_problems(scenario, _without_these(names))), scenario
+        assert rule not in rules(scenario_problems(scenario, _without_these((first,)))), scenario
+        alone = rules(scenario_problems(scenario, _without_these(("message_keys",))))
+        assert rule not in alone, scenario
 
 
 def test_the_check_that_backs_up_the_ambiguous_line_check_drops_its_lines_by_another_cause():
@@ -536,32 +562,56 @@ def _holding_itself() -> list:
     return batch
 
 
-# With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`.
+# With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`,
+# or `_check_message_keys`, as `extra_key`.
 BACKED_UP = [
-    ("batch", [[_CALL]]),
-    ("batch", _holding_itself()),
-    ("batch", [{"jsonrpc": "2.0", "method": "ping"}, object()]),
-    ("batch", [[object()]]),
-    ("batch", [dict(_CALL, method=_Text("tools/call"))]),
-    ("batch", [dict(_CALL, method=object())]),
-    ("batch", [{"jsonrpc": "2.0", "id": 1, "Method": "tools/call", "params": _CALL_PARAMS}]),
-    ("lookalike_method", dict(_CALL, method=_Text("tools/call"))),
-    ("lookalike_method", dict(_CALL, method=object())),
-    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "Method": "tools/call"}),
-    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}),
-    ("unsafe_keys", [{"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}]),
+    ("batch", [[_CALL]], "not_a_message"),
+    ("batch", _holding_itself(), "not_a_message"),
+    ("batch", [{"jsonrpc": "2.0", "method": "ping"}, object()], "not_a_message"),
+    ("batch", [[object()]], "not_a_message"),
+    ("batch", [dict(_CALL, method=_Text("tools/call"))], "not_a_message"),
+    ("batch", [dict(_CALL, method=object())], "not_a_message"),
+    (
+        "batch",
+        [{"jsonrpc": "2.0", "id": 1, "Method": "tools/call", "params": _CALL_PARAMS}],
+        "not_a_message",
+    ),
+    ("batch", [dict(_CALL, method="ping", Method="tools/call")], "extra_key"),
+    ("lookalike_method", dict(_CALL, method=_Text("tools/call")), "not_a_message"),
+    ("lookalike_method", dict(_CALL, method=object()), "not_a_message"),
+    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "Method": "tools/call"}, "not_a_message"),
+    ("lookalike_message_key", dict(_CALL, method="ping", Method="tools/call"), "extra_key"),
+    (
+        "lookalike_message_key",
+        {"jsonrpc": "2.0", "id": 1, "result": {}, "Method": "tools/call"},
+        "extra_key",
+    ),
+    ("lookalike_message_key", {**_CALL, "Params": _CALL_PARAMS}, "extra_key"),
+    (
+        "unsafe_keys",
+        {"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}},
+        "not_a_message",
+    ),
+    (
+        "unsafe_keys",
+        [{"jsonrpc": "2.0", "id": 11, "__proto__": {"method": "tools/call"}}],
+        "not_a_message",
+    ),
+    ("unsafe_keys", {"jsonrpc": "2.0", "id": 1, "method": "ping", "__proto__": {}}, "extra_key"),
+    ("fold_cap", {"jsonrpc": "2.0", "id": 1, "method": "ping", "k" * 300: 1}, "extra_key"),
+    ("plain", {"jsonrpc": "2.0", "id": 1, "method": "ping", "x\u00e9": 1}, "extra_key"),
 ]
 
-# With one check alone off, these lines pass `_check_message`: only that check stops them.
+# With one check alone off, these lines pass `_check_message` and `_check_message_keys`: only
+# that check stops them.
 NOT_BACKED_UP = [
     ("batch", [_CALL]),
     ("batch", [dict(_CALL, method="Tools/Call")]),
-    ("batch", [dict(_CALL, method="ping", Method="tools/call")]),
     ("lookalike_method", dict(_CALL, method="Tools/Call")),
     ("lookalike_method", dict(_CALL, method="tools_call")),
-    ("lookalike_message_key", dict(_CALL, method="ping", Method="tools/call")),
-    ("lookalike_message_key", {"jsonrpc": "2.0", "id": 1, "result": {}, "Method": "tools/call"}),
-    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "method": "ping", "__proto__": {"a": 1}}),
+    ("unsafe_keys", {"jsonrpc": "2.0", "id": 11, "method": "ping", "params": {"__proto__": {}}}),
+    ("fold_cap", {"jsonrpc": "2.0", "id": 1, "method": "k" * 300}),
+    ("plain", {"jsonrpc": "2.0", "id": 1, "method": "p\u00efng"}),
 ]
 
 
@@ -570,39 +620,50 @@ def _alone_off(name: str) -> Guard:
     return alone(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
 
 
-@pytest.mark.parametrize(("name", "message"), BACKED_UP)
-def test_the_message_check_backs_up_these_lines_of_a_check_that_is_off(name, message):
-    assert Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0).decide(
-        message
-    ).cause != ("not_a_message")
+def _guard() -> Guard:
+    return Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0)
+
+
+@pytest.mark.parametrize(("name", "message", "cause"), BACKED_UP)
+def test_these_lines_of_a_check_that_is_off_are_refused_by_a_later_check(name, message, cause):
+    assert _guard().decide(message).cause not in (None, cause)
     decision = _alone_off(name).decide(message)
-    assert (decision.kind, decision.guard, decision.cause) == ("drop", "refused", "not_a_message")
+    assert (decision.guard, decision.cause) == ("refused", cause)
 
 
 @pytest.mark.parametrize(("name", "message"), NOT_BACKED_UP)
-def test_the_message_check_does_not_back_up_these_lines_of_a_check_that_is_off(name, message):
-    assert Guard(GuardConfig(tools=frozenset({"delete_ticket"})), lambda: 1000.0).decide(
-        message
-    ).guard in ("refused", "held")
+def test_these_lines_of_a_check_that_is_off_are_refused_by_no_later_check(name, message):
+    assert _guard().decide(message).guard in ("refused", "held")
     decision = _alone_off(name).decide(message)
-    assert decision.cause != "not_a_message"
+    assert decision.cause not in ("not_a_message", "extra_key")
     assert decision.guard in (None, "held")
 
 
-def test_the_rows_of_these_checks_name_no_backup_since_it_covers_only_some_of_their_lines():
-    """`also_off` is for a check backed up on every line it refuses; these are not, and each
-    of their scenarios is caught with the check alone off (the test of the table above)."""
-    for name in {name for name, _ in BACKED_UP}:
-        assert TABLE[name].also_off == ()
+def test_only_a_check_backed_up_on_every_line_names_its_backup():
+    """`lookalike_message_key` is backed up on every line: a dict with a look-alike of a key at
+    its top is no message, or has a key beside the six. The others only on some lines; each of
+    their scenarios is caught with the check alone off, or is in `TOGETHER`."""
+    assert TABLE["lookalike_message_key"].also_off == ("message_keys",)
+    for name in {name for name, _, _ in BACKED_UP} - {"lookalike_message_key"}:
+        assert TABLE[name].also_off == (), name
 
 
-def test_the_decision_says_which_checks_the_message_check_backs_up():
+def test_the_decision_says_which_checks_the_later_checks_back_up():
     text = " ".join((guard_module.__doc__ or "").split())
     start = text.index("The decision is a relay")
     paragraph = text[start : text.index(" 0. ", start)]
-    for name in ("ambiguous_line", "batch", "lookalike_method", "lookalike_message_key"):
+    for name in (
+        "message",
+        "message_keys",
+        "ambiguous_line",
+        "batch",
+        "lookalike_method",
+        "lookalike_message_key",
+        "unsafe_keys",
+        "fold_cap",
+        "plain",
+    ):
         assert f"`_check_{name}`" in paragraph, name
-    assert "`_check_unsafe_keys`" in paragraph
     assert "`Tools/Call`" in paragraph
 
 
