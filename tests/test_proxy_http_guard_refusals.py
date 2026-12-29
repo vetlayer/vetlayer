@@ -714,7 +714,7 @@ def test_the_question_is_ping_in_the_old_style_and_has_the_callers_headers():
             ("POST", {"jsonrpc": "2.0", "id": QUESTION, "method": "ping"}),
         ]
         (seen,) = shop.shop.questions
-        assert seen.target == "/mcp" and seen.all("host") == ["bikeshop.example"]
+        assert seen.target == "/mcp" and seen.all("host") == ["localhost"]
         assert seen.all("authorization") == ["Bearer rider-1"]
         assert seen.all("mcp-session-id") == ["bikeshop-session-1"]
         assert seen.all("x-forwarded-for") == ["192.0.2.7"]
