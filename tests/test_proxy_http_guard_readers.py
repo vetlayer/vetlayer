@@ -395,7 +395,7 @@ def test_a_guarded_call_over_several_lines_is_held_and_confirmed():
 
 # What a server may take for the end of a line. One that knows only one of them reads the others
 # as white space inside a line.
-LINE_ENDS = {"lf": "\n", "cr": "\r", "crlf": "\r\n"}
+LINE_ENDS = {"lf": "\n", "cr": "\r", "crlf": "\r\n", "lfcr": "\n\r"}
 
 
 def in_lines_that_end_with(end: str, twice: bool = False) -> Reader:
@@ -433,6 +433,9 @@ def on_a_line(text: str, end: str) -> bytes:
         ("crlf", "\n"),
         ("crlf", "\r"),
         ("crlf", "\n\r"),
+        ("lfcr", "\n"),
+        ("lfcr", "\r"),
+        ("lfcr", "\r\n"),
     ],
 )
 @pytest.mark.parametrize("place", ['{"jsonrpc"', ',"method"', ',"arguments"', "}}"])
