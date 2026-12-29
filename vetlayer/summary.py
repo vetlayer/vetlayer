@@ -1265,7 +1265,7 @@ def summarize(report: "Report", *, server: str | None = None) -> ReportSummary:
     groups: list[Group] = []
     counts = {"found": 0, "clean": 0, "needs": 0, "list": 0, "unchecked": 0, "other": 0}
     clean_ids: list[str] = []
-    in_part = {r8.NOT_IN_FULL, r8.DID_NOT_SEE}
+    in_part = {r8.NOT_IN_FULL, r8.DID_NOT_SEE, r8.DID_NOT_SEE_FILES}
     as_checked = False
     for title, ids in GROUPS:
         tiles: list[RuleResult] = []

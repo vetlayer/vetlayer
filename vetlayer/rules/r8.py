@@ -23,6 +23,10 @@ reported as not checked, with `NO_ERRORS` when no recorded tool call returned an
 When the index counts more calls that returned an error than the session files that could be read
 hold, the rule says so: `NOT_READ` in place of the other two when no number of words was read
 (the rule is not checked), `DID_NOT_SEE` when some were (the rule ran on part of the errors).
+When the index left out session files, as files that could not be read as a recording
+(`Recorded.files_left_out`), what they hold is not known: `FILES_LEFT_OUT` in place of `NO_ERRORS`,
+`NO_ERRORS_PASSED_ON` and `NO_WORD_COUNT` when no number of words was read, `DID_NOT_SEE_FILES`
+last when some were.
 """
 
 from dataclasses import dataclass
@@ -51,6 +55,14 @@ NOT_READ = (
 DID_NOT_SEE = (
     "R8 did not see every error: the index counts more calls that returned an error than the "
     "session files that could be read hold."
+)
+FILES_LEFT_OUT = (
+    "R8 was not checked: the index left out session files that could not be read as a "
+    "recording, and the files it read give no error message with a number of words."
+)
+DID_NOT_SEE_FILES = (
+    "R8 did not see every session file: the index left out session files that could not be "
+    "read as a recording."
 )
 NO_WORD_COUNT = (
     "R8 was not checked: the recordings do not say how many words any error message has."
@@ -110,7 +122,9 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     `indexed` is how many calls answered with an error the index counts. When the session files
     gave fewer than that, some could not be read: with no number of words the note is `NOT_READ`,
     in place of saying that there were no errors or no numbers; with some it is `DID_NOT_SEE`,
-    after `NOT_IN_FULL` when that is said too.
+    after `NOT_IN_FULL` when that is said too. Session files the index left out make the note
+    `FILES_LEFT_OUT` in place of saying that there were no errors or no numbers, and add
+    `DID_NOT_SEE_FILES` after the others when the rule ran.
     """
     seen = 0
     in_full = True
@@ -132,13 +146,23 @@ def check(recorded: Recorded, indexed: int | None = None) -> Checked:
                 counts.nameless += 1
     short_read = indexed is not None and seen < indexed
     if not tools:
-        none = NO_ERRORS_PASSED_ON if recorded.left_out else NO_ERRORS
-        reason = NOT_READ if short_read else NO_WORD_COUNT if seen else none
+        if short_read:
+            reason = NOT_READ
+        elif recorded.files_left_out:
+            reason = FILES_LEFT_OUT
+        elif seen:
+            reason = NO_WORD_COUNT
+        else:
+            reason = NO_ERRORS_PASSED_ON if recorded.left_out else NO_ERRORS
         return Checked(False, [], (reason,))
     findings = [
         _finding(tool, counts)
         for tool, counts in sorted(tools.items())
         if counts.short or counts.nameless
     ]
-    notes = (() if in_full else (NOT_IN_FULL,)) + ((DID_NOT_SEE,) if short_read else ())
+    notes = (
+        (() if in_full else (NOT_IN_FULL,))
+        + ((DID_NOT_SEE,) if short_read else ())
+        + ((DID_NOT_SEE_FILES,) if recorded.files_left_out else ())
+    )
     return Checked(True, findings, notes)
