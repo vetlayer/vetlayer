@@ -35,15 +35,17 @@ is not an MCP server, and without a guard no message changes what it relays.
   request to the end of its answer, or until the client has gone and the exchange with the server
   is closed. One that the layer answers itself counts too, unless it is refused for its `Host` or
   its origin. One more than that gets a 503 before its body is read: the server gets nothing of
-  it, the guard decides nothing, and a confirmation token in it is not spent. Slow and idle
-  connections are the work of what stands in front of the layer: a client that never ends its
-  body keeps its place, and connections are not counted. When this process may open too few
-  files for that many requests, a sentence says so at start.
-- On a loopback address `Host` must be `localhost`, `127.0.0.1`, `[::1]`, the listen address as
-  it was given or a name given with `--allow-host`, with any port or none. That is looked at
-  before anything else, for every path. It is against a web page whose own name was made to point
-  at this machine: for the browser the page and the relay are then one origin, and its GET names
-  none.
+  it, the guard decides nothing, and a confirmation token in it is not spent. A decision of the
+  guard that has begun ends in its thread, also when the client has left: that can be after the
+  place was given back, and nothing goes to the server then. Slow and idle connections are the
+  work of what stands in front of the layer: a client that never ends its body keeps its place,
+  and connections are not counted. When this process may open too few files for that many
+  requests, a sentence says so at start.
+- On a loopback address `Host` must be `localhost`, `127.0.0.1`, `[::1]`, the listen address or
+  a name given with `--allow-host`, with any port or none. An address is compared as text: as it
+  was given, and an IPv6 address in its short form too. That is looked at before anything else,
+  for every path. It is against a web page whose own name was made to point at this machine: for
+  the browser the page and the relay are then one origin, and its GET names none.
 - On a loopback address a request that names an origin must name one of this machine or an
   allowed one. That is against web pages, which name theirs with every POST; a request without
   an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
@@ -283,8 +285,8 @@ class Limits:
 class Settings:
     """What the command line says, checked. `host` is what `--rewrite-host` sends, else None.
     `hosts` are the names, in small letters, that `Host` may have besides those that every loopback
-    address takes: the listen address as it was written, when it is loopback, and what
-    `--allow-host` gives."""
+    address takes: the listen address, when it is loopback, and what `--allow-host` gives. An
+    IPv6 address is there as it was written and in its short form."""
 
     upstream: httpx2.URL
     host: bytes | None
@@ -311,9 +313,11 @@ def read_settings(
         found = _ORIGIN.fullmatch(origin)
         if found is None or int(found[1] or 0) > 65535:
             raise StartRefused("allow_origin")
-    hosts = {_read_host(name) for name in allow_host}
+    hosts: set[bytes] = set()
+    for name in allow_host:
+        hosts |= _read_host(name)
     if address.is_loopback:
-        hosts.add(listen.rpartition(":")[0].lower().encode())
+        hosts |= _written(listen.rpartition(":")[0].strip("[]"), address)
     if not _MEGABYTES.fullmatch(max_body_mb) or not 1 <= int(max_body_mb) <= MAX_BODY_MB:
         raise StartRefused("max_body_mb")
     return Settings(
@@ -357,11 +361,11 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
         raise StartRefused("listen") from None
 
 
-def _read_host(text: str) -> bytes:
-    """A name or an IP address as a request names it: in small letters, without the dot at the
-    end of a name, and with brackets around an IPv6 address."""
+def _read_host(text: str) -> set[bytes]:
+    """A name or an IP address as a request names it: in small letters, and a name without the
+    dot at its end."""
     if _NAME.fullmatch(text):
-        return text.lower().removesuffix(".").encode()
+        return {text.lower().removesuffix(".").encode()}
     found = _IP.fullmatch(text)
     if found is None:
         raise StartRefused("allow_host")
@@ -369,8 +373,14 @@ def _read_host(text: str) -> bytes:
         address = ipaddress.ip_address(found[1] or found[2])
     except ValueError:
         raise StartRefused("allow_host") from None
-    name = (found[1] or found[2]).lower()
-    return (name if address.version == 4 else f"[{name}]").encode()
+    return _written(found[1] or found[2], address)
+
+
+def _written(text: str, address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> set[bytes]:
+    """An IP address as the user wrote it and in its short form, which is what clients send; an
+    IPv6 address gets its brackets. The two differ for an IPv6 address only."""
+    names = {text.lower(), str(address)}
+    return {(name if address.version == 4 else f"[{name}]").encode() for name in names}
 
 
 _saying = threading.Lock()
@@ -543,8 +553,9 @@ class _Relay:
             self._told = now
 
     async def _run(self, scope: Any, receive: Any, send: Any, refused: _Refused | None) -> None:
-        """Answer a request that is refused, or relay it. When this ends, nothing of the request
-        is left: no exchange with the server and no answer to the client."""
+        """Answer a request that is refused, or relay it. When this ends there is no exchange with
+        the server and no answer to the client. One thing can go on after it and after the place
+        was given back: a decision of the guard that has begun ends in its thread."""
         headers = scope["headers"]
         # The end of a body in chunks is a place where readers disagree, on line ends and on
         # trailers: nothing is read behind one.

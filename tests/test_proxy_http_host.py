@@ -330,6 +330,10 @@ NOT_A_NAME = [
     "127.1",
     "0x7f.1",
     "2130706433",
+    "bikeshop.7",
+    "bikeshop.0x1f",
+    "bikeshop.0X1F.",
+    "bikeshop.0x",
     "[192.0.2.7]",
     "[::1]:80",
     "[::1",
@@ -365,6 +369,26 @@ def test_an_allowed_host_that_is_not_a_name_or_an_address_is_refused(tmp_path, b
 def test_a_name_or_an_address_is_allowed(name, host):
     settings = http.read_settings(URL, "127.0.0.1:0", allow_host=[name])
     assert settings.hosts == {b"127.0.0.1", host.encode()}
+
+
+LONG = "2001:DB8:0:0:0:0:0:7"
+
+
+@pytest.mark.parametrize("name", [LONG, f"[{LONG}]"])
+def test_an_ipv6_address_is_allowed_as_it_was_written_and_as_clients_write_it(name):
+    """A client sends the short form, whatever the user of the option wrote."""
+    with server(always(OK)) as upstream, layer(upstream.url, allow_host=[name]) as port:
+        for host in (f"[{LONG}]", f"[{LONG.lower()}]:80", "[2001:db8::7]", "[2001:DB8::7]:80"):
+            assert ask(port, request("GET", "/mcp", host=host)).status == 200
+        before = upstream.connections
+        for host in ("[2001:db8:0::7]", "[2001:0db8::7]", "[2001:db8::0.0.0.7]", "2001:db8::7"):
+            assert_host_refused(ask(port, request("GET", "/mcp", host=host)))
+        assert upstream.connections == before
+
+
+def test_an_ipv6_listen_address_is_known_in_both_forms_too():
+    settings = http.read_settings(URL, "[0:0:0:0:0:0:0:1]:0")
+    assert settings.hosts == {b"[0:0:0:0:0:0:0:1]", b"[::1]"}
 
 
 @pytest.mark.parametrize("words", [["--stdio", "server"], []])

@@ -10,7 +10,9 @@ import struct
 import threading
 import time
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 
+import httpx2
 import pytest
 from http_guard_support import (
     FORMS,
@@ -407,6 +409,31 @@ def test_the_place_comes_back_after_a_fault_of_the_layer(monkeypatch, where):
         assert ask(port, post("/mcp")).status == 200
 
 
+def test_the_place_is_kept_until_the_exchange_with_the_server_is_closed(monkeypatch):
+    closing, go = threading.Event(), threading.Event()
+    close = httpx2.AsyncHTTPTransport.__aexit__
+
+    async def slowly(self, *args):
+        closing.set()
+        while not go.is_set():
+            await asyncio.sleep(0.005)
+        return await close(self, *args)
+
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "__aexit__", slowly)
+    with server(stays(b"")) as upstream, layer(upstream.url, posts=1) as port:
+        try:
+            with sent(port, post("/mcp")):
+                until(lambda: upstream.requests, "the request did not reach the server")
+            assert closing.wait(WAIT)
+            for _ in range(3):
+                assert ask(port, post("/mcp")).status == 503
+            assert places() == (1, 0)
+        finally:
+            go.set()
+        until(lambda: places() == (0, 0), "a place was kept")
+        assert upstream.connections == 1
+
+
 def test_requests_that_were_sent_together_need_one_place():
     """The next one of a connection begins when the answer before it has ended."""
     data = [
@@ -576,6 +603,21 @@ def test_the_sentence_is_said_once_for_both_kinds(capfd):
             for _ in range(3):
                 assert ask(port, post("/mcp")).status == 503
                 assert ask(port, request("GET", "/mcp")).status == 503
+    assert capfd.readouterr() == ("", EXPECTED["in_flight_full"] + "\n")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_each_kind_says_the_sentence_by_itself(capfd, kind):
+    with slow(**{kind: 1}) as (answer, _, port), running(answer, port, KINDS[kind]):
+        assert ask(port, KINDS[kind]).status == 503
+    assert capfd.readouterr() == ("", EXPECTED["in_flight_full"] + "\n")
+
+
+def test_the_sentence_is_said_on_a_machine_that_has_just_started(monkeypatch, capfd):
+    """Its monotonic clock can begin at 0, and then the quiet time has not passed yet."""
+    monkeypatch.setattr(http, "time", SimpleNamespace(monotonic=lambda: 1.0))
+    with slow(posts=1) as (answer, _, port), running(answer, port, WAITS):
+        assert ask(port, WAITS).status == 503
     assert capfd.readouterr() == ("", EXPECTED["in_flight_full"] + "\n")
 
 
