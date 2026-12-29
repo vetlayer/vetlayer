@@ -10,7 +10,8 @@ from typing import Any
 from vetlayer.record import Allowlist, Recorder
 
 SALT = bytes(range(16, 48))
-FACTS = ("words", "names_tool", "names_param")  # what is written about the text of an error
+# what is written about the text of an error
+FACTS = ("words", "names_tool", "names_param", "names_called_tool")
 START = datetime(2026, 3, 4, 5, 6, 7, 8000, tzinfo=UTC)
 
 

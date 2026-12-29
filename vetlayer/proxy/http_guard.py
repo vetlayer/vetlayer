@@ -14,8 +14,8 @@ request is refused when a server could read another message in it: a `Content-En
 `Content-Type` that is not plain JSON in UTF-8, a header that repeats a part of the body and says
 something else, a header name that is another one when `_` is read as `-`, a body that is no message
 of JSON-RPC and no list of them, a key that changes the object it is in for some servers
-(`_CHANGING`), a line of the body that could be a message of its own, a query or a cookie with a
-name of a message in it.
+(`vetlayer.guard.changes_objects`), a line of the body that could be a message of its own, a query
+or a cookie with a name of a message in it.
 
 What is assumed: the server reads the body as one JSON message in UTF-8, or as a list of them, and
 takes the method from `method` and the tool from `name` in `params`. A server that does otherwise
@@ -133,7 +133,9 @@ from vetlayer.guard import (
     _new_token,
     _readable_id,
     _result,
+    changes_objects,
     fold_shown,
+    is_message,
     names_token_param,
     proposal,
     serialize,
@@ -165,9 +167,7 @@ SENTENCES: Final = {
     "message": _NOTHING + "The body has to be one JSON-RPC message, or a list of them that is not "
     "empty: a request or a notification, which has a method, or an answer, which has an id and "
     "either a result or an error.",
-    "keys": _NOTHING + "This message has a key that some servers do not read as a name but as a "
-    "change to the object it is in: __proto__, <<, json_class, or constructor with a prototype in "
-    "it. Send it without that key.",
+    "keys": REFUSALS["unsafe_key"],
     "lines": _NOTHING + "This message has line breaks, and a server that reads line by line could "
     "take one of its lines for a message. Send it on one line.",
     "query": _NOTHING + "A name in the query or the cookies of this request is one of a message "
@@ -430,30 +430,6 @@ def _routing_fits(headers: Headers, message: object) -> bool:
     return True
 
 
-# Keys that are no names for some servers. Copied with `Object.assign` or a merge in JavaScript,
-# `__proto__` becomes what the object inherits from; `YAML.load` of Ruby, for which JSON is YAML,
-# merges `<<`; its `JSON.load` makes the object that `json_class` names.
-_CHANGING = frozenset({"__proto__", "<<", "json_class"})
-
-
-def _changes_objects(message: object) -> bool:
-    """Some object of the message, at any depth, has a key of `_CHANGING`, or `constructor` with a
-    `prototype` in it, through which a merge in JavaScript writes to every object there is."""
-    stack = [message]
-    while stack:
-        item = stack.pop()
-        if type(item) is list:
-            stack.extend(item)
-        elif type(item) is dict:
-            constructor = item.get("constructor")
-            if not _CHANGING.isdisjoint(item) or (
-                type(constructor) is dict and "prototype" in constructor
-            ):
-                return True
-            stack.extend(item.values())
-    return False
-
-
 def _reads_as(name: str, folds: frozenset[str]) -> bool:
     """`name` is one of the names with these folds or looks like it. This is `looks_like` of the
     guard but for a long name, which is folded too: here it is not taken for a look-alike."""
@@ -515,21 +491,12 @@ def names_a_message(query: bytes, headers: Headers) -> bool:
     return False
 
 
-def _is_message(item: object) -> bool:
-    """A request or a notification, or an answer. What is neither goes to no server: one that
-    looks for a message where this layer does not could find a call in it."""
-    if type(item) is not dict:
-        return False
-    if "method" in item:
-        return type(item["method"]) is str
-    return "id" in item and ("result" in item) != ("error" in item)
-
-
 def _are_messages(message: object) -> bool:
-    """A message, or a batch of them."""
+    """A message, or a batch of them. What is neither goes to no server: one that looks for a
+    message where this layer does not could find a call in it."""
     if type(message) is list:
-        return bool(message) and all(map(_is_message, message))
-    return _is_message(message)
+        return bool(message) and all(map(is_message, message))
+    return is_message(message)
 
 
 def _guarded_tool(config: GuardConfig, message: object) -> str | None:
@@ -1031,7 +998,7 @@ class HttpGuard:
         if _names(message) > self.limits.names:
             reply = _error(None, INVALID_REQUEST, SENTENCES["names"])
             return _told(reply, "refused", "unreadable")
-        if _changes_objects(message):
+        if changes_objects(message):
             return self._unclear(message, caller, "keys")
         # A body that is no message is for the guard to refuse.
         if type(message) in (dict, list) and _has_a_message_on_a_line(body, self.limits.names):
@@ -1119,10 +1086,11 @@ class HttpGuard:
             return _told(_refusal(message, SENTENCES["misplaced"]), "refused")
         guard = self._new_guard() if caller is None else caller.guard
         decision = guard.decide(message)
+        if decision.cause == "not_a_message" or (
+            decision.kind == "forward" and not _are_messages(message)
+        ):
+            return _error(message, INVALID_REQUEST, SENTENCES["message"])
         if decision.kind == "forward":
-            if not _are_messages(message):
-                reply = _error(message, INVALID_REQUEST, SENTENCES["message"])
-                return _told(reply, "refused", "unreadable")
             return Forward(body, headers, self._listing(message, who))
         if decision.guard != "refused":
             raise _Failed

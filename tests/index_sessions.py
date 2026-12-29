@@ -16,6 +16,7 @@ TABLES = {
     "session_tools": "session, name",
     "guard_other": "session, cause",
     "guarded_tools": "session, name",
+    "built_from": "files, digest",
 }
 
 

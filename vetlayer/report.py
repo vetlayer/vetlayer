@@ -59,6 +59,8 @@ from vetlayer.index import (
     IndexLocked,
     IndexUnavailable,
     ReindexError,
+    built_from,
+    is_session_file,
     open_index,
     passed_on,
     reindex,
@@ -944,7 +946,7 @@ def _session_files_newest(directory: Path) -> tuple[int, int]:
     try:
         with os.scandir(sessions) as entries:
             for entry in entries:
-                if not entry.name.endswith(".jsonl") or len(entry.name) <= len(".jsonl"):
+                if not is_session_file(entry.name):
                     continue
                 seen += 1
                 if seen > MAX_FILES:
@@ -973,13 +975,57 @@ def _connect(path: Path) -> sqlite3.Connection:
         raise ReportError(str(exc)) from None
 
 
+# The `built_from` row of an index, with a value of the wrong type read as NULL. A text reaches
+# Python cut to one character more than a digest has, though SQLite loads the whole value before
+# it cuts it. Two rows are fetched to tell one from several.
+_BUILT_FROM = (
+    "SELECT CASE WHEN typeof(files) = 'integer' THEN files END, "
+    "CASE WHEN typeof(digest) = 'text' THEN substr(digest, 1, 65) END FROM built_from LIMIT 2"
+)
+_HEX = frozenset("0123456789abcdef")
+
+
+def _recorded_listing(connection: sqlite3.Connection) -> tuple[int, str] | None:
+    """The one `built_from` row of the index, or None when it cannot be read."""
+    try:
+        rows = connection.execute(_BUILT_FROM).fetchall()
+    except sqlite3.Error:
+        return None
+    if len(rows) != 1:
+        return None
+    files, digest = rows[0]
+    if type(files) is not int or not 0 <= files <= MAX_COUNT:
+        return None
+    if not (isinstance(digest, str) and len(digest) == 64 and set(digest) <= _HEX):
+        return None
+    return files, digest
+
+
+def _folder_changed(connection: sqlite3.Connection, directory: Path) -> bool:
+    """Whether the sessions folder no longer holds the files the index was built from. A row
+    that cannot be read counts as changed when the folder holds session files. Without a sessions
+    folder that can be listed there is nothing to compare, and the index stands as it is."""
+    try:
+        if not (directory / "sessions").is_dir():
+            return False
+        listed = built_from(directory)
+    except OSError:
+        return False
+    recorded = _recorded_listing(connection)
+    if recorded is None:
+        return listed[0] > 0
+    return recorded != listed
+
+
 def _open(directory: Path) -> tuple[sqlite3.Connection | None, int]:
     """The index of `directory`, rebuilt first when it is missing, older than the sessions
     directory or any session file (an equal time counts as older; the index carries the file
-    system's time at which its build began), or not usable while session files exist. The
-    connection is None when there is no index and no sessions directory: nothing is built then.
-    The number is how many session files the sessions directory holds (0 when it was not
-    counted)."""
+    system's time at which its build began), or not usable while session files exist. An index
+    that is otherwise used is rebuilt once when its `built_from` row does not match the sessions
+    folder (see `_folder_changed`): files copied with their times can be older than an index that
+    has not read them. The connection is None when there is no index and no sessions directory:
+    nothing is built then. The number is how many session files the sessions directory holds (0
+    when it was not counted)."""
     path = directory / "index.db"
     try:
         if not directory.is_dir():
@@ -994,15 +1040,26 @@ def _open(directory: Path) -> tuple[sqlite3.Connection | None, int]:
     if no_sessions:
         return None, 0
     newest, files = _session_files_newest(directory)
-    if built is None or built <= newest:
+    stale = built is None or built <= newest
+    if stale:
         _rebuild(directory)
     try:
-        return open_index(path, busy_wait_s=BUSY_WAIT_SECONDS), files
+        connection = open_index(path, busy_wait_s=BUSY_WAIT_SECONDS)
     except IndexLocked as exc:
         raise ReportError(str(exc)) from None
     except IndexUnavailable as exc:
         if files == 0:
             raise ReportError(str(exc)) from None
+        connection = None
+    if connection is not None:
+        try:
+            changed = not stale and _folder_changed(connection, directory)
+        except BaseException:
+            connection.close()
+            raise
+        if not changed:
+            return connection, files
+        connection.close()
     _rebuild(directory)
     return _connect(path), files
 
@@ -1031,12 +1088,12 @@ def open_recordings_counted(directory: Path) -> tuple[sqlite3.Connection, int]:
     how many session files the sessions folder holds (the index reads at most MAX_FILES of them).
 
     The index is rebuilt first when it is missing, stale or unusable while session files exist,
-    as `make_report` does. An index with no session row is rebuilt once more when the folder holds
-    session files: files copied with their times can be older than an index that has not read them.
-    Raises `ReportError` with a fixed sentence when the directory cannot be read, the index cannot
-    be rebuilt or used, or it is locked, and with `NO_SESSION` when the index has no session row
-    after that or the directory has no index and no sessions folder; nothing is written in the
-    last case.
+    or does not match the files of the sessions folder, as `make_report` does. An index with no
+    session row is rebuilt once more when the folder holds session files: a file made readable
+    keeps its time and size, and its name and permission bits may not be what changed. Raises
+    `ReportError` with a fixed sentence when the directory cannot be read, the index cannot be
+    rebuilt or used, or it is locked, and with `NO_SESSION` when the index has no session row or
+    the directory has no index and no sessions folder; nothing is written in the last case.
     """
     directory = Path(directory)
     opened, files = _open(directory)
@@ -1287,6 +1344,14 @@ GUARD_CAUSE_MEANINGS = {
         "compared safely (too long, or with a character that may be read in more than one way)"
     ),
     "unreadable": "the line could not be read as one tool call",
+    "not_a_message": (
+        "the line was neither clearly a request or a notification, with a method that is a "
+        "string, nor an answer, with an id and either a result or an error"
+    ),
+    "unsafe_key": (
+        "a message had a key that some readers of JSON take for a change to the object it is in "
+        "(__proto__, <<, json_class, or constructor with a prototype in it)"
+    ),
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
         "the tool has a parameter of its own that the guard cannot tell from the confirmation "

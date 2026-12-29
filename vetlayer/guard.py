@@ -28,22 +28,36 @@ The decision
 ============
 
 The decision is a relay behind a list of checks, the methods named `_check_*`. Each check
-refuses one thing and passes whatever it is not about, so no check does the work of another,
-and a call is forwarded only when every check on its way passed. One of them,
-`_check_single_use`, refuses nothing itself: it is the step that spends a presented token. No
-flag, option or setting turns a check off. The rows, in order:
+refuses one thing and passes whatever it is not about, and a call is forwarded only when every
+check on its way passed. `_check_message` runs after five checks that name a cause of their own,
+and refuses, as `not_a_message`, some of the lines they refuse: all that `_check_ambiguous_line`
+refuses, since no such value is exactly a dict or a list; of what `_check_batch` refuses, an
+element at the top of a batch that is not exactly a dict (a batch inside a batch, a list that
+holds itself, a value of a type JSON does not have) and a `method` that is not exactly a str; of
+what `_check_lookalike_method` refuses, a `method` that is not exactly a str; and of what
+`_check_lookalike_message_key` and `_check_unsafe_keys` refuse, a dict with no `method` that is
+not an answer. It does not refuse a `method` that is a str, so a look-alike such as
+`Tools/Call`, a call at the top of a batch, and such a key beside a `method` or in an answer are
+stopped by their own check alone. One check, `_check_single_use`, refuses nothing itself: it is
+the step that spends a presented token. No flag, option or setting turns a check off. The rows,
+in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
    have) is dropped, cause `unreadable`. No id is read out of such a line, and no token.
    `BLANK` is forwarded.
-2. A bare JSON scalar is forwarded.
+2. A value at the top that is neither a dict nor a list (a JSON string, number, bool or null)
+   is refused, cause `not_a_message`; it has no id, so the line is dropped. A JSON string is
+   not read a second time.
 3. A batch (a `list`): first the spending step of row 4 runs for every element at the top of
-   the batch. Then the batch is dropped, cause `unreadable`, when any element, at any depth of
-   nested lists, is a dict with a look-alike of a top-level key or a `method` that is or looks
-   like `tools/call`, or a dict whose `method` is of a type JSON does not have, or is a value
-   no parser produces (a type JSON does not have, a list met twice). Any other batch is
-   forwarded. A batch is never answered and never rewritten.
+   the batch. Then the batch is dropped, in this order: cause `unsafe_key` when it has a key
+   that changes objects (see "Clear messages" below) at any depth; cause `unreadable` when any
+   element, at any depth of nested lists, is a dict with a look-alike of a top-level key or a
+   `method` that is or looks like `tools/call`, or a dict whose `method` is of a type JSON does
+   not have, or is a value no parser produces (a type JSON does not have, a list met twice);
+   cause `not_a_message` when it is empty or any element at its top is not a message (see
+   `is_message`). Any other batch, one of requests without `tools/call`, notifications
+   and answers, is forwarded. A batch is never answered and never rewritten.
 4. The spending step. A token is spent by any message that presents it, whatever the message
    is and whatever becomes of it: accepted, refused, dropped or forwarded. Only a fault of the
    guard itself, before this row or in it, can leave one unspent (see below). A message presents
@@ -55,13 +69,19 @@ flag, option or setting turns a check off. The rows, in order:
    forwarded with a token that is dead), by a call with a look-alike name, method or key, by a
    message of another method, and by a message at the top of a batch. A token anywhere else
    in a message is not presented: deeper inside an argument, outside `arguments`, in a batch
-   inside a batch.
-5. A dict with a top-level key that looks like `jsonrpc`, `id`, `method` or `params` without
-   being it is refused, cause `lookalike`.
+   inside a batch, under a key that changes objects, in a JSON string. A line refused for its
+   form or for such a key (rows 2, 3, 5 and 6) is never forwarded, so no server reads a token
+   that stands elsewhere in it, and that token stays outstanding.
+5. A dict with a key that changes objects at any depth (see "Clear messages" below) is
+   refused, cause `unsafe_key`. A dict with a top-level key that looks like `jsonrpc`, `id`,
+   `method` or `params` without being it is refused, cause `lookalike`.
 6. A `method` that looks like `tools/call` without being it is refused, cause `lookalike`,
-   and so is a `method` of a type JSON does not have. A message with any other `method`, or
-   with none, is forwarded: the guard decides `tools/call` and nothing else, so responses,
-   notifications and every other request pass.
+   and so is a `method` of a type JSON does not have. A method is compared as a tool name is,
+   the underscore folded away too (see "Looks like" below). A dict that is not a message (see
+   `is_message`) is refused, cause `not_a_message`: a `method` that is not a str, or no
+   `method` and not an answer. A message with a `method` other than `tools/call`, and an
+   answer, are forwarded: the guard decides the calls of `tools/call`, and every other
+   request, every notification and every answer passes.
 7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
    exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
    `params` has a key that looks like `name` or `arguments` without being it. The look-alike
@@ -141,8 +161,11 @@ apart into its letters and marks (NFKD), the marks and the characters for which
 `cannot_be_shown` is true are dropped, and what is left goes through the recorder's fold,
 `vetlayer.record.fold`, in which case, white space, symbols and punctuation other than the
 underscore fold away. The Greek iota folds away with the marks: one of them, the iota subscript, is
-an iota to a server that changes case first and nothing to one that drops marks first. Keys, the
-method and the token parameter keep the underscore.
+an iota to a server that changes case first and nothing to one that drops marks first. Keys and
+the token parameter keep the underscore. The method is folded as a tool name is, the underscore
+away too (`_fold_name`), because a server may build the name of a handler from the method and
+write `/` as `_` or `__`: with the guard on, `tools_call`, `tools__call`, `_tools/call` and
+`tools/call_` are look-alikes of `tools/call`. No other method of MCP folds to it.
 
 What characters outside ASCII fold to matters for the two names that may hold them: a guarded name
 and an argument name. The fold of a name is the folds of its characters, one after another, so a
@@ -178,6 +201,37 @@ argument name. In row 4 such a key counts as a look-alike of `params`, of `argum
 the token parameter, so a token that stands under it is spent. The cost of the first kind is that a
 message of any method, a response included, with a top-level key outside printable ASCII is refused,
 or dropped when it has no `method` or no readable id or stands in a batch.
+
+Clear messages
+==============
+
+A server may read a line differently from the guard, and see a call where the guard saw none. So
+the guard passes on only what is clearly a message, and nothing with a key that changes objects.
+
+A message is a request or a notification, with a `method` that is exactly a str, or an answer,
+with no `method`, an `id` (null too) and exactly one of `result` and `error` (`is_message`).
+Anything else is refused, cause `not_a_message`: a `method` that is a list, a dict, a number, a
+bool or null, which a server may still use to find a handler (in JavaScript `handlers[["tools/
+call"]]` is the handler of `tools/call`); an object with neither a `method` nor the form of an
+answer; and a line that is a JSON string, number, bool or null, which a server that decodes a
+string a second time may read as a call. A batch that is empty, or that holds an element that is
+not a message, is refused the same way.
+
+A key that changes objects is one that some servers read not as a name but as a change to the
+object it is in (`changes_objects`): `__proto__` (a JavaScript object's prototype, where a
+`method` can hide from the guard and still be found by the server), `<<` (a YAML merge key),
+`json_class` (an object of that class, to some Ruby readers), and `constructor` holding an object
+with `prototype` in it. Such a key at any depth of objects and lists, in a request, a
+notification, an answer or a batch, is refused, cause `unsafe_key`. A key that only holds one of
+these names as a part, such as `x__proto__`, a key in another case, and a value that is one of
+them, are names like any other.
+
+A refusal for a key that changes objects is answered, as any refusal is, when the message has a
+readable id and a `method` that is a str. A refusal for the form is never answered, because a
+message with a `method` that is a str is clear. So each of the five lines a server may read as a
+call without being asked (a call under `__proto__`, under `constructor.prototype`, in a JSON
+string, under a `method` that is a list, and an object with an id and no other part of a message)
+is dropped.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
 it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
@@ -290,13 +344,16 @@ What the guard does not do
 - It cannot make an agent ask its user. A client can confirm by itself; what the guard gives is
   two calls, a proposal to show, and a token that ties them.
 - It guards names. A tool that is not on the list passes, whatever it does.
-- It decides only `tools/call`. Every other method is relayed.
+- It decides the calls of `tools/call` alone. Every other request, every notification and every
+  answer is relayed, when it is clearly a message and has no key that changes objects.
 - It reads a line as `parse_message` does and takes a look-alike to be what `fold_shown` says. An
   upstream that splits lines at other characters than CR and LF, or that matches names more
   loosely than row 8 does, reads lines the guard did not: with `delete_ticket` guarded,
   `delete_tickets` and `ticket_delete` are names of other tools.
-- It does not follow a server that decodes percent signs or paths in a name: `delete%5Fticket` and
-  `x/../delete_ticket` are names of other tools to the guard.
+- It does not follow a server that decodes percent signs or paths in a name or in the method:
+  `delete%5Fticket` and `x/../delete_ticket` are names of other tools to the guard, and
+  `tools%2Fcall`, `tools/call?x=1`, `tools/call#a`, `tools/call;v=1` and `tools/call/1` are
+  other methods.
 - A guarded name that is itself outside printable ASCII, on a server that drops or replaces such
   characters, can be reached by what is left of the name: `caf_run` or `caf?_run` when
   `caf\u00e9_run` is guarded.
@@ -346,7 +403,9 @@ __all__ = [
     "Guard",
     "GuardConfig",
     "cannot_be_shown",
+    "changes_objects",
     "fold_shown",
+    "is_message",
     "is_template",
     "looks_like",
     "names_token_param",
@@ -363,6 +422,8 @@ CAUSES = (
     "other_arguments",
     "lookalike",
     "unreadable",
+    "not_a_message",
+    "unsafe_key",
     "cap",
     "token_param_taken",
     "internal",
@@ -409,6 +470,16 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "unreadable": (
             "Nothing was done. VetLayer could not read this request as one tool call. "
             "Send it again with params as an object, name as a string and arguments as an object."
+        ),
+        "not_a_message": (
+            "Nothing was done. VetLayer passes on only what is clearly a request or a "
+            "notification, which has a method that is a string, or an answer, which has an id "
+            "and either a result or an error. Send the message again in that form."
+        ),
+        "unsafe_key": (
+            "Nothing was done. This message has a key that some servers do not read as a name "
+            "but as a change to the object it is in: __proto__, <<, json_class, or constructor "
+            "with a prototype in it. Send it without that key."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -552,15 +623,15 @@ def looks_like(text: str, name: str) -> bool:
 
     This is for the places that have no session: a property of a tool, a name of the config and
     an entry of the config file. What a client sends goes through `Guard._looks_like` (an argument
-    name), `Guard._looks_like_protocol` (the method or a key) or `Guard._check_lookalike_name` (a
-    tool name), where the rules are checks of the guard.
+    name), `Guard._looks_like_method` (the method), `Guard._looks_like_protocol` (a key) or
+    `Guard._check_lookalike_name` (a tool name), where the rules are checks of the guard.
     """
     return not (_short(text) and _known(text)) or fold_shown(text) == fold_shown(name)
 
 
 _CALL = "tools/call"
 _INVALID_REQUEST = -32600  # JSON-RPC's "Invalid Request"
-_CALL_FOLDED = _folds((_CALL,))
+_CALL_FOLDED = frozenset({_fold_name(_CALL)})
 _MESSAGE_KEYS = ("jsonrpc", "id", "method", "params")
 _MESSAGE_FOLDED = _folds(_MESSAGE_KEYS)
 _PARAMS_KEYS = ("name", "arguments")
@@ -600,6 +671,51 @@ def _member(mapping: object, key: str) -> Any:
 def _readable_id(message: object) -> bool:
     """True when `message` is exactly a dict with an id that pairing accepts."""
     return id_kind(_member(message, "id")) is not None
+
+
+def is_message(item: object) -> bool:
+    """True when `item` is clearly a message: exactly a dict that is a request or a
+    notification, whose `method` is exactly a str, or an answer, which has no `method`, has an
+    `id` (null too) and has exactly one of `result` and `error`. Only the presence of the keys
+    and the type of `method` are read, nothing inside them."""
+    if type(item) is not dict:
+        return False
+    if "method" in item:
+        return type(item["method"]) is str
+    return "id" in item and ("result" in item) != ("error" in item)
+
+
+_CHANGING_KEYS = frozenset({"__proto__", "<<", "json_class"})
+_CONTAINERS = (dict, list)
+
+
+def changes_objects(value: object) -> bool:
+    """True when some object in `value`, at any depth of objects and lists, has a key that
+    some servers read as a change to that object rather than as a name: `__proto__`, `<<` or
+    `json_class`, or `constructor` whose value is an object with the key `prototype`.
+
+    A key is matched exactly; one that holds such a name as a part, or in another case, is a
+    name. Values are judged by their exact type, as everywhere in the guard: an object is
+    exactly a dict and a list exactly a list, as a parser makes them. Each is read once, so a
+    value that holds itself ends. The work is iterative and grows with the size of `value`.
+    """
+    stack = [value]
+    seen: set[int] = set()
+    while stack:
+        item = stack.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if type(item) is dict:
+            if not _CHANGING_KEYS.isdisjoint(item):
+                return True
+            inner = item.get("constructor")
+            if type(inner) is dict and "prototype" in inner:
+                return True
+            stack.extend(inner for inner in item.values() if type(inner) in _CONTAINERS)
+        elif type(item) is list:
+            stack.extend(inner for inner in item if type(inner) in _CONTAINERS)
+    return False
 
 
 def _scan(template: str) -> tuple[tuple[bool, str], ...]:
@@ -661,10 +777,13 @@ class GuardConfig:
     tool to its template and `idempotency` maps a tool to the parameter that is filled when a
     confirmed call has none.
 
-    The constructor checks nothing a file would need checked; it refuses, with a `ValueError`
-    whose message is fixed, what would make the guard unsound: a value of the wrong type, a
-    template with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64
-    of `[A-Za-z0-9_]`, a template in which two placeholders touch, an idempotency parameter
+    The constructor checks nothing a file would need checked; it refuses, with a `ValueError` whose
+    message is fixed, what would make the guard unsound: a value of the wrong type, a template
+    with a brace outside a `{name}` placeholder, a `token_param` that is not 1 to 64 of
+    `[A-Za-z0-9_]`, a template in which two placeholders touch, a `token_param` or an
+    idempotency parameter that is a key which changes objects (`__proto__`, `<<` or
+    `json_class`, see `changes_objects`), because the guard writes an idempotency parameter into
+    a confirmed call and refuses every confirmation with such a key, an idempotency parameter
     that looks like the token parameter (`looks_like`), a tool name or an idempotency parameter
     with a character that `cannot_be_shown` or with white space at either end, an `expires_s`
     outside 30..3600 and a `max_calls` below 1. The two mappings are copied and cannot be
@@ -696,6 +815,11 @@ class GuardConfig:
             raise ValueError("guard: max_calls must be None or an integer from 1")
         if type(self.token_param) is not str or _WORD.fullmatch(self.token_param) is None:
             raise ValueError("guard: token_param must be 1 to 64 letters, digits or underscores")
+        if self.token_param in _CHANGING_KEYS:
+            raise ValueError(
+                "guard: token_param must not be __proto__ or json_class: some servers read such "
+                "a key as a change to an object, not as a name; give it another name"
+            )
         proposals = _text_mapping(
             self.proposals, "guard: proposals must map tool names to templates, all strings"
         )
@@ -705,6 +829,12 @@ class GuardConfig:
             self.idempotency,
             "guard: idempotency must map tool names to parameter names, all strings",
         )
+        if any(name in _CHANGING_KEYS for name in idempotency.values()):
+            raise ValueError(
+                "guard: an idempotency parameter must not be __proto__, << or json_class: some "
+                "servers read such a key as a change to an object, not as a name; leave the tool "
+                "out of idempotency or name another parameter"
+            )
         if any(looks_like(name, self.token_param) for name in idempotency.values()):
             raise ValueError(
                 "guard: an idempotency parameter must not be the token parameter or look like it"
@@ -1427,22 +1557,35 @@ class Guard:
         return len(self._outstanding)
 
     def _decide(self, message: object) -> Decision:
+        """The rows of the decision, in the order the module's docstring gives them."""
         if not self._check_ambiguous_line(message):
             return self._drop("unreadable")
+        if message is BLANK:
+            return _FORWARD
         if type(message) is list:
             for item in message:
                 self._spend_presented(item)
+            if not self._check_unsafe_keys(message):
+                return self._refuse("unsafe_key", message)
             if not self._check_batch(message):
                 return self._drop("unreadable")
+            if not self._check_message(message):
+                return self._refuse("not_a_message", message)
             return _FORWARD
         if type(message) is not dict:
+            if not self._check_message(message):
+                return self._refuse("not_a_message", message)
             return _FORWARD
         presented = self._spend_presented(message)
+        if not self._check_unsafe_keys(message):
+            return self._refuse("unsafe_key", message)
         if not self._check_lookalike_message_key(message):
             return self._refuse("lookalike", message)
         method = _member(message, "method")
         if not self._check_lookalike_method(method):
             return self._refuse("lookalike", message)
+        if not self._check_message(message):
+            return self._refuse("not_a_message", message)
         if not (type(method) is str and method == _CALL):
             return _FORWARD
         params = _member(message, "params")
@@ -1497,16 +1640,26 @@ class Guard:
 
     def _looks_like(self, text: str, folded: frozenset[str]) -> bool:
         """True when `text`, an argument name out of a message, looks like a name whose fold is
-        in `folded`. The guard folds what a client sent here, for the method and the keys in
-        `_looks_like_protocol` and for a tool name in `_check_lookalike_name`, each behind the
-        checks of what can be folded: a string that cannot looks like every name."""
+        in `folded`. The guard folds what a client sent here, for the keys in
+        `_looks_like_protocol`, for the method in `_looks_like_method` and for a tool name in
+        `_check_lookalike_name`, each behind the checks of what can be folded: a string that
+        cannot looks like every name."""
         if not self._check_fold_cap(text) or not self._check_fold_known(text):
             return True
         return fold_shown(text) in folded
 
+    def _looks_like_method(self, text: str) -> bool:
+        """True when `text`, a method, looks like `tools/call`. A method is folded as a tool
+        name is (`_fold_name`), the underscore away too, because a server may build the name of
+        a handler from the method and write `/` as `_`. One with a character outside printable
+        ASCII, or too long to fold, looks like it."""
+        if not self._check_fold_cap(text) or not self._check_plain(text):
+            return True
+        return _fold_name(text) in _CALL_FOLDED
+
     def _looks_like_protocol(self, text: str, folded: frozenset[str]) -> bool:
-        """The same for a name of the protocol: the method, a key of the message or a key of
-        `params`. MCP has none outside printable ASCII, so one that is not looks like all."""
+        """The same for a name of the protocol: a key of the message or a key of `params`. MCP
+        has none outside printable ASCII, so one that is not looks like all."""
         if not self._check_fold_cap(text) or not self._check_plain(text):
             return True
         return fold_shown(text) in folded
@@ -1708,13 +1861,25 @@ class Guard:
                     ):
                         return False
                     method = _member(item, "method")
-                    if type(method) is str and self._looks_like_protocol(method, _CALL_FOLDED):
+                    if type(method) is str and self._looks_like_method(method):
                         return False
                     if method is not _ABSENT and type(method) not in _JSON_TYPES:
                         return False
                 elif type(item) not in _JSON_SCALARS:
                     return False
         return True
+
+    def _check_unsafe_keys(self, message: object) -> bool:
+        """No object in the message or the batch, at any depth, has a key that changes objects
+        (`changes_objects`)."""
+        return not changes_objects(message)
+
+    def _check_message(self, message: object) -> bool:
+        """The value is clearly a message (`is_message`), or a batch that is not empty and of
+        which every element at the top is one. A value of any other type is neither."""
+        if type(message) is list:
+            return bool(message) and all(is_message(item) for item in message)
+        return is_message(message)
 
     def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
         """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
@@ -1728,7 +1893,7 @@ class Guard:
         if method is _ABSENT:
             return True
         if type(method) is str:
-            return method == _CALL or not self._looks_like_protocol(method, _CALL_FOLDED)
+            return method == _CALL or not self._looks_like_method(method)
         return type(method) in _JSON_TYPES
 
     def _check_params_exact(self, params: object) -> bool:
@@ -1879,7 +2044,8 @@ class Guard:
     def _refuse(self, cause: str, message: object, tool: str | None = None) -> Decision:
         """The refusal for `cause`: answered when the message has a readable id and a `method`
         that is a str, else dropped. The answer is a tool result when the `method` is exactly
-        `tools/call`, else a JSON-RPC error."""
+        `tools/call`, else a JSON-RPC error. A line refused with cause `not_a_message` has no
+        `method` that is a str, so it is always dropped."""
         method = _member(message, "method")
         if _readable_id(message) and type(method) is str:
             form = _result if method == _CALL else _error

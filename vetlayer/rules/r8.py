@@ -1,13 +1,15 @@
 """R8: errors are instructions.
 
 Reads recorded sessions, not a tool list. The rule fires for an error of fewer than `MIN_WORDS`
-words, or one that names no tool and no parameter. A recording holds no error text for this, but
-three facts the recorder wrote about it (door 9 of `vetlayer.record`, which says what counts as a
-word and as a name): the number of its words, whether it names a tool of the session, and
-whether it names a parameter of the called tool. No setting of `config.toml` is needed. Words are
-counted by white space, so a message in a language written without spaces between words counts as
-short. The answer to a call that the proxy's guard held or refused is the proxy's own and is not
-read. A finding is info, one per tool, and its evidence is counts and the tool name.
+words, or one that names no tool other than the called one and no parameter. A recording holds no
+error text for this, but facts the recorder wrote about it (door 9 of `vetlayer.record`, which says
+what counts as a word and as a name), of which the rule reads three: the number of its words,
+whether it names a tool of the session other than the called one, and whether it names a parameter
+of the called tool. The called tool's own name tells the agent nothing it did not know: the
+official Python SDK starts every tool exception with it. No setting of `config.toml` is needed.
+Words are counted by white space, so a message in a language written without spaces between words
+counts as short. The answer to a call that the proxy's guard held or refused is the proxy's own and
+is not read. A finding is info, one per tool, and its evidence is counts and the tool name.
 
 What a recording does not say is never counted against the server. A message is nameless only
 when both facts are known and false. An error without a number of words, from a recorder that did
@@ -36,7 +38,7 @@ TITLE = "Errors are instructions"
 SEVERITY: Severity = "info"
 NOT_IN_FULL = (
     "R8 could not check every error in full: for some, the recordings do not say how many words "
-    "the message has, or whether it names a tool or a parameter."
+    "the message has, or whether it names another tool or a parameter."
 )
 NO_ERRORS = "R8 was not checked: no recorded tool call returned an error."
 NO_ERRORS_PASSED_ON = (
@@ -80,7 +82,7 @@ def _finding(tool: str, counts: _Counts) -> Finding:
 
     def nameless(noun: bool = True) -> str:
         return _said(
-            counts.nameless, counts.total, ("name", "names"), "no tool and no parameter", noun
+            counts.nameless, counts.total, ("name", "names"), "no other tool and no parameter", noun
         )
 
     if not counts.short:
@@ -103,7 +105,7 @@ def _finding(tool: str, counts: _Counts) -> Finding:
 
 def check(recorded: Recorded, indexed: int | None = None) -> Checked:
     """Whether any error with a number of words was read, and one finding per tool with messages
-    of fewer than `MIN_WORDS` words or that name no tool and no parameter, in tool name order.
+    of fewer than `MIN_WORDS` words or that name no other tool and no parameter, in tool name order.
 
     `indexed` is how many calls answered with an error the index counts. When the session files
     gave fewer than that, some could not be read: with no number of words the note is `NOT_READ`,

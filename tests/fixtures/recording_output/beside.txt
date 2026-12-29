@@ -30,7 +30,7 @@ R7  Enums over free strings where the set is known  (3 warning)
 
 R8  Errors are instructions  (2 info)
   info  <unlisted>  1 of 1 error message has fewer than 15 words: make the error say what went wrong and what to do next
-  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words: make the error say what went wrong and what to do next
+  info  get_ticket_by_id  1 of 1 error message has fewer than 15 words, 1 of 1 names no other tool and no parameter: make the error say what went wrong and what to do next
 
 R9  Every write proposes, then confirms, then executes  (4 critical)
   critical  delete_ticket  looks like a write ("delete" in its name) with no confirmation: add a confirmation token parameter or a sibling propose/confirm tool, so it runs only after a person approves
@@ -53,6 +53,6 @@ R14  Bound every result  (4 warning)
   warning  post_ticket_comments  1 of 1 measured answer is larger than 700 bytes (the largest is 759 bytes): bound the size of what the tool returns, by paging it or capping it
   warning  put_ticket_by_id  1 of 1 measured answer is larger than 700 bytes (the largest is 773 bytes): bound the size of what the tool returns, by paging it or capping it
 
-R8 could not check every error in full: for some, the recordings do not say how many words the message has, or whether it names a tool or a parameter.
+R8 could not check every error in full: for some, the recordings do not say how many words the message has, or whether it names another tool or a parameter.
 
 33 findings: 5 critical, 26 warning, 2 info. 12 of the 14 rules ran (--verbose lists the rest). Exit code 1: at least one finding is critical.

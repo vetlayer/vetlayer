@@ -3,11 +3,10 @@ recorded text.
 
 `Recorded` holds three streams, each read once by the rule that needs it: the number of tool calls
 of each session, the size of the answer to each tool call, and for each call answered with an error
-the number of words of its text and whether the text names a tool or a parameter. A call that the
-proxy's guard held or refused never reached the server and is in none of the three; `left_out` is
-how many such calls there are, and with one or more the rules say that they are about the calls
-that were passed on. A tool name is one the index validated.
-"""
+the number of words of its text and whether the text names another tool or a parameter. A call that
+the proxy's guard held or refused never reached the server and is in none of the three; `left_out`
+is how many such calls there are, and with one or more the rules say that they are about the calls
+that were passed on. A tool name is one the index validated."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -25,9 +24,9 @@ class Answer(NamedTuple):
 
 
 class ErrorFact(NamedTuple):
-    """One call answered with an error: the tool, the number of words of the error's text, and
-    whether the text names a tool and whether it names a parameter of the called one. None is for
-    what the recording does not say."""
+    """One call answered with an error: the tool, the number of words of the error's text,
+    whether the text names a tool other than the called one, and whether it names a parameter of
+    the called one. None is for what the recording does not say."""
 
     tool: str
     words: int | None

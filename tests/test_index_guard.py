@@ -83,8 +83,8 @@ def calls_of(directory: Path) -> list[tuple]:
 # Refusals first
 
 
-def test_the_version_is_three():
-    assert SCHEMA_VERSION == 3
+def test_the_version_is_four():
+    assert SCHEMA_VERSION == 4
     assert TABLE_NAMES == (
         "sessions",
         "calls",
@@ -92,6 +92,7 @@ def test_the_version_is_three():
         "session_tools",
         "guard_other",
         "guarded_tools",
+        "built_from",
     )
 
 
@@ -143,7 +144,7 @@ def test_reindex_replaces_an_index_of_version_two(tmp_path):
     reindex(tmp_path)
     connection = open_index(tmp_path / "index.db")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone() == (3,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (4,)
         assert connection.execute("SELECT count(*) FROM guard_other").fetchone() == (2,)
     finally:
         connection.close()

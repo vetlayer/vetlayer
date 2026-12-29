@@ -196,21 +196,22 @@ The doors:
    one, see "The token parameter"), keyed with the local salt. The salt is never
    written to a session file. An existing salt file is used only under the rule of `load_salt`
    (the user's own private 32-byte regular file), which also says what that rule does not stop.
-9. The text of an error: three facts and no character of it. The event of a paired response to a
-   `tools/call` that is not ok, when the server wrote it, holds in `error` `words`, how many words
-   the text has (split at white space), `names_tool`, whether it names a tool of this session, and
-   `names_param`, whether it names a parameter that the called tool declared. A number, true, false
-   and null are all that is written there: no name that was found and no position. They stand
-   beside `code` and `message`, whatever the allowlist holds, and leave with the rest of `error`
-   when the event does not fit one line. What goes wrong while a text is read leaves the three keys
-   out and costs nothing else.
+9. The text of an error: four facts and no character of it. The event of a paired response to a
+   `tools/call` that is not ok, when the server wrote it, holds in `error`, in this order, `words`,
+   how many words the text has (split at white space), `names_tool`, whether it names a tool of
+   this session other than the called one, `names_param`, whether it names a parameter that the
+   called tool declared, and `names_called_tool`, whether it names the tool that the call asked for
+   by name, listed or not. A number, true, false and null are all that is written there: no name
+   that was found and no position. They stand beside `code` and `message`, whatever the allowlist
+   holds, and leave with the rest of `error` when the event does not fit one line. What goes wrong
+   while a text is read leaves the four keys out and costs nothing else.
 
    The text is `error.message` when that is a string, or, for a result with `isError`, the `text`
    of its content blocks of type `text`, each on its own: no word and no name spans two blocks. No
    text has 0 words and names nothing; a `message`, a `content` or a `text` of a block that is
    missing or null adds no text. An `error` that is not an object, a `content` that is not a list,
    one of the blocks read that is not an object, or a `message` or a `text` of one of the blocks
-   read that is neither a string nor null, may hold text that is not read: all three are null.
+   read that is neither a string nor null, may hold text that is not read: all four are null.
    `structuredContent`, `error.data` and other blocks are not read.
 
    A name is there when its exact characters stand in the text and are not part of a longer run of
@@ -219,17 +220,29 @@ The doors:
    both. A parameter that has an ordinary word for a name, such as `id` or `name`, counts whenever
    that word is there.
 
+   The called tool's own name stops counting for `names_tool` where it stands: a name of another
+   tool counts only at a place that does not lie inside a place where the called name stands as a
+   whole. So for a call of `get-bike-parts`, "Error executing tool get-bike-parts" names no other
+   tool even when `get-bike` is listed, and "get-bike-parts failed; call get-bike first" does; for
+   a call of `get-bike`, "get-bike-parts" names both the called tool and another one. `words`
+   counts the text as it is.
+
    At most the first MAX_ERROR_TEXT (4096) characters of the text are read, of all blocks together,
    and the first MAX_CONTENT_BLOCKS (20) blocks. The text is never folded or normalized, and the
    names are looked up by what stands in the text, not searched for one by one: each fact tries at
    most MAX_LOOKUPS (16384) names at places of the text, so the time has a bound however long the
-   text and the tool list are. A name found before that stands; a fact that runs out of tries
-   before it finds one is null.
+   text and the tool list are. The places of the called name are found with the tries of
+   `names_called_tool`, those of other tools with the tries of `names_tool`. A name found before
+   that stands; a fact that runs out of tries before it finds one is null.
 
-   What is not known is null, never false. `names_tool` is null when no tool is registered, and
-   `names_param` when the called tool is not. Either is null when no name was found and the text
-   goes on after the part read, or a name was left out: a tool that is not registered, or a
-   property that is unclean or beyond the first 50 (door 3). `words` counts the part read, and is
+   What is not known is null, never false. `names_tool` is null when no tool is registered,
+   `names_param` when the called tool is not, and `names_called_tool` when the name the call asked
+   for is not clean (door 3). Each is null when no name was found and the text goes on after the
+   part read, or a name was left out: a tool that is not registered, or a property that is unclean
+   or beyond the first 50 (door 3). `names_tool` is null too when another tool was found but the
+   places of the called name are not known, or when, in a block or message that goes on past the
+   part read, the first one found starts later than the length of the called name before the cut: a
+   place of the called name that the cut hides may hold it. `words` counts the part read, and is
    null when the text goes on and that part has fewer than MIN_CUT_WORDS (15) words: so few words
    in the part read say little of how many the whole text has.
 
@@ -255,19 +268,23 @@ produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refus
 it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes, and `declined` and
 `caller`, which only the HTTP proxy writes). The two fields
 stand last in the event, `guard` before `cause`, on whatever event the message produces: the
-`request` event of a call or of another request, or the `other` event of a line that is not
-plain. The guard decides a line as a whole, and a batch is one line with several events. In a
-batch that holds `tools/call` requests, the event of each of them carries the two fields and no
-other event of the batch does, so no `request` event of a call in a refused batch reads as one
-that was let through; in a batch without one (a `tools/call` without an id is a notification),
-the first event of the batch carries them and no other. A line is therefore in the file with the
-guard's word once for each call it holds, or once. Both are fixed words chosen by the proxy, so
-they carry nothing from either peer and have no door. The HTTP proxy tells the recorder the same
-things, so that a report does not care which proxy made the file; it writes `declined` and
-`caller` too, for sentences of its own that the guard does not have. They are written only for a
-message of the client; a word or a cause outside the sets, a cause beside a word that is not
-`refused`, and either of them on a message that is not the client's are not written, the event is
-written without them, and the message is counted once in `dropped`.
+`request` event of a call or of another request; the `notification` or `response` event of a
+notification or an answer the guard refused for a key that changes objects (`unsafe_key`); or
+the `other` event of a line that is not plain, which is the event of every single line the guard
+refused for its form (`not_a_message`), since no such line is plain. The guard decides a line as
+a whole, and a batch is one line with several events. In a batch that holds `tools/call`
+requests, the event of each of them carries the two fields and no other event of the batch does,
+so no `request` event of a call in a refused batch reads as one that was let through; in a batch
+without one (a `tools/call` without an id is a notification), the first event of the batch
+carries them and no other, whatever its kind: a batch refused for its form, or for a key that
+changes objects, can have a `notification`, a `response` or an `other` event first. A line is
+therefore in the file with the guard's word once for each call it holds, or once. Both are fixed
+words chosen by the proxy, so they carry nothing from either peer and have no door. The HTTP
+proxy tells the recorder the same things, so that a report does not care which proxy made the file;
+it writes `declined` and `caller` too, for sentences of its own that the guard does not have. They
+are written only for a message of the client; a word or a cause outside the sets, a cause beside a
+word that is not `refused`, and either of them on a message that is not the client's are not
+written, the event is written without them, and the message is counted once in `dropped`.
 
 The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
 answer to a call the guard holds, or to a call or another request it refuses. It is paired
@@ -327,6 +344,7 @@ the event model has no field for them and the public API has no parameter that a
 Descriptions of tools are never written.
 """
 
+import bisect
 import errno
 import hashlib
 import hmac
@@ -338,7 +356,7 @@ import secrets
 import stat
 import time
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -380,7 +398,7 @@ MAX_NAME = 200
 MAX_CONTENT_BLOCKS = 20
 MAX_ERROR_TEXT = 4096  # characters of an error's text that are read, of all its blocks together
 MIN_CUT_WORDS = 15  # fewer words in the part read of a text that goes on are not written
-MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its two facts
+MAX_LOOKUPS = 4 * MAX_ERROR_TEXT  # names tried in an error's text, for each of its three name facts
 MAX_PENDING = 10_000
 MAX_UNANSWERED = 10_000  # written ids of requests of an exchange that are not used again
 _STARTED_AGAIN = "recording_started_again"  # the only note with fields of its own
@@ -389,7 +407,7 @@ GUARD_WORDS = ("held", "confirmed", "refused")
 # The causes of `vetlayer.guard.CAUSES`, which imports this module, and then the two that only the
 # HTTP layer writes for its own sentences: `declined`, a person was asked and did not agree, and
 # `caller`, the layer could not tell who was asking or the server did not accept them. A test
-# holds the first ten equal to the guard's, in order.
+# holds the first twelve equal to the guard's, in order.
 GUARD_CAUSES = (
     "expired",
     "used",
@@ -398,6 +416,8 @@ GUARD_CAUSES = (
     "other_arguments",
     "lookalike",
     "unreadable",
+    "not_a_message",
+    "unsafe_key",
     "cap",
     "token_param_taken",
     "internal",
@@ -912,24 +932,52 @@ class _Names:
             self._names.add(name)
             self._lengths.setdefault(first[0], set()).add(len(name))
 
-    def stand_in(self, text: str, end: int, left: int) -> tuple[bool | None, int]:
-        """Whether a name stands as a whole in the first `end` characters of `text`, with at most
-        `left` looks, and how many looks are left. None when the looks ran out first.
+    def standing(self, text: str, end: int, budget: list[int]) -> Iterator[tuple[int, int] | None]:
+        """The places `(start, stop)` where a name stands as a whole in the first `end` characters
+        of `text`, in the order of their starts. Each look takes one from `budget[0]`; when none
+        is left, None comes, and nothing after it.
 
         The character after them is looked at too: a name that goes on there is a longer one.
         """
+        left = budget[0]
         for piece in _WORD_OR_SIGN.finditer(text, 0, end):
             start = piece.start()
             for length in self._lengths.get(piece[0], ()):
                 if left <= 0:
-                    return None, 0
+                    budget[0] = 0
+                    yield None
+                    return
                 left -= 1
                 stop = start + length
                 if stop > end or text[start:stop] not in self._names:
                     continue
                 if not (_in_word(text[stop - 1]) and _in_word(text[stop : stop + 1])):
-                    return True, left
-        return False, left
+                    budget[0] = left
+                    yield start, stop
+                    left = budget[0]
+        budget[0] = left
+
+    def stand_in(
+        self,
+        text: str,
+        end: int,
+        budget: list[int],
+        outside: tuple[list[int], int] = ([], 0),
+        last: int | None = None,
+    ) -> bool | None:
+        """Whether a name stands as a whole in the first `end` characters of `text`, at a place
+        that does not lie inside one of `outside`: the starts, in order, of places of one length.
+        A place that starts after `last` is not known to be outside: from there on the answer is
+        None, as it is when the budget ran out first."""
+        starts, size = outside
+        for found in self.standing(text, end, budget):
+            if found is None:
+                return None
+            start, stop = found
+            before = bisect.bisect_right(starts, start)
+            if not before or starts[before - 1] + size < stop:
+                return True if last is None or start <= last else None
+        return False
 
 
 def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], bool] | None:
@@ -966,28 +1014,76 @@ def _error_text(error: object, result: object) -> tuple[list[tuple[str, int]], b
     return pieces, whole
 
 
+_FACTS = ("words", "names_tool", "names_param", "names_called_tool")
+
+
+def _called_places(
+    called: str | None, pieces: list[tuple[str, int]]
+) -> tuple[list[list[int]], bool] | None:
+    """For each piece read, the starts of the places where the name `called` stands as a whole,
+    and whether they are all of them (the budget did not run out first); None when the name cannot
+    be looked for."""
+    if called is None:
+        return None
+    names = _Names([called])
+    budget = [MAX_LOOKUPS]
+    places: list[list[int]] = []
+    for text, end in pieces:
+        found = list(names.standing(text, end, budget))
+        places.append([place[0] for place in found if place is not None])
+        if None in found:
+            return places, False
+    return places, True
+
+
 def _text_facts(
-    error: object, result: object, tools: _Names, tools_whole: bool, called: _Listed | None
+    error: object,
+    result: object,
+    tools: _Names,
+    tools_whole: bool,
+    called: str | None,
+    listed: _Listed | None,
 ) -> dict[str, object]:
-    """What is written about the text of an error: see door 9 of the module docstring."""
+    """What is written about the text of an error to a call of the tool named `called` (None when
+    that name cannot be looked for), which is `listed` when the session registered it: see door 9
+    of the module docstring."""
     read = _error_text(error, result)
     if read is None:
-        return dict.fromkeys(("words", "names_tool", "names_param"))
+        return dict.fromkeys(_FACTS)
     pieces, whole = read
     words = sum(len(text[:end].split()) for text, end in pieces)
+    found = _called_places(called, pieces)
+    places, complete = ([], False) if found is None else found
 
-    def named(names: _Names, all_known: bool) -> bool | None:
-        left = MAX_LOOKUPS
-        for text, end in pieces:
-            found, left = names.stand_in(text, end, left)
+    def known(found: bool, all_known: bool = True) -> bool | None:
+        """True for a name found; false when none was and the whole text and every name were
+        known; else not known."""
+        return True if found else False if whole and all_known else None
+
+    def named(names: _Names, all_known: bool, outside: bool) -> bool | None:
+        """Whether one of `names` stands in the text; with `outside`, only at a place that does
+        not lie inside one of the called name."""
+        budget = [MAX_LOOKUPS]
+        size = len(called or "")
+        for number, (text, end) in enumerate(pieces):
+            starts = places[number] if outside and number < len(places) else []
+            # In a piece that is cut, a place of the called name may go on past the cut.
+            last = end - size if outside and end < len(text) else None
+            found = names.stand_in(text, end, budget, (starts, size), last)
             if found is not False:
                 return found
-        return False if whole and all_known else None
+        return known(False, all_known)
 
+    other = named(tools, tools_whole, True) if tools else None
+    if other is True and not complete:
+        other = None  # without all the places of the called name, the tool may lie inside one
+    itself = None if found is None else known(any(places), complete)
+    param = None if listed is None else named(_Names(listed.declared), listed.whole, False)
     return {
         "words": words if whole or words >= MIN_CUT_WORDS else None,
-        "names_tool": named(tools, tools_whole) if tools else None,
-        "names_param": None if called is None else named(_Names(called.declared), called.whole),
+        "names_tool": other,
+        "names_param": param,
+        "names_called_tool": itself,
     }
 
 
@@ -1337,6 +1433,7 @@ class _Pending:
     started: float | None
     call: bool = False
     tool: str | None = None
+    called: str | None = None  # the name the call asked for, when it can be looked for in a text
     ambiguous: bool = False
     outstanding: int = 1
 
@@ -2027,6 +2124,8 @@ class Recorder:
                 event["args_hash"] = digest
             pending.call = True
             pending.tool = tool
+            name = params.get("name")
+            pending.called = name if _is_clean(name) else None
         elif side == "client" and method == "initialize":
             if not self._identified["client"]:
                 self._identified["client"] = True
@@ -2162,7 +2261,7 @@ class Recorder:
         if not ok:
             written = self._error_event(walk, error)
             if call and side != _PROXY:
-                written.update(self._facts(tool, error, result))
+                written.update(self._facts(pending, error, result))
             event["error"] = written
         if call and type(result) is dict:
             event["content"], more = _content_summary(result)
@@ -2192,12 +2291,14 @@ class Recorder:
             return {"code": _error_code(error.get("code")), "message": message}
         return {"code": None, "message": _marker(error)}
 
-    def _facts(self, tool: str | None, error: object, result: object) -> dict[str, object]:
-        """The facts about the text of a failed call of `tool`; none when they cannot be had, so
-        that a fault here costs neither the event nor the pairing."""
-        called = None if tool is None else self._tools.get(tool)
+    def _facts(self, pending: _Pending, error: object, result: object) -> dict[str, object]:
+        """The facts about the text of the answer to a failed call; none when they cannot be had,
+        so that a fault here costs neither the event nor the pairing."""
+        listed = None if pending.tool is None else self._tools.get(pending.tool)
         try:
-            return _text_facts(error, result, self._tool_names, self._tools_whole, called)
+            return _text_facts(
+                error, result, self._tool_names, self._tools_whole, pending.called, listed
+            )
         except Exception:
             return {}
 

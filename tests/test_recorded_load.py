@@ -46,7 +46,7 @@ def test_the_committed_sessions_give_the_counts_the_index_holds(committed):
     assert Answer("get_tickets", 1171) in answers
     assert Answer("<unlisted>", 82) in answers
     assert errors == [
-        ErrorFact("get_ticket_by_id", 8, True, False),
+        ErrorFact("get_ticket_by_id", 8, False, False),
         ErrorFact("<unlisted>", 3, False, None),
     ]
     assert skipped == 0

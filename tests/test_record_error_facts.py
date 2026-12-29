@@ -26,6 +26,7 @@ from vetlayer.record import (
 from vetlayer.rules import r8
 
 FACTS = ("words", "names_tool", "names_param")
+KEYS = ["code", "message", *FACTS, "names_called_tool"]
 MARK = "plantedmark6620"
 ENOUGH = " ".join(["word"] * 15)
 SHOP = [
@@ -53,7 +54,7 @@ def facts(directory, *texts: str, name: str = "delete_ticket", tools=SHOP) -> tu
     if tools is not None:
         session.list_tools(tools)
     error = answered(session, name, result=text_of(*texts))["error"]
-    assert list(error) == ["code", "message", *FACTS]
+    assert list(error) == KEYS
     return tuple(error[key] for key in FACTS)
 
 
@@ -102,9 +103,9 @@ def test_no_character_of_an_error_text_is_written(tmp_path, kind, place):
     assert not written
     (event,) = [event for event in session.of_kind("response") if event.get("tool")]
     error = event["error"]
-    assert list(error) == ["code", "message", *FACTS]
+    assert list(error) == KEYS
     assert type(error["words"]) in (int, type(None))
-    assert all(type(error[key]) in (bool, type(None)) for key in FACTS[1:])
+    assert all(type(error[key]) in (bool, type(None)) for key in KEYS[3:])
     assert session.last()["dropped"] == 0
 
 
@@ -226,7 +227,8 @@ def test_no_fact_tries_more_names_than_the_bound_over_all_blocks(tmp_path, monke
     members, _ = HOSTILE_ANSWERS[answer]
     error, tries = tries_per_fact(tmp_path, monkeypatch, tools, HOSTILE_NAMES[0], members)
     assert error["names_tool"] is None and error["names_param"] is None
-    assert len(tries) == 2 and max(tries) <= record.MAX_LOOKUPS
+    assert error["names_called_tool"] is False
+    assert len(tries) == 3 and max(tries) <= record.MAX_LOOKUPS
 
 
 SHOP_WORDS = {
@@ -275,11 +277,10 @@ def test_a_long_list_of_names_that_share_words_stays_within_the_bound(tmp_path, 
 
 
 def test_a_name_found_before_the_lookups_run_out_stands(tmp_path):
-    tools = [tool("!" * size + "?") for size in range(1, MAX_NAME)]
-    first = tools[0]["name"]
+    tools = [tool("get_bike"), *(tool("!" * size + "?") for size in range(1, MAX_NAME))]
     rest = "!" * (MAX_ERROR_TEXT - 2)
-    assert facts(tmp_path / "a", "!?" + rest, tools=tools, name=first)[1] is True
-    assert facts(tmp_path / "b", rest + "!?", tools=tools, name=first)[1] is None
+    assert facts(tmp_path / "a", "!?" + rest, tools=tools, name="get_bike")[1] is True
+    assert facts(tmp_path / "b", rest + "!?", tools=tools, name="get_bike")[1] is None
 
 
 def test_a_text_is_not_folded_or_normalized(tmp_path, monkeypatch):
@@ -289,7 +290,7 @@ def test_a_text_is_not_folded_or_normalized(tmp_path, monkeypatch):
     monkeypatch.setattr(record, "fold", None)
     monkeypatch.setattr(record, "unicodedata", None)
     session.server(
-        {"jsonrpc": "2.0", "id": request, "error": {"code": 1, "message": "delete_ticket"}}
+        {"jsonrpc": "2.0", "id": request, "error": {"code": 1, "message": "get_tickets"}}
     )
     assert session.last()["error"]["names_tool"] is True
 
@@ -308,16 +309,16 @@ def test_a_name_that_the_part_read_cuts_is_not_a_name(tmp_path):
     read is not known to be there."""
     lead = "w " * (MAX_ERROR_TEXT // 2 - 5)
     assert len(lead) == MAX_ERROR_TEXT - len("get_ticket")
-    tools = [tool("get_ticket", ["w_"]), tool("get_tickets", [])]
-    assert facts(tmp_path / "a", lead + "get_tickets", tools=tools, name="get_ticket")[1:] == (
+    tools = [tool("rent_bike", ["w_"]), tool("get_ticket", []), tool("get_tickets", [])]
+    assert facts(tmp_path / "a", lead + "get_tickets", tools=tools, name="rent_bike")[1:] == (
         None,
         None,
     )
-    assert facts(tmp_path / "b", lead + "get_ticket", tools=tools, name="get_ticket")[1:] == (
+    assert facts(tmp_path / "b", lead + "get_ticket", tools=tools, name="rent_bike")[1:] == (
         True,
         False,
     )
-    assert facts(tmp_path / "c", lead + "get_ticket more", tools=tools, name="get_ticket")[1:] == (
+    assert facts(tmp_path / "c", lead + "get_ticket more", tools=tools, name="rent_bike")[1:] == (
         True,
         None,
     )
@@ -387,7 +388,7 @@ def test_an_event_that_is_shrunk_has_no_facts(tmp_path):
     structured = {f"k{number}": "\u00e9" * 250 for number in range(100)}
     event = answered(session, result=text_of("delete_ticket", structuredContent=structured))
     assert event["error"] == TOO_LARGE and event["result"] == TOO_LARGE
-    assert not set(FACTS) & set(event)
+    assert not set(KEYS[2:]) & set(event)
 
 
 # Where they are not written
@@ -425,7 +426,7 @@ def test_only_a_paired_answer_to_a_call_that_failed_has_facts(tmp_path):
         event = answered(session, result=text_of("delete_ticket") | {"isError": flag})
         assert event["ok"] is True and "error" not in event
     lookalike = answered_unpaired(session, text_of("delete_ticket") | {"is_error": True})
-    assert not set(FACTS) & set(json.dumps(lookalike).split('"'))
+    assert not set(KEYS[2:]) & set(json.dumps(lookalike).split('"'))
 
 
 def answered_unpaired(session: Session, result: dict) -> dict:
@@ -444,6 +445,7 @@ def test_the_door_of_the_message_is_as_it_was(tmp_path):
         "words": 4,
         "names_tool": False,
         "names_param": True,
+        "names_called_tool": False,
     }
     long = {"code": 1, "message": "word " * 60}
     assert answered(session, error=long)["error"] == {
@@ -452,6 +454,7 @@ def test_the_door_of_the_message_is_as_it_was(tmp_path):
         "words": 60,
         "names_tool": False,
         "names_param": False,
+        "names_called_tool": False,
     }
 
 
@@ -468,9 +471,11 @@ def test_the_door_of_the_message_is_as_it_was(tmp_path):
         ("Call get_tickets.", (2, True, False)),
         ("Call `get_tickets`, then retry", (4, True, False)),
         ("get_tickets", (1, True, False)),
-        ("(delete_ticket)", (1, True, False)),
+        ("(delete_ticket)", (1, False, False)),
+        ("(get_tickets)", (1, True, False)),
         ("ticket_id must be a number", (5, False, True)),
-        ("delete_ticket: ticket_id=9 is unknown", (4, True, True)),
+        ("delete_ticket: ticket_id=9 is unknown", (4, False, True)),
+        ("get_tickets: ticket_id=9 is unknown", (4, True, True)),
         ("get_tickets_v2 my_get_tickets xget_tickets get_tickets2", (4, False, False)),
         ("Get_Tickets GET_TICKETS get-tickets", (3, False, False)),
         ("ticket id, ticketid", (3, False, False)),
@@ -534,7 +539,7 @@ def test_an_ordinary_word_that_is_the_name_of_a_parameter_counts(tmp_path):
 
 def test_a_word_or_a_name_never_spans_two_blocks(tmp_path):
     assert facts(tmp_path / "a", "delete_", "ticket") == (2, False, False)
-    assert facts(tmp_path / "b", "delete_ticket", "s") == (2, True, False)
+    assert facts(tmp_path / "b", "get_tickets", "s") == (2, True, False)
 
 
 def test_only_the_text_of_text_blocks_is_read(tmp_path):
@@ -576,7 +581,7 @@ def test_content_that_is_not_a_list_of_blocks_has_no_fact_known(tmp_path, conten
     session = Session(tmp_path)
     session.list_tools(SHOP)
     written = answered(session, result={"isError": True, "content": content})["error"]
-    assert [written[key] for key in FACTS] == [None, None, None]
+    assert [written[key] for key in KEYS[2:]] == [None] * 4
 
 
 def test_an_item_past_the_blocks_read_is_not_looked_at_and_the_text_counts_as_cut(tmp_path):
@@ -609,7 +614,8 @@ def test_a_text_block_whose_text_is_not_text_has_no_fact_known_unless_it_is_none
     session.list_tools(SHOP)
     blocks = [{"type": "text", "text": "not found"}, {"type": "text", "text": text}]
     written = answered(session, result={"isError": True, "content": blocks})["error"]
-    assert [written[key] for key in FACTS] == ([2, False, False] if known else [None] * 3)
+    expected = [2, False, False, False] if known else [None] * 4
+    assert [written[key] for key in KEYS[2:]] == expected
     blocks[1] = {"type": "text"}
     written = answered(session, result={"isError": True, "content": blocks})["error"]
     assert [written[key] for key in FACTS] == [2, False, False]
@@ -620,7 +626,7 @@ def test_an_error_that_is_not_an_object_has_no_fact_known(tmp_path, error):
     session = Session(tmp_path)
     session.list_tools(SHOP)
     written = answered(session, error=error)["error"]
-    assert [written[key] for key in FACTS] == [None, None, None]
+    assert [written[key] for key in KEYS[2:]] == [None] * 4
 
 
 @pytest.mark.parametrize(
@@ -631,7 +637,8 @@ def test_a_message_that_is_not_text_has_no_fact_known_unless_it_is_none(tmp_path
     session = Session(tmp_path)
     session.list_tools(SHOP)
     written = answered(session, error={"code": 1, "message": message})["error"]
-    assert [written[key] for key in FACTS] == ([0, False, False] if known else [None] * 3)
+    expected = [0, False, False, False] if known else [None] * 4
+    assert [written[key] for key in KEYS[2:]] == expected
     written = answered(session, error={"code": 1})["error"]
     assert [written[key] for key in FACTS] == [0, False, False]
 

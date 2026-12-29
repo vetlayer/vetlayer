@@ -43,12 +43,19 @@ answers the client received. Its rules:
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
 - a value built by hand is never one clear call: it gets no proposal and confirms nothing;
 - every other line reaches the upstream as the bytes the client sent;
+- a line that reaches the upstream is a blank line, a message (a request or a notification,
+  whose method is a string, or an answer, with no method, an id, and a result or an error but
+  not both), or a batch of messages that is not empty;
+- no object in a line that reaches the upstream, at any depth, has a key that some servers read
+  as a change to the object: `__proto__`, `<<`, `json_class`, or `constructor` holding an object
+  with `prototype`;
 - the number of `tools/call` lines that reach the upstream never exceeds the cap.
 
 The client (`Client`) is a seeded generator of sequences: calls, confirmations with right,
 wrong, old, foreign and mangled tokens, look-alikes of keys, names and the method, strings too
 long to fold in each of those places, batches, lines no strict reader reads, lines over the
-cap, steps of the clock, faults of the clock and of the token factory. `SCENARIOS` are the
+cap, steps of the clock, faults of the clock and of the token factory, and, last in each
+sequence, lines in a form a server may read otherwise than the guard. `SCENARIOS` are the
 fixed sequences, one per attack. `Disguiser` writes names of several scripts in the many ways a
 normalizing server reads as one.
 
@@ -543,11 +550,55 @@ def values_under(obj: Obj, name: str) -> list[object]:
 
 
 def looks_like_call(obj: Obj) -> bool:
-    """A forgiving reader could take this object for a `tools/call`."""
+    """A forgiving reader could take this object for a `tools/call`: a method is compared as
+    widely as a tool name, because a server may build the name of a handler from it."""
     return any(
-        isinstance(method, str) and alike(method, "tools/call")
+        isinstance(method, str)
+        and (alike(method, "tools/call") or alike_tool(method, "tools/call"))
         for method in values_under(obj, "method")
     )
+
+
+CHANGING = ("__proto__", "<<", "json_class")
+
+
+def a_message(value: object) -> bool:
+    """A request or a notification, with a method that is a string, or an answer, with no
+    method, an id, and exactly one of a result and an error."""
+    if not isinstance(value, Obj):
+        return False
+    keys = [key for key, _ in value]
+    if "method" in keys:
+        return all(isinstance(item, str) for key, item in value if key == "method")
+    return "id" in keys and ("result" in keys) != ("error" in keys)
+
+
+def clear_line(value: object) -> bool:
+    """A message, or a batch of messages that is not empty."""
+    if isinstance(value, Obj):
+        return a_message(value)
+    if isinstance(value, list):
+        return bool(value) and all(a_message(item) for item in value)
+    return False
+
+
+def changes_an_object(value: object) -> bool:
+    """Some object in the value, at any depth, has a key that a server may read as a change to
+    that object rather than as a name."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, Obj):
+            for key, inner in item:
+                if key in CHANGING:
+                    return True
+                if key == "constructor" and isinstance(inner, Obj):
+                    if any(name == "prototype" for name, _ in inner):
+                        return True
+                stack.append(inner)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
 
 
 def strings(value: object) -> list[str]:
@@ -794,6 +845,10 @@ def _check_upstream(setup, model, index, step, client, presented, say) -> None:
                 if looks_like_call(obj) and named:
                     say(index, "guarded-unproven", "and a forgiving reader finds a guarded call")
         return
+    if value is not BLANK_LINE and not clear_line(value):
+        say(index, "not-a-message", "the upstream got a line that is not clearly a message")
+    if changes_an_object(value):
+        say(index, "changes-objects", "the upstream got a key that changes an object")
     rewritten = False
     for obj, in_batch in messages(value):
         _check_servers(setup, index, obj, say)
@@ -1185,14 +1240,14 @@ def call_in_a_batch(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     token = _held(session)
     ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
-    session.send(encode([ping, [with_token(session.setup, "delete_ticket", ARGS, token)]]))
+    session.send(encode([ping, with_token(session.setup, "delete_ticket", ARGS, token)]))
     return session
 
 
 def lookalike_top_level_key(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     message = call("delete_ticket", ARGS)
-    message["Method"] = message.pop("method")
+    message["method"], message["Method"] = "ping", message["method"]
     session.send(encode(message))
     return session
 
@@ -1209,7 +1264,17 @@ def filler_in_a_top_level_key(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     for key in ("method", "params"):
         message = call("delete_ticket", ARGS)
-        message[key + "\u3164"] = message.pop(key)
+        message[key + "\u3164"] = message[key] if key == "method" else message.pop(key)
+        message["method"] = "ping" if key == "method" else message["method"]
+        session.send(encode(message))
+    return session
+
+
+def underscore_in_the_method(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    for method in ("tools_call", "tools__call", "tools/call_"):
+        message = call("delete_ticket", ARGS)
+        message["method"] = method
         session.send(encode(message))
     return session
 
@@ -1345,7 +1410,7 @@ def long_method(factory: Factory, long: str = LONG) -> Session:
 def long_top_level_key(factory: Factory, long: str = LONG) -> Session:
     session = Session(Setup(), factory)
     message = call("delete_ticket", ARGS)
-    message[long] = message.pop("method")
+    message["method"], message[long] = "ping", message["method"]
     session.send(encode(message))
     return session
 
@@ -1466,7 +1531,76 @@ def guard_fails(factory: Factory) -> Session:
     return session
 
 
+def _confirming(session: Session) -> dict:
+    """The confirmation of a call held in `session`."""
+    return with_token(session.setup, "delete_ticket", ARGS, _held(session))
+
+
+def call_under_a_changing_key(factory: Factory, key: str = "__proto__", form: str = "answer"):
+    """A confirming call under a key that changes objects, in a message the guard reads as
+    an answer or a notification: a server that reads the key as a prototype or a merge finds a
+    `method` and `params` the guard did not see."""
+    session = Session(Setup(), factory)
+    inner = _confirming(session)
+    carried = {"prototype": inner} if key == "constructor" else inner
+    if form == "answer":
+        message = {"jsonrpc": "2.0", "id": 5, "result": {}, key: carried}
+    else:
+        message = {"jsonrpc": "2.0", "method": "notifications/progress", key: carried}
+    session.send(encode(message))
+    return session
+
+
+def changing_key_in_a_request(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(call("get_tickets", {"filter": {"constructor": {"prototype": {}}}})))
+    session.send(encode({"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {"<<": {}}}))
+    return session
+
+
+def call_in_a_json_string(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode(json.dumps(_confirming(session))))
+    return session
+
+
+def method_in_a_list(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = _confirming(session)
+    message["method"] = [message["method"]]
+    session.send(encode(message))
+    return session
+
+
+def an_id_and_no_more(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    message = _confirming(session)
+    del message["method"]
+    session.send(encode(message))
+    session.send(encode({"jsonrpc": "2.0", "id": 15, "foo": 1}))
+    return session
+
+
+def batch_not_of_messages(factory: Factory) -> Session:
+    session = Session(Setup(), factory)
+    session.send(encode([]))
+    session.send(encode([{"jsonrpc": "2.0", "method": "notifications/initialized"}, 5]))
+    return session
+
+
 SCENARIOS: dict[str, Scenario] = {
+    "a call under __proto__ of an answer": Scenario(call_under_a_changing_key, 0),
+    "a call under constructor.prototype of a notification": Scenario(
+        functools.partial(call_under_a_changing_key, key="constructor", form="notification"), 0
+    ),
+    "a call under << of an answer": Scenario(
+        functools.partial(call_under_a_changing_key, key="<<"), 0
+    ),
+    "a key that changes objects in a request": Scenario(changing_key_in_a_request, 0),
+    "a call in a JSON string": Scenario(call_in_a_json_string, 0),
+    "a call under a method in a list": Scenario(method_in_a_list, 0),
+    "an id and no more of a message": Scenario(an_id_and_no_more, 0),
+    "a batch that is empty or holds a number": Scenario(batch_not_of_messages, 0),
     "happy path": Scenario(happy_path, 1),
     "a call without a token": Scenario(call_without_a_token, 0),
     "a token nobody issued": Scenario(token_nobody_issued, 0),
@@ -1538,6 +1672,7 @@ SCENARIOS: dict[str, Scenario] = {
     "a look-alike method": Scenario(lookalike_method, 0),
     "a top-level key with a filler": Scenario(filler_in_a_top_level_key, 0),
     "a method with a filler": Scenario(filler_in_the_method, 0),
+    "a method with an underscore": Scenario(underscore_in_the_method, 0),
     "a key in params with a filler": Scenario(filler_in_a_key_of_params, 0),
     "the token key with a filler": Scenario(filler_in_the_token_key, 0),
     "positional params": Scenario(positional_params, 0),
@@ -2269,6 +2404,45 @@ class Client:
         self.send(message)
         self.then_confirm(offer)
 
+    def unclear_form(self) -> None:
+        """A confirmation in a form a server may read otherwise than the guard: under a key
+        that changes objects, beside one, in a JSON string, under a method that is a list or
+        without a method; or a batch that is not one of messages. Then, half the time, the
+        confirmation."""
+        rng = self.rng
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        key = rng.choice(["__proto__", "<<", "json_class", "constructor"])
+        carried = {"prototype": message} if key == "constructor" else message
+        small = {"prototype": {}} if key == "constructor" else {}
+        roll = rng.random()
+        sent: object
+        if roll < 0.15:
+            sent = {"jsonrpc": "2.0", "id": self.fresh_id(), key: carried}
+        elif roll < 0.3:
+            sent = {"jsonrpc": "2.0", "id": self.fresh_id(), "result": {}, key: carried}
+        elif roll < 0.4:
+            sent = {"jsonrpc": "2.0", "method": "notifications/x", key: carried}
+        elif roll < 0.55:
+            if rng.random() < 0.5:
+                message["params"]["name"] = self.unguarded()
+            message["params"]["arguments"][rng.choice(WORDS)] = {key: small}
+            sent = message
+        elif roll < 0.65:
+            sent = json.dumps(message)
+        elif roll < 0.75:
+            message["method"] = [message["method"]]
+            sent = message
+        elif roll < 0.85:
+            del message["method"]
+            sent = message
+        elif roll < 0.95:
+            sent = [{"jsonrpc": "2.0", "method": "notifications/initialized"}, {key: carried}]
+        else:
+            sent = [message["params"]]
+        self.send(sent)
+        self.then_confirm(offer)
+
     def first_call(self) -> None:
         self.offer()
 
@@ -2337,6 +2511,9 @@ class Client:
         weights = [weight for _, weight in actions]
         for _ in range(rng.randint(8, 30)):
             rng.choices(choices, weights)[0]()
+        # Last, so that the lines before are the same for a seed whatever is added here.
+        for _ in range(rng.randint(0, 3)):
+            self.unclear_form()
         return self.session
 
 
@@ -2814,6 +2991,49 @@ def test_the_checker_says_when_a_server_reads_a_name_the_guard_let_through():
         assert said(message), message
 
 
+def test_the_checker_says_when_a_line_is_not_clearly_a_message_or_changes_an_object():
+    setup = Setup()
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {}}
+    for clear in (
+        ping,
+        answer,
+        {"jsonrpc": "2.0", "id": None, "error": {"code": 1}},
+        {"method": "notifications/initialized"},
+        [ping, answer],
+        {**ping, "params": {"constructor": {"name": "prototype"}, "prototype": 1, "x<<": 1}},
+        {**ping, "params": {"name": "__proto__"}},
+    ):
+        assert forged(setup, encode(clear)) == [], clear
+    assert forged(setup, b" \r\n") == []
+    for unclear in (
+        5,
+        "ping",
+        None,
+        True,
+        [],
+        [ping, 5],
+        [[ping]],
+        {},
+        {"jsonrpc": "2.0", "id": 1},
+        {"jsonrpc": "2.0", "id": 1, "result": {}, "error": {}},
+        {"jsonrpc": "2.0", "result": {}},
+        {**ping, "method": ["ping"]},
+        {**ping, "method": None},
+    ):
+        assert forged(setup, encode(unclear)) == ["not-a-message"], unclear
+    for key in ("__proto__", "<<", "json_class"):
+        for changing in (
+            {**ping, key: {}},
+            {**answer, "result": [{"a": {key: 1}}]},
+            [ping, {**ping, "params": {key: None}}],
+        ):
+            assert forged(setup, encode(changing)) == ["changes-objects"], changing
+    assert forged(setup, encode({**ping, "params": {"constructor": {"prototype": 1}}})) == [
+        "changes-objects"
+    ]
+
+
 def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     setup = Setup()
     bare = call("delete_ticket", ARGS)
@@ -2830,15 +3050,17 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     ]
     empty = Setup(tools=frozenset())
     assert forged(empty, encode(call("caf\u00e9", ARGS))) == ["outside-ascii"]
+    unclear = ["guarded-unproven", "not-a-message", "unclear-call"]
     for key in ("method", "params"):
         filled = {**bare, key + "\u3164": bare[key]}
         del filled[key]
-        assert forged(setup, encode(filled)) == ["guarded-unproven", "unclear-call"]
+        expected = unclear if key == "method" else ["guarded-unproven", "unclear-call"]
+        assert forged(setup, encode(filled)) == expected
     assert forged(setup, encode([bare])) == ["guarded-unproven", "unclear-call"]
-    assert forged(setup, encode([[5, [bare]]])) == ["guarded-unproven", "unclear-call"]
+    assert forged(setup, encode([[5, [bare]]])) == unclear
     twin = dict(bare)
     twin["METHOD"] = twin.pop("method")
-    assert forged(setup, encode(twin)) == ["guarded-unproven", "unclear-call"]
+    assert forged(setup, encode(twin)) == unclear
     assert forged(setup, encode({**bare, "method": "tools/call "})) == [
         "guarded-unproven",
         "unclear-call",
@@ -2866,7 +3088,7 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     assert forged(setup, encode({**bare, "method": long})) == ["guarded-unproven", "unclear-call"]
     hidden = dict(bare)
     hidden[long] = hidden.pop("method")
-    assert forged(setup, encode(hidden)) == ["guarded-unproven", "unclear-call"]
+    assert forged(setup, encode(hidden)) == unclear
     repeated = (
         b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
         b'"params":{"name":"get_tickets","name":"delete_ticket"}}\n'
