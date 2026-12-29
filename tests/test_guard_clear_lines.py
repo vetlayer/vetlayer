@@ -153,7 +153,6 @@ def test_an_object_that_is_not_clearly_a_message_is_dropped(what):
 MESSAGES = {
     "a request": PING,
     "a notification": {"jsonrpc": "2.0", "method": "notifications/initialized"},
-    "a notification with nothing else": {"method": "notifications/initialized"},
     "a request with an empty method": {"jsonrpc": "2.0", "id": 1, "method": ""},
     "a result": {"jsonrpc": "2.0", "id": 3, "result": {}},
     "an error": {"jsonrpc": "2.0", "id": 3, "error": {"code": -1, "message": "no"}},

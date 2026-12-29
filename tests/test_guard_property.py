@@ -584,6 +584,18 @@ def extra_keys(value: object) -> bool:
     return False
 
 
+def another_version(value: object) -> bool:
+    """A message, alone or at the top of a batch, has no `jsonrpc` that is exactly the string
+    "2.0": none, or another value."""
+    tops = [value] if isinstance(value, Obj) else value if isinstance(value, list) else []
+    for item in tops:
+        if isinstance(item, Obj):
+            versions = [found for key, found in item if key == "jsonrpc"]
+            if not (len(versions) == 1 and type(versions[0]) is str and versions[0] == "2.0"):
+                return True
+    return False
+
+
 def a_message(value: object) -> bool:
     """A request or a notification, with a method that is a string, or an answer, with no
     method, an id, and exactly one of a result and an error."""
@@ -873,6 +885,8 @@ def _check_upstream(setup, model, index, step, client, presented, say) -> None:
         say(index, "changes-objects", "the upstream got a key that changes an object")
     if extra_keys(value):
         say(index, "extra-key", "the upstream got a message with a key beside the six")
+    if clear_line(value) and another_version(value):
+        say(index, "jsonrpc-version", 'the upstream got a message without "jsonrpc": "2.0"')
     rewritten = False
     for obj, in_batch in messages(value):
         _check_servers(setup, index, obj, say)
@@ -1631,6 +1645,23 @@ def key_beside_the_message(factory: Factory) -> Session:
     return session
 
 
+def another_jsonrpc_version(factory: Factory) -> Session:
+    """A message whose `jsonrpc` is not exactly "2.0": a confirmation with "1.0", an unguarded
+    call without one, a ping with the number 2, a notification with null, an answer with "2.0 "
+    and a batch with an element of "2"."""
+    session = Session(Setup(), factory)
+    session.send(encode({**_confirming(session), "jsonrpc": "1.0"}))
+    unguarded = call("get_tickets", ARGS)
+    del unguarded["jsonrpc"]
+    session.send(encode(unguarded))
+    session.send(encode({"jsonrpc": 2, "id": 5, "method": "ping"}))
+    session.send(encode({"jsonrpc": None, "method": "notifications/initialized"}))
+    session.send(encode({"jsonrpc": "2.0 ", "id": 4, "result": {}}))
+    ping = {"jsonrpc": "2.0", "id": 6, "method": "ping"}
+    session.send(encode([ping, {**ping, "id": 7, "jsonrpc": "2"}]))
+    return session
+
+
 def batch_not_of_messages(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     session.send(encode([]))
@@ -1652,6 +1683,7 @@ SCENARIOS: dict[str, Scenario] = {
     "an id and no more of a message": Scenario(an_id_and_no_more, 0),
     "a batch that is empty or holds a number": Scenario(batch_not_of_messages, 0),
     "a key beside the message": Scenario(key_beside_the_message, 0),
+    "another jsonrpc version": Scenario(another_jsonrpc_version, 0),
     "happy path": Scenario(happy_path, 1),
     "a call without a token": Scenario(call_without_a_token, 0),
     "a token nobody issued": Scenario(token_nobody_issued, 0),
@@ -2525,6 +2557,38 @@ class Client:
         self.send(sent)
         self.then_confirm(offer)
 
+    def jsonrpc_version(self) -> None:
+        """A message whose `jsonrpc` is not exactly "2.0": a confirmation, an unguarded call, a
+        ping, a notification, an answer, or a batch that holds one of them. Then, half the time,
+        the confirmation."""
+        rng = self.rng
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        value = rng.choice([MISSING, None, 2, 2.0, "1.0", "2", "2.0 ", "", [], {"$id": "1"}])
+        roll = rng.random()
+        sent: object
+        if roll < 0.3:
+            sent = message
+        elif roll < 0.45:
+            message["params"]["name"] = self.unguarded()
+            sent = message
+        elif roll < 0.6:
+            sent = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
+        elif roll < 0.7:
+            sent = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        elif roll < 0.8:
+            sent = {"jsonrpc": "2.0", "id": self.fresh_id(), "result": {}}
+        else:
+            ping = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
+            sent = [ping, {**ping, "id": self.fresh_id()}]
+        target = sent[-1] if isinstance(sent, list) else sent
+        if value is MISSING:
+            del target["jsonrpc"]
+        else:
+            target["jsonrpc"] = value
+        self.send(sent)
+        self.then_confirm(offer)
+
     def first_call(self) -> None:
         self.offer()
 
@@ -2598,6 +2662,8 @@ class Client:
             self.unclear_form()
         for _ in range(rng.randint(0, 2)):
             self.extra_key()
+        for _ in range(rng.randint(0, 2)):
+            self.jsonrpc_version()
         return self.session
 
 
@@ -3083,7 +3149,7 @@ def test_the_checker_says_when_a_line_is_not_clearly_a_message_or_changes_an_obj
         ping,
         answer,
         {"jsonrpc": "2.0", "id": None, "error": {"code": 1}},
-        {"method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
         [ping, answer],
         {**ping, "params": {"constructor": {"name": "prototype"}, "prototype": 1, "x<<": 1}},
         {**ping, "params": {"name": "__proto__"}},
@@ -3140,10 +3206,26 @@ def test_the_checker_says_when_a_message_has_a_key_at_its_top_not_of_its_kind():
         {**ping, "x": 1},
         {**ping, "$ref": "#"},
         {"jsonrpc": "2.0", "id": 1, "result": {}, "Result": 1},
-        {"method": "notifications/initialized", "_meta": {}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "_meta": {}},
         [ping, {**ping, "x": 1}],
     ):
         assert forged(setup, encode(extra)) == ["extra-key"], extra
+
+
+def test_the_checker_says_when_a_message_has_no_jsonrpc_2_0():
+    """Only of a line that is clearly a message, or a batch of them: of any other line the
+    checker says that already."""
+    setup = Setup()
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {}}
+    for clear in (ping, answer, [ping, answer], {**ping, "params": {"jsonrpc": "1.0"}}):
+        assert "jsonrpc-version" not in forged(setup, encode(clear)), clear
+    assert forged(setup, encode({"id": 1})) == ["not-a-message"]
+    for value in (None, 2, 2.0, "1.0", "2", "2.0 ", "", [], {"$id": "1"}):
+        for message in ({**ping, "jsonrpc": value}, [ping, {**answer, "jsonrpc": value}]):
+            assert forged(setup, encode(message)) == ["jsonrpc-version"], message
+    for message in ({"method": "notifications/initialized"}, {"id": 1, "result": {}}):
+        assert forged(setup, encode(message)) == ["jsonrpc-version"], message
 
 
 def test_the_checker_sees_a_guarded_call_however_it_is_dressed():

@@ -255,6 +255,11 @@ def extra_key(shop) -> None:
     shop.send(rpc("ping") | {"x": 1})
 
 
+def jsonrpc_version(shop) -> None:
+    known(shop)
+    shop.send(rpc("ping") | {"jsonrpc": "1.0"})
+
+
 CAUSES = {
     "expired": (expired, {}, True),
     "used": (used, {}, True),
@@ -266,13 +271,14 @@ CAUSES = {
     "not_a_message": (message, {}, False),
     "unsafe_key": (keys, {}, True),
     "extra_key": (extra_key, {}, True),
+    "jsonrpc_version": (jsonrpc_version, {}, True),
     "cap": (cap, {"config": {"max_calls": 1}}, True),
     "token_param_taken": (token_param_taken, {}, True),
 }
 
 
 def test_every_cause_of_the_guard_has_a_row():
-    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:13])
+    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:14])
 
 
 @pytest.mark.parametrize("cause", CAUSES)
@@ -330,6 +336,38 @@ def test_a_call_that_is_an_answer_too_does_not_run_with_a_good_confirmation(tmp_
     assert [word for word, _ in said].count("held") == 1
     assert "confirmed" not in [word for word, _ in said]
     assert said[-1] == ("refused", "extra_key")
+
+
+VERSIONS = {
+    "a call with jsonrpc 1.0": (call(name="get_tickets") | {"jsonrpc": "1.0"}, 200),
+    "a ping with the number 2": (rpc("ping") | {"jsonrpc": 2}, 200),
+    "a notification without jsonrpc": ({"method": "notifications/initialized"}, 400),
+    "an answer with jsonrpc null": ({"jsonrpc": None, "id": "srv-1", "result": {}}, 400),
+    "a batch with an element of 2.0 as a number": (
+        [rpc("ping"), rpc("ping", number=2) | {"jsonrpc": 2.0}],
+        400,
+    ),
+}
+
+
+@pytest.mark.parametrize("what", VERSIONS)
+def test_a_line_refused_for_its_jsonrpc_is_recorded_as_another_event_with_its_cause(tmp_path, what):
+    """A request is answered by the proxy; a notification, an answer or a batch is not, and
+    gets a 400. No message without "2.0" is plain to the recorder, so its event is `other`."""
+    data, status = VERSIONS[what]
+    with rig(tmp_path) as shop:
+        known(shop)
+        assert shop.send(data).status == status
+        assert shop.shop.ran == shop.shop.others == []
+    events = sorted(written(tmp_path), key=lambda event: event["t"])
+    refused = [i for i, event in enumerate(events) if event.get("guard") == "refused"]
+    expected = "request" if what.startswith("a batch") else "other"
+    assert [(events[i]["kind"], events[i]["cause"]) for i in refused] == [
+        (expected, "jsonrpc_version")
+    ]
+    after = events[refused[0] + 1 :]
+    answered = bool(after) and after[0]["kind"] == "response" and after[0].get("from") == "proxy"
+    assert answered == (status == 200)
 
 
 def test_a_fault_of_the_guard_is_recorded_as_internal(tmp_path, monkeypatch):

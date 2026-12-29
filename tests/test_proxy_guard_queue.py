@@ -106,6 +106,11 @@ def sized(request_id: int, size: int) -> bytes:
     return data
 
 
+def client_answer(request_id: int) -> bytes:
+    """An answer of the client, as the guard passes it on."""
+    return b'{"jsonrpc":"2.0","id":%d,"result":{}}' % request_id
+
+
 def over(relay, line: object, answer: bytes | None = None, verdict=(None, None)) -> None:
     """Hand a decided line over, with the proxy's answer to it if there is one."""
     relay.verdict = verdict
@@ -544,7 +549,7 @@ UPSTREAM_CLOSED = ("note", "upstream_stdin_closed")
 def test_the_lines_after_a_failed_write_to_the_server_are_told_as_lost_after_the_note(
     relay, no_server
 ):
-    lines = [b'{"id":1,"result":{}}', b'{"id":2,"result":{}}', b"", b'{"id":3,"result":{}}']
+    lines = [client_answer(1), client_answer(2), b"", client_answer(3)]
     relay._record("server", b'{"id":9}\n')
     relay._seen(b"\n".join(lines) + b"\n")
     assert relay._client_lines(no_server, lines, b"\n", 1000) is False
@@ -562,7 +567,7 @@ def test_the_lines_after_a_failed_write_to_the_server_are_told_as_lost_after_the
 def test_no_loss_is_told_when_nothing_but_blank_lines_follows_a_failed_write(
     relay, no_server, rest
 ):
-    lines = [b'{"id":1,"result":{}}', *rest]
+    lines = [client_answer(1), *rest]
     relay._seen(b"\n".join(lines) + b"\n")
     assert relay._client_lines(no_server, lines, b"\n", 1000) is False
     assert drain(relay) == [("message", "client", 1, {}), UPSTREAM_CLOSED, ("close", "close")]
