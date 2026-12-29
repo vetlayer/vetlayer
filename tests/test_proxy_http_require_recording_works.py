@@ -677,7 +677,8 @@ def test_a_layer_without_the_option_makes_no_promise(tmp_path, monkeypatch):
 
 def test_the_limits_of_the_wait():
     limits = http_trail.TrailLimits()
-    assert limits.confirm == 5.0 and limits.waiting == 50 < http.Limits().posts
+    assert limits.confirm == 5.0
+    assert limits.waiting_each == 50 and 2 * limits.waiting == http.Limits().posts
     assert http.Limits().quiet == limits.quiet
 
 
@@ -692,9 +693,10 @@ def test_what_the_wait_does_not_promise_is_written_down():
         "client are refused.",
         "The limit of that is a call that is in the file already when it is refused",
         "Other requests do not wait for the disk.",
-        f"Up to {limits.waiting} calls (`TrailLimits.waiting`) wait at once, and each of them "
-        f"holds one of the {http.Limits().posts} places for POSTs meanwhile. One more is refused "
-        "at once.",
+        f"Up to {limits.waiting} calls (`TrailLimits.waiting`) wait at once, "
+        f"{limits.waiting_each} of one caller (`TrailLimits.waiting_each`), and each of them holds "
+        f"one of the {http.Limits().posts} places for POSTs meanwhile. One more is refused at "
+        "once, on a disk that works too.",
         "`confirmed` in a file does not prove that the call ran.",
         "The entry of a new file in its folder is not flushed",
         "It can be lost, and the call has run then.",

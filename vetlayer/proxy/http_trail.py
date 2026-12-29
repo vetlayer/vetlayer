@@ -74,14 +74,15 @@ does not fit in an empty file either, it is lost. An answer of the server that d
 lost, and so does a batch, because a part of it can be in the file already. The answer of the layer
 itself that fills a file is lost, as one of the server is.
 
-**Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a
-plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
-whose last line is a `session_end` or that an earlier run left without one, can be removed from
-`sessions` at any time. One that is still open can be too, but what is written to it after that is
-gone with it, and the disk has its room back only when the recording ends. Nobody is told, with one
-exception: with `require_recording`, the next confirmed call of that recording finds its file gone.
-That call is refused and that recording ends, no other. The next request of its caller or session
-opens a new file, which has the word of the refused call.
+**Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a plan
+for how long to keep them, and removes old ones themselves. A recording that has ended, one whose
+last line is a `session_end` or that an earlier run left without one, can be removed from `sessions`
+at any time. One that is still open can be too, but what is written to it after that is gone with
+it, and the disk has its room back only when the recording ends. Nobody is told, with one exception:
+with `require_recording`, the next confirmed call of that recording finds that its file or the
+folder of it was removed or moved, or that another file has its name. That call is refused and that
+recording ends, no other. The next request of its caller or session opens a new file, which has the
+word of the refused call.
 
 **When recording stops.** For one of three reasons; requests are relayed as before, but for
 guarded calls with `require_recording` (see below).
@@ -113,15 +114,17 @@ confirmed call reaches the server unless its request, with the word `confirmed`,
 and that file was flushed to the disk first. A call is held, and the user asked, only when its
 request with the word `held` is in a recording; that is not flushed. The relay waits for it
 (`on_record`), for up to 5 seconds (`TrailLimits.confirm`). Other requests do not wait for the disk.
-Up to 50 calls (`TrailLimits.waiting`) wait at once, and each of them holds one of the 500 places
-for POSTs meanwhile. One more is refused at once.
+Up to 250 calls (`TrailLimits.waiting`) wait at once, 50 of one caller (`TrailLimits.waiting_each`),
+and each of them holds one of the 500 places for POSTs meanwhile. One more is refused at once, on a
+disk that works too. A caller is here whom the guard takes for one: an `Authorization` value, or
+else a session id, or else all.
 
 A call that is not recorded first is refused with the cause `not_recorded`, and the token or the
 form it came with is used up. The reason does not matter: there is no recording at all, it has
-stopped, this write or the flush fails, somebody removed the file, the queue is full, too many calls
-wait, no recording or no next file can be opened, the session has ended, the worker does not answer
-in time, something is at fault, or the proxy is ending. Three cases are stricter than without the
-option:
+stopped, this write or the flush fails, somebody removed or moved the file, the queue is full, too
+many calls wait, no recording or no next file can be opened, the session has ended, the worker does
+not answer in time, something is at fault, or the proxy is ending. Three cases are stricter than
+without the option:
 
 - A caller that has no place in a recording yet is refused, where its confirmed call is otherwise
   kept until the server accepts it. Any other request that the server accepts gives it a place.
@@ -283,7 +286,10 @@ class TrailLimits:
     bytes: int = 2 * MAX_MESSAGE  # that wait for the worker, unless nothing else does
     finish: float = 3.0  # for the worker at the end
     confirm: float = 5.0  # for the worker to record a guarded call that waits for that
-    waiting: int = 50  # such calls that wait at once: each holds a place of the relay meanwhile
+    # Such calls that wait at once. Each holds one of the relay's 500 places for POSTs meanwhile, so
+    # half of those are left for the rest.
+    waiting: int = 250
+    waiting_each: int = 50  # of these, those of one caller
     free: int = MIN_FREE  # that the disk must have
     free_again: int = FREE_AGAIN  # that it must have before recording starts again
     look: float = 5.0  # how long what the disk has is believed
@@ -662,10 +668,13 @@ class _Exchange(Unrecorded):
 
     async def on_record(self, word: str, *, accepted: bool = False) -> bool:
         trail, kept = self._trail, False
-        if trail.waits >= trail.limits.waiting:
+        who = self.caller or self._session or SHARED  # whom the guard takes for one
+        already = trail.waiters.get(who, 0)
+        if trail.waits >= trail.limits.waiting or already >= trail.limits.waiting_each:
             self.decided(_NOT_RECORDED["guard"], _NOT_RECORDED["cause"], accepted=accepted)
             return False
         trail.waits += 1
+        trail.waiters[who] = already + 1
         try:
             self.promise = _Promise()
             self._decide(word, None, accepted)
@@ -677,6 +686,9 @@ class _Exchange(Unrecorded):
             trail.failures += 1
         finally:
             trail.waits -= 1
+            trail.waiters[who] -= 1
+            if not trail.waiters[who]:
+                del trail.waiters[who]
             if not kept and self.promise is not None:
                 self.promise.take_back()
         return kept
@@ -852,6 +864,7 @@ class Trail:
         self._refused_kept = 0  # of those, calls that were kept for the server: the worker counts
         self.off = False
         self.waits = 0  # the guarded calls that wait to be recorded: the event loop counts
+        self.waiters: dict[bytes, int] = {}  # of these, those of each caller that has some
         self.ending = False  # set when the proxy is told to end: no call that waits is sent then
         self.flying: dict[bytes, _Flight] = {}  # changed by the event loop only
         self.numbers = itertools.count(UNKNOWN + 1)  # of the exchanges

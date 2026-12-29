@@ -9,6 +9,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -35,9 +36,9 @@ from http_proxy_support import LAYERS, TRAILS, ask, places, post, request, sent
 from http_trail_support import recordings
 from proxy_support import wait_until
 from recording import tool
-from test_proxy_http_guard_refusals import SENTENCES
+from test_proxy_http_guard_refusals import SENTENCES, together
 
-from vetlayer.proxy import http_trail
+from vetlayer.proxy import http, http_trail
 from vetlayer.record import Allowlist, Recorder
 
 REFUSED = SENTENCES["not_recorded"]
@@ -491,6 +492,40 @@ def test_a_removed_file_costs_only_its_own_call(tmp_path, monkeypatch, capfd, ho
     assert found.count(("confirmed", None)) == 2
 
 
+@pytest.mark.parametrize("how", ["removed", "replaced", "folder moved", "folder removed", "a link"])
+def test_a_recording_that_is_not_where_the_report_looks_records_nothing_first(tmp_path, capfd, how):
+    """Somebody moves the file or its folder away. The call is refused, and the next one opens a
+    recording where it belongs. A folder that is reached through a link is where it belongs."""
+    directory = tmp_path / "d"
+    if how == "a link":
+        (tmp_path / "real").mkdir(mode=0o700)
+        directory.symlink_to(tmp_path / "real")
+    with strict(directory) as shop:
+        token = shop.hold()
+        settled(TRAILS[-1])
+        path = the_recorder(TRAILS[-1]).path
+        if how == "removed":
+            path.unlink()
+        if how == "replaced":
+            (tmp_path / "copy").write_bytes(path.read_bytes())
+            (tmp_path / "copy").replace(path)
+        if how == "folder moved":
+            path.parent.rename(tmp_path / "old")
+        if how == "folder removed":
+            shutil.rmtree(path.parent)
+        answer = text_of_none(shop.send(with_token(call(), token)))
+        assert (REFUSED in answer) == (how != "a link")
+        assert len(shop.shop.ran) == (how == "a link")
+        again = shop.hold(call(number=2))
+        shop.send(with_token(call(number=2), again))
+        assert shop.shop.ran[-1] == call(number=2)
+        assert len(shop.shop.ran) == 1 + (how == "a link")
+    assert "recording has stopped" not in capfd.readouterr().err
+    found = words(directory)
+    assert found[-2:] == [("held", None), ("confirmed", None)]
+    assert found.count(("refused", "not_recorded")) == (how != "a link")
+
+
 # f: a caller without a place
 
 
@@ -641,9 +676,9 @@ def test_more_calls_than_may_wait_are_refused_at_once(tmp_path, monkeypatch):
             assert one == two == []
             Gated.gate.set()
         assert all(text_of(answer) != REFUSED for answer in one + two)
-        assert trail.waits == 0
+        assert trail.waits == 0 and trail.waiters == {}
         assert text_of(shop.send(call(number=6))) != REFUSED
-        assert trail.waits == 0 and trail.failures == 0
+        assert trail.waits == 0 and trail.waiters == {} and trail.failures == 0
     asked = [e for events in recordings(tmp_path) for e in events if e["kind"] == "request"]
     found = {e["id"]: (e["guard"], e.get("cause")) for e in asked if "guard" in e}
     held, refused = ("held", None), ("refused", "not_recorded")
@@ -672,7 +707,7 @@ def test_a_call_that_does_not_go_on_makes_room_for_another(tmp_path, monkeypatch
             wait_until(lambda: trail.waits == 0, WAIT, "the room")
         else:
             assert text_of(shop.send(call())) == REFUSED
-        assert trail.waits == 0
+        assert trail.waits == 0 and trail.waiters == {}
         Gated.gate.set()
 
 
@@ -680,26 +715,103 @@ def nothing_at_all():
     raise RuntimeError("zq")
 
 
-def test_reads_have_places_while_as_many_calls_wait_as_may(tmp_path, monkeypatch):
-    """One caller sends more guarded calls than there are places, on a disk that hangs: they do not
-    take the places of all others."""
+HEAD = ("/mcp", "Content-Type: application/json")
+
+
+def test_one_caller_does_not_take_the_places_of_the_others(tmp_path, monkeypatch):
+    """One caller has as many calls waiting as one may, on a disk that hangs. Its next one is
+    refused at once, and the confirmation of another caller goes through when the disk answers."""
     with contextlib.ExitStack() as stack:
-        shop = stack.enter_context(strict(tmp_path, posts=60))
+        shop = stack.enter_context(strict(tmp_path))
         trail = TRAILS[-1]
-        token = shop.hold()
+        theirs, token = shop.hold(who=OTHER), shop.hold()
         settled(trail)
         disk = Flush(monkeypatch)
         stack.callback(disk.gate.set)
-        head = ("/mcp", "Content-Type: application/json", RIDER)
-        stack.enter_context(sent(shop.port, post(*head, body=encoded(with_token(call(), token)))))
+        body = encoded(with_token(call(), token))
+        stack.enter_context(sent(shop.port, post(*HEAD, RIDER, body=body)))
         assert disk.inside.wait(WAIT)
-        for number in range(70):
+        for number in range(60):
             body = encoded(call({"ticket_id": number}, number=number + 10))
-            stack.enter_context(sent(shop.port, post(*head, body=body)))
-        wait_until(lambda: trail.waits == 50 and places()[0] == 50, WAIT, "the fifty that wait")
-        assert shop.send(rpc("ping"), who=OTHER).status == 200
+            stack.enter_context(sent(shop.port, post(*HEAD, RIDER, body=body)))
+        wait_until(lambda: trail.waits == places()[0] == 50, WAIT, "the fifty that wait")
         assert text_of(shop.send(call())) == REFUSED
-        assert trail.waits == 50 and not disk.gate.is_set()
+        with sending(shop, with_token(call(number=2), theirs), who=OTHER) as got:
+            wait_until(lambda: trail.waits == 51 or got, WAIT, "the other caller")
+            assert got == [], "the call of the other caller was refused"
+            assert sorted(trail.waiters.values()) == [1, 50]
+            disk.gate.set()
+        assert [text_of_none(answer) for answer in got if REFUSED in text_of_none(answer)] == []
+        assert call(number=2) in shop.shop.ran
+        wait_until(lambda: trail.waits == 0, WAIT, "the calls")
+        assert trail.waiters == {}
+
+
+def test_the_caller_that_is_counted_is_the_one_of_the_guard(tmp_path):
+    """The credential, also in several sessions; else the session; else all are one."""
+    session, other = "Mcp-Session-Id: s-1", "Mcp-Session-Id: s-2"
+    with strict(tmp_path, allow_anonymous=True, trail={"waiting_each": 1}) as shop:
+        trail = TRAILS[-1]
+        for who, heads in ((RIDER, (session,)), (RIDER, (other,)), (None, (session,))):
+            shop.send(rpc("ping"), *heads, who=who)
+        shop.send(rpc("ping"), who=None)
+        hold_up_the_worker(shop)
+        with contextlib.ExitStack() as stack:
+            stack.callback(Gated.gate.set)
+            for count, (who, heads) in enumerate(
+                ((RIDER, (session,)), (None, (session,)), (None, (other,)), (None, ()))
+            ):
+                stack.enter_context(sending(shop, call(), *heads, who=who))
+                wait_until(lambda n=count: trail.waits == n + 1, WAIT, "the call")
+                stack.callback(Gated.gate.set)
+            for who, heads in ((RIDER, (other,)), (RIDER, ()), (None, (session,)), (None, ())):
+                assert text_of(shop.send(call(), *heads, who=who)) == REFUSED
+            assert list(trail.waiters.values()) == [1] * 4
+        assert trail.waits == 0 and trail.waiters == {}
+
+
+def test_half_of_the_places_are_left_for_reads(tmp_path):
+    """As many calls wait as may in all, of several callers. One more is refused, whoever sends it,
+    and a read is answered."""
+    http.raise_the_file_limit()
+    with strict(tmp_path) as shop, contextlib.ExitStack() as stack:
+        trail = TRAILS[-1]
+        hold_up_the_worker(shop)
+        stack.callback(Gated.gate.set)
+        for number in range(250):
+            who = f"Authorization: Bearer reader-{number // 50}"
+            body = encoded(call({"ticket_id": number}, number=number))
+            stack.enter_context(sent(shop.port, post(*HEAD, who, body=body)))
+        wait_until(lambda: trail.waits == 250, WAIT, "the calls that wait")
+        assert len(trail.waiters) == 5
+        assert text_of(shop.send(call())) == REFUSED
+        assert shop.send(rpc("ping")).status == 200
+        wait_until(lambda: places()[0] == 250, WAIT, "the places of the two")
+        assert trail.waits == 250 and http.Limits().posts == 500
+    assert trail.waits == 0 and trail.waiters == {}
+
+
+def test_many_callers_at_once_go_through_on_a_disk_that_works(tmp_path, monkeypatch):
+    real = os.fsync
+
+    def fsync(descriptor) -> None:
+        threading.Event().wait(0.005)
+        real(descriptor)
+
+    http.raise_the_file_limit()
+    with strict(tmp_path) as shop:
+        callers = [f"Authorization: Bearer reader-{number}" for number in range(90)]
+        tokens = [shop.hold(who=who) for who in callers]
+        monkeypatch.setattr(os, "fsync", fsync)
+        waiting = iter(list(zip(callers, tokens, strict=True)))
+
+        def confirm() -> bool:
+            who, token = next(waiting)
+            return REFUSED not in text_of_none(shop.send(with_token(call(), token), who=who))
+
+        assert together(90, confirm).count(True) == 90
+        assert len(shop.shop.ran) == 90
+        assert TRAILS[-1].waits == 0 and TRAILS[-1].waiters == {}
 
 
 @pytest.mark.parametrize("how", HOWS)

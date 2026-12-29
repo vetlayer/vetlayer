@@ -52,15 +52,15 @@ is not an MCP server, and without a guard no message changes what it relays.
   can reach the server.
 
 The recording sees a part after the client was sent it, and nothing waits for it, with the one
-exception below. When the folder
-cannot be used, a sentence says so and the relay goes on without a recording. With a guard, the
-recording is told what the guard decided before the layer answers or goes on: a confirmed call is
-told before it reaches the server, and a client that leaves before the decision leaves nothing.
-Whatever the recording does or fails to do, the client and the server get the same bytes. The
-exception is a guard with `require_recording`: a call that it held or confirmed waits until it is
-recorded, and is refused when it is not. No other request waits for the disk. Up to 50 such calls
-wait at once, and each holds one of the 500 places for POSTs meanwhile. See "When a guarded call has
-to be recorded" in `vetlayer.proxy.http_trail`.
+exception below. When the folder cannot be used, a sentence says so and the relay goes on without a
+recording. With a guard, the recording is told what the guard decided before the layer answers or
+goes on: a confirmed call is told before it reaches the server, and a client that leaves before the
+decision leaves nothing. Whatever the recording does or fails to do, the client and the server get
+the same bytes. The exception is a guard with `require_recording`: a call that it held or confirmed
+waits until it is recorded, and is refused when it is not. No other request waits for the disk. Up
+to 250 such calls wait at once, 50 of one caller, and each holds one of the 500 places for POSTs
+meanwhile. One more is refused, on a disk that works too. See "When a guarded call has to be
+recorded" in `vetlayer.proxy.http_trail`.
 
 The answers of the relay itself are the fixed bodies of `ANSWERS` and `HOST_REFUSED`, and what it
 prints are the fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the
@@ -198,8 +198,8 @@ DIAGNOSTICS: Final = {
     "meant may not be guarded; check the names in config.toml.",
     "recording_on": _PREFIX + "recording has started again.",
     "not_recorded": _PREFIX + "a call of a guarded tool was refused, because it could not be "
-    "recorded first and [guard] in config.toml has require_recording. This is said at most once an "
-    "hour.",
+    "recorded first, or too many calls were waiting for that, and [guard] in config.toml has "
+    "require_recording. This is said at most once an hour.",
     "internal": _PREFIX + "the relay stopped because of an internal error.",
 }
 

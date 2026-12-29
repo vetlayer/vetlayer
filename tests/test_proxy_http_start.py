@@ -63,8 +63,8 @@ EXPECTED = {
     "tool list, so the tool you meant may not be guarded; check the names in config.toml.",
     "recording_on": PREFIX + "recording has started again.",
     "not_recorded": PREFIX + "a call of a guarded tool was refused, because it could not be "
-    "recorded first and [guard] in config.toml has require_recording. This is said at most once an "
-    "hour.",
+    "recorded first, or too many calls were waiting for that, and [guard] in config.toml has "
+    "require_recording. This is said at most once an hour.",
     "refused": PREFIX + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",
     "not_loopback": PREFIX
