@@ -6,7 +6,8 @@ import json
 from typing import Any
 
 import pytest
-from http_guard_support import encoded, rig
+from http_guard_support import FORMS, encoded, rig, text_of, with_answer, with_token
+from http_guard_support import call as http_call
 from test_guard import call, make
 from test_guard_clear_lines import (
     ALLOWED,
@@ -18,6 +19,7 @@ from test_guard_clear_lines import (
     PLACES,
     TOP_VALUES,
 )
+from test_guard_jsonrpc_version import KINDS, VALUES, with_version
 from test_guard_message_keys import (
     ERROR_EXTRA,
     NOTIFICATION_EXTRA,
@@ -30,6 +32,12 @@ from test_guard_method_fold import SPELLINGS, request
 from vetlayer.guard import REFUSALS, Guard
 from vetlayer.proxy.http_guard import SENTENCES
 
+# A guarded call and a confirmation are refused for their `jsonrpc` too, but a held answer and
+# a refusal both say that nothing was done, so the table cannot tell them apart: they, and a
+# form's yes, have a test of their own below.
+# A str subclass is no value of JSON, so no body can carry it.
+VERSION_KINDS = [kind for kind in KINDS if kind not in ("a guarded call", "a confirmation")]
+VERSION_VALUES = [value for value in VALUES if value != "a str subclass"]
 REFUSED: dict[str, Any] = {
     **{what: data for what, (data, _) in FIVE.items()},
     **{f"object: {what}": message for what, message in NOT_MESSAGES.items()},
@@ -46,6 +54,15 @@ REFUSED: dict[str, Any] = {
     "extra key: a result answer": RESULT_EXTRA,
     "extra key: an error answer": ERROR_EXTRA,
     "extra key: a batch element": [PING, PING_EXTRA],
+    **{
+        f"jsonrpc {value}: {kind}": with_version(KINDS[kind](None), VALUES[value])
+        for kind in VERSION_KINDS
+        for value in VERSION_VALUES
+    },
+    **{
+        f"jsonrpc {value}: a batch element": [PING, with_version(PING, VALUES[value])]
+        for value in VERSION_VALUES
+    },
 }
 PASSED: dict[str, Any] = {
     **MESSAGES,
@@ -105,3 +122,29 @@ def test_a_blank_body_is_refused_though_a_blank_line_goes_on():
 
 def test_both_say_the_same_of_a_key_that_changes_objects():
     assert SENTENCES["keys"] == REFUSALS["unsafe_key"]
+
+
+def without_version(message: dict) -> dict:
+    return {key: value for key, value in message.items() if key != "jsonrpc"}
+
+
+@pytest.mark.parametrize("what", ["a guarded call", "a confirmation", "a form's yes"])
+def test_a_known_callers_guarded_call_without_jsonrpc_2_0_runs_nothing(what):
+    """The three that the table above leaves out. A confirmation, or a form's yes, refused for
+    its version is spent: the same one with "2.0" after it is refused too."""
+    with rig() as shop:
+        shop.hold()
+        if what == "a guarded call":
+            sent, again, then = without_version(http_call()), None, None
+        elif what == "a confirmation":
+            confirming = with_token(http_call(), shop.hold())
+            sent, again, then = without_version(confirming), confirming, REFUSALS["used"]
+        else:
+            form_call = http_call(_meta=FORMS)
+            yes = with_answer(form_call, shop.ask(form_call))
+            sent, again, then = without_version(yes), yes, SENTENCES["state"]
+        assert text_of(shop.send(sent)) == REFUSALS["jsonrpc_version"]
+        assert shop.shop.ran == []
+        if again is not None:
+            assert text_of(shop.send(again)) == then
+        assert shop.shop.ran == []
