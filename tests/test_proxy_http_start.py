@@ -28,8 +28,8 @@ PREFIX = "vetlayer proxy: "
 EXPECTED = {
     "usage": PREFIX + "give the server's address with --upstream-url and the address to listen on "
     "with --listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host, "
-    "--allow-origin, --require-guard and --allow-anonymous may be added; --stdio may not; nothing "
-    "else is accepted.",
+    "--allow-origin, --allow-host, --require-guard and --allow-anonymous may be added; --stdio may "
+    "not; nothing else is accepted.",
     "max_calls": PREFIX + "[guard] in config.toml sets max_calls, which counts the calls of one "
     "session. Over HTTP no session is counted, so this limit would not hold: remove it.",
     "upstream_url": PREFIX + "--upstream-url must be an http or https address with a host.",
@@ -40,6 +40,8 @@ EXPECTED = {
     "brackets; a host name is not accepted.",
     "allow_origin": PREFIX + "--allow-origin must be http or https, a host and an optional port, "
     "with nothing after it.",
+    "allow_host": PREFIX + "--allow-host must be a host name or an IP address, without a scheme, a "
+    "port, a path or a wildcard.",
     "max_body_mb": PREFIX + "--max-body-mb must be a whole number from 1 to 1024.",
     "bind": PREFIX + "the address given with --listen cannot be used.",
     "listening": PREFIX + "listening on port {0}.",
@@ -64,6 +66,14 @@ EXPECTED = {
     "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",
     "not_loopback": PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
+    "allow_host_unused": PREFIX
+    + "--allow-host does nothing here: the Host header is only checked on a loopback address.",
+    "few_files": PREFIX + "this process may open only {0} files, too few for all the requests it "
+    "takes at once; when they run out, requests fail. Raise the hard limit of open files "
+    "(ulimit -Hn).",
+    "in_flight_full": PREFIX
+    + "too many requests are running at once; more of them get a 503 until "
+    "some have ended. This is said at most once an hour.",
     "connection": PREFIX + "a connection failed inside the relay; later ones are not reported.",
     "internal": PREFIX + "the relay stopped because of an internal error.",
 }

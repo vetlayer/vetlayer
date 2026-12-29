@@ -201,7 +201,7 @@ class Answer:
 
 
 def request(
-    method: str, target: str, *headers: str, body: bytes = b"", host: str = "bikeshop.example"
+    method: str, target: str, *headers: str, body: bytes = b"", host: str = "localhost"
 ) -> bytes:
     """The bytes of a request with exactly these headers after `Host`. A body gets no length
     unless `headers` has one."""
@@ -334,6 +334,13 @@ def command(url: str, directory: Path, *more: str, **options) -> Iterator[Comman
 
 
 TRAILS: list = []  # the trail of each layer made, the last one last
+LAYERS: list = []  # each layer made, the last one last
+
+
+def places() -> tuple[int, int]:
+    """How many POSTs and how many other requests the last layer has in flight."""
+    relay = LAYERS[-1]._server.config.app
+    return len(relay.posts.taken), len(relay.others.taken)
 
 
 @contextmanager
@@ -359,6 +366,8 @@ def layer(
     settings = replace(settings, limits=replace(settings.limits, **limits))
     proxy = http.HttpProxy(settings, trail, guard)
     TRAILS.append(trail)
+    LAYERS.append(proxy)
+    relay = proxy._server.config.app
     port = proxy.bind()
     thread = threading.Thread(target=proxy.run)
     thread.start()
@@ -375,6 +384,7 @@ def layer(
         proxy.stop()
         thread.join(WAIT)
         assert not thread.is_alive(), "the layer did not stop"
+        assert not relay.posts.taken | relay.others.taken, "a request kept its place"
 
 
 # Looking for a value that must not be there

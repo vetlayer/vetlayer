@@ -31,6 +31,21 @@ is not an MCP server, and without a guard no message changes what it relays.
   length it was not given.
 - An answer that the server gives before it has read a large body, such as a 401 right after the
   head, can be lost: the client then gets a 502, or waits as long as the server does not read.
+- At most 500 POSTs and 2,000 other requests are in flight, counted apart: from the head of a
+  request to the end of its answer, or until the client has gone and the exchange with the server
+  is closed. One that the layer answers itself counts too, unless it is refused for its `Host` or
+  its origin. One more than that gets a 503 before its body is read: the server gets nothing of
+  it, the guard decides nothing, and a confirmation token in it is not spent. A decision of the
+  guard that has begun ends in its thread, also when the client has left: that can be after the
+  place was given back, and nothing goes to the server then. Slow and idle connections are the
+  work of what stands in front of the layer: a client that never ends its body keeps its place,
+  and connections are not counted. When this process may open too few files for that many
+  requests, a sentence says so at start.
+- On a loopback address `Host` must be `localhost`, `127.0.0.1`, `[::1]`, the listen address or
+  a name given with `--allow-host`, with any port or none. An address is compared as text: as it
+  was given, and an IPv6 address in its short form too. That is looked at before anything else,
+  for every path. It is against a web page whose own name was made to point at this machine: for
+  the browser the page and the relay are then one origin, and its GET names none.
 - On a loopback address a request that names an origin must name one of this machine or an
   allowed one. That is against web pages, which name theirs with every POST; a request without
   an origin is relayed. Nobody is asked who they are: on any address, who can reach the port
@@ -42,20 +57,23 @@ recording is told what the guard decided before the layer answers or goes on: a 
 told before it reaches the server, and a client that leaves before the decision leaves nothing.
 Whatever the recording does or fails to do, the client and the server get the same bytes.
 
-The answers of the relay itself are the fixed bodies of `ANSWERS`, and what it prints are the fixed
-sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the text of an exception.
-A sentence is left out when stderr is full and nobody reads it. A request that still waits for the
-server's status line when the command ends gets a 500 of the web server, also with fixed text.
+The answers of the relay itself are the fixed bodies of `ANSWERS` and `HOST_REFUSED`, and what it
+prints are the fixed sentences of `DIAGNOSTICS`: never a header, a query, a body, an address or the
+text of an exception. A sentence is left out when stderr is full and nobody reads it. A request that
+still waits for the server's status line when the command ends gets a 500 of the web server, also
+with fixed text.
 """
 
 import asyncio
 import contextlib
 import ipaddress
 import logging
+import math
 import re
 import signal
 import socket
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -81,7 +99,16 @@ from vetlayer.proxy.http_guard import (
     _values,
     names_a_message,
 )
-from vetlayer.proxy.http_trail import FREE_AGAIN, MIN_FREE, NO_KEEP, RETRY, Form, Trail, Unrecorded
+from vetlayer.proxy.http_trail import (
+    FREE_AGAIN,
+    MIN_FREE,
+    NO_KEEP,
+    RETRY,
+    Form,
+    Trail,
+    TrailLimits,
+    Unrecorded,
+)
 from vetlayer.proxy.stdio import _stderr_waits, say
 from vetlayer.record import Allowlist
 from vetlayer.surface import _check_url
@@ -89,6 +116,7 @@ from vetlayer.surface import _check_url
 __all__ = [
     "ANSWERS",
     "DIAGNOSTICS",
+    "HOST_REFUSED",
     "HttpProxy",
     "Limits",
     "Settings",
@@ -100,6 +128,7 @@ __all__ = [
 MIB = 1024 * 1024
 MAX_BODY_MB = 1024
 OPEN_FILES = 10_240  # what the limit of open files is raised to; connections count too
+SPARE_FILES = 100  # for what this process opens beside the requests and the recordings
 MAX_HEAD = 64 * 1024  # of a request whose end is not there yet
 MAX_WAITING = 64 * 1024  # what a client may send behind a request that runs
 MAX_REFUSAL = MIB  # of the server's 401, 403 or 404 to the guard's question
@@ -110,8 +139,8 @@ DIAGNOSTICS: Final = {
     "usage": _PREFIX
     + "give the server's address with --upstream-url and the address to listen on with "
     "--listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host, "
-    "--allow-origin, --require-guard and --allow-anonymous may be added; --stdio may not; nothing "
-    "else is accepted.",
+    "--allow-origin, --allow-host, --require-guard and --allow-anonymous may be added; --stdio may "
+    "not; nothing else is accepted.",
     "max_calls": _PREFIX + "[guard] in config.toml sets max_calls, which counts the calls of one "
     "session. Over HTTP no session is counted, so this limit would not hold: remove it.",
     "upstream_url": _PREFIX + "--upstream-url must be an http or https address with a host.",
@@ -122,11 +151,21 @@ DIAGNOSTICS: Final = {
     "brackets; a host name is not accepted.",
     "allow_origin": _PREFIX + "--allow-origin must be http or https, a host and an optional "
     "port, with nothing after it.",
+    "allow_host": _PREFIX + "--allow-host must be a host name or an IP address, without a scheme, "
+    "a port, a path or a wildcard.",
     "max_body_mb": _PREFIX + f"--max-body-mb must be a whole number from 1 to {MAX_BODY_MB}.",
     "bind": _PREFIX + "the address given with --listen cannot be used.",
     "listening": _PREFIX + "listening on port {0}.",
     "not_loopback": _PREFIX
     + "this address is not loopback: who can reach this port can reach the server behind it.",
+    "allow_host_unused": _PREFIX
+    + "--allow-host does nothing here: the Host header is only checked on a loopback address.",
+    "few_files": _PREFIX
+    + "this process may open only {0} files, too few for all the requests it takes at once; when "
+    "they run out, requests fail. Raise the hard limit of open files (ulimit -Hn).",
+    "in_flight_full": _PREFIX
+    + "too many requests are running at once; more of them get a 503 until some have ended. This "
+    "is said at most once an hour.",
     "connection": _PREFIX + "a connection failed inside the relay; later ones are not reported.",
     # The first two are those of the stdio proxy.
     "recording_off": _PREFIX + "recording is off: the session directory cannot be used.",
@@ -164,16 +203,33 @@ ANSWERS: Final = {
     405: b"VetLayer does not relay this method.\n",
     413: b"VetLayer does not relay a body of this size.\n",
     502: b"VetLayer got no answer from the server.\n",
+    503: b"VetLayer has too many requests at once to take this one now.\n",
     504: b"VetLayer got no answer from the server in time.\n",
 }
 
+# The body of a 403 for the name in `Host`.
+HOST_REFUSED: Final = (
+    b"VetLayer does not accept this Host header. "
+    b"To allow another name, start VetLayer with --allow-host NAME.\n"
+)
+
 _LISTEN = re.compile(r"(?:\[([0-9A-Fa-f:.]+)\]|([0-9.]+)):([0-9]{1,5})")
 _ORIGIN = re.compile(r"https?://(?:[A-Za-z0-9._~-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?")
+# A name, whose last part is not a number, for that is an IPv4 address in some spelling; or an IP
+# address, which is parsed too.
+_NAME = re.compile(
+    r"(?:[A-Za-z0-9_][A-Za-z0-9_-]*\.)*(?!(?:[0-9]+|0[Xx][0-9A-Fa-f]*)\.?$)"
+    r"[A-Za-z0-9_][A-Za-z0-9_-]*\.?"
+)
+_IP = re.compile(r"\[([0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)\]|([0-9A-Fa-f:.]+)")
 _MEGABYTES = re.compile(r"[0-9]{1,4}")
 _CLOSE = (b"connection", b"close")  # makes the web server end the connection after an answer
 _WELL_KNOWN = b"/.well-known/"
 _SEGMENT = re.compile(rb"[A-Za-z0-9._~-]+")
 _LOOPBACK_ORIGIN = re.compile(rb"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?")
+_LOOPBACK_HOSTS = frozenset({b"localhost", b"127.0.0.1", b"[::1]"})
+# A name without the dot at its end, or an address in brackets; then any port or none.
+_HOST = re.compile(rb"(?:(\[[^\]]+\])|([^:]+?)\.?)(?::[0-9]{1,5})?")
 _SESSION = b"mcp-session-id"
 _READS = ("GET", "HEAD", "OPTIONS")
 _METHODS = (*_READS, "POST", "DELETE")
@@ -212,24 +268,32 @@ class StartRefused(Exception):
 
 @dataclass(frozen=True)
 class Limits:
-    """Bounds of the relay: bytes for the body of a request, seconds for the others."""
+    """Bounds of the relay: bytes for the body of a request, counts for the requests in flight,
+    seconds for the others."""
 
     body: int = 4 * MIB
+    posts: int = 500  # in flight at once
+    others: int = 2000  # requests of any other method in flight at once: most are open streams
     connect: float = 5.0  # to reach the server
     first_byte: float = 300.0  # from the start of the exchange to the server's status line
     shutdown: int = 2  # what an open stream gets after a signal
     discard: float = 2.0  # to read on after an answer that did not wait for the body
+    quiet: float = 3600.0  # before `in_flight_full` is said again
 
 
 @dataclass(frozen=True)
 class Settings:
-    """What the command line says, checked. `host` is what `--rewrite-host` sends, else None."""
+    """What the command line says, checked. `host` is what `--rewrite-host` sends, else None.
+    `hosts` are the names, in small letters, that `Host` may have besides those that every loopback
+    address takes: the listen address, when it is loopback, and what `--allow-host` gives. An
+    IPv6 address is there as it was written and in its short form."""
 
     upstream: httpx2.URL
     host: bytes | None
     address: ipaddress.IPv4Address | ipaddress.IPv6Address
     port: int
     origins: frozenset[bytes]
+    hosts: frozenset[bytes]
     limits: Limits = field(default_factory=Limits)
 
 
@@ -239,6 +303,7 @@ def read_settings(
     *,
     rewrite_host: bool = False,
     allow_origin: Sequence[str] = (),
+    allow_host: Sequence[str] = (),
     max_body_mb: str = "4",
 ) -> Settings:
     """Check the options of the command; raises only `StartRefused`, and looks up no name."""
@@ -248,6 +313,11 @@ def read_settings(
         found = _ORIGIN.fullmatch(origin)
         if found is None or int(found[1] or 0) > 65535:
             raise StartRefused("allow_origin")
+    hosts: set[bytes] = set()
+    for name in allow_host:
+        hosts |= _read_host(name)
+    if address.is_loopback:
+        hosts |= _written(listen.rpartition(":")[0].strip("[]"), address)
     if not _MEGABYTES.fullmatch(max_body_mb) or not 1 <= int(max_body_mb) <= MAX_BODY_MB:
         raise StartRefused("max_body_mb")
     return Settings(
@@ -256,6 +326,7 @@ def read_settings(
         address=address,
         port=port,
         origins=frozenset(origin.encode() for origin in allow_origin),
+        hosts=frozenset(hosts),
         limits=Limits(body=int(max_body_mb) * MIB),
     )
 
@@ -290,6 +361,28 @@ def _read_listen(text: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Addre
         raise StartRefused("listen") from None
 
 
+def _read_host(text: str) -> set[bytes]:
+    """A name or an IP address as a request names it: in small letters, and a name without the
+    dot at its end."""
+    if _NAME.fullmatch(text):
+        return {text.lower().removesuffix(".").encode()}
+    found = _IP.fullmatch(text)
+    if found is None:
+        raise StartRefused("allow_host")
+    try:
+        address = ipaddress.ip_address(found[1] or found[2])
+    except ValueError:
+        raise StartRefused("allow_host") from None
+    return _written(found[1] or found[2], address)
+
+
+def _written(text: str, address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> set[bytes]:
+    """An IP address as the user wrote it and in its short form, which is what clients send; an
+    IPv6 address gets its brackets. The two differ for an IPv6 address only."""
+    names = {text.lower(), str(address)}
+    return {(name if address.version == 4 else f"[{name}]").encode() for name in names}
+
+
 _saying = threading.Lock()
 
 
@@ -319,22 +412,26 @@ def _silent_libraries() -> Iterator[None]:
             logger.propagate = propagate
 
 
-def _own_headers(status: int, close: bool) -> Headers:
-    headers = [
-        (b"content-type", b"text/plain"),
-        (b"content-length", b"%d" % len(ANSWERS[status])),
-    ]
+def _own_headers(status: int, close: bool, body: bytes | None = None) -> Headers:
+    length = len(ANSWERS[status] if body is None else body)
+    headers = [(b"content-type", b"text/plain"), (b"content-length", b"%d" % length)]
     if status == 405:
         headers.append((b"allow", ", ".join(_METHODS).encode()))
+    if status == 503:
+        headers.append((b"retry-after", b"5"))
     return headers + ([_CLOSE] if close else [])
 
 
-async def _answer(send: Any, status: int, *, close: bool = False, rest: Any = None) -> None:
-    """Send one of the layer's own answers; with `close`, the connection ends after it. `rest`
-    runs between the last byte of the answer and its end."""
-    headers = _own_headers(status, close)
+async def _answer(
+    send: Any, status: int, *, body: bytes | None = None, close: bool = False, rest: Any = None
+) -> None:
+    """Send one of the layer's own answers, with `body` in place of the one for its status; with
+    `close`, the connection ends after it. `rest` runs between the last byte of the answer and its
+    end."""
+    headers = _own_headers(status, close, body)
+    body = ANSWERS[status] if body is None else body
     await send({"type": "http.response.start", "status": status, "headers": headers})
-    await send({"type": "http.response.body", "body": ANSWERS[status], "more_body": True})
+    await send({"type": "http.response.body", "body": body, "more_body": True})
     if rest is not None:
         await rest()
     await send({"type": "http.response.body", "body": b"", "more_body": False})
@@ -350,11 +447,13 @@ async def _discard(receive: Any, seconds: float) -> None:
 
 
 class _Refused(Exception):
-    """The layer answers a request itself, with `status`."""
+    """The layer answers a request itself, with `status`, and with `body` when it is not the one
+    of `ANSWERS`."""
 
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, body: bytes | None = None) -> None:
         super().__init__()
         self.status = status
+        self.body = body
 
 
 def _named(headers: Headers) -> frozenset[bytes]:
@@ -376,6 +475,27 @@ def _form(headers: Headers) -> Form | None:
     return forms.get(media.pop()) if len(media) == 1 else None
 
 
+class _Room:
+    """The places of the requests of one kind that are in flight. All of it runs in the event
+    loop, so nothing comes between a look and a step."""
+
+    def __init__(self, most: int) -> None:
+        self.most = most
+        self.taken: set[object] = set()
+
+    def take(self) -> object | None:
+        """A place, or None when all are taken."""
+        if len(self.taken) >= self.most:
+            return None
+        place = object()
+        self.taken.add(place)
+        return place
+
+    def give_back(self, place: object | None) -> None:
+        """A place that was given back is no longer there, so a second time does nothing."""
+        self.taken.discard(place)
+
+
 class _Relay:
     """The application the web server runs for each request; it gives header names in small
     letters, and the path before any decoding in `scope["raw_path"]`."""
@@ -387,29 +507,73 @@ class _Relay:
         self.trail = trail
         self.guard = guard
         self.limits = settings.limits
+        self.posts = _Room(self.limits.posts)
+        self.others = _Room(self.limits.others)
+        self._told = -math.inf  # when `in_flight_full` was said
         # Made once, because it reads the certificates; without TLS it is not used.
         self.tls = httpx2.create_ssl_context(verify=settings.upstream.scheme == "https")
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
             return
+        refused = self._refusal(scope)
+        room = self.posts if scope["method"] == "POST" else self.others
+        place = None
+        if refused is None or refused.status != 403:
+            place = room.take()
+            if place is None:
+                refused = _Refused(503)
+                self._say_full()
+
+        async def sending(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                # The answer has ended, and the exchange with the server before it. The client's
+                # next request can already be here, so this place is not kept for the clean-up.
+                room.give_back(place)
+
+        try:
+            await self._run(scope, receive, sending, refused)
+        finally:
+            room.give_back(place)
+
+    def _refusal(self, scope: Any) -> _Refused | None:
+        """What the head of a request is refused for, if it is."""
+        try:
+            self._check(scope)
+            if _length(scope["headers"]) > self.limits.body:
+                raise _Refused(413)
+        except _Refused as refused:
+            return refused
+        return None
+
+    def _say_full(self) -> None:
+        now = time.monotonic()
+        if now - self._told >= self.limits.quiet and _say("in_flight_full"):
+            self._told = now
+
+    async def _run(self, scope: Any, receive: Any, send: Any, refused: _Refused | None) -> None:
+        """Answer a request that is refused, or relay it. When this ends there is no exchange with
+        the server and no answer to the client. One thing can go on after it and after the place
+        was given back: a decision of the guard that has begun ends in its thread."""
         headers = scope["headers"]
         # The end of a body in chunks is a place where readers disagree, on line ends and on
         # trailers: nothing is read behind one.
         in_chunks = bool(_values(headers, b"transfer-encoding"))
         # A client that waits for a 100 has sent no body, and `receive` would ask for it.
         waits = any(b"100-continue" in value.lower() for value in _values(headers, b"expect"))
-        try:
-            self._check(scope, in_chunks)
-            if _length(headers) > self.limits.body:
-                raise _Refused(413)
+        body = None
+        if refused is None:
             waits = False
-            body = await self._read_body(receive)
-        except _Refused as refused:
-            close = refused.status in (400, 413) or in_chunks or _length(headers) > 0
+            try:
+                body = await self._read_body(receive)
+            except _Refused as too_long:
+                refused = too_long
+        if refused is not None:
+            close = refused.status in (400, 413, 503) or in_chunks or _length(headers) > 0
             discard = partial(_discard, receive, self.limits.discard)
             rest = discard if close and not waits else None
-            await _answer(send, refused.status, close=close, rest=rest)
+            await _answer(send, refused.status, body=refused.body, close=close, rest=rest)
             return
         if body is not None:
             # A body comes with a POST only, and the check has let none pass but to the server's
@@ -422,14 +586,18 @@ class _Relay:
 
     # What is relayed
 
-    def _check(self, scope: Any, in_chunks: bool) -> None:
+    def _check(self, scope: Any) -> None:
         headers = scope["headers"]
+        in_chunks = bool(_values(headers, b"transfer-encoding"))
+        on_loopback = self.settings.address.is_loopback
+        if on_loopback and not all(map(self._is_ours, _values(headers, b"host"))):
+            raise _Refused(403, HOST_REFUSED)
         at_upstream = scope["raw_path"] == self.settings.upstream.raw_path
         if not at_upstream and not self._reads_well_known(scope):
             raise _Refused(404)
         if scope["method"] not in _METHODS:
             raise _Refused(405)
-        if self.settings.address.is_loopback and not all(
+        if on_loopback and not all(
             _LOOPBACK_ORIGIN.fullmatch(origin) or origin in self.settings.origins
             for origin in _values(headers, b"origin")
         ):
@@ -442,6 +610,13 @@ class _Relay:
             or self._has_a_message_beside_a_body(scope)
         ):
             raise _Refused(400)
+
+    def _is_ours(self, host: bytes) -> bool:
+        """Whether the value of a `Host` header is a name of this machine or an allowed one, as
+        one of them is written: another spelling of an address is another name."""
+        found = _HOST.fullmatch(host)
+        name = found and (found[1] or found[2]).lower()
+        return name in _LOOPBACK_HOSTS or name in self.settings.hosts
 
     def _has_a_message_beside_a_body(self, scope: Any) -> bool:
         """Whether a request that comes without a body, and so not to the guard, could be read as
@@ -848,9 +1023,17 @@ class HttpProxy:
             _say("connection")
 
 
-def raise_the_file_limit() -> None:
+def files_needed(limits: Limits) -> int:
+    """The open files of all the requests that can be in flight, with two connections each, and
+    of what runs beside them. A connection without a request is not among them."""
+    return 2 * (limits.posts + limits.others) + TrailLimits().recordings + SPARE_FILES
+
+
+def raise_the_file_limit() -> int | None:
     """Allow this process more open files, as far as the system lets it: many shells give 256,
-    and each connection takes one, or two while it runs a request, and each recording one."""
+    and each connection takes one, or two while it runs a request, and each recording one.
+    Returns how many it may open now, or None when there is no limit or nobody can tell."""
+    soft = None
     try:
         import resource  # not on every system the package is imported on
 
@@ -858,8 +1041,10 @@ def raise_the_file_limit() -> None:
         most = OPEN_FILES if hard == resource.RLIM_INFINITY else min(hard, OPEN_FILES)
         if soft != resource.RLIM_INFINITY and soft < most:
             resource.setrlimit(resource.RLIMIT_NOFILE, (most, hard))
+            soft = most
+        return None if soft == resource.RLIM_INFINITY else soft
     except Exception:
-        pass
+        return soft
 
 
 def relay_http(
@@ -885,7 +1070,7 @@ def relay_http(
     except Exception:
         _say("internal")
         return 1
-    raise_the_file_limit()
+    files = raise_the_file_limit()
     trail = Trail(
         directory,
         say=_say,
@@ -907,6 +1092,10 @@ def relay_http(
         _say("listening", proxy.bind())
         if not settings.address.is_loopback:
             _say("not_loopback")
+            if settings.hosts:
+                _say("allow_host_unused")
+        if files is not None and files < files_needed(settings.limits):
+            _say("few_files", files)
         proxy.run()
     except StartRefused:
         raise

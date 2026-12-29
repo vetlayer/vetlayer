@@ -704,6 +704,7 @@ def _over_http(
     listen: list[str],
     rewrite_host: bool,
     allow_origin: list[str],
+    allow_host: list[str],
     max_body_mb: list[str],
     where: Path,
     require_guard: bool,
@@ -723,6 +724,7 @@ def _over_http(
             listen[0],
             rewrite_host=rewrite_host,
             allow_origin=allow_origin,
+            allow_host=allow_host,
             **({"max_body_mb": max_body_mb[0]} if max_body_mb else {}),
         )
         code = proxy_http.relay_http(
@@ -803,6 +805,15 @@ def proxy(
             help="An origin a request may name besides this machine's own.",
         ),
     ] = None,
+    allow_host: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allow-host",
+            metavar="NAME",
+            hidden=True,
+            help="A name that Host may have besides this machine's own.",
+        ),
+    ] = None,
     max_body_mb: Annotated[
         list[str] | None,
         typer.Option(
@@ -825,7 +836,13 @@ def proxy(
         if os.name != "posix":
             raise _refuse("not_posix")
         over_http = bool(
-            upstream_url or listen or rewrite_host or allow_origin or max_body_mb or allow_anonymous
+            upstream_url
+            or listen
+            or rewrite_host
+            or allow_origin
+            or allow_host
+            or max_body_mb
+            or allow_anonymous
         )
         if over_http and (
             stdio
@@ -852,6 +869,7 @@ def proxy(
                 listen,
                 rewrite_host,
                 allow_origin or [],
+                allow_host or [],
                 max_body_mb or [],
                 where,
                 require_guard,
