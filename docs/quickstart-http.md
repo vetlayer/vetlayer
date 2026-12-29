@@ -15,7 +15,7 @@ VetLayer is a proxy here, called the layer below. It does two things:
 - **Guard:** it holds each call of a tool you list, and passes it on only when it comes a second time with a token made for exactly that call. In the tool list, each guarded tool gets the argument `confirm_token` and a few words about it.
 - **Recording:** it writes which tools were called and what the guard decided to a file on your machine. Tool and argument names, the client's name and salted hashes of the arguments are always written, argument values only if you name them in the config.
 
-Calls of other tools are not held. They are refused when a server could read them in two ways: inside a batch, or under a name that differs from a guarded one only in case, hyphens or underscores.
+Calls of other tools are not held. They are refused when a server could read them in two ways, such as inside a batch, or under a name that differs from a guarded one only in case, hyphens or underscores.
 
 ## Try it
 
@@ -144,7 +144,7 @@ Section 9 of the report is about the guard:
   delete_ticket     1          1        0
 ```
 
-The recording is in `tryout/sessions`, one JSON object on each line. To keep the ticket number in it, add `keep = ["delete_ticket:args.ticket_id"]` under `[record]` in the config.
+The recording is in `tryout/sessions`, one JSON object on each line. To keep the ticket number in it, add `keep = ["delete_ticket:args.ticket_id"]` under `[record]` in the config, then restart the layer.
 
 To clean up, press Ctrl-C in terminals 1 and 2, then:
 
@@ -162,11 +162,11 @@ uv run vetlayer proxy --upstream-url http://127.0.0.1:9101/mcp --listen 127.0.0.
 
 If a name in your config is not in the server's tool list, the layer prints a line once a client has listed the tools.
 
-Use plain HTTP between layer and server: each request gets its own connection, and with TLS its own handshake. On a laptop the layer added about 1.4 ms to a request, and TLS to the server 1.0 to 1.7 ms more.
+Use plain HTTP between layer and server: each request gets its own connection, and with TLS its own handshake. On a laptop the layer added about 1.4 ms to a request.
 
 Then check these points:
 
-1. **Nobody can reach the server around the layer**, or it has no guard. Let the server listen on `127.0.0.1`. If a load balancer on another machine sends sign-in pages straight to it (point 2), open its port to that load balancer only.
+1. **Nobody can reach the server around the layer**, or it has no guard. Let the server listen on `127.0.0.1`. If a load balancer on another machine sends sign-in pages straight to it (point 2), let it listen where only that machine can reach it.
 2. **The load balancer sends everything to the layer.**
    - The path stays the same, to the letter: `/mcp/` is not `/mcp`. The layer relays that path and `/.well-known/`, and answers 404 to the rest. A server with the older SSE transport, which has two paths, does not work behind it.
    - If your server has its own sign-in pages, send exactly those paths, such as `/authorize` and `/token`, straight to it. Never send only `/mcp` to the layer and the rest to the server: one made with the MCP Python SDK reads `/%6dcp` as `/mcp`, and a call sent there would miss the guard.

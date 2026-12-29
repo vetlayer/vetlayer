@@ -381,7 +381,8 @@ def test_the_numbers_are_those_of_the_code():
     limits = http.Limits()
     says(
         f"lasts {config.DEFAULT_EXPIRES_S} seconds",
-        f"get {limits.shutdown} seconds, then they are cut off",
+        f"get {limits.shutdown} seconds, then they are cut off. The server may still have run a "
+        "call that was cut off.",
         f"It takes {limits.posts} POSTs and {limits.others:,} other requests",
         f"{limits.posts} POSTs at once with {limits.body // MIB} MiB each took",
         f"A request body over {limits.body // MIB} MiB gets a 413",
@@ -447,8 +448,8 @@ def test_the_tool_list_has_the_argument_but_for_a_client_with_forms():
 def test_a_call_that_can_be_read_in_two_ways_is_refused():
     says(
         "Calls of other tools are not held. They are refused when a server could read them in two "
-        "ways: inside a batch, or under a name that differs from a guarded one only in case, "
-        "hyphens or underscores."
+        "ways, such as inside a batch, or under a name that differs from a guarded one only in "
+        "case, hyphens or underscores."
     )
     with rig() as shop_behind:
         read = call(name="get_ticket")
@@ -457,10 +458,13 @@ def test_a_call_that_can_be_read_in_two_ways_is_refused():
         assert shop_behind.send([read]).status == 400
         for name in ("Delete_Ticket", "delete-ticket", "deleteticket"):
             assert text_of(shop_behind.send(call(name=name))) == REFUSALS["lookalike"], name
+        # The two are examples: this one is refused too.
+        assert json.loads(shop_behind.send(call(name="caf\u00e9_menu")).body)["result"]["isError"]
         assert shop_behind.shop.ran == [read]
 
 
 def test_an_argument_that_the_config_names_is_kept(tmp_path):
+    says("under `[record]` in the config, then restart the layer.")  # it is read at the start only
     line = re.search(r"`(keep = [^`]+)` under `\[record\]`", WORDS)[1]
     (tmp_path / "config.toml").write_text(f"[record]\n{line}\n")
     kept = config.load_config(tmp_path).allowlist
@@ -484,6 +488,7 @@ def test_the_layer_relays_one_path_to_the_letter_and_the_well_known_ones():
         "The path stays the same, to the letter: `/mcp/` is not `/mcp`. The layer relays that path "
         "and `/.well-known/`, and answers 404 to the rest.",
         "The layer has no page for health checks.",
+        "A server with the older SSE transport, which has two paths, does not work behind it.",
     )
     with server(always(OK)) as upstream, layer(upstream.url) as port:
         for target, status in (
@@ -499,7 +504,7 @@ def test_the_layer_relays_one_path_to_the_letter_and_the_well_known_ones():
 
 
 def test_on_another_address_neither_name_is_checked():
-    says("The layer then checks neither `Host` nor `Origin`")
+    says("and leave out `--allow-host`. The layer then checks neither `Host` nor `Origin`")
     data = request("GET", "/mcp", "Origin: https://other.example.com", host="other.example.com")
     with server(always(OK)) as upstream, layer(upstream.url, listen="0.0.0.0:0") as port:
         assert ask(port, data).status == 200
@@ -761,7 +766,10 @@ def test_a_server_of_the_sdk_on_loopback_checks_the_names_too(hosts, origins, st
 
 
 def test_a_server_can_read_another_path_as_its_own_and_the_layer_does_not_relay_it():
-    says("one made with the MCP Python SDK reads `/%6dcp` as `/mcp`")
+    says(
+        "Never send only `/mcp` to the layer and the rest to the server: one made with the MCP "
+        "Python SDK reads `/%6dcp` as `/mcp`"
+    )
     app = shop([]).streamable_http_app(stateless_http=True, transport_security=OPEN)
     with served(app) as port, layer(f"http://127.0.0.1:{port}/mcp") as in_front:
         assert ask(port, post("/%6dcp", *LIST, body=PING)).status == 200
