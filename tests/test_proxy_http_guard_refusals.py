@@ -190,9 +190,11 @@ def test_a_body_that_two_readers_could_read_differently_is_refused(body):
     [
         ([call()], "unreadable"),
         ([rpc("ping"), [call(name="get_ticket")]], "unreadable"),
-        ({"jsonrpc": "2.0", "method": "tools/call", "params": call()["params"]}, "unreadable"),
-        (call(number=None), "unreadable"),
-        (call(number=True), "unreadable"),
+        ({"jsonrpc": "2.0", "method": "tools/call", "params": call()["params"]}, "call_id"),
+        (call(number=None), "call_id"),
+        (call(number=True), "call_id"),
+        (call(number=1.5, name="get_ticket"), "call_id"),
+        (call(number=2**31), "unreadable"),
         ({"Method": "tools/call"}, "lookalike"),
     ],
 )

@@ -2,16 +2,17 @@
 
 The first two tests try the keys at the top of one line. The lines are every combination of the
 six keys of a message and of `x` and `_meta` at the top, with several values for `jsonrpc`, the
-id, the method and `params`: 10,240 lines. Both tests decide only the 2,560 with `method`
-exactly "tools/call", each by a fresh guard: 2,548 are refused, 8 forwarded, 2 held and 2
-confirmed. In the second, only the 12 the guard does not refuse reach a recorder, each a fresh
+id, the method and `params`: 11,520 lines. Both tests decide only the 2,880 with `method`
+exactly "tools/call", each by a fresh guard: 2,871 are refused, 5 forwarded, 2 held and 2
+confirmed. In the second, only the 9 the guard does not refuse reach a recorder, each a fresh
 `Recorder` handed the line with the guard's word and cause, as the stdio proxy hands it a
-client's line. Of these 12, every call is recorded as a `request` event, but for one kind, held
-here as it is so that no other kind joins it: a call of a tool that is not guarded, with no id
-or with an id that pairing does not accept. The guard forwards it, since such a call needs no
-readable id (row 11 of the guard's specification), and the recorder writes a `notification`
-event for it without an id, an `other` event with one. Six of the 8 forwarded calls are of this
-kind.
+client's line. Of these 9, every call is recorded as a `request` event, but for one kind, held
+here as it is so that no other kind joins it: a call of a tool that is not guarded, with an id
+that is an int or a str and that pairing does not accept (2**31, -1, ""). The guard forwards it,
+since a call of a tool that is not guarded needs an id that is a str or an int, not one that
+pairing accepts (row 11 of the guard's specification), and the recorder writes an `other` event
+for it. Three of the 5 forwarded calls are of this kind. A call with no id, or with an id that
+is neither a str nor an int, is refused (`call_id`) and reaches no recorder.
 
 One line and a fresh recorder do not reach everything the recorder reads. The tests after them
 pin known gaps in a whole session with one recorder of a proxy with the guard on: calls that the
@@ -43,7 +44,7 @@ GUARDED = {"name": "delete_ticket", "arguments": ARGS}
 CONFIRMING = "confirming"
 VALUES: dict[str, list[object]] = {
     "jsonrpc": ["2.0", "1.0", 2, None],
-    "id": [1, "a", None, 1.5, True, 2**31, ""],
+    "id": [1, "a", None, 1.5, True, 2**31, -1, ""],
     "method": ["tools/call", "ping", None],
     "params": [UNGUARDED, GUARDED, CONFIRMING],
     "result": [{}],
@@ -116,15 +117,12 @@ def test_every_call_the_guard_lets_through_is_recorded_as_a_request(tmp_path: Pa
     assert set(through) == {None, "held", "confirmed"}
     assert [message for message, _ in wrong if not unguarded_without_a_readable_id(message)] == []
     assert {json.dumps(message["id"]) if "id" in message else "absent" for message, _ in wrong} == {
-        "absent",
-        "null",
-        "1.5",
-        "true",
+        "-1",
         str(2**31),
         '""',
     }
     for message, kinds in wrong:
-        assert kinds == (["other"] if "id" in message else ["notification"]), message
+        assert kinds == ["other"], message
 
 
 # Known gaps in a whole session: what the guard lets through and the recorder writes as `other`
