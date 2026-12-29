@@ -32,7 +32,8 @@ sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without
 has no word of it but the one sentence of section 9.
 That section also names the tools of the guard list that no recorded tool list of their session
 names, over the sessions that hold a recorded tool list; a session without one shows nothing
-about them and is only counted.
+about them and is only counted. A guarded tool that no tool list names can still have calls: the
+recorder writes its name on them, so its row in "The guard" counts them, and it stays in that list.
 """
 
 import heapq
@@ -752,10 +753,12 @@ def guard(source: Source) -> dict[str, Any]:
     call of the same tool and argument hash in their session, per tool, and how many held
     calls have no hash (each is counted as never confirmed); how many held calls are of tools
     the recording does not name (`held_unlisted`, only when there are any), which share the name
-    `<unlisted>` and so are matched by their arguments alone; and, per tool, the calls to a
-    tool the index classes as a write that the guard decided nothing about, for the sessions
-    with the guard on and for those without, the TOP tools of each. A cause outside the
-    guard's fixed set, or none, is `other`. When a session in scope ran with the guard on,
+    `<unlisted>` and so are matched by their arguments alone. A held call of a guarded tool is
+    written with its name even when no tool list names it, and counts under that name; only a
+    guarded name the recorder could not write (an unclean one) is `<unlisted>`; and, per tool,
+    the calls to a tool the index classes as a write that the guard decided nothing about, for
+    the sessions with the guard on and for those without, the TOP tools of each. A cause outside
+    the guard's fixed set, or none, is `other`. When a session in scope ran with the guard on,
     `guarded_not_listed` is there too (see `_guarded_not_listed`)."""
     if source._guard is None:
         scan = source.result()

@@ -166,7 +166,7 @@ def test_the_error_facts_of_an_unlisted_guarded_call_do_not_know_the_tool(tmp_pa
     session.result(request_id, error={"code": -1, "message": "delete_ticket failed; use get_bike"})
     error = session.last()["error"]
     assert error["names_called_tool"] is True and error["names_tool"] is True
-    assert error["names_param"] is False
+    assert error["names_param"] is None  # the tool is not known
 
 
 def test_the_token_parameter_rule_holds_for_an_unlisted_guarded_call(tmp_path):

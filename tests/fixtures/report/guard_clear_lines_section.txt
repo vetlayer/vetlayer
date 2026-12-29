@@ -10,8 +10,9 @@
   Calls confirmed: 0
   Calls refused: 1
 
-  Tool        Held  Confirmed  Refused
-  <unlisted>     1          0        1
+  Tool           Held  Confirmed  Refused
+  <unlisted>        0          0        1
+  delete_ticket     1          0        0
 
   Refused calls by cause, most frequent first.
 
@@ -36,12 +37,8 @@
 
   Held calls never confirmed: 1 of 1
 
-  Tools the recording does not name are counted together as <unlisted>, so a confirmed call of one
-  also counts for another with the same arguments, and a call held before the recording named its
-  tool and confirmed after that counts as never confirmed.
-
-  Tool        Never confirmed  Held
-  <unlisted>                1     1
+  Tool           Never confirmed  Held
+  delete_ticket                1     1
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.
