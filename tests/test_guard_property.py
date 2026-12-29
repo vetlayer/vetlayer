@@ -49,13 +49,17 @@ answers the client received. Its rules:
 - no object in a line that reaches the upstream, at any depth, has a key that some servers read
   as a change to the object: `__proto__`, `<<`, `json_class`, or `constructor` holding an object
   with `prototype`;
+- no message in a line that reaches the upstream, alone or at the top of a batch, has a key at
+  its top beside those of its kind: `jsonrpc`, `id`, `method` and `params` for a request or a
+  notification, `jsonrpc`, `id`, `result` and `error` for an answer;
 - the number of `tools/call` lines that reach the upstream never exceeds the cap.
 
 The client (`Client`) is a seeded generator of sequences: calls, confirmations with right,
 wrong, old, foreign and mangled tokens, look-alikes of keys, names and the method, strings too
 long to fold in each of those places, batches, lines no strict reader reads, lines over the
 cap, steps of the clock, faults of the clock and of the token factory, and, last in each
-sequence, lines in a form a server may read otherwise than the guard. `SCENARIOS` are the
+sequence, lines in a form a server may read otherwise than the guard, then messages with a key
+at their top beside the six. `SCENARIOS` are the
 fixed sequences, one per attack. `Disguiser` writes names of several scripts in the many ways a
 normalizing server reads as one.
 
@@ -562,6 +566,24 @@ def looks_like_call(obj: Obj) -> bool:
 CHANGING = ("__proto__", "<<", "json_class")
 
 
+REQUEST_KEYS = ("jsonrpc", "id", "method", "params")
+ANSWER_KEYS = ("jsonrpc", "id", "result", "error")
+
+
+def extra_keys(value: object) -> bool:
+    """A message, alone or at the top of a batch, has a key at its top that does not belong to
+    its kind: a request or a notification has only `jsonrpc`, `id`, `method` and `params`, an
+    answer only `jsonrpc`, `id`, `result` and `error`."""
+    tops = [value] if isinstance(value, Obj) else value if isinstance(value, list) else []
+    for item in tops:
+        if isinstance(item, Obj):
+            keys = [key for key, _ in item]
+            kind = REQUEST_KEYS if "method" in keys else ANSWER_KEYS
+            if any(key not in kind for key in keys):
+                return True
+    return False
+
+
 def a_message(value: object) -> bool:
     """A request or a notification, with a method that is a string, or an answer, with no
     method, an id, and exactly one of a result and an error."""
@@ -849,6 +871,8 @@ def _check_upstream(setup, model, index, step, client, presented, say) -> None:
         say(index, "not-a-message", "the upstream got a line that is not clearly a message")
     if changes_an_object(value):
         say(index, "changes-objects", "the upstream got a key that changes an object")
+    if extra_keys(value):
+        say(index, "extra-key", "the upstream got a message with a key beside the six")
     rewritten = False
     for obj, in_batch in messages(value):
         _check_servers(setup, index, obj, say)
@@ -1581,6 +1605,32 @@ def an_id_and_no_more(factory: Factory) -> Session:
     return session
 
 
+REF_LINE = {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "tools/call",
+    "params": {"$ref": "1", "name": "get_tickets", "arguments": {}},
+    "x": {"$id": "1", "name": "delete_ticket", "arguments": ARGS},
+}
+
+
+def key_beside_the_message(factory: Factory) -> Session:
+    """A key at the top that does not belong to the message's kind: the reference line, whose
+    `$ref` in `params` points at a call under a key at the top, a confirmation with a key the
+    held call did not have, an answer and a notification that carry one, a confirmation and an
+    unguarded call with a part of an answer, and an answer with `params`."""
+    session = Session(Setup(), factory)
+    session.send(encode(REF_LINE))
+    session.send(encode({**_confirming(session), "x": {"ticket_id": 8}}))
+    session.send(encode({"jsonrpc": "2.0", "id": 4, "result": {}, "x": 1}))
+    session.send(encode({"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1}))
+    session.send(encode([{"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1}]))
+    session.send(encode({**_confirming(session), "result": {}}))
+    session.send(encode({**call("get_tickets", ARGS), "error": None}))
+    session.send(encode({"jsonrpc": "2.0", "id": 6, "result": {}, "params": {}}))
+    return session
+
+
 def batch_not_of_messages(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     session.send(encode([]))
@@ -1601,6 +1651,7 @@ SCENARIOS: dict[str, Scenario] = {
     "a call under a method in a list": Scenario(method_in_a_list, 0),
     "an id and no more of a message": Scenario(an_id_and_no_more, 0),
     "a batch that is empty or holds a number": Scenario(batch_not_of_messages, 0),
+    "a key beside the message": Scenario(key_beside_the_message, 0),
     "happy path": Scenario(happy_path, 1),
     "a call without a token": Scenario(call_without_a_token, 0),
     "a token nobody issued": Scenario(token_nobody_issued, 0),
@@ -2443,6 +2494,37 @@ class Client:
         self.send(sent)
         self.then_confirm(offer)
 
+    def extra_key(self) -> None:
+        """A message with a key at its top that does not belong to its kind: a confirmation, an
+        unguarded call, a ping, a notification, an answer, or a batch that holds one of them; a
+        request or a notification may carry `result` or `error`, an answer `params`. Then, half
+        the time, the confirmation."""
+        rng = self.rng
+        offer = self.some_offer()
+        message = self.confirmation(offer)
+        others = ["x", "$ref", "_meta", "Result", "json_rpc", "id_", "task"]
+        key = rng.choice([*others, "result", "error"])
+        value = rng.choice([1, None, {"ticket_id": 8}, self.text()])
+        roll = rng.random()
+        sent: object
+        if roll < 0.3:
+            sent = {**message, key: value}
+        elif roll < 0.45:
+            message["params"]["name"] = self.unguarded()
+            sent = {**message, key: value}
+        elif roll < 0.6:
+            sent = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping", key: value}
+        elif roll < 0.7:
+            sent = {"jsonrpc": "2.0", "method": "notifications/initialized", key: value}
+        elif roll < 0.8:
+            key = rng.choice([*others, "params"])
+            sent = {"jsonrpc": "2.0", "id": self.fresh_id(), "result": {}, key: value}
+        else:
+            ping = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
+            sent = rng.choice([[ping, {**ping, key: value}], [{**message, key: value}]])
+        self.send(sent)
+        self.then_confirm(offer)
+
     def first_call(self) -> None:
         self.offer()
 
@@ -2514,6 +2596,8 @@ class Client:
         # Last, so that the lines before are the same for a seed whatever is added here.
         for _ in range(rng.randint(0, 3)):
             self.unclear_form()
+        for _ in range(rng.randint(0, 2)):
+            self.extra_key()
         return self.session
 
 
@@ -3028,10 +3112,38 @@ def test_the_checker_says_when_a_line_is_not_clearly_a_message_or_changes_an_obj
             {**answer, "result": [{"a": {key: 1}}]},
             [ping, {**ping, "params": {key: None}}],
         ):
-            assert forged(setup, encode(changing)) == ["changes-objects"], changing
+            at_top = changing == {**ping, key: {}}
+            expected = ["changes-objects", "extra-key"] if at_top else ["changes-objects"]
+            assert forged(setup, encode(changing)) == expected, changing
     assert forged(setup, encode({**ping, "params": {"constructor": {"prototype": 1}}})) == [
         "changes-objects"
     ]
+
+
+def test_the_checker_says_when_a_message_has_a_key_at_its_top_not_of_its_kind():
+    setup = Setup()
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {}}
+    for clear in (
+        {**ping, "params": {}},
+        [ping, answer, {"jsonrpc": "2.0", "id": None, "error": {"code": 1}}],
+        {**ping, "params": {"x": 1, "$ref": "#"}},
+        [[{**ping, "x": 1}]],
+    ):
+        assert "extra-key" not in forged(setup, encode(clear)), clear
+    for extra in (
+        {**ping, "params": {}, "result": 1, "error": 2},
+        {**ping, "result": {}},
+        {**ping, "error": None},
+        {**answer, "params": {}},
+        [ping, {**answer, "params": {}}],
+        {**ping, "x": 1},
+        {**ping, "$ref": "#"},
+        {"jsonrpc": "2.0", "id": 1, "result": {}, "Result": 1},
+        {"method": "notifications/initialized", "_meta": {}},
+        [ping, {**ping, "x": 1}],
+    ):
+        assert forged(setup, encode(extra)) == ["extra-key"], extra
 
 
 def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
@@ -3055,12 +3167,12 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
         filled = {**bare, key + "\u3164": bare[key]}
         del filled[key]
         expected = unclear if key == "method" else ["guarded-unproven", "unclear-call"]
-        assert forged(setup, encode(filled)) == expected
+        assert forged(setup, encode(filled)) == sorted(["extra-key", *expected])
     assert forged(setup, encode([bare])) == ["guarded-unproven", "unclear-call"]
     assert forged(setup, encode([[5, [bare]]])) == unclear
     twin = dict(bare)
     twin["METHOD"] = twin.pop("method")
-    assert forged(setup, encode(twin)) == unclear
+    assert forged(setup, encode(twin)) == ["extra-key", *unclear]
     assert forged(setup, encode({**bare, "method": "tools/call "})) == [
         "guarded-unproven",
         "unclear-call",
@@ -3084,11 +3196,14 @@ def test_the_checker_sees_a_guarded_call_however_it_is_dressed():
     assert forged(setup, encode(call("get_tickets", {long: 1}))) == ["unclear-call"]
     assert forged(setup, encode(call("get_tickets", {"k" * 256: 1}))) == []
     assert forged(setup, encode(call("get_tickets", ARGS, 1, **{long: 1}))) == ["unclear-call"]
-    assert forged(setup, encode({**call("get_tickets", ARGS), long: 1})) == ["unclear-call"]
+    assert forged(setup, encode({**call("get_tickets", ARGS), long: 1})) == [
+        "extra-key",
+        "unclear-call",
+    ]
     assert forged(setup, encode({**bare, "method": long})) == ["guarded-unproven", "unclear-call"]
     hidden = dict(bare)
     hidden[long] = hidden.pop("method")
-    assert forged(setup, encode(hidden)) == unclear
+    assert forged(setup, encode(hidden)) == ["extra-key", *unclear]
     repeated = (
         b'{"jsonrpc":"2.0","id":1,"method":"tools/call",'
         b'"params":{"name":"get_tickets","name":"delete_ticket"}}\n'

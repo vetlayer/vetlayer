@@ -250,6 +250,11 @@ def token_param_taken(shop) -> None:
     shop.send(call())
 
 
+def extra_key(shop) -> None:
+    known(shop)
+    shop.send(rpc("ping") | {"x": 1})
+
+
 CAUSES = {
     "expired": (expired, {}, True),
     "used": (used, {}, True),
@@ -260,13 +265,14 @@ CAUSES = {
     "unreadable": (unreadable, {}, False),
     "not_a_message": (message, {}, False),
     "unsafe_key": (keys, {}, True),
+    "extra_key": (extra_key, {}, True),
     "cap": (cap, {"config": {"max_calls": 1}}, True),
     "token_param_taken": (token_param_taken, {}, True),
 }
 
 
 def test_every_cause_of_the_guard_has_a_row():
-    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:12])
+    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:13])
 
 
 @pytest.mark.parametrize("cause", CAUSES)
@@ -276,6 +282,38 @@ def test_each_cause_of_the_guard_is_recorded_on_the_call_with_the_answer_after_i
         run(shop)
     assert decisions(tmp_path)[-1] == ("refused", cause)
     assert last_answer(tmp_path) == ("proxy" if answered else None)
+
+
+EXTRA_KEYS = {
+    "a request with a result": (rpc("ping") | {"result": {}}, "other", 200),
+    "a notification with a key x": (
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "x": 1},
+        "other",
+        400,
+    ),
+    "an answer with params": (
+        {"jsonrpc": "2.0", "id": "srv-1", "result": {}, "params": {}},
+        "response",
+        400,
+    ),
+}
+
+
+@pytest.mark.parametrize("what", EXTRA_KEYS)
+def test_a_line_refused_for_an_extra_key_is_recorded_with_its_cause(tmp_path, what):
+    """A request is answered by the proxy; a notification or an answer is not, and gets a 400.
+    An answer with `params` is plain to the recorder, so its event is a `response` event."""
+    data, kind, status = EXTRA_KEYS[what]
+    with rig(tmp_path) as shop:
+        known(shop)
+        assert shop.send(data).status == status
+        assert shop.shop.ran == shop.shop.others == []
+    events = sorted(written(tmp_path), key=lambda event: event["t"])
+    refused = [i for i, event in enumerate(events) if event.get("guard") == "refused"]
+    assert [(events[i]["kind"], events[i]["cause"]) for i in refused] == [(kind, "extra_key")]
+    after = events[refused[0] + 1 :]
+    answered = bool(after) and after[0]["kind"] == "response" and after[0].get("from") == "proxy"
+    assert answered == (status == 200)
 
 
 def test_a_fault_of_the_guard_is_recorded_as_internal(tmp_path, monkeypatch):

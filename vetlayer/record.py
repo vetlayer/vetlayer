@@ -280,21 +280,24 @@ stand last in the event, `guard` before `cause`, on whatever event the message p
 `request` event of a call or of another request; the `notification` or `response` event of a
 notification or an answer the guard refused for a key that changes objects (`unsafe_key`); or
 the `other` event of a line that is not plain, which is the event of every single line the guard
-refused for its form (`not_a_message`), since no such line is plain. The guard decides a line as
-a whole, and a batch is one line with several events. In a batch that holds `tools/call`
+refused for its form (`not_a_message`), and of every single line it refused for a key at its top
+that does not belong to its kind of message (`extra_key`), but for one: an answer whose extra key
+is `params` is plain when the rest of it is, since the recorder reads the six keys and not the
+kinds, and its event is then a `response` event that carries the cause. The guard decides a line
+as a whole, and a batch is one line with several events. In a batch that holds `tools/call`
 requests, the event of each of them carries the two fields and no other event of the batch does,
 so no `request` event of a call in a refused batch reads as one that was let through; in a batch
 without one (a `tools/call` without an id is a notification), the first event of the batch
-carries them and no other, whatever its kind: a batch refused for its form, or for a key that
-changes objects, can have a `notification`, a `response` or an `other` event first. A line is
-therefore in the file with the guard's word once for each call it holds, or once. Both are fixed
-words chosen by the proxy, so they carry nothing from either peer and have no door. The HTTP
-proxy tells the recorder the same things, so that a report does not care which proxy made the file;
-it writes `declined` and `unknown_caller` too, for sentences of its own that the guard does not
-have. They are written only for a message of the client; a word or a cause outside the sets, a
-cause beside a word that is not `refused`, and either of them on a message that is not the
-client's are not written, the event is written without them, and the message is counted once in
-`dropped`.
+carries them and no other, whatever its kind: a batch refused for its form, for a key that
+changes objects or for an extra key can have a `notification`, a `response` or an `other` event
+first. A line is therefore in the file with the guard's word once for each call it holds, or
+once. Both are fixed words chosen by the proxy, so they carry nothing from either peer and have
+no door. The HTTP proxy tells the recorder the same things, so that a report does not care which
+proxy made the file; it writes `declined` and `unknown_caller` too, for sentences of its own that
+the guard does not have. They are written only for a message of the client; a word or a cause
+outside the sets, a cause beside a word that is not `refused`, and either of them on a message
+that is not the client's are not written, the event is written without them, and the message is
+counted once in `dropped`.
 
 The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
 answer to a call the guard holds, or to a call or another request it refuses. It is paired
@@ -423,7 +426,7 @@ GUARD_WORDS = ("held", "confirmed", "refused")
 # The causes of `vetlayer.guard.CAUSES`, which imports this module, and then the two that only the
 # HTTP layer writes for its own sentences: `declined`, a person was asked and did not agree, and
 # `unknown_caller`, the layer could not tell who was asking or the server did not accept them. A
-# test holds the first twelve equal to the guard's, in order.
+# test holds all but those two equal to the guard's, in order.
 GUARD_CAUSES = (
     "expired",
     "used",
@@ -434,6 +437,7 @@ GUARD_CAUSES = (
     "unreadable",
     "not_a_message",
     "unsafe_key",
+    "extra_key",
     "cap",
     "token_param_taken",
     "internal",

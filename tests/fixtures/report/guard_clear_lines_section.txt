@@ -26,6 +26,7 @@
   call, by cause.
 
   Cause          Lines
+  extra_key          1
   not_a_message      1
 
   Meaning of the causes shown:
@@ -33,6 +34,9 @@
       is a string, nor an answer, with an id and either a result or an error
     unsafe_key: a message had a key that some readers of JSON take for a change to the object it
       is in (__proto__, <<, json_class, or constructor with a prototype in it)
+    extra_key: a message had a key at its top that does not belong to its kind: a request or a
+      notification has only jsonrpc, id, method and params, an answer only jsonrpc, id, result
+      and error
 
   A held call counts as never confirmed when no later call in the same session, of the same tool
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument

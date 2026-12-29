@@ -21,6 +21,8 @@ from guard_proxy_support import (
 )
 from proxy_support import argv_for, drive_full
 from test_guard_clear_lines import CONSTRUCTOR, METHOD_LIST, NO_FORM, PROTO, STRING, carrying
+from test_proxy_guard_message_keys import ANSWERED as EXTRA_ANSWERED
+from test_proxy_guard_message_keys import DROPPED_LINES as EXTRA_DROPPED
 
 from vetlayer.proxy.stdio import DIAGNOSTICS, GuardCounts, Outcome, Timings, relay_stdio
 
@@ -172,6 +174,26 @@ RECORDED_ON = {
         "response",
         "not_a_message",
     ),
+    "an answer with an extra key": (
+        line({"jsonrpc": "2.0", "id": 5, "result": {}, "x": 1}),
+        "other",
+        "extra_key",
+    ),
+    "a notification with an extra key": (
+        line({"jsonrpc": "2.0", "method": "notifications/x", "x": 1}),
+        "other",
+        "extra_key",
+    ),
+    "a batch with an extra key, an answer first": (
+        line(
+            [
+                {"jsonrpc": "2.0", "id": 4, "result": {}},
+                {"jsonrpc": "2.0", "id": 5, "x": 1, "result": {}},
+            ]
+        ),
+        "response",
+        "extra_key",
+    ),
     "a batch refused for its form, an unclear element first": (
         line([{"jsonrpc": "2.0", "id": 1}, {"jsonrpc": "2.0", "method": "notifications/x"}]),
         "other",
@@ -191,8 +213,12 @@ def test_the_event_that_carries_the_cause_is_the_one_the_recorder_says(tmp_path,
     assert [(event["kind"], event["cause"]) for event in carrying] == [(kind, cause)]
 
 
-def test_without_a_guard_the_five_lines_pass_byte_for_byte(tmp_path, capfd):
+def test_without_a_guard_the_five_lines_and_those_with_an_extra_key_pass_byte_for_byte(
+    tmp_path, capfd
+):
     data = b"".join(data for data, _ in FIVE.values())
+    data += b"".join(data for data, _ in EXTRA_ANSWERED.values())
+    data += b"".join(EXTRA_DROPPED.values())
     driven = drive_full(
         lambda *args, **kwargs: relay_stdio(*args, guard=None, **kwargs),
         argv_for("echo"),
