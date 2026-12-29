@@ -274,30 +274,31 @@ many requests, of all callers, were not recorded meanwhile.
 The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
 about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message
 produces then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when
-it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes, and `declined` and
-`unknown_caller`, which only the HTTP proxy writes). The two fields
-stand last in the event, `guard` before `cause`, on whatever event the message produces: the
-`request` event of a call or of another request; the `notification` or `response` event of a
-notification or an answer the guard refused for a key that changes objects (`unsafe_key`); or
-the `other` event of a line that is not plain, which is the event of every single line the guard
-refused for its form (`not_a_message`), and of every single line it refused for a key at its top
-that does not belong to its kind of message (`extra_key`), but for one: an answer whose extra key
-is `params` is plain when the rest of it is, since the recorder reads the six keys and not the
-kinds, and its event is then a `response` event that carries the cause. The guard decides a line
-as a whole, and a batch is one line with several events. In a batch that holds `tools/call`
-requests, the event of each of them carries the two fields and no other event of the batch does,
-so no `request` event of a call in a refused batch reads as one that was let through; in a batch
-without one (a `tools/call` without an id is a notification), the first event of the batch
-carries them and no other, whatever its kind: a batch refused for its form, for a key that
-changes objects or for an extra key can have a `notification`, a `response` or an `other` event
-first. A line is therefore in the file with the guard's word once for each call it holds, or
-once. Both are fixed words chosen by the proxy, so they carry nothing from either peer and have
-no door. The HTTP proxy tells the recorder the same things, so that a report does not care which
-proxy made the file; it writes `declined` and `unknown_caller` too, for sentences of its own that
-the guard does not have. They are written only for a message of the client; a word or a cause
-outside the sets, a cause beside a word that is not `refused`, and either of them on a message
-that is not the client's are not written, the event is written without them, and the message is
-counted once in `dropped`.
+it is `refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes, and `declined`
+and `unknown_caller`, which only the HTTP proxy writes). The two fields stand last in the event,
+`guard` before `cause`, on whatever event the message produces: the `request` event of a call or
+of another request; the `notification` or `response` event of a notification or an answer the
+guard refused for a key that changes objects (`unsafe_key`); or the `other` event of a line that
+is not plain, which is the event of every single line the guard refused for its form
+(`not_a_message`) or for its `jsonrpc` (`jsonrpc_version`), none of them plain, and of every
+single line it refused for a key at its top that does not belong to its kind of message
+(`extra_key`), but for one: an answer whose extra key is `params` is plain when the rest of it
+is, since the recorder reads the six keys and not the kinds, and its event is then a `response`
+event that carries the cause. The guard decides a line as a whole, and a batch is one line with
+several events. In a batch that holds `tools/call` requests, the event of each of them carries
+the two fields and no other event of the batch does, so no `request` event of a call in a
+refused batch reads as one that was let through; in a batch without one (a `tools/call` without
+an id is a notification), the first event of the batch carries them and no other, whatever its
+kind: a batch refused for its form, for its `jsonrpc`, for a key that changes objects or for an
+extra key can have a `request`, a `notification`, a `response` or an `other` event first. A line
+is therefore in the file with the guard's word once for each call it holds, or once. Both are
+fixed words chosen by the proxy, so they carry nothing from either peer and have no door. The
+HTTP proxy tells the recorder the same things, so that a report does not care which proxy made
+the file; it writes `declined` and `unknown_caller` too, for sentences of its own that the guard
+does not have. They are written only for a message of the client; a word or a cause outside the
+sets, a cause beside a word that is not `refused`, and either of them on a message that is not
+the client's are not written, the event is written without them, and the message is counted once
+in `dropped`.
 
 The sender `proxy` is for a response the proxy wrote to the client in the server's place: its
 answer to a call the guard holds, or to a call or another request it refuses. It is paired

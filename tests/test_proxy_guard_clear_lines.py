@@ -21,6 +21,7 @@ from guard_proxy_support import (
 )
 from proxy_support import argv_for, drive_full
 from test_guard_clear_lines import CONSTRUCTOR, METHOD_LIST, NO_FORM, PROTO, STRING, carrying
+from test_proxy_guard_jsonrpc_version import ANSWER, BATCH, CALL, NOTIFICATION, REQUEST
 from test_proxy_guard_message_keys import ANSWERED as EXTRA_ANSWERED
 from test_proxy_guard_message_keys import DROPPED_LINES as EXTRA_DROPPED
 
@@ -213,12 +214,15 @@ def test_the_event_that_carries_the_cause_is_the_one_the_recorder_says(tmp_path,
     assert [(event["kind"], event["cause"]) for event in carrying] == [(kind, cause)]
 
 
-def test_without_a_guard_the_five_lines_and_those_with_an_extra_key_pass_byte_for_byte(
+def test_without_a_guard_the_five_lines_and_those_the_later_checks_refuse_pass_byte_for_byte(
     tmp_path, capfd
 ):
+    """The lines with an extra key, and those with another `jsonrpc` or none."""
     data = b"".join(data for data, _ in FIVE.values())
     data += b"".join(data for data, _ in EXTRA_ANSWERED.values())
     data += b"".join(EXTRA_DROPPED.values())
+    data += b"".join((REQUEST, CALL, NOTIFICATION, ANSWER, BATCH))
+    data += b'{"jsonrpc":"1.0","id":1,"method":"tools/call","params":{"name":"delete_ticket"}}\n'
     driven = drive_full(
         lambda *args, **kwargs: relay_stdio(*args, guard=None, **kwargs),
         argv_for("echo"),
