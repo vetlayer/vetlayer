@@ -1478,6 +1478,7 @@ GUARD_CAUSE_MEANINGS = {
         "result and error"
     ),
     "jsonrpc_version": 'a message did not have "jsonrpc": "2.0" at its top',
+    "call_id": "a tool call had no id, or an id that is neither a string nor a whole number",
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
         "the tool has a parameter of its own that the guard cannot tell from the confirmation "
