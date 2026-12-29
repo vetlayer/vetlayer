@@ -1,14 +1,20 @@
 """The whole way over stdio, with the real relay and a real upstream: the recorder stalls, a
 confirmed call is sent meanwhile, the upstream runs it, and the report counts it as confirmed,
 told by its word. Over stdio a line that the queue to the recorder does not take is still
-passed on, so the report must not call it nothing."""
+passed on, so the report must not call it nothing.
+
+The expected report in `tests/fixtures/report/guard_proxy_lost_confirmed_report.txt` is written
+by running this file, `uv run python tests/test_proxy_guard_lost_end.py`, never by hand.
+"""
 
 import threading
+from pathlib import Path
 
 import pytest
 from guard_proxy_support import Session, call, config, line, ping, stub_line
 from proxy_support import WAIT
 from test_proxy_guard_recording import LISTED, confirming, list_tools
+from test_proxy_guard_report_count import FIXTURES, report, timeless
 
 from vetlayer.proxy import stdio
 from vetlayer.record import Recorder
@@ -111,3 +117,44 @@ def test_the_stalled_session_says_only_the_sentence_about_words(tmp_path, stall)
     session = run_session(tmp_path, stall)
     found = said_in(render_text(make_report(session.directory).data))
     assert found == {**dict.fromkeys(found, False), "guard_lost": True}
+
+
+EXPECTED = FIXTURES / "guard_proxy_lost_confirmed_report.txt"
+SECTION_5_SCOPE = (
+    "This section counts the calls recorded as requests. 1 call passed on (section 1) is not among "
+    "them."
+)
+
+
+def test_the_report_of_the_stalled_session_names_the_lost_call_where_it_is_left_out(
+    tmp_path, stall
+):
+    """The confirmed delete_ticket ran with no earlier read call, and its message was lost:
+    section 5 has no tool to judge it by and says that it leaves one call out."""
+    session = run_session(tmp_path, stall)
+    text = report(session.directory)
+    five = text[text.index("\n5. ") : text.index("\n6. ")]
+    assert SECTION_5_SCOPE in " ".join(five.split())
+    assert timeless(text) == EXPECTED.read_text()
+
+
+if __name__ == "__main__":
+    import tempfile
+
+    class _Patch:
+        """Stands in for pytest's monkeypatch while the expected text is written."""
+
+        def __init__(self) -> None:
+            self.undo: list = []
+
+        def setattr(self, target, name, value) -> None:
+            self.undo.append((target, name, getattr(target, name)))
+            setattr(target, name, value)
+
+    patch = _Patch()
+    with tempfile.TemporaryDirectory() as folder:
+        written = report(run_session(Path(folder), Stall(patch)).directory)
+        EXPECTED.write_text(timeless(written), encoding="utf-8")
+    for target, name, value in reversed(patch.undo):
+        setattr(target, name, value)
+    print(f"wrote {EXPECTED}")

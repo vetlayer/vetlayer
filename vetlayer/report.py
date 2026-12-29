@@ -23,40 +23,48 @@ recorded response (see `totals`). Sections 2 to 7 need a call's tool or its plac
 which such a line does not have, and count the rows alone (section 6 counts held and refused rows as
 calls too); when there are such calls, the text says so under section 1 and at the head of each of
 these sections, and section 6 says so also when the only such lines are of held calls. Section 2
-counts the rows of lost confirmed calls too (the tool `<lost>`, below), and when such rows are in
-scope the sentence under section 1 and the line at the head of section 2 say so. The same is said
-when the guard's count has calls passed on that the recording does not show as calls passed on
-(`not_recorded` of the guard's count), for their lines were written as another kind of event, were
-lost before they could be recorded, or were left out by the index: section 1 gives their number, the
-sections that count the rows count them among the calls they leave out, and the sentences of section
-9 on calls to write tools say they are not judged there. A call is recorded before it is written to
-the server, so one whose write failed counts as passed on. Over stdio a session with the guard on
-has at most one: its lines are written to the server one by one, no batch with a call is passed on,
-and nothing is written to it after a write to it failed. A call is passed on whether or not the
-recorder could take its message: one that it could not take is told by its word alone, as below.
-Over HTTP a session can have more: each confirmed call whose connection to the server failed. A held
-or refused call is counted in a line of its own in the totals and in the section "The guard", so
-that a held call does not read as a tool error, nor a held call and the call that confirms it as a
-repeated call. A call that was held in one session and confirmed in another, by the same caller,
-counts in its own session as one that was never confirmed. A call that the guard decided about and
-that was lost, for it did not fit in a recording, is told by its word alone, and the report counts
-it under that word as a call of the tool `<lost>`, which is no tool: a confirmed one is among the
-calls passed on, with no response, and breaks no run, pair or last call; and as it has no tool and
-no arguments on record, it counts among the held calls never confirmed as a call on a line not
-recorded as a request does (below). A recording says that its counts are not complete
-(`session_end.guard_unwritten`) when it could not write such a word; those sessions are counted. A
-call that was lost with no word is not counted. The report says so, whatever the transport, only
-when a session in scope that ran with the guard lost something of the client without a word
-(`session_end.guard_unsaid`), missed requests, stopped recording, or has no closing line; a lost
-message of the server alone is no reason, for the sentence is about calls that are missing. Section
-6 takes a tool for called when any call names it, held and refused ones included, and section 8
-counts the proxy's own answers among the responses. When a session in scope ran with the guard on,
-the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report
-has no word of it but the one sentence of section 9. That section also names the tools of the guard
-list that no recorded tool list of their session names, over the sessions that hold a recorded tool
-list; a session without one shows nothing about them and is only counted. A guarded tool that no
-tool list names can still have calls: the recorder writes its name on them, so its row in "The
-guard" counts them, and it stays in that list.
+counts the rows of lost confirmed calls too (the tool `<lost>`, below), and section 4 counts their
+sessions among those with a call passed on; sections 3, 5 and 7 leave them out, for such a row has
+no tool and no place among the others, and section 6 leaves out a lost call of any word, held,
+confirmed or refused, for its tool is not on record. Whenever a lost confirmed call is in scope, a
+sentence under section 1 says which sections count such calls and which do not, and the line at the
+head of sections 3, 5 and 7 counts them among the calls those sections leave out, also when they are
+the only ones; the line at the head of section 2 and of section 4, which prints when they leave out
+other calls, says that they count them. Section 6's line names the lost calls of every word, also
+when they are all it leaves out, and says that a tool it lists may have been called. Section 1 and
+the scope lines also speak of the calls passed on that the guard's count has and the recording does
+not show as calls passed on (`not_recorded` of the guard's count), for their lines were written as
+another kind of event, were lost before they could be recorded, or were left out by the index:
+section 1 gives their number, the sections that count the rows count them among the calls they leave
+out, and the sentences of section 9 on calls to write tools say they are not judged there. A call is
+recorded before it is written to the server, so one whose write failed counts as passed on. Over
+stdio a session with the guard on has at most one: its lines are written to the server one by one,
+no batch with a call is passed on, and nothing is written to it after a write to it failed. A call
+is passed on whether or not the recorder could take its message: one that it could not take is told
+by its word alone, as below. Over HTTP a session can have more: each confirmed call whose connection
+to the server failed. A held or refused call is counted in a line of its own in the totals and in
+the section "The guard", so that a held call does not read as a tool error, nor a held call and the
+call that confirms it as a repeated call. A call that was held in one session and confirmed in
+another, by the same caller, counts in its own session as one that was never confirmed. A call that
+the guard decided about and that was lost, for it did not fit in a recording, is told by its word
+alone, and the report counts it under that word as a call of the tool `<lost>`, which is no tool: a
+confirmed one is among the calls passed on, with no response; it is in no pair, triple or run and is
+no last call, so a pair or triple across it is not counted and a session that ends with it does not
+end in an error; and as it has no tool and no arguments on record, it counts among the held calls
+never confirmed as a call on a line not recorded as a request does (below). A recording says that
+its counts are not complete (`session_end.guard_unwritten`) when it could not write such a word;
+those sessions are counted. A call that was lost with no word is not counted. The report says so,
+whatever the transport, only when a session in scope that ran with the guard lost something of the
+client without a word (`session_end.guard_unsaid`), missed requests, stopped recording, or has no
+closing line; a lost message of the server alone is no reason, for the sentence is about calls that
+are missing. Section 6 takes a tool for called when any call names it, held and refused ones
+included, and section 8 counts the proxy's own answers among the responses. When a session in scope
+ran with the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`);
+without one the report has no word of it but the one sentence of section 9. That section also names
+the tools of the guard list that no recorded tool list of their session names, over the sessions
+that hold a recorded tool list; a session without one shows nothing about them and is only counted.
+A guarded tool that no tool list names can still have calls: the recorder writes its name on them,
+so its row in "The guard" counts them, and it stays in that list.
 
 A call the guard held or confirmed on a line the recorder could not write as a request is an `other`
 event of the client that carries the guard's word and no tool; the index counts such events per
@@ -1579,8 +1587,9 @@ SENTENCES = {
         "the report reads, and is not counted there."
     ),
     "outside_scope_lost": (
-        "Section 2 also counts, as <lost>, the confirmed calls told by the guard's word alone, "
-        "whose message was lost."
+        "A confirmed call told by the guard's word alone, whose message was lost, has no tool and "
+        "no arguments in the recording. Sections 2 and 4 count such calls, section 2 as <lost>, "
+        "which is no tool; sections 3, 5, 6 and 7 do not."
     ),
     "outside_scope_held": (
         "Section 6 is about the calls recorded as requests: a call held on a line not recorded as "
@@ -2147,34 +2156,63 @@ def _may_have_more(scope: str, without_count: bool) -> str:
     return f"{scope} A session without the guard's count (section 9) may have more."
 
 
-def _scoped(body: list[str], outside: int, without_count: bool, lost: bool = False) -> list[str]:
-    """The body of a section that counts the calls recorded as requests alone, headed by a line
-    that says so when `outside` calls passed on are not among them. With `lost`, the section
-    also counts the confirmed calls told by their word alone (section 2), and the line says so."""
+_COUNTS = {
+    None: "the calls recorded as requests",
+    "rows": "the calls recorded as requests and, as <lost>, the confirmed calls told by their word "
+    "alone",
+    "sessions": "the calls recorded as requests and the confirmed calls told by their word alone",
+}
+
+
+def _scoped(
+    body: list[str], outside: int, without_count: bool, lost: str | None = None
+) -> list[str]:
+    """The body of a section that counts the calls recorded as requests, headed by a line that
+    says so when `outside` calls passed on are not among them. With `lost`, the section also
+    counts the confirmed calls told by their word alone, and the line says so: "rows" for
+    section 2, which shows them as rows of `<lost>`, "sessions" for section 4, which counts
+    their sessions among those with a call passed on."""
     if not outside:
         return body
     among = "1 call" if outside == 1 else f"{outside} calls"
     verb = "is" if outside == 1 else "are"
-    counts = (
-        "the calls recorded as requests and, as <lost>, the confirmed calls told by their word "
-        "alone"
-        if lost
-        else "the calls recorded as requests"
-    )
+    counts = _COUNTS[lost]
     scope = f"This section counts {counts}. {among} passed on (section 1) {verb} not among them."
     return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
 
 
+def _lost_tools(lost: int) -> str:
+    """Why section 6 says no more of the `lost` calls told by the guard's word alone."""
+    if lost == 1:
+        return "its tool is not on record, so a tool listed here may have been called."
+    return "their tools are not on record, so a tool listed here may have been called."
+
+
 def _scoped_listed(
-    body: list[str], held: int, confirmed: int, unrecorded: int, without_count: bool
+    body: list[str], held: int, confirmed: int, unrecorded: int, without_count: bool, lost: int = 0
 ) -> list[str]:
     """The body of section 6, which counts the calls recorded as requests, held ones too,
     headed by a line that says so when `held` and `confirmed` lines of calls the guard held or
-    confirmed are not recorded as a request, or `unrecorded` calls the guard passed on are not
-    recorded as calls passed on. A call held and confirmed on such lines is one call on two
-    lines, so the lines are counted and not the calls."""
-    if not (held or confirmed or unrecorded):
+    confirmed are not recorded as a request, `unrecorded` calls the guard passed on are not
+    recorded as calls passed on, or `lost` calls are told by the guard's word alone, whatever
+    the word. A call held and confirmed on such lines is one call on two lines, so the lines are
+    counted and not the calls. A lost call has no tool on record, so a tool listed as never
+    called may have been called."""
+    if not (held or confirmed or unrecorded or lost):
         return body
+    told = (
+        "1 call told by the guard's word alone"
+        if lost == 1
+        else f"{lost} calls told by the guard's word alone"
+    )
+    if not (held or confirmed or unrecorded):
+        verb = "is" if lost == 1 else "are"
+        scope = (
+            f"This section counts the calls recorded as requests. {told} (section 9) {verb} not "
+            f"among them: {_lost_tools(lost)}"
+        )
+        return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
+    nor = f" Nor {'is' if lost == 1 else 'are'} {told}: {_lost_tools(lost)}" if lost else ""
     calls = (
         "1 call passed on by the guard and not recorded as a call passed on"
         if unrecorded == 1
@@ -2184,7 +2222,7 @@ def _scoped_listed(
         verb = "is" if unrecorded == 1 else "are"
         scope = (
             f"This section counts the calls recorded as requests. {calls} (section 9) {verb} not "
-            "among them."
+            f"among them.{nor}"
         )
         return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
     parts = []
@@ -2207,6 +2245,7 @@ def _scoped_listed(
     )
     if unrecorded:
         scope += f" Nor {'is' if unrecorded == 1 else 'are'} {calls}."
+    scope += nor
     return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
 
 
@@ -2236,8 +2275,14 @@ def render_text(data: dict[str, Any]) -> str:
     # The calls passed on that are not rows: those confirmed on lines not recorded as a request,
     # and those the guard's count has beyond what the recording shows, which counts them already.
     not_rows = min(MAX_COUNT, outside + unrecorded)
-    # Section 2 counts the confirmed lost calls, rows of the tool `<lost>`, among its calls.
-    lost_passed = bool(data["guard"].get("lost", {}).get("confirmed"))
+    # The calls told by the guard's word alone. A confirmed one is passed on: sections 2 and 4
+    # count it, section 2 as a row of the tool `<lost>`, section 4 its session among those with a
+    # call passed on; sections 3, 5 and 7 leave it out, for it has no tool and no place among the
+    # others (see `_scan`). Section 6 leaves out every lost word, whatever the word.
+    lost_words = data["guard"].get("lost", {})
+    lost_passed = lost_words.get("confirmed", 0)
+    lost_all = min(MAX_COUNT, sum(lost_words.values()))
+    not_known_rows = min(MAX_COUNT, not_rows + lost_passed)
     scope_key = (
         "outside_scope_unrecorded"
         if unrecorded
@@ -2283,11 +2328,7 @@ def render_text(data: dict[str, Any]) -> str:
             f"  First session start: {_show(head['first_session_start'] or 'none')}",
             f"  Last session start: {_show(head['last_session_start'] or 'none')}",
             *(["", *_paragraph(SENTENCES[scope_key])] if scope_key else []),
-            *(
-                ["", *_paragraph(SENTENCES["outside_scope_lost"])]
-                if lost_passed and scope_key in ("outside_scope", "outside_scope_unrecorded")
-                else []
-            ),
+            *(["", *_paragraph(SENTENCES["outside_scope_lost"])] if lost_passed else []),
         ],
     )
     if data["tools"]:
@@ -2309,7 +2350,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["tools_empty"])
-    lines += _section(2, _scoped(body, not_rows, without_count, lost_passed))
+    lines += _section(2, _scoped(body, not_rows, without_count, "rows" if lost_passed else None))
     body = []
     for key in ("pairs", "triples"):
         items = data[key]
@@ -2321,7 +2362,7 @@ def render_text(data: dict[str, Any]) -> str:
             body += ["", *_sequence_lines(items, show)]
     if data["sequence_limit_reached"]:
         body += ["", *_paragraph(say["limit"])]
-    lines += _section(3, _scoped(body, not_rows, without_count))
+    lines += _section(3, _scoped(body, not_known_rows, without_count))
     ending = data["sessions_ending_in_error"]
     figure = (
         f"  {ending['ending_in_error']} of {ending['sessions_with_calls']} sessions "
@@ -2339,7 +2380,8 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = [figure, "", *_paragraph(say["ending_empty"])]
-    lines += _section(4, _scoped(body, not_rows, without_count), guarded)
+    lost_sessions = "sessions" if lost_passed else None
+    lines += _section(4, _scoped(body, not_rows, without_count, lost_sessions), guarded)
     if data["writes_without_prior_read"]:
         show = _namer([row["tool"] for row in data["writes_without_prior_read"]])
         rows = [
@@ -2349,7 +2391,7 @@ def render_text(data: dict[str, Any]) -> str:
         body = [*_paragraph(say["writes"]), "", *_table(["Tool", "Calls", "Sessions"], rows)]
     else:
         body = _paragraph(say["writes_empty"])
-    lines += _section(5, _scoped(body, not_rows, without_count))
+    lines += _section(5, _scoped(body, not_known_rows, without_count))
     never = data["never_called"]
     listed = f"  Tools listed: {never['listed']}"
     if never["tools"]:
@@ -2366,7 +2408,8 @@ def render_text(data: dict[str, Any]) -> str:
     else:
         body = [listed, "", *_paragraph(say["never_empty"])]
     lines += _section(
-        6, _scoped_listed(body, held_outside, confirmed_outside, unrecorded, without_count)
+        6,
+        _scoped_listed(body, held_outside, confirmed_outside, unrecorded, without_count, lost_all),
     )
     if data["repeated_calls"]:
         show = _namer([row["tool"] for row in data["repeated_calls"]])
@@ -2386,7 +2429,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["repeats_empty"])
-    lines += _section(7, _scoped(body, not_rows, without_count))
+    lines += _section(7, _scoped(body, not_known_rows, without_count))
     lines += _section(8, _pairing_body(data["pairing"], _pairing_sentence(say, unrecorded)))
     lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"

@@ -770,13 +770,16 @@ LOST_SECTION_2 = (
     "by their word alone."
 )
 LOST_SECTION_1 = (
-    "Section 2 also counts, as <lost>, the confirmed calls told by the guard's word alone, whose "
-    "message was lost."
+    "A confirmed call told by the guard's word alone, whose message was lost, has no tool and no "
+    "arguments in the recording. Sections 2 and 4 count such calls, section 2 as <lost>, which is "
+    "no tool; sections 3, 5, 6 and 7 do not."
 )
 
 
 @pytest.mark.parametrize("unrecorded", [False, True])
-def test_with_lost_confirmed_calls_the_scope_lines_say_section_2_counts_them(tmp_path, unrecorded):
+def test_with_lost_confirmed_calls_the_scope_lines_say_which_sections_count_them(
+    tmp_path, unrecorded
+):
     session = guarded(tmp_path, 1)
     outside(session, "delete_ticket", DELETE, "held")
     outside(session, "delete_ticket", DELETE, "confirmed")
@@ -788,16 +791,18 @@ def test_with_lost_confirmed_calls_the_scope_lines_say_section_2_counts_them(tmp
     assert flat(LOST_SECTION_1) in text
     among = "2 calls passed on (section 1) are" if unrecorded else "1 call passed on (section 1) is"
     assert f"{LOST_SECTION_2} {among} not among them." in text
-    for number in (3, 4, 5, 7):
-        part = text[text.index(f" {number}. ") :]
-        assert part.split(" Tool", 1)[0].count(
-            "This section counts the calls recorded as requests. "
-        )
+    four = "This section counts the calls recorded as requests and the confirmed calls told by"
+    assert f"{four} their word alone. {among} not among them." in text
+    more = (
+        "3 calls passed on (section 1) are" if unrecorded else "2 calls passed on (section 1) are"
+    )
+    assert text.count(f"This section counts the calls recorded as requests. {more} not among") == 3
     assert text.count(LOST_SECTION_2) == 1
 
 
-def test_lost_held_calls_alone_change_no_scope_line(tmp_path):
-    """A held call was not passed on: section 2 does not count it."""
+def test_lost_held_calls_alone_change_no_scope_line_but_that_of_section_6(tmp_path):
+    """A held call was not passed on: sections 2 to 5 and 7 do not count it. Section 6 counts
+    held and refused calls, and a lost one has no tool on record, so its line names them."""
     session = guarded(tmp_path, 1)
     outside(session, "delete_ticket", DELETE, "confirmed")
     session.recorder.lost("client", guard="held")
@@ -805,17 +810,25 @@ def test_lost_held_calls_alone_change_no_scope_line(tmp_path):
     session.close(guard_passed_on=1)
     text = flat(render_text(data_of(tmp_path)))
     assert flat(LOST_SECTION_1) not in text and LOST_SECTION_2 not in text
-    assert "This section counts the calls recorded as requests. 1 call passed on" in text
+    assert text.count("This section counts the calls recorded as requests. 1 call passed on") == 5
+    assert (
+        f"{LINES} 1 line of a confirmed call. Nor are 2 calls told by the guard's word alone: "
+        "their tools are not on record, so a tool listed here may have been called." in text
+    )
 
 
-def test_lost_confirmed_calls_without_calls_outside_the_rows_have_no_scope_line(tmp_path):
+def test_lost_confirmed_calls_without_calls_outside_the_rows_are_named_where_left_out(tmp_path):
+    """Sections 2 and 4 count the lost confirmed call and have no scope line; sections 3, 5 and
+    7 leave it out and say so, and section 1 says which do which (the cases are in
+    `test_report_guard_lost_scope`)."""
     session = guarded(tmp_path, 1)
     ask(session, "list_tickets", {"status": "open"})
     session.recorder.lost("client", guard="confirmed")
     session.close(guard_passed_on=2)
     text = flat(render_text(data_of(tmp_path)))
-    assert "This section counts" not in text and "Sections 2 to 7" not in text
-    assert flat(LOST_SECTION_1) not in text
+    assert "Sections 2 to 7" not in text and LOST_SECTION_2 not in text
+    assert flat(LOST_SECTION_1) in text
+    assert text.count(f"{SCOPE} 1 call passed on (section 1) is not among them.") == 3
 
 
 # The text as a whole, and the JSON.
