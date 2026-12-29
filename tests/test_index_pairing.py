@@ -302,13 +302,15 @@ def test_the_pairing_columns_stand_together_before_the_guard_columns_of_sessions
         }
     finally:
         connection.close()
-    assert names[-9:] == [
+    assert names[-11:] == [
         "pairing_stopped_client",
         "pairing_stopped_server",
         "responses",
         "unpaired",
         "guard",
         "tool_lists",
+        "guard_unwritten",
+        "guard_unsaid",
         "guard_passed_on",
         "held_outside_calls",
         "confirmed_outside_calls",

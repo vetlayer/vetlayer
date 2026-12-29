@@ -161,3 +161,24 @@ def test_a_line_that_was_counted_as_lost_does_not_hide_a_fault_on_a_later_one(
         outcome = session.finish()
     assert (outcome.dropped, outcome.failures) == (2, failures_of(fault))
     assert recorded(session)[-1]["lost"] == {"client": 2, "server": 0}
+
+
+def test_a_fault_that_ends_the_reader_does_not_give_the_loss_the_word_of_the_last_line(
+    tmp_path, monkeypatch, fault
+):
+    """The line in hand was not decided, so what is told of it carries no word, though the line
+    before it was held."""
+    from test_proxy_guard_recording import LISTED, list_tools
+
+    raises(monkeypatch, stdio.LineSplitter, "feed", fault, fed_boom)
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        list_tools(session)
+        session.held(line(call("delete_ticket", ARGS, 1)), 1)
+        session.send(BOOM)
+        wait_until(lambda: not pump_alive("in"), what="the thread that reads the client to end")
+        outcome = session.finish()
+    assert outcome.dropped >= 1
+    events = recorded(session)
+    lost = [e for e in events if e.get("reason") == "lost" and e.get("from") == "client"]
+    assert len(lost) == 1 and "guard" not in lost[0]
+    assert events[-1]["guard_unsaid"] == 1

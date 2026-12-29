@@ -10,9 +10,6 @@
   Calls confirmed: 0
   Calls refused: 1
 
-  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
-  call can have been passed on and be missing from these counts.
-
   Tool           Held  Confirmed  Refused
   <unlisted>        0          0        1
   delete_ticket     1          0        0

@@ -414,8 +414,8 @@ def test_the_section_says_that_a_lost_call_is_not_counted(tmp_path):
     text = render_text(data_of(tmp_path))
     assert "  Calls confirmed: 1\n" in text
     section = flat(text[text.index("9. The guard") :])
-    counts, sentence = "Calls refused: 0", SENTENCES["guard_lost"]
-    assert "lost" in sentence and "not counted" in sentence and "confirmed" in sentence
+    counts, sentence = "Calls refused: 0", SENTENCES["guard_unsaid"]
+    assert "lost" in sentence and "not counted" in sentence and "let through" in sentence
     assert f"{counts} {sentence}" in section, "it does not stand beside the counts"
 
 

@@ -360,6 +360,31 @@ Only the names that a `guard` event was written with, whole and not shrunk to a 
 that are clean (as door 3 says), count; so a name that is in the config and not in the file is
 never written on a call, and the file holds every name it writes this way.
 
+Lost messages that the guard decided about. A message of the client that the guard held, confirmed
+or refused, and that the proxy could not hand over whole, is not a message the report may forget:
+a confirmed one ran. `Recorder.lost(side, guard=, cause=)` tells it, and `Recorder.message(...)`
+tells it itself when it cannot write a message that has a word. Either writes one `other` event for
+each such message, with `from` `client`, `reason` `lost`, the word and, beside `refused`, the cause,
+and nothing of the message: no tool, name, id, hash, size or caller. A lost message without a word
+is told as before, by one event for a side and then a count. The counts of `session_end.lost` count
+each call of `lost`, whatever it says. These events have room of their own. A file with a
+`token_param` keeps `LOST_RESERVE` bytes (a quarter of a small file at most) that only they may
+use, so a message that filled the file cannot take their place; they are not asked of the `room`
+the proxy gives, so a spent budget does not refuse them; and they are written after the file is
+full, up to the end of the reserve. What does not fit the reserve, or a file that failed, is not
+written and is counted: `session_end` has `guard_unwritten`, how many, and a recording that has it
+says that its counts of guarded calls are not complete. A proxy that has words that no recording
+could take tells it with `guard_incomplete`. A recording that ends without `session_end` cannot say
+it. With no `token_param` none of this is written, and the files are as before.
+
+What the report may say of a session with a `token_param` is in `session_end.guard_unsaid`,
+always written: how many messages of the client are in no file and have no word there, for
+whatever reason (told by `lost` without a word, a full file, a failed write, no room in the
+budget, items of a batch over `MAX_BATCH`). A message whose word was told or counted in
+`guard_unwritten` is not one of them, and neither is one that the caller said it would tell
+again (`lose_word` False) and did; a batch that is cut and not told again is. A message of the
+server is none of them. A session without a `token_param` has no such field.
+
 `session_start` carries `"shared": true` when the recorder was made with `shared=True`, and has no
 `shared` key otherwise. The HTTP proxy does that for a recording of requests that nothing tells
 apart: they can be of several clients. Their messages have exchanges, so that no client's request
@@ -466,6 +491,11 @@ MAX_FOLDED_KEYS = 65_536  # characters of all keys of one message that are folde
 MAX_LINE_BYTES = 64 * 1024
 HEADER_ALLOWANCE = 512  # room for the common keys of a line
 TAIL_RESERVE = 512  # room kept for the truncated event and the closing event
+# With a guard, bytes of every file that only the lost events of guarded messages may use (the
+# reserve is a quarter of a small file at most), and how many of those the proxies hold for a
+# recording that cannot take them yet. Both are fixed, so what a client can make lost is bounded.
+LOST_RESERVE = 4096
+LOST_WORD_ROOM = 1024
 _SHRINKABLE = ("args", "result", "tools", "params", "error")
 SAFE_INTEGER = 2**53 - 1
 MAX_ID = 2**31
@@ -491,6 +521,8 @@ _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0
 _WORD_OR_SIGN = re.compile(r"\w+|[^\w\s]")
 _CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
 _SIDES = {"client": "server", "server": "client"}
+# The events that carry a word of the guard.
+_WORD_KINDS = ("request", "other", "notification", "response")
 _PROXY = "proxy"  # the sender of a response the proxy wrote to the client in the server's place
 _REASONS = ("close", "timeout", "error")
 
@@ -1494,10 +1526,14 @@ class Recorder:
     a name or version in a token's shape (see "The token parameter" in the module docstring), and
     the names in `guarded_tools` are written as the tools the guard holds calls to; without it
     they are not. `shared=True` marks a recording that several clients can be in. `full` says that
-    the file reached `max_file_bytes`, after which nothing but the closing event is written; the
-    HTTP proxy then goes on in a new recording. `failed` says that a write failed, after which the
-    same holds. `room` is asked before each event but a note and the closing one whether so many
-    bytes may be written; `no_room` says that it refused one, after which no other is written.
+    the file reached `max_file_bytes`, after which nothing but the closing event and the words of
+    lost guarded messages is written; the HTTP proxy then goes on in a new recording. `failed`
+    says that a write failed, after which the same holds but for the words. `room` is asked before
+    each event but a note, the closing one and such a word whether so many bytes may be written;
+    `no_room` says that it refused one, after which no other is written. The words are not asked
+    of `room`: they go into a reserve of at most `LOST_RESERVE` bytes of each file (a quarter of
+    a small one), so a spent budget can be passed by that much for each file that is open, and
+    by no more.
     `written` is the size of the file. An unusable directory of any kind never raises; the
     recorder then only counts dropped events. After a failed write the next line starts on a new
     line, so a torn line stands alone (a blank line is possible). There is no parameter for
@@ -1562,6 +1598,15 @@ class Recorder:
         self._torn = False
         self._guard_fields: dict[str, object] = {}
         self._guard_calls = False  # the fields go on the events of `tools/call` requests only
+        self._lose_words = True  # a message with a word that is not written is told as lost
+        self._word_missing = False  # a word was not written, and the caller said it would tell it
+        self._wrote = False  # the event of the last `_write` is in the file (not as a marker)
+        self._guard_unwritten = 0  # words of lost messages that could not be written
+        self._unsaid = 0  # messages of the client that are in no file and have no word there
+        self._sender: str | None = None  # of the message that `message` is recording now
+        self._told_plain = {side: False for side in _SIDES}  # the first lost event of a side
+        # What only the lost events of guarded messages may use of the file.
+        self._reserve = 0 if token_param is None else min(LOST_RESERVE, max_file_bytes // 4)
         self._folds = _Folds()  # of the message that is recorded now
         self._file: Any = None
         directory = Path(directory)
@@ -1596,7 +1641,8 @@ class Recorder:
 
     @property
     def full(self) -> bool:
-        """Whether the file reached its cap: only the closing event is still written."""
+        """Whether the file reached its cap: only the closing event, and the words of lost guarded
+        messages up to the end of their reserve, are still written."""
         return self._truncated
 
     @property
@@ -1611,7 +1657,8 @@ class Recorder:
 
     @property
     def no_room(self) -> bool:
-        """Whether `room` refused an event: only notes and the closing event are still written."""
+        """Whether `room` refused an event: only notes, the closing event and the words of lost
+        guarded messages (which are not asked of `room`) are still written."""
         return self._no_room
 
     @property
@@ -1704,8 +1751,41 @@ class Recorder:
                 fields, self._guard_fields = {**fields, **self._guard_fields}, {}
             elif kind == "request" and fields.get("method") == "tools/call":
                 fields = {**fields, **self._guard_fields}
-        spared = final or kind == "note"  # from the question whether there is room
-        if not final and (self._failed or self._truncated or (self._no_room and not spared)):
+        written = self._put(kind, fields, final=final)
+        if written or self._wrote or final or self._sender != "client":
+            return written
+        # A message of the client is in no file.
+        has_word = kind in _WORD_KINDS and fields.get("guard") in GUARD_WORDS
+        if not self._lose_words:
+            self._word_missing = True  # the caller tells it again, or owes what is missing
+        elif has_word:
+            self._lost["client"] += 1  # a lost message of the client, told by its word below
+            self._lose_word(fields["guard"], fields.get("cause"))
+        else:
+            self._unsaid += 1
+        return written
+
+    def _lose_word(self, word: object, cause: object) -> None:
+        """Write that a message of the client, of which the guard decided `word`, was lost: one
+        event, with the word and the cause of a refusal, and nothing of the message. It has room
+        of its own in the file; if it does not fit, or the file failed, it is only counted."""
+        found: dict[str, object] = {"from": "client", "reason": "lost", "guard": word}
+        if word == "refused" and type(cause) is str and cause in GUARD_CAUSES:
+            found["cause"] = cause
+        self._put("other", found, reserved=True)
+        if not self._wrote:
+            self._guard_unwritten += 1
+
+    def _put(
+        self, kind: str, fields: dict[str, object], *, final: bool = False, reserved: bool = False
+    ) -> bool:
+        """`_write` after the guard's fields are in. A `reserved` event is a lost event of a
+        guarded message: it is not asked of the room, not stopped by a full file, and it may use
+        the reserve of the file."""
+        self._wrote = False
+        spared = final or reserved or kind == "note"  # from the question whether there is room
+        stopped = self._failed if reserved else self._failed or self._truncated
+        if not final and (stopped or (self._no_room and not spared)):
             self._dropped += 1
             return False
         try:
@@ -1721,12 +1801,18 @@ class Recorder:
                 self._no_room = True
                 self._dropped += 1
                 return False
-            if not final and self._written + len(data) + TAIL_RESERVE > self._max_file_bytes:
-                self._truncated = True
+            keep = 0 if reserved else self._reserve
+            marker = False
+            if not final and self._written + len(data) + TAIL_RESERVE + keep > self._max_file_bytes:
                 self._dropped += 1
+                if reserved:
+                    return False
+                self._truncated = True
                 data = self._line("truncated", {})
                 whole = False
+                marker = True
             self._emit(data)
+            self._wrote = not marker  # only now: a write that the disk refused wrote nothing
             return whole
         except Exception:
             self._dropped += 1
@@ -1742,8 +1828,13 @@ class Recorder:
         guard: str | None = None,
         cause: str | None = None,
         exchange: int | None = None,
+        lose_word: bool = True,
     ) -> None:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
+
+        A message with a `guard` word that cannot be written is told as lost, with its word and
+        nothing else of it (see `lost`), unless `lose_word` is False: the caller says it will
+        tell the message again and owes the word then.
 
         `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
         proxy's guard decided about a client's line, and the sender `"proxy"` is for a response
@@ -1762,6 +1853,9 @@ class Recorder:
             if message is BLANK:
                 return
             self._folds = _Folds()
+            self._sender = sender
+            self._lose_words = lose_word is not False
+            self._word_missing = False
             self._guard_fields = self._guard_door(sender, guard, cause)
             self._enter(exchange, keep=side == "client")
             if sender == _PROXY:
@@ -1792,14 +1886,24 @@ class Recorder:
                 except Exception:
                     self._stop_pairing(side, "shape")
                     self._dropped += 1
+                    self._unsaid += side == "client"
             if len(items) > MAX_BATCH:
                 self._stop_pairing(side, "batch")
                 self._dropped += len(items) - MAX_BATCH
+                self._unsaid += (len(items) - MAX_BATCH) * (side == "client")
         except Exception:
             self._dropped += 1
+            if self._sender == "client":
+                # A fault outside the items: the message is in no file. The caller that tells it
+                # again owes it; any other is counted as unsaid.
+                if self._lose_words:
+                    self._unsaid += 1
+                else:
+                    self._word_missing = True
         finally:
             self._guard_fields = {}
             self._guard_calls = False
+            self._sender = None
             self._asking = None
 
     def _batch_shapes(self, side: str, items: list[Any]) -> list[_Shape]:
@@ -1854,13 +1958,30 @@ class Recorder:
         else:
             self._write("other", {"from": _PROXY})
 
-    def lost(self, side: str, *, exchange: int | None = None) -> None:
+    def lost(
+        self,
+        side: str,
+        *,
+        exchange: int | None = None,
+        guard: str | None = None,
+        cause: str | None = None,
+        count: int = 1,
+    ) -> None:
         """Say that something `side` sent could not be handed over whole. Never raises.
+        `count` is how many lines were lost, without a word (a `count` that is not a positive
+        `int` is 1); a lost message with a word is one. A lost message of the client without a
+        word is counted in `session_end.guard_unsaid`, of a session with a `token_param`; one of
+        the server is not.
 
         The caller reports a line it dropped, cut or could not read, since a peer may have
         served it. It writes an `other` event with `reason` `"lost"` the first time for a side and
         only counts later ones (`session_end` has the counts), and stops pairing for that side,
         of a client in an `exchange` for that exchange alone.
+
+        With a `token_param`, a lost message of the client that the guard decided about is told
+        with its word (`guard`, and `cause` beside `refused`): one `other` event for each, and
+        nothing of the message. It has room of its own, see `_lose_word`. A `guard` that is not a
+        word of `GUARD_WORDS`, and any other side, is a lost message without one.
         A caller that skips a line without calling `lost` breaks the pairing rule. A `side` that
         is not exactly `"client"` or `"server"` is counted in `dropped`. Does nothing after
         `close`.
@@ -1871,15 +1992,53 @@ class Recorder:
             if type(side) is not str or side not in _SIDES:
                 self._dropped += 1
                 return
-            self._lost[side] += 1
+            worded = (
+                self._token_param is not None
+                and side == "client"
+                and type(guard) is str
+                and guard in GUARD_WORDS
+            )
+            many = 1 if worded or type(count) is not int or count < 1 else count
+            self._lost[side] += many
             self._enter(exchange, keep=side == "client")
             self._stop_pairing(side, "lost")
-            if self._lost[side] == 1:
-                self._write("other", {"from": side, "reason": "lost"})
+            if worded:
+                self._lose_word(guard, cause)
+            else:
+                self._unsaid += many * (side == "client")
+                if not self._told_plain[side]:
+                    self._told_plain[side] = True
+                    self._write("other", {"from": side, "reason": "lost"})
         except Exception:
             self._dropped += 1
         finally:
             self._asking = None
+
+    @property
+    def word_missing(self) -> bool:
+        """Whether the last `message` with `lose_word` False had a word that was not written."""
+        return self._word_missing
+
+    @property
+    def guard_unwritten(self) -> int:
+        """How many words of lost messages of the guard could not be written."""
+        return self._guard_unwritten
+
+    def guard_incomplete(self, count: int = 1) -> None:
+        """Say that `count` messages that the guard decided about are missing from this
+        recording, and their words could not be written, so the counts of guarded calls are not
+        complete. `session_end` says it. Never raises; only a positive `int` is taken, and only
+        with a `token_param`."""
+        try:
+            if (
+                not self._closed
+                and self._token_param is not None
+                and type(count) is int
+                and count > 0
+            ):
+                self._guard_unwritten += count
+        except Exception:
+            self._dropped += 1
 
     def finish(self, exchange: int) -> None:
         """Forget what the client asked in this exchange: nothing answers it any more. The caller
@@ -1944,19 +2103,19 @@ class Recorder:
                     count = {"guard_passed_on": guard_passed_on}
                 else:
                     self._dropped += 1
-            self._write(
-                "session_end",
-                {
-                    "reason": reason if type(reason) is str and reason in _REASONS else "error",
-                    "requests": self._requests,
-                    "responses": self._responses,
-                    "dropped": self._dropped,
-                    "pairing_stopped": {side: self._requested[side].gap for side in _SIDES},
-                    "lost": dict(self._lost),
-                    **count,
-                },
-                final=True,
-            )
+            ending: dict[str, object] = {
+                "reason": reason if type(reason) is str and reason in _REASONS else "error",
+                "requests": self._requests,
+                "responses": self._responses,
+                "dropped": self._dropped,
+                "pairing_stopped": {side: self._requested[side].gap for side in _SIDES},
+                "lost": dict(self._lost),
+            }
+            if self._token_param is not None:
+                ending["guard_unsaid"] = self._unsaid
+            if self._guard_unwritten:
+                ending["guard_unwritten"] = self._guard_unwritten
+            self._write("session_end", {**ending, **count}, final=True)
         except Exception:
             self._dropped += 1
         try:

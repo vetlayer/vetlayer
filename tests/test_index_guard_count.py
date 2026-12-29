@@ -218,10 +218,11 @@ def version_four(path: Path) -> None:
     connection.close()
 
 
-def test_the_version_is_five_and_the_index_before_it_differs_only_by_the_new_columns():
-    assert SCHEMA_VERSION == 5
+def test_the_version_is_seven_and_the_index_before_it_differs_only_by_the_new_columns():
+    assert SCHEMA_VERSION == 7
     assert VERSION_FOUR[1:] == SCHEMA[1:]
-    assert VERSION_FOUR[0] != SCHEMA[0] and VERSION_FOUR[0].endswith("tool_lists INTEGER NOT NULL)")
+    assert VERSION_FOUR[0] != SCHEMA[0]
+    assert VERSION_FOUR[0].endswith("guard_unsaid INTEGER NOT NULL)")
 
 
 def test_an_index_of_version_four_is_refused_with_the_sentence_that_names_reindex(tmp_path):
@@ -239,7 +240,7 @@ def test_reindex_replaces_an_index_of_version_four(tmp_path):
     reindex(tmp_path)
     connection = open_index(tmp_path / "index.db")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone() == (5,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (7,)
         found = connection.execute(f"SELECT {', '.join(COUNT_COLUMNS)} FROM sessions").fetchall()
         assert found == [(0, 1, 0)]
     finally:
