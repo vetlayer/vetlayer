@@ -236,7 +236,12 @@ def lookalike(shop) -> None:
 
 def unreadable(shop) -> None:
     known(shop)
-    shop.send(call(number=None))
+    shop.send(call(number=2**31))
+
+
+def call_id(shop) -> None:
+    known(shop)
+    shop.send(call(name="get_ticket", number=None))
 
 
 def cap(shop) -> None:
@@ -272,13 +277,14 @@ CAUSES = {
     "unsafe_key": (keys, {}, True),
     "extra_key": (extra_key, {}, True),
     "jsonrpc_version": (jsonrpc_version, {}, True),
+    "call_id": (call_id, {}, False),
     "cap": (cap, {"config": {"max_calls": 1}}, True),
     "token_param_taken": (token_param_taken, {}, True),
 }
 
 
 def test_every_cause_of_the_guard_has_a_row():
-    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:14])
+    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:15])
 
 
 @pytest.mark.parametrize("cause", CAUSES)

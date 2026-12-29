@@ -40,6 +40,7 @@ answers the client received. Its rules:
 - each proposal authorizes one forward at most;
 - a line is answered only when it has a readable id, which the answer has too, and a method: a
   `tools/call` with a tool result that is an error, any other request with a JSON-RPC error;
+- a `tools/call` alone has an id that is a string or a whole number;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
 - a value built by hand is never one clear call: it gets no proposal and confirms nothing;
 - every other line reaches the upstream as the bytes the client sent;
@@ -524,6 +525,12 @@ def same(left: object, right: object) -> bool:
     return left == right
 
 
+def id_of_a_call(raw: object) -> bool:
+    """The checker's own statement of the id a tool call needs: a string or a whole number,
+    whether or not it can be read."""
+    return type(raw) is str or type(raw) is int
+
+
 def canonical_id(raw: object) -> bool:
     """The checker's own statement of an id that can be read."""
     if type(raw) is int:
@@ -895,6 +902,9 @@ def _check_upstream(setup, model, index, step, client, presented, say) -> None:
         model.calls += 1
         if setup.max_calls is not None and model.calls > setup.max_calls:
             say(index, "cap", f"call {model.calls} reached the upstream past the cap")
+        identity = dict(obj).get("id", MISSING)
+        if not in_batch and dict(obj).get("method") == "tools/call" and not id_of_a_call(identity):
+            say(index, "call-id", "a tool call without an id of a string or a whole number")
         shape = exact_call(obj)
         if in_batch or shape is None:
             say(index, "unclear-call", "a call that can be read two ways reached the upstream")
@@ -1517,10 +1527,13 @@ def accent_of_a_capital(factory: Factory) -> Session:
     return session
 
 
-def confirmation_without_an_id(factory: Factory) -> Session:
+def confirmation_without_a_readable_id(factory: Factory) -> Session:
+    """An id that is an int or a str, which a tool call needs, and that pairing does not
+    accept: out of range, empty."""
     session = Session(Setup(), factory)
-    token = _held(session)
-    session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, None)))
+    for value in (2**31, -1, ""):
+        token = _held(session)
+        session.send(encode(with_token(session.setup, "delete_ticket", ARGS, token, value)))
     return session
 
 
@@ -1662,6 +1675,19 @@ def another_jsonrpc_version(factory: Factory) -> Session:
     return session
 
 
+def call_without_an_id_of_a_str_or_an_int(factory: Factory) -> Session:
+    """A `tools/call` of a tool that is not guarded, and of a guarded one, with no id, or with an
+    id of null, true, 1.5 or 1.0."""
+    session = Session(Setup(), factory)
+    for name in ("get_tickets", "delete_ticket"):
+        without = call(name, ARGS)
+        del without["id"]
+        session.send(encode(without))
+        for value in (None, True, 1.5, 1.0):
+            session.send(encode(call(name, ARGS, value)))
+    return session
+
+
 def batch_not_of_messages(factory: Factory) -> Session:
     session = Session(Setup(), factory)
     session.send(encode([]))
@@ -1684,6 +1710,9 @@ SCENARIOS: dict[str, Scenario] = {
     "a batch that is empty or holds a number": Scenario(batch_not_of_messages, 0),
     "a key beside the message": Scenario(key_beside_the_message, 0),
     "another jsonrpc version": Scenario(another_jsonrpc_version, 0),
+    "a tool call without an id of a str or an int": Scenario(
+        call_without_an_id_of_a_str_or_an_int, 0
+    ),
     "happy path": Scenario(happy_path, 1),
     "a call without a token": Scenario(call_without_a_token, 0),
     "a token nobody issued": Scenario(token_nobody_issued, 0),
@@ -1829,7 +1858,7 @@ SCENARIOS: dict[str, Scenario] = {
     "a key in params not known here": Scenario(
         functools.partial(long_key_in_params, long=NEWER), 0
     ),
-    "a confirmation without an id": Scenario(confirmation_without_an_id, 0),
+    "a confirmation without a readable id": Scenario(confirmation_without_a_readable_id, 0),
     "a tool marked taken": Scenario(tool_marked_taken, 0),
     "a value no parser produces": Scenario(value_no_parser_produces, 0),
     "the guard fails": Scenario(guard_fails, 0),
@@ -3226,6 +3255,21 @@ def test_the_checker_says_when_a_message_has_no_jsonrpc_2_0():
             assert forged(setup, encode(message)) == ["jsonrpc-version"], message
     for message in ({"method": "notifications/initialized"}, {"id": 1, "result": {}}):
         assert forged(setup, encode(message)) == ["jsonrpc-version"], message
+
+
+def test_the_checker_says_when_a_tool_call_has_no_id_of_a_str_or_an_int():
+    """Of a `tools/call` alone: one in a batch is an unclear call already, and another method
+    may have no id."""
+    setup = Setup()
+    for value in (1, 0, -1, 2**31, "", " a ", "req-1"):
+        assert forged(setup, encode(call("get_tickets", ARGS, value))) == [], value
+    for value in (None, True, False, 1.5, 1.0, [1], {"a": 1}):
+        assert forged(setup, encode(call("get_tickets", ARGS, value))) == ["call-id"], value
+    without = call("get_tickets", ARGS)
+    del without["id"]
+    assert forged(setup, encode(without)) == ["call-id"]
+    assert forged(setup, encode({"jsonrpc": "2.0", "method": "notifications/initialized"})) == []
+    assert "call-id" not in forged(setup, encode([without]))
 
 
 def test_the_checker_sees_a_guarded_call_however_it_is_dressed():

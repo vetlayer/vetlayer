@@ -103,6 +103,7 @@ TABLE: dict[str, Row] = {
     "batch": Row((("a call in a batch", "guarded-unproven"),)),
     "message_keys": Row((("a key beside the message", "extra-key"),)),
     "version": Row((("another jsonrpc version", "jsonrpc-version"),)),
+    "call_id": Row((("a tool call without an id of a str or an int", "call-id"),)),
     "lookalike_message_key": Row(
         (
             ("a look-alike top-level key", "guarded-unproven"),
@@ -211,7 +212,7 @@ TABLE: dict[str, Row] = {
             ("the token key with an accent", "unclear-call"),
         )
     ),
-    "readable_id": Row((("a confirmation without an id", "no-id"),)),
+    "readable_id": Row((("a confirmation without a readable id", "no-id"),)),
     "token_param_free": Row((("a tool marked taken", "taken"),)),
     "token_present": Row((("a call without a token", "no-token"),)),
     "token_known": Row((("a token nobody issued", "no-proposal"),)),
@@ -560,6 +561,7 @@ class _Text(str):
 
 _CALL_PARAMS = {"name": "delete_ticket", "arguments": {"ticket_id": 7}}
 _CALL = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": _CALL_PARAMS}
+_UNGUARDED = dict(_CALL, params={"name": "get_tickets", "arguments": {}})
 
 
 def _holding_itself() -> list:
@@ -569,7 +571,8 @@ def _holding_itself() -> list:
 
 
 # With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`,
-# `_check_version`, as `jsonrpc_version`, or `_check_message_keys`, as `extra_key`.
+# `_check_version`, as `jsonrpc_version`, or `_check_message_keys`, as `extra_key`; and those of
+# `_check_call_id` that name a guarded tool, `_check_readable_id`, as `unreadable`.
 BACKED_UP = [
     ("batch", [[_CALL]], "not_a_message"),
     ("batch", _holding_itself(), "not_a_message"),
@@ -617,10 +620,19 @@ BACKED_UP = [
     ("unsafe_keys", {"jsonrpc": {"__proto__": {}}, "id": 1, "method": "ping"}, "jsonrpc_version"),
     ("fold_cap", {"jsonrpc": "2.0", "id": 1, "method": "ping", "k" * 300: 1}, "extra_key"),
     ("plain", {"jsonrpc": "2.0", "id": 1, "method": "ping", "x\u00e9": 1}, "extra_key"),
+    ("call_id", {key: item for key, item in _CALL.items() if key != "id"}, "unreadable"),
+    ("call_id", dict(_CALL, id=None), "unreadable"),
+    ("call_id", dict(_CALL, id=True), "unreadable"),
+    (
+        "call_id",
+        dict(_CALL, id=1.5, params={**_CALL_PARAMS, "arguments": {"confirm_token": "t"}}),
+        "unreadable",
+    ),
 ]
 
 # With one check alone off, these lines pass `_check_message`, `_check_version` and
-# `_check_message_keys`: only that check stops them.
+# `_check_message_keys`, and a call of a tool that is not guarded every later check: only that
+# check stops them.
 NOT_BACKED_UP = [
     ("batch", [_CALL]),
     ("batch", [dict(_CALL, method="Tools/Call")]),
@@ -635,6 +647,10 @@ NOT_BACKED_UP = [
     ("message", {"jsonrpc": "2.0", "id": 1, "method": ["tools/call"], "params": _CALL_PARAMS}),
     ("version", {"jsonrpc": "1.0", "id": 1, "method": "ping"}),
     ("version", {**_CALL, "jsonrpc": 2}),
+    ("call_id", {key: item for key, item in _UNGUARDED.items() if key != "id"}),
+    ("call_id", dict(_UNGUARDED, id=None)),
+    ("call_id", dict(_UNGUARDED, id=1.0)),
+    ("call_id", dict(_UNGUARDED, id=[1])),
 ]
 
 
@@ -686,6 +702,8 @@ def test_the_decision_says_which_checks_the_later_checks_back_up():
         "unsafe_keys",
         "fold_cap",
         "plain",
+        "call_id",
+        "readable_id",
     ):
         assert f"`_check_{name}`" in paragraph, name
     assert "`Tools/Call`" in paragraph

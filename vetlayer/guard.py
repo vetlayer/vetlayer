@@ -53,9 +53,13 @@ top; and of what `_check_message` refuses, a dict with no `method` and a key tha
 not have, such as `params`. None of the three refuses a `method` that is a str, or anything
 below the top but the value of `jsonrpc`, so a look-alike method such as `Tools/Call`, a call at
 the top of a batch, a key that changes objects inside `params`, and a `method` that is too long
-or outside printable ASCII are stopped by their own check alone. One check, `_check_single_use`,
-refuses nothing itself: it is the step that spends a presented token. No flag, option or setting
-turns a check off. The rows, in order:
+or outside printable ASCII are stopped by their own check alone. A fourth, `_check_readable_id`
+(row 12a), refuses as `unreadable` all that `_check_call_id` refuses of a call that names a
+guarded tool exactly, when no check between them refuses it first, since an id that is neither
+exactly a str nor exactly an int is no id that pairing accepts; a call of any other tool with
+such an id is stopped by `_check_call_id` alone. One check, `_check_single_use`, refuses nothing
+itself: it is the step that spends a presented token. No flag, option or setting turns a check
+off. The rows, in order:
 
 0. Everything runs inside one `try`. An exception gives the `internal` refusal.
 1. A line no strict reader read (`AMBIGUOUS`, `OVERSIZE`, or a value of a type JSON does not
@@ -103,10 +107,13 @@ turns a check off. The rows, in order:
    and `params`, an answer only `jsonrpc`, `id`, `result` and `error`. A message with a `method`
    other than `tools/call`, and an answer, are forwarded: the guard decides the calls of
    `tools/call`, and every other request, every notification and every answer passes.
-7. A `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name`
-   exactly a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when
-   `params` has a key that looks like `name` or `arguments` without being it. The look-alike
-   is named before a `name` that is missing or of another type. Absent arguments are `{}`.
+7. A `tools/call` without an `id` that is exactly a str or exactly an int is refused, cause
+   `call_id`, whatever tool it names, before anything of `params` is read (see "Clear messages"
+   below). Such a call has no readable id, so the line is dropped. Then a `tools/call` is
+   refused, cause `unreadable`, unless `params` is exactly a dict, `name` exactly a str and
+   `arguments` exactly a dict or absent; and refused, cause `lookalike`, when `params` has a key
+   that looks like `name` or `arguments` without being it. The look-alike is named before a
+   `name` that is missing or of another type. Absent arguments are `{}`.
 8. A `name` that is not exactly a guarded one is refused, cause `lookalike`, when it has a
    character outside printable ASCII or looks like a guarded one. A tool name is compared more
    widely than a key (see "Tool names" below). A name that is exactly a guarded one is matched
@@ -122,10 +129,12 @@ turns a check off. The rows, in order:
     token parameter itself.
 11. A call of a tool that is not guarded is refused, cause `cap`, when the session has
     forwarded `max_calls` calls; otherwise it is counted and forwarded as the bytes the client
-    sent. It needs no readable id.
+    sent. Its id, a str or an int by row 7, need not be one that pairing accepts.
 12. A call that names a guarded tool exactly:
 
-    a. No readable id: the line is dropped, cause `unreadable`.
+    a. No readable id (`vetlayer.record.id_kind`): the line is dropped, cause `unreadable`.
+       Row 7 has refused a call with no id, or with one that is neither a str nor an int, so
+       this is an int below 0 or of 2**31 or more, or a str that pairing does not accept.
     b. The cap is reached: `cap`.
     c. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
     d. No token parameter among the arguments: the call is held. The guard makes a token,
@@ -228,8 +237,8 @@ Clear messages
 
 A server may read a line differently from the guard, and see a call where the guard saw none. So
 the guard passes on only what is clearly a message, nothing with a key that changes objects, no
-message without `"jsonrpc": "2.0"`, and no message with a key at its top beside those of a
-JSON-RPC message.
+message without `"jsonrpc": "2.0"`, no message with a key at its top beside those of a JSON-RPC
+message, and no tool call without an id that is a string or a whole number.
 
 A message is a request or a notification, with a `method` that is exactly a str, or an answer,
 with no `method`, an `id` (null too) and exactly one of `result` and `error` (`is_message`).
@@ -266,6 +275,16 @@ of its kind. No message of the MCP SDK has another key there. A `tools/call` tha
 exactly: a look-alike of `jsonrpc`, `id`, `method` or `params` is refused before, cause
 `lookalike`, and a key that the look-alike check does not fold to one of them, such as
 `json_rpc`, `Result` or `_meta`, is an extra key.
+
+A tool call has an id. MCP requires of every request an id that is a string or an integer, never
+null, and a `tools/call` without an id is a notification, which no server answers and which the
+recorder pairs with nothing. So a `tools/call` needs an id that is exactly a str or exactly an int
+(`_check_call_id`): one with no `id`, or with an id that is null, a bool, a float (`1.0` and
+`1e3` too), a list or an object, is refused, cause `call_id`, whether its tool is guarded or not.
+Any str and any int pass this check, however long or large: an int below 0 or of 2**31 or more
+and the empty string are within JSON-RPC, and a call of a tool that is not guarded with such an id
+is forwarded. A guarded call needs more, an id that pairing accepts (row 12a). A call refused for
+its id has no readable id, so it is never answered: the line is dropped.
 
 A refusal for a key that changes objects, for `jsonrpc` or for an extra key is answered, as any
 refusal is, when the message has a readable id and a `method` that is a str. A refusal for the
@@ -478,6 +497,7 @@ CAUSES = (
     "unsafe_key",
     "extra_key",
     "jsonrpc_version",
+    "call_id",
     "cap",
     "token_param_taken",
     "internal",
@@ -544,6 +564,10 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "jsonrpc_version": (
             'Nothing was done. VetLayer passes on only messages that have "jsonrpc": "2.0" at '
             "their top. Send the message again with it."
+        ),
+        "call_id": (
+            "Nothing was done. A tool call needs an id that is a string or a whole number, and "
+            "this one has none. VetLayer does not pass on such a call. Send it again with an id."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
@@ -1689,6 +1713,8 @@ class Guard:
             return self._refuse("extra_key", message)
         if not (type(method) is str and method == _CALL):
             return _FORWARD
+        if not self._check_call_id(message):
+            return self._refuse("call_id", message)
         params = _member(message, "params")
         if not self._check_params_exact(params):
             return self._refuse("unreadable", message)
@@ -1995,6 +2021,13 @@ class Guard:
         if type(message) is list:
             return all(only_message_keys(item) for item in message)
         return only_message_keys(message)
+
+    def _check_call_id(self, message: dict[Any, Any]) -> bool:
+        """The `tools/call` has an `id` that is exactly a str or exactly an int: not absent, and
+        not null, a bool, a float, a list or a dict. Any str and any int pass, whether or not
+        pairing accepts it (`vetlayer.record.id_kind`)."""
+        value = _member(message, "id")
+        return type(value) is str or type(value) is int
 
     def _check_lookalike_message_key(self, message: dict[Any, Any]) -> bool:
         """No top-level key looks like `jsonrpc`, `id`, `method` or `params` without being it."""
