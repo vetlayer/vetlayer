@@ -13,6 +13,7 @@ import sys
 import pytest
 from test_guard import (
     ARGS,
+    Clock,
     Tokens,
     assert_dropped,
     call,
@@ -189,6 +190,36 @@ def test_the_id_is_named_before_every_later_row(what):
     assert decision.tool == "delete_ticket"
     assert made.dropped == 0
     assert_nothing_happened(made, tokens)
+
+
+@pytest.mark.parametrize("cause", ["other_tool", "other_arguments", "expired"])
+def test_the_id_is_named_before_what_is_wrong_with_a_live_token(cause):
+    """A token of this session, given for another tool, for other arguments, or expired: the
+    id is named first, and the token, which the call presents as the token parameter, is
+    spent."""
+    later = 10_000 if cause == "expired" else 0
+    tool = "post_tickets" if cause == "other_tool" else "delete_ticket"
+    arguments = {"ticket_id": 8} if cause == "other_arguments" else ARGS
+    # With an id that pairing accepts, the same call is refused with `cause`.
+    twin_clock = Clock()
+    twin = make(clock=twin_clock, tokens=Tokens())
+    hold(twin)
+    twin_clock.now += later
+    assert twin.decide(confirming(tool, arguments, Tokens.token(0), 3)).cause == cause
+    tokens = Tokens()
+    clock = Clock()
+    made = make(clock=clock, tokens=tokens)
+    hold(made)
+    clock.now += later
+    decision = made.decide(confirming(tool, arguments, tokens.token(0), 2**31))
+    assert decision.message == refusal(2**31, "call_id_range")
+    assert decision.tool == tool
+    assert made.dropped == 0
+    assert tokens.made == 1
+    assert made.forwarded_calls == 0 and made._outstanding == {}
+    clock.now -= later
+    again = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 3))
+    assert again.cause == "used" and made.forwarded_calls == 0
 
 
 def test_a_line_with_such_an_id_is_refused_as_the_parsed_call_is():
