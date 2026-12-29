@@ -22,8 +22,10 @@ and in section 1 also the calls confirmed on lines not recorded as a request, ea
 recorded response (see `totals`). Sections 2 to 7 need a call's tool or its place among the others,
 which such a line does not have, and count the rows alone (section 6 counts held and refused rows as
 calls too); when there are such calls, the text says so under section 1 and at the head of each of
-these sections, and section 6 says so also when the only such lines are of held calls. The same is
-said when the guard's count has calls passed on that the recording does not show as calls passed on
+these sections, and section 6 says so also when the only such lines are of held calls. Section 2
+counts the rows of lost confirmed calls too (the tool `<lost>`, below), and when such rows are in
+scope the sentence under section 1 and the line at the head of section 2 say so. The same is said
+when the guard's count has calls passed on that the recording does not show as calls passed on
 (`not_recorded` of the guard's count), for their lines were written as another kind of event, were
 lost before they could be recorded, or were left out by the index: section 1 gives their number, the
 sections that count the rows count them among the calls they leave out, and the sentences of section
@@ -1576,6 +1578,10 @@ SENTENCES = {
         "could be recorded, or was left out by the index, has no tool and no arguments in what "
         "the report reads, and is not counted there."
     ),
+    "outside_scope_lost": (
+        "Section 2 also counts, as <lost>, the confirmed calls told by the guard's word alone, "
+        "whose message was lost."
+    ),
     "outside_scope_held": (
         "Section 6 is about the calls recorded as requests: a call held on a line not recorded as "
         "a request has no tool and no arguments in the recording, and is not counted there."
@@ -2140,17 +2146,21 @@ def _may_have_more(scope: str, without_count: bool) -> str:
     return f"{scope} A session without the guard's count (section 9) may have more."
 
 
-def _scoped(body: list[str], outside: int, without_count: bool) -> list[str]:
+def _scoped(body: list[str], outside: int, without_count: bool, lost: bool = False) -> list[str]:
     """The body of a section that counts the calls recorded as requests alone, headed by a line
-    that says so when `outside` calls passed on are not among them."""
+    that says so when `outside` calls passed on are not among them. With `lost`, the section
+    also counts the confirmed calls told by their word alone (section 2), and the line says so."""
     if not outside:
         return body
     among = "1 call" if outside == 1 else f"{outside} calls"
     verb = "is" if outside == 1 else "are"
-    scope = (
-        f"This section counts the calls recorded as requests. {among} passed on (section 1) "
-        f"{verb} not among them."
+    counts = (
+        "the calls recorded as requests and, as <lost>, the confirmed calls told by their word "
+        "alone"
+        if lost
+        else "the calls recorded as requests"
     )
+    scope = f"This section counts {counts}. {among} passed on (section 1) {verb} not among them."
     return [*_paragraph(_may_have_more(scope, without_count)), "", *body]
 
 
@@ -2225,6 +2235,8 @@ def render_text(data: dict[str, Any]) -> str:
     # The calls passed on that are not rows: those confirmed on lines not recorded as a request,
     # and those the guard's count has beyond what the recording shows, which counts them already.
     not_rows = min(MAX_COUNT, outside + unrecorded)
+    # Section 2 counts the confirmed lost calls, rows of the tool `<lost>`, among its calls.
+    lost_passed = bool(data["guard"].get("lost", {}).get("confirmed"))
     scope_key = (
         "outside_scope_unrecorded"
         if unrecorded
@@ -2270,6 +2282,11 @@ def render_text(data: dict[str, Any]) -> str:
             f"  First session start: {_show(head['first_session_start'] or 'none')}",
             f"  Last session start: {_show(head['last_session_start'] or 'none')}",
             *(["", *_paragraph(SENTENCES[scope_key])] if scope_key else []),
+            *(
+                ["", *_paragraph(SENTENCES["outside_scope_lost"])]
+                if lost_passed and scope_key in ("outside_scope", "outside_scope_unrecorded")
+                else []
+            ),
         ],
     )
     if data["tools"]:
@@ -2291,7 +2308,7 @@ def render_text(data: dict[str, Any]) -> str:
         ]
     else:
         body = _paragraph(say["tools_empty"])
-    lines += _section(2, _scoped(body, not_rows, without_count))
+    lines += _section(2, _scoped(body, not_rows, without_count, lost_passed))
     body = []
     for key in ("pairs", "triples"):
         items = data[key]
