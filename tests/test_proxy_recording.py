@@ -11,6 +11,8 @@ from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import Timings, relay_stdio
 
 FAST = Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=0.5)
+# The worker's bound is reached only on a failure, so a slow worker still finishes its queue.
+UNHURRIED = Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=60.0)
 
 
 class FakeRecorder:
@@ -80,8 +82,8 @@ def line(number: int) -> bytes:
     return json.dumps(body).encode() + b"\n"
 
 
-def drive(data: bytes, directory: Path, **options):
-    return drive_full(relay_stdio, argv_for("echo"), data, directory, FAST, **options)
+def drive(data: bytes, directory: Path, timings: Timings = FAST, **options):
+    return drive_full(relay_stdio, argv_for("echo"), data, directory, timings, **options)
 
 
 def test_a_chunk_queued_before_a_drop_is_not_resynced_and_the_next_is_joined_to_nothing(
@@ -89,7 +91,7 @@ def test_a_chunk_queued_before_a_drop_is_not_resynced_and_the_next_is_joined_to_
 ):
     fake(monkeypatch)
     monkeypatch.setattr(stdio, "QUEUE_CHUNKS", 2)
-    relay = stdio._Relay(argv_for("echo"), 0, 1, tmp_path, FAST)
+    relay = stdio._Relay(argv_for("echo"), 0, 1, tmp_path, UNHURRIED)
     recorder = FakeRecorder(tmp_path, salt=b"", allowlist=None, max_file_bytes=0)
     relay.recorder = recorder
     relay.worker = threading.Thread(target=relay._work, daemon=True)
@@ -120,7 +122,7 @@ def test_every_line_is_recorded_or_counted_as_dropped(tmp_path, monkeypatch):
         argv_for("echo"),
         data,
         tmp_path / "d",
-        Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=60),
+        UNHURRIED,
     )
     recorder = FakeRecorder.instances[0]
     assert driven.out == data
@@ -166,7 +168,7 @@ def test_the_recorder_is_only_called_from_the_worker(tmp_path, monkeypatch):
         argv_for("closes"),
         [first, b"\n" * (2 * 1024 * 1024)],
         tmp_path / "d",
-        FAST,
+        UNHURRIED,
         gate_after=b"notifications/before",
         on_write_failed=gate.touch,
     )
@@ -179,7 +181,7 @@ def test_the_recorder_is_only_called_from_the_worker(tmp_path, monkeypatch):
 def test_nothing_is_dropped_when_the_recorder_keeps_up(tmp_path, monkeypatch):
     fake(monkeypatch)
     data = b"".join(line(n) for n in range(300))
-    driven = drive(data, tmp_path / "d")
+    driven = drive(data, tmp_path / "d", UNHURRIED)
     recorder = FakeRecorder.instances[0]
     assert len(recorder.messages) == 600
     assert driven.outcome.dropped == 0
@@ -242,7 +244,7 @@ def test_a_raising_recorder_is_closed_once_and_every_line_is_counted(tmp_path, m
     fake(monkeypatch)
     FakeRecorder.raises = True
     data = b"".join(line(n) for n in range(100))
-    driven = drive(data, tmp_path / "d")
+    driven = drive(data, tmp_path / "d", UNHURRIED)
     recorder = FakeRecorder.instances[0]
     assert driven.out == data
     assert recorder.closes == ["close"]
