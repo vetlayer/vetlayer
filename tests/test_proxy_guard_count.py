@@ -10,8 +10,10 @@ the guard cannot give it, the event is written without it.
 import json
 
 from guard_proxy_support import Session, call, config, line, recorded, stub_line
+from test_proxy_guard_queue import relay  # noqa: F401  (a fixture)
 
 from vetlayer.guard import Guard
+from vetlayer.proxy import stdio
 from vetlayer.proxy.stdio import GuardCounts
 
 ARGS = {"ticket_id": 7}
@@ -42,6 +44,42 @@ def confirmed(session: Session, request_id: int) -> None:
 
 
 # Failure paths first.
+
+
+def test_the_close_is_written_while_another_thread_holds_deciding(relay):  # noqa: F811
+    relay.deciding.acquire()
+    try:
+        relay.worker.start()
+        relay.finish.set()
+        relay.worker.join(5.0)
+        assert not relay.worker.is_alive(), "the close waited for `deciding`"
+        assert relay.recorder.calls[-1] == ("close", "close")
+        assert relay.recorder.guard_passed_on == 0
+    finally:
+        relay.deciding.release()
+
+
+def test_the_count_is_read_at_the_close_with_deciding_free(tmp_path, monkeypatch):
+    relays, seen = [], []
+    real_init = stdio._GuardedRelay.__init__
+    real_count = Guard.forwarded_calls.fget
+
+    def init(made, *args, **options):
+        real_init(made, *args, **options)
+        relays.append(made)
+
+    def count(guard):
+        seen.append(relays[-1].deciding.locked())
+        return real_count(guard)
+
+    monkeypatch.setattr(stdio._GuardedRelay, "__init__", init)
+    monkeypatch.setattr(Guard, "forwarded_calls", property(count))
+    with Session(tmp_path, config()) as session:
+        unguarded(session, 1)
+        outcome = session.finish()
+    assert outcome.code == 0 and outcome.failures == 0
+    assert session_end(session)["guard_passed_on"] == 1
+    assert seen == [False]
 
 
 def test_a_guard_that_cannot_give_its_count_leaves_the_field_out_and_the_session_whole(
