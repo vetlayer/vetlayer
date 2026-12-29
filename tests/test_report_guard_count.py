@@ -369,8 +369,40 @@ def test_each_section_of_the_rows_says_how_many_calls_passed_on_are_not_among_th
         "  This section counts the calls recorded as requests. 2 calls passed on (section 1) are "
         "not among\n  them.\n\n"
     )
-    assert text.count(scope) == 6
+    assert text.count(scope) == 5
     assert flat(SENTENCES["outside_scope"]) in flat(text)
+
+
+SCOPE = "This section counts the calls recorded as requests."
+LINES = f"{SCOPE} Lines not recorded as a request are not among them (section 9):"
+OUTSIDE_FORMS = {
+    (1, 0): "1 line of a held call.",
+    (2, 0): "2 lines of held calls.",
+    (0, 1): "1 line of a confirmed call.",
+    (0, 2): "2 lines of confirmed calls.",
+    (1, 1): "1 line of a held call and 1 of a confirmed call.",
+    (1, 2): "1 line of a held call and 2 of confirmed calls.",
+    (2, 1): "2 lines of held calls and 1 of a confirmed call.",
+    (2, 2): "2 lines of held calls and 2 of confirmed calls.",
+}
+
+
+@pytest.mark.parametrize(("held", "confirmed"), OUTSIDE_FORMS)
+def test_section_6_names_the_held_and_the_confirmed_lines_not_among_its_calls(
+    tmp_path, held, confirmed
+):
+    session = guarded(tmp_path, 1)
+    for number in range(held):
+        outside(session, "delete_ticket", {"ticket_id": number}, "held")
+    for number in range(confirmed):
+        outside(session, "post_tickets", {"ticket_id": number}, "confirmed")
+    session.close(guard_passed_on=confirmed)
+    text = flat(render_text(data_of(tmp_path)))
+    assert text.count(SCOPE) == (6 if confirmed else 1)
+    assert f"6. Tools listed and never called {LINES} {OUTSIDE_FORMS[held, confirmed]} " in text
+    assert text.count(f"{SCOPE} {confirmed} call") == (5 if confirmed else 0)
+    key, other = ("outside_scope", "outside_scope_held")[:: 1 if confirmed else -1]
+    assert flat(SENTENCES[key]) in text and flat(SENTENCES[other]) not in text
 
 
 def test_a_held_call_without_a_hash_is_never_confirmed_beside_a_confirmation_outside(tmp_path):
@@ -413,6 +445,8 @@ def test_refused_lines_outside_the_calls_stay_as_they_are(tmp_path):
     found = data_of(tmp_path)["guard"]
     assert found["refused"] == 0 and "outside_requests" not in found
     assert found["refused_outside_calls"] == [{"cause": "other", "count": 1}]
+    text = render_text(data_of(tmp_path))
+    assert "recorded as requests" not in text
 
 
 # The guard's own count.

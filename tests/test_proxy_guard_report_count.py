@@ -16,8 +16,6 @@ from guard_proxy_support import Session, call, config, line, stub_line
 from test_cli import invoke
 from test_proxy_guard_recording import LISTED, list_tools
 
-from vetlayer.report import SENTENCES
-
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "report"
 META = {"_Meta": {}}  # a look-alike of `_meta`: the recorder writes the call as an `other` event
 FAILED = {"isError": True, "content": [{"type": "text", "text": "no such ticket"}]}
@@ -111,6 +109,18 @@ def meta_both_listed(tmp_path: Path) -> Path:
     return session.directory
 
 
+def held_outside_listed(tmp_path: Path) -> Path:
+    """With a recorded tool list: a call held with an id of the other kind, and nothing
+    confirmed."""
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        session.works(1)
+        list_tools(session)
+        session.held(line(tools_call({"ticket_id": 7}, "h2")), "h2")
+        session.works(3)
+        session.finish()
+    return session.directory
+
+
 def report(directory: Path, *options: str) -> str:
     result = invoke("reindex", "--dir", str(directory))
     assert result.exit_code == 0, result.stderr
@@ -140,9 +150,25 @@ CASES = {
     "guard_proxy_confirmed_outside_report.txt": (confirmed_outside, None),
     "guard_proxy_confirmed_twice_report.txt": (confirmed_twice, None),
     "guard_proxy_meta_both_listed_report.txt": (meta_both_listed, None),
+    "guard_proxy_held_outside_listed_report.txt": (held_outside_listed, None),
 }
-# The sections that count the calls recorded as requests alone.
-ROWS_ALONE = (2, 3, 4, 5, 6, 7)
+# The sections that count the calls passed on and recorded as requests alone; section 6 counts
+# the calls recorded as requests, held ones too.
+ROWS_ALONE = (2, 3, 4, 5, 7)
+SCOPE = "This section counts the calls recorded as requests."
+PASSED_ONE = f"{SCOPE} 1 call passed on (section 1) is not among them."
+LINES = f"{SCOPE} Lines not recorded as a request are not among them (section 9):"
+HELD_ONE = f"{LINES} 1 line of a held call."
+CONFIRMED_ONE = f"{LINES} 1 line of a confirmed call."
+BOTH_ONE = f"{LINES} 1 line of a held call and 1 of a confirmed call."
+SECTIONS_2_TO_7 = (
+    "Sections 2 to 7 are about the calls recorded as requests: a call on a line not recorded as a "
+    "request has no tool and no arguments in the recording, and is not counted there."
+)
+SECTION_6 = (
+    "Section 6 is about the calls recorded as requests: a call held on a line not recorded as a "
+    "request has no tool and no arguments in the recording, and is not counted there."
+)
 
 
 def produced(name: str, tmp_path: Path) -> str:
@@ -151,13 +177,23 @@ def produced(name: str, tmp_path: Path) -> str:
     return whole(text) if number is None else section(text, number)
 
 
-def scope(calls: int) -> str:
-    """The line at the head of a section that counts the calls recorded as requests alone."""
-    among, verb = ("1 call", "is") if calls == 1 else (f"{calls} calls", "are")
-    return (
-        f"  This section counts the calls recorded as requests. {among} passed on (section 1) "
-        f"{verb} not among\n  them.\n"
-    )
+def head(text: str, number: int) -> str:
+    """The first paragraph of a section, on one line."""
+    return flat(section(text, number).split("\n", 1)[1].split("\n\n", 1)[0])
+
+
+def last(text: str, number: int) -> str:
+    """The last paragraph of a section, on one line."""
+    return flat(section(text, number).rstrip("\n").rsplit("\n\n", 1)[1])
+
+
+def scoped(text: str) -> dict[int, str]:
+    """The sections that open with a line on the calls recorded as requests, with that line."""
+    return {
+        number: head(text, number)
+        for number in range(2, 10)
+        if head(text, number).startswith(SCOPE)
+    }
 
 
 # A call confirmed on a line not recorded as a request
@@ -194,12 +230,8 @@ def test_a_call_confirmed_outside_the_rows_is_set_apart_in_each_section_of_the_r
     assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
     assert data["tools"] == [] and data["sessions_ending_in_error"]["sessions_with_calls"] == 0
     text = report(directory)
-    assert flat(SENTENCES["outside_scope"]) in flat(section(text, 1))
-    for number in ROWS_ALONE:
-        heading, rest = section(text, number).split("\n", 1)
-        assert rest.startswith(scope(1) + "\n"), number
-    for number in (8, 9):
-        assert "This section counts the calls recorded as requests" not in section(text, number)
+    assert last(text, 1) == SECTIONS_2_TO_7
+    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: CONFIRMED_ONE}
     expected = (FIXTURES / "guard_proxy_confirmed_outside_report.txt").read_text()
     assert whole(text) == expected
 
@@ -211,8 +243,8 @@ def test_a_call_confirmed_as_a_request_and_again_outside_the_rows_is_set_apart(t
     assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
     assert data["pairs"] == [] and data["repeated_calls"] == []
     text = report(directory)
-    for number in ROWS_ALONE:
-        assert section(text, number).split("\n", 1)[1].startswith(scope(1)), number
+    assert last(text, 1) == SECTIONS_2_TO_7
+    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: CONFIRMED_ONE}
     expected = (FIXTURES / "guard_proxy_confirmed_twice_report.txt").read_text()
     assert whole(text) == expected
 
@@ -221,22 +253,33 @@ def test_a_tool_whose_call_is_outside_the_rows_is_listed_as_never_called_under_t
     directory = meta_both_listed(tmp_path)
     data = json.loads(report(directory, "--json"))
     assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
+    assert data["guard"]["outside_requests"] == {"held": 1, "confirmed": 1}
     assert "delete_ticket" in data["never_called"]["tools"]
     text = report(directory)
-    heading, rest = section(text, 6).split("\n", 1)
-    assert rest.startswith(scope(1) + "\n")
-    assert "\n  delete_ticket\n" in rest
-    assert "Sections 2 to 7 are about the calls recorded as requests:" in flat(section(text, 1))
-    for number in ROWS_ALONE:
-        assert section(text, number).split("\n", 1)[1].startswith(scope(1)), number
+    assert last(text, 1) == SECTIONS_2_TO_7
+    assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: BOTH_ONE}
+    assert "\n  delete_ticket\n" in section(text, 6)
     expected = (FIXTURES / "guard_proxy_meta_both_listed_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_a_call_held_outside_the_rows_alone_is_set_apart_in_section_6_alone(tmp_path):
+    directory = held_outside_listed(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert "tool_calls_not_recorded_as_request" not in data["totals"]
+    assert data["guard"]["outside_requests"] == {"held": 1, "confirmed": 0}
+    assert "delete_ticket" in data["never_called"]["tools"]
+    text = report(directory)
+    assert last(text, 1) == SECTION_6
+    assert scoped(text) == {6: HELD_ONE}
+    assert "\n  delete_ticket\n" in section(text, 6)
+    expected = (FIXTURES / "guard_proxy_held_outside_listed_report.txt").read_text()
     assert whole(text) == expected
 
 
 def test_a_report_with_no_call_outside_the_rows_says_nothing_of_them(tmp_path):
     text = report(confirmed_twice(tmp_path, outside=False))
     assert "recorded as requests" not in text
-    assert flat(SENTENCES["outside_scope"]) not in flat(text)
     assert "No session has two tool calls passed on." not in text
 
 

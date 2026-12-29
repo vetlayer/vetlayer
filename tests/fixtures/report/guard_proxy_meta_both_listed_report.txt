@@ -45,8 +45,8 @@ VetLayer report
   to a tool it classes as a read.
 
 6. Tools listed and never called
-  This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
-  them.
+  This section counts the calls recorded as requests. Lines not recorded as a request are not
+  among them (section 9): 1 line of a held call and 1 of a confirmed call.
 
   Tools a tool list named that no recorded call used; calls the guard held or refused count as
   calls here.
