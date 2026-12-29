@@ -10,6 +10,7 @@ import errno
 import json
 import os
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -23,13 +24,14 @@ from http_guard_support import (
     SESSION,
     Rig,
     call,
+    encoded,
     rig,
     rpc,
     text_of,
     with_answer,
     with_token,
 )
-from http_proxy_support import LAYERS, TRAILS, ask, request
+from http_proxy_support import LAYERS, TRAILS, ask, places, post, request, sent
 from http_trail_support import recordings
 from proxy_support import wait_until
 from recording import tool
@@ -401,25 +403,83 @@ def test_a_layer_without_a_recording_refuses_every_guarded_call(how):
 
 
 @pytest.mark.parametrize("how", ["confirmed", "form confirmed"])
-@pytest.mark.parametrize("why", ["fails", "removed"])
-def test_a_confirmed_call_whose_file_cannot_be_flushed_is_refused(tmp_path, monkeypatch, how, why):
+def test_a_confirmed_call_whose_file_cannot_be_flushed_is_refused(tmp_path, monkeypatch, how):
     """The file can say `confirmed` then, for the line was written before the flush."""
     message = call(_meta=FORMS) if how.startswith("form") else call()
     with strict(tmp_path) as shop:
         shop.send(message)
         settled(TRAILS[-1])
-        if why == "fails":
-
-            def fails(descriptor):
-                raise OSError(errno.EIO, "zq")
-
-            monkeypatch.setattr(os, "fsync", fails)
-        else:
-            the_recorder(TRAILS[-1]).path.unlink()
+        monkeypatch.setattr(os, "fsync", no_flush)
         assert text_of(shop.send(confirming(shop, message))) == REFUSED
         settled(TRAILS[-1])
         assert TRAILS[-1]._stop.cause == "write_failed"
         assert shop.shop.ran == []
+
+
+def no_flush(descriptor) -> None:
+    raise OSError(errno.EIO, "zq")
+
+
+def test_a_flush_that_fails_in_the_next_file_stops_recording_at_once(tmp_path, monkeypatch, capfd):
+    """The call filled its file and is the first of the next one. Nothing else has to come before
+    the layer knows that the disk fails."""
+    with strict(tmp_path) as shop:
+        token = shop.hold()
+        fills_the_file(TRAILS[-1])
+        first = the_recorder(TRAILS[-1])
+        monkeypatch.setattr(os, "fsync", no_flush)
+        assert text_of(shop.send(with_token(call(), token))) == REFUSED
+        settled(TRAILS[-1])
+        assert first.full and len(recordings(tmp_path)) == 2
+        assert TRAILS[-1]._stop is not None and TRAILS[-1]._stop.cause == "write_failed"
+        assert TRAILS[-1]._groups == {}
+        assert shop.shop.ran == []
+    assert capfd.readouterr().err.count("a recording could not be written") == 1
+
+
+@pytest.mark.parametrize("how", ["confirmed", "form confirmed"])
+@pytest.mark.parametrize("next_file", [False, True])
+def test_a_removed_file_costs_only_its_own_call(tmp_path, monkeypatch, capfd, how, next_file):
+    """Somebody removes the file of one caller, and only that recording ends. The word of the call
+    is in the next one of this caller, which its next request opens; nobody else notices."""
+    message = call(_meta=FORMS) if how.startswith("form") else call()
+    with strict(tmp_path) as shop:
+        trail = TRAILS[-1]
+        shop.send(message)
+        mine = confirming(shop, message)
+        settled(trail)
+        recorder = the_recorder(trail)
+        shop.send(message, who=OTHER)
+        theirs = confirming(shop, message)
+        settled(trail)
+        if next_file:  # the call fills its file, and it is the next that is gone
+            recorder._max_file_bytes = recorder.written + 512 + recorder._reserve
+            real = os.fsync
+
+            def gone(descriptor) -> None:
+                monkeypatch.setattr(os, "fsync", real)
+                sorted((tmp_path / "sessions").iterdir())[-1].unlink()
+                real(descriptor)
+
+            monkeypatch.setattr(os, "fsync", gone)
+        else:
+            recorder.path.unlink()
+        assert text_of(shop.send(mine)) == REFUSED
+        settled(trail)
+        assert shop.shop.ran == []
+        assert trail._stop is None and len(trail._groups) == 1
+        files = len(recordings(tmp_path))
+        shop.send(theirs, who=OTHER)
+        assert len(shop.shop.ran) == 1, "the call of the other caller was refused"
+        shop.send(message)
+        shop.send(confirming(shop, message))
+        assert len(shop.shop.ran) == 2
+        settled(trail)
+        assert len(recordings(tmp_path)) == files + 1
+    assert capfd.readouterr().err.count("recording has stopped") == 0
+    found = words(tmp_path)
+    assert found.count(("refused", "not_recorded")) == 1
+    assert found.count(("confirmed", None)) == 2
 
 
 # f: a caller without a place
@@ -553,3 +613,97 @@ def test_l_a_call_that_still_waits_when_the_loop_ends_is_not_sent(tmp_path, monk
         assert TRAILS[-1].flying == {}
         disk.gate.set()
     assert shop.shop.ran == []
+
+
+# How many may wait
+
+
+def test_more_calls_than_may_wait_are_refused_at_once(tmp_path, monkeypatch):
+    """The next one does not wait at all, and is told as refused. A place among those that wait is
+    given back when the call goes on."""
+    with strict(tmp_path, trail={"confirm": 10 * WAIT, "waiting": 2}) as shop:
+        trail = TRAILS[-1]
+        shop.send(rpc("ping"))
+        hold_up_the_worker(shop)
+        with sending(shop, call(number=2)) as one, sending(shop, call(number=3)) as two:
+            wait_until(lambda: trail.waits == 2, WAIT, "the two calls")
+            assert text_of(shop.send(call(number=4))) == REFUSED
+            assert text_of(shop.send(call(number=5, _meta=FORMS))) == REFUSED
+            assert one == two == []
+            Gated.gate.set()
+        assert all(text_of(answer) != REFUSED for answer in one + two)
+        assert trail.waits == 0
+        assert text_of(shop.send(call(number=6))) != REFUSED
+        assert trail.waits == 0 and trail.failures == 0
+    asked = [e for events in recordings(tmp_path) for e in events if e["kind"] == "request"]
+    found = {e["id"]: (e["guard"], e.get("cause")) for e in asked if "guard" in e}
+    held, refused = ("held", None), ("refused", "not_recorded")
+    assert found == {2: held, 3: held, 4: refused, 5: refused, 6: held}
+
+
+@pytest.mark.parametrize("why", ["the limit", "a fault", "the queue", "the client leaves"])
+def test_a_call_that_does_not_go_on_makes_room_for_another(tmp_path, monkeypatch, why):
+    limit = 0.1 if why == "the limit" else 10 * WAIT
+    with strict(tmp_path, trail={"confirm": limit, "waiting": 1}) as shop:
+        trail = TRAILS[-1]
+        shop.send(rpc("ping"))
+        settled(trail)
+        if why in ("the limit", "the client leaves"):
+            hold_up_the_worker(shop)
+        if why == "a fault":
+            monkeypatch.setattr(http_trail, "_Promise", nothing_at_all)
+        if why == "the queue":
+            trail.submit = lambda job, always: False
+        if why == "the client leaves":
+            with sent(
+                shop.port,
+                post("/mcp", "Content-Type: application/json", RIDER, body=encoded(call())),
+            ):
+                wait_until(lambda: trail.waits == 1, WAIT, "the call")
+            wait_until(lambda: trail.waits == 0, WAIT, "the room")
+        else:
+            assert text_of(shop.send(call())) == REFUSED
+        assert trail.waits == 0
+        Gated.gate.set()
+
+
+def nothing_at_all():
+    raise RuntimeError("zq")
+
+
+def test_reads_have_places_while_as_many_calls_wait_as_may(tmp_path, monkeypatch):
+    """One caller sends more guarded calls than there are places, on a disk that hangs: they do not
+    take the places of all others."""
+    with contextlib.ExitStack() as stack:
+        shop = stack.enter_context(strict(tmp_path, posts=60))
+        trail = TRAILS[-1]
+        token = shop.hold()
+        settled(trail)
+        disk = Flush(monkeypatch)
+        stack.callback(disk.gate.set)
+        head = ("/mcp", "Content-Type: application/json", RIDER)
+        stack.enter_context(sent(shop.port, post(*head, body=encoded(with_token(call(), token)))))
+        assert disk.inside.wait(WAIT)
+        for number in range(70):
+            body = encoded(call({"ticket_id": number}, number=number + 10))
+            stack.enter_context(sent(shop.port, post(*head, body=body)))
+        wait_until(lambda: trail.waits == 50 and places()[0] == 50, WAIT, "the fifty that wait")
+        assert shop.send(rpc("ping"), who=OTHER).status == 200
+        assert text_of(shop.send(call())) == REFUSED
+        assert trail.waits == 50 and not disk.gate.is_set()
+
+
+@pytest.mark.parametrize("how", HOWS)
+def test_a_call_that_the_queue_does_not_take_is_refused_at_once(tmp_path, how):
+    """Nobody will answer it, so it does not wait: the limit is ten times what the client waits."""
+    message = call(_meta=FORMS) if how.startswith("form") else call()
+    with strict(tmp_path, trail={"confirm": 10 * WAIT}) as shop:
+        if how.endswith("confirmed"):
+            shop.send(message)
+            message = confirming(shop, message)
+        settled(TRAILS[-1])
+        TRAILS[-1].submit = lambda job, always: False
+        began = time.monotonic()
+        assert text_of(shop.send(message)) == REFUSED
+        assert time.monotonic() - began < WAIT
+        assert shop.shop.ran == []

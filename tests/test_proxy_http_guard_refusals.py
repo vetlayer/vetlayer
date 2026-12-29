@@ -86,7 +86,7 @@ SENTENCES = {
     "not_recorded": DONE_NOTHING + "VetLayer passes a guarded call on only when it can record it "
     "first, and this one could not be recorded. The call was not sent to the server. Try again "
     "later with a new call, without a confirmation token or an answer to a form: the user has to "
-    "confirm it then.",
+    "confirm it then. A call that is too large to be recorded whole is refused each time.",
     "misplaced": DONE_NOTHING + "This request carries a requestState of VetLayer, or an answer to "
     "a question of VetLayer, where it does not belong. Send it again without them.",
 }

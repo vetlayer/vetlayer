@@ -159,12 +159,16 @@ def test_a_flush_that_fails_counts_as_a_failed_write(tmp_path, monkeypatch):
 
 
 def test_a_file_that_is_not_there_or_was_removed_is_not_on_the_disk(tmp_path):
+    """A removed file is no fault of the disk: `removed` says it, and `failed` does not."""
     removed = made(tmp_path / "removed")
     tell(removed)
     removed.recorder.path.unlink()
-    assert removed.recorder.flush() is False and removed.recorder.failed
+    assert not removed.recorder.removed
+    assert removed.recorder.flush() is False
+    assert removed.recorder.removed and not removed.recorder.failed
     (tmp_path / "file").write_text("")
-    assert made(tmp_path / "file").recorder.flush() is False
+    none = made(tmp_path / "file").recorder
+    assert none.flush() is False and none.failed and not none.removed
     closed = made(tmp_path / "closed")
     closed.close()
     assert closed.recorder.flush() is False

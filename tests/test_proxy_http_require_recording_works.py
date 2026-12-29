@@ -61,6 +61,7 @@ from test_proxy_http_start import EXPECTED
 from vetlayer.guard import REFUSALS
 from vetlayer.proxy import http, http_trail
 from vetlayer.record import Recorder
+from vetlayer.report import SENTENCES as SENTENCES_OF_THE_REPORT
 from vetlayer.report import make_report, render_text
 
 FORM_CALL = call(_meta=FORMS)
@@ -409,6 +410,7 @@ def test_no_secret_and_no_value_is_in_a_file_or_on_stderr_or_in_the_refusal(
 def test_the_refusal_has_the_id_of_the_request_and_says_that_nothing_was_done():
     assert REFUSED.startswith("Nothing was done. ")
     assert "was not sent to the server" in REFUSED and REFUSED == SENTENCES["not_recorded"]
+    assert REFUSED.endswith("A call that is too large to be recorded whole is refused each time.")
     with strict(None) as shop:
         for number in (5, "zq-5"):
             answer = shop.send(call(number=number))
@@ -456,6 +458,72 @@ def test_the_command_reads_the_key_and_keeps_to_it(tmp_path):
                 EXPECTED["not_recorded"],
             ]
         assert len(seen) == 1
+
+
+@pytest.mark.parametrize("option", [True, False])
+def test_the_command_says_of_a_stop_what_is_true_for_guarded_calls(tmp_path, option):
+    """The real command, whose folder has more than the config allows from the start."""
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "old.jsonl").write_bytes(b"x" * 2**20)
+    config = CONFIG if option else CONFIG.replace("true", "false")
+    (tmp_path / "config.toml").write_text(config + "[record]\nmax_total_mb = 1\n")
+    with server(lambda got, connection: connection.sendall(ok(got))) as upstream:
+        with command(upstream.url, tmp_path) as proxy:
+            body = encoded(rpc("ping"))
+            assert ask(proxy.port, post("/mcp", "Content-Type: application/json", body=body))
+            wait_until(lambda: proxy.err.count(b"\n") == 2, what="the sentence")
+            proxy.stop()
+    sentences = http.STRICT if option else http.DIAGNOSTICS
+    assert proxy.err.decode().splitlines()[1] == sentences["budget_spent"].strip()
+
+
+# What the report makes of it
+
+
+def test_a_call_that_the_file_has_as_confirmed_and_the_layer_refused_is_a_refused_one(
+    tmp_path, monkeypatch
+):
+    """The time was up while the worker was in the middle of it. The server did not get it."""
+    with strict(tmp_path) as shop:
+        shop.send(rpc("tools/list"))
+        token = shop.hold()
+        settled(TRAILS[-1])
+        disk = Flush(monkeypatch)
+        real = http_trail._Promise.kept
+
+        async def kept(promise, seconds: float) -> bool:
+            await asyncio.to_thread(disk.inside.wait, WAIT)
+            return await real(promise, 0)
+
+        monkeypatch.setattr(http_trail._Promise, "kept", kept)
+        assert text_of(shop.send(with_token(call(number=2), token))) == REFUSED
+        disk.gate.set()
+        assert shop.shop.ran == []
+    assert words(tmp_path) == [("held", None), ("confirmed", None)]
+    data = make_report(tmp_path).data
+    guard, totals = data["guard"], data["totals"]
+    assert (guard["held"], guard["confirmed"], guard["refused"]) == (1, 0, 1)
+    assert guard["refused_by_cause"] == [{"cause": "not_recorded", "calls": 1}]
+    assert "confirmed_no_response" not in guard
+    assert (totals["tool_calls"], totals["errors"], totals["no_response"]) == (0, 0, 0)
+    assert totals["calls_answered_by_guard"] == 2
+
+
+def test_a_confirmed_call_whose_flush_failed_is_said_to_be_perhaps_not_sent(tmp_path, monkeypatch):
+    def fails(descriptor):
+        raise OSError(errno.EIO, "zq")
+
+    with strict(tmp_path) as shop:
+        token = shop.hold()
+        settled(TRAILS[-1])
+        monkeypatch.setattr(os, "fsync", fails)
+        assert text_of(shop.send(with_token(call(), token))) == REFUSED
+    data = make_report(tmp_path).data
+    assert data["guard"]["confirmed"] == data["guard"]["confirmed_no_response"] == 1
+    assert SENTENCES_OF_THE_REPORT["guard_no_response"] in " ".join(render_text(data).split())
+
+
+# When the worker cannot do it
 
 
 def test_a_worker_that_gives_up_answers_the_calls_that_wait_at_once(tmp_path, monkeypatch):
@@ -609,7 +677,7 @@ def test_a_layer_without_the_option_makes_no_promise(tmp_path, monkeypatch):
 
 def test_the_limits_of_the_wait():
     limits = http_trail.TrailLimits()
-    assert limits.confirm == 5.0
+    assert limits.confirm == 5.0 and limits.waiting == 50 < http.Limits().posts
     assert http.Limits().quiet == limits.quiet
 
 
@@ -623,9 +691,14 @@ def test_what_the_wait_does_not_promise_is_written_down():
         f"While {limits.recordings} recordings are open and in use, the guarded calls of one more "
         "client are refused.",
         "The limit of that is a call that is in the file already when it is refused",
+        "Other requests do not wait for the disk.",
+        f"Up to {limits.waiting} calls (`TrailLimits.waiting`) wait at once, and each of them "
+        f"holds one of the {http.Limits().posts} places for POSTs meanwhile. One more is refused "
+        "at once.",
         "`confirmed` in a file does not prove that the call ran.",
+        "The entry of a new file in its folder is not flushed",
         "It can be lost, and the call has run then.",
         "On macOS that does not empty the drive's own cache",
-        "A slow disk delays the recording of all other messages, never the messages.",
+        "A slow disk delays the recording of all other messages, never the messages",
     ):
         assert sentence in section, sentence

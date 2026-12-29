@@ -1594,6 +1594,7 @@ class Recorder:
         self._lose_words = True  # a message with a word that is not written is told as lost
         self._word_missing = False  # a word was not written, and the caller said it would tell it
         self._whole = False  # the message is written as a whole request or not at all
+        self._removed = False  # somebody removed the file, as `flush` found
         self._request_written = False  # the last message is in the file so, with its word
         self._wrote = False  # the event of the last `_write` is in the file (not as a marker)
         self._guard_unwritten = 0  # words of lost messages that could not be written
@@ -2043,22 +2044,27 @@ class Recorder:
         not on the disk before `flush`."""
         return self._request_written
 
+    @property
+    def removed(self) -> bool:
+        """Whether `flush` found that somebody removed the file. Only `flush` looks."""
+        return self._removed
+
     def flush(self) -> bool:
         """Have the disk take what was written (`os.fsync`); whether that is done. When it cannot
         be, `failed` holds as after a write that failed. Never raises. A file that somebody removed
-        is no recording any more, so that is no success. On macOS the drive can still have the
-        bytes in a cache of its own, and the entry of a new file in its folder is not flushed."""
+        is no recording any more, so that is no success either, but no fault of the disk: `removed`
+        holds then and not `failed`. On macOS the drive can still have the bytes in a cache of its
+        own, and the entry of a new file in its folder is not flushed."""
         try:
             if self._closed or self._failed:
                 return False
             descriptor = self._file.fileno()
             os.fsync(descriptor)
-            if os.fstat(descriptor).st_nlink:
-                return True
+            self._removed = os.fstat(descriptor).st_nlink == 0
+            return not self._removed
         except Exception:
-            pass
-        self._failed = True
-        return False
+            self._failed = True
+            return False
 
     @property
     def guard_unwritten(self) -> int:

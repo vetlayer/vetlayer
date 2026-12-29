@@ -78,7 +78,10 @@ itself that fills a file is lost, as one of the server is.
 plan for how long to keep them, and removes old ones themselves. A recording that has ended, one
 whose last line is a `session_end` or that an earlier run left without one, can be removed from
 `sessions` at any time. One that is still open can be too, but what is written to it after that is
-gone with it and nobody is told, and the disk has its room back only when the recording ends.
+gone with it, and the disk has its room back only when the recording ends. Nobody is told, with one
+exception: with `require_recording`, the next confirmed call of that recording finds its file gone.
+That call is refused and that recording ends, no other. The next request of its caller or session
+opens a new file, which has the word of the refused call.
 
 **When recording stops.** For one of three reasons; requests are relayed as before, but for
 guarded calls with `require_recording` (see below).
@@ -109,14 +112,16 @@ So has the next one of each caller or session whose recording the stop had close
 confirmed call reaches the server unless its request, with the word `confirmed`, is in a recording
 and that file was flushed to the disk first. A call is held, and the user asked, only when its
 request with the word `held` is in a recording; that is not flushed. The relay waits for it
-(`on_record`), for up to 5 seconds (`TrailLimits.confirm`) and without holding up anything else:
-other requests neither wait nor change.
+(`on_record`), for up to 5 seconds (`TrailLimits.confirm`). Other requests do not wait for the disk.
+Up to 50 calls (`TrailLimits.waiting`) wait at once, and each of them holds one of the 500 places
+for POSTs meanwhile. One more is refused at once.
 
 A call that is not recorded first is refused with the cause `not_recorded`, and the token or the
 form it came with is used up. The reason does not matter: there is no recording at all, it has
-stopped, this write or the flush fails, the queue is full, no recording or no next file can be
-opened, the session has ended, the worker does not answer in time, something is at fault, or the
-proxy is ending. Three cases are stricter than without the option:
+stopped, this write or the flush fails, somebody removed the file, the queue is full, too many calls
+wait, no recording or no next file can be opened, the session has ended, the worker does not answer
+in time, something is at fault, or the proxy is ending. Three cases are stricter than without the
+option:
 
 - A caller that has no place in a recording yet is refused, where its confirmed call is otherwise
   kept until the server accepts it. Any other request that the server accepts gives it a place.
@@ -128,7 +133,9 @@ What is told of such a call, in the file or later, is `refused` with `not_record
 `confirmed`. The limit of that is a call that is in the file already when it is refused: the flush
 failed, the worker was in the middle of it when the time was up, or the proxy was told to end. The
 file can then say `confirmed` or `held`, and has the layer's refusal as the answer, if that can
-still be written.
+still be written. The report counts a `confirmed` call with an answer of the layer as refused. It
+cannot tell a `held` one with a refusal from one with a proposal, so that stays `held`. Of a
+`confirmed` one with no answer it says that it may not have been sent.
 
 What this does not promise:
 
@@ -136,7 +143,7 @@ What this does not promise:
   can be down.
 - The answer of the server is recorded as any other. It can be lost, and the call has run then.
 - The flush is `os.fsync`. On macOS that does not empty the drive's own cache, so a loss of power
-  can still take the last lines.
+  can still take the last lines. The entry of a new file in its folder is not flushed either.
 - The worker does the flush. A slow disk delays the recording of all other messages, never the
   messages.
 
@@ -276,6 +283,7 @@ class TrailLimits:
     bytes: int = 2 * MAX_MESSAGE  # that wait for the worker, unless nothing else does
     finish: float = 3.0  # for the worker at the end
     confirm: float = 5.0  # for the worker to record a guarded call that waits for that
+    waiting: int = 50  # such calls that wait at once: each holds a place of the relay meanwhile
     free: int = MIN_FREE  # that the disk must have
     free_again: int = FREE_AGAIN  # that it must have before recording starts again
     look: float = 5.0  # how long what the disk has is believed
@@ -459,7 +467,8 @@ class Unrecorded:
         """As `decided`, for a call that may only go on, or be asked about, when it is recorded:
         whether the request is in a file with its word (`held` or `confirmed`) and, for
         `confirmed`, the file on the disk. When it is not, the call counts as `refused` with
-        `not_recorded`, and so does one whose client leaves meanwhile."""
+        `not_recorded`, and so does one whose client leaves meanwhile, or that comes while as many
+        wait as may."""
         return False
 
     def replied(self, answer: bytes) -> None:
@@ -653,6 +662,10 @@ class _Exchange(Unrecorded):
 
     async def on_record(self, word: str, *, accepted: bool = False) -> bool:
         trail, kept = self._trail, False
+        if trail.waits >= trail.limits.waiting:
+            self.decided(_NOT_RECORDED["guard"], _NOT_RECORDED["cause"], accepted=accepted)
+            return False
+        trail.waits += 1
         try:
             self.promise = _Promise()
             self._decide(word, None, accepted)
@@ -663,6 +676,7 @@ class _Exchange(Unrecorded):
         except Exception:
             trail.failures += 1
         finally:
+            trail.waits -= 1
             if not kept and self.promise is not None:
                 self.promise.take_back()
         return kept
@@ -837,6 +851,7 @@ class Trail:
         self.refused = 0  # requests, by the server with a 401 or 403
         self._refused_kept = 0  # of those, calls that were kept for the server: the worker counts
         self.off = False
+        self.waits = 0  # the guarded calls that wait to be recorded: the event loop counts
         self.ending = False  # set when the proxy is told to end: no call that waits is sent then
         self.flying: dict[bytes, _Flight] = {}  # changed by the event loop only
         self.numbers = itertools.count(UNKNOWN + 1)  # of the exchanges
@@ -1463,10 +1478,12 @@ class Trail:
             # It cannot be written, and nothing more is done with it: only its word, or, with
             # none, that it is lost.
             self._lose_message(group, exchange.number, owed)
-        written = not (group.recorder.failed or group.recorder.no_room)
+        written = not (group.recorder.failed or group.recorder.no_room or group.recorder.removed)
         guarded = self._token_param is not None
         if not cut or not guarded:
             self._after_a_call(group)
+        if group.recorder.removed:
+            self._keep_the_word(exchange, method, args, owed)
         if cut:
             # The message filled the file and is not in it: it is the first of the next, once.
             # With a guard the full file is closed only then, for if no next one opens it has to
@@ -1490,10 +1507,12 @@ class Trail:
                 if not self._record_first(group, exchange, args, options):
                     self._lose_message(group, exchange.number, owed)
                 self._after_a_call(group)
+                if group.recorder.removed:
+                    self._keep_the_word(exchange, method, args, owed)
             else:
                 self._call(group, method, *args, exchange=exchange.number, **options)
             told = group.recorder
-            written = written and not (told.full or told.failed or told.no_room)
+            written = written and not (told.full or told.failed or told.no_room or told.removed)
         if written and self._stop is not None:
             self._start_again(group)
         return written
@@ -1657,7 +1676,7 @@ class Trail:
             self._stop_recording("write_failed")
         elif group.recorder.no_room:
             self._stop_recording("budget_spent")
-        elif group.recorder.full:
+        elif group.recorder.full or group.recorder.removed:
             self._close(group)
 
     def _close(self, group: _Group, reason: _Reason | None = None) -> None:
