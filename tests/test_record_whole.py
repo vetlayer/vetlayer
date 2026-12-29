@@ -4,6 +4,7 @@ the disk. What the recorder cannot do, it says."""
 
 import errno
 import os
+import shutil
 
 import pytest
 from recording import Session, tool
@@ -166,12 +167,53 @@ def test_a_file_that_is_not_there_or_was_removed_is_not_on_the_disk(tmp_path):
     assert not removed.recorder.removed
     assert removed.recorder.flush() is False
     assert removed.recorder.removed and not removed.recorder.failed
+    removed.close()
     (tmp_path / "file").write_text("")
     none = made(tmp_path / "file").recorder
     assert none.flush() is False and none.failed and not none.removed
     closed = made(tmp_path / "closed")
     closed.close()
     assert closed.recorder.flush() is False
+
+
+def test_a_file_that_was_moved_or_replaced_is_no_recording_any_more(tmp_path):
+    """What is written then is where no report looks. A folder that is reached through a symbolic
+    link is the same folder."""
+    for how in ("moved", "replaced", "a link", "folder moved", "folder removed"):
+        session = made(tmp_path / how)
+        tell(session)
+        path = session.recorder.path
+        if how == "moved":
+            path.rename(tmp_path / how / "old.jsonl")
+        if how == "replaced":
+            (tmp_path / how / "new.jsonl").write_bytes(path.read_bytes())
+            (tmp_path / how / "new.jsonl").replace(path)
+        if how == "a link":  # the report reads no link
+            path.rename(tmp_path / how / "old.jsonl")
+            path.symlink_to(tmp_path / how / "old.jsonl")
+        if how == "folder moved":
+            path.parent.rename(tmp_path / how / "old")
+        if how == "folder removed":
+            shutil.rmtree(path.parent)
+        assert session.recorder.flush() is False, how
+        assert session.recorder.removed and not session.recorder.failed, how
+        session.recorder.close()
+    (tmp_path / "real").mkdir()
+    (tmp_path / "linked").symlink_to(tmp_path / "real")
+    linked = made(tmp_path / "linked")
+    tell(linked)
+    assert linked.recorder.flush() is True and not linked.recorder.removed
+
+
+def test_a_file_that_cannot_be_looked_for_counts_as_a_failed_write(tmp_path):
+    session = made(tmp_path)
+    tell(session)
+    session.recorder.path.parent.chmod(0o600)
+    try:
+        assert session.recorder.flush() is False
+        assert session.recorder.failed and not session.recorder.removed
+    finally:
+        session.recorder.path.parent.chmod(0o700)
 
 
 # What is
