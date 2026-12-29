@@ -6,12 +6,18 @@ its counts of guarded calls are not complete; a session that lost calls with no 
 (a loss that `session_end` counts and no event tells, or requests a recording says it missed); and
 a guarded session that has no closing line."""
 
+import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from test_report_guard import ask, data_of, guarded
+from test_report_hostile import LOOSE
 
-from vetlayer.report import SENTENCES, render_text
+from vetlayer.index import SCHEMA_VERSION, open_index
+from vetlayer.report import SENTENCES, Source, build_data, render_text
+
+DAY = "2026-03-01T00:00:00.000Z"
 
 KEYS = ("guard_maybe", "guard_maybe_unsaid", "guard_maybe_open")
 FLAGS = {
@@ -171,3 +177,101 @@ def test_a_reason_beside_a_call_never_confirmed_of_its_own_held_outside_the_rows
     never = data_of(tmp_path)["guard"]["never_confirmed"]
     assert never["never_confirmed"] == 1 and never["never_confirmed_tool_not_known"] == 1
     assert said(tmp_path) == {key: key == "guard_maybe_unsaid" for key in KEYS}
+
+
+# A session's own part of the lower end, whatever kind of held call it is
+
+
+@pytest.mark.parametrize("reason", [*REASONS, "open"])
+def test_a_lost_held_call_is_the_sessions_own_call_never_confirmed(tmp_path, reason):
+    """The session's only held call was lost and told by its word, and the session has no
+    confirmed call: it was never confirmed, in this session, which gives the reason."""
+    session = guarded(tmp_path, 1)
+    session.recorder.lost("client", guard="held")
+    if reason != "open":
+        REASONS[reason](session)
+        session.close(guard_passed_on=0)
+    never = data_of(tmp_path)["guard"]["never_confirmed"]
+    assert never["never_confirmed"] == 1 and never["never_confirmed_tool_not_known"] == 1
+    key = "guard_maybe_open" if reason == "open" else SAYS[reason]
+    assert said(tmp_path) == {name: name == key for name in KEYS}
+
+
+LOOSE_REASONS = {
+    "incomplete": {"ended": DAY, "guard_unwritten": 1, "guard_unsaid": 0},
+    "unsaid": {"ended": DAY, "guard_unwritten": 0, "guard_unsaid": 1},
+    "open": {"ended": None, "guard_unwritten": 0, "guard_unsaid": 0},
+    None: {"ended": DAY, "guard_unwritten": 0, "guard_unsaid": 0},
+}
+LOOSE_KEYS = {
+    "incomplete": "guard_maybe",
+    "unsaid": "guard_maybe_unsaid",
+    "open": "guard_maybe_open",
+}
+
+
+def loose_index(path: Path, sessions: list[tuple[str, object]], calls: list[tuple]) -> dict:
+    """The report data of a database without constraints: sessions `(id, reason)` recorded with
+    the guard on, and calls `(session, seq, tool, guard, args_hash)`."""
+    connection = sqlite3.connect(path)
+    for statement in LOOSE:
+        connection.execute(statement)
+    for name, reason in sessions:
+        columns = LOOSE_REASONS[reason]
+        connection.execute(
+            "INSERT INTO sessions (id, started, ended, last_event, tool_calls, errors, responses,"
+            " unpaired, guard, tool_lists, guard_unwritten, guard_unsaid)"
+            " VALUES (?, ?, ?, ?, 0, 0, 0, 0, 1, 0, ?, ?)",
+            (name, DAY, columns["ended"], DAY, columns["guard_unwritten"], columns["guard_unsaid"]),
+        )
+    for session, seq, tool, word, args_hash in calls:
+        connection.execute(
+            "INSERT INTO calls (session, seq, tool, ok, is_write, guard, args_hash)"
+            " VALUES (?, ?, ?, NULL, 1, ?, ?)",
+            (session, seq, tool, word, args_hash),
+        )
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    connection.commit()
+    connection.close()
+    opened = open_index(path)
+    try:
+        return build_data(Source(opened), path.parent)
+    finally:
+        opened.close()
+
+
+def said_of(data: dict) -> dict[str, bool]:
+    text = " ".join(render_text(data).split())
+    out = {key: " ".join(SENTENCES[key].split()) in text for key in KEYS}
+    never = data["guard"]["never_confirmed"]
+    for key, flag in FLAGS.items():
+        assert never.get(flag, False) is out[key], key
+    return out
+
+
+@pytest.mark.parametrize("reason", ["incomplete", "unsaid", "open"])
+def test_a_held_row_without_a_hash_is_the_sessions_own_call_never_confirmed(tmp_path, reason):
+    data = loose_index(
+        tmp_path / "index.db",
+        [("s1", reason), ("s2", None)],
+        [("s1", 1, "delete_ticket", "held", None)],
+    )
+    never = data["guard"]["never_confirmed"]
+    assert (never["never_confirmed"], never["without_hash"]) == (1, 1)
+    assert said_of(data) == {key: key == LOOSE_KEYS[reason] for key in KEYS}
+
+
+@pytest.mark.parametrize("reason", [*REASONS, "open"])
+def test_a_reason_in_a_session_whose_held_call_was_confirmed_says_nothing(tmp_path, reason):
+    """The session that gives the reason held a call and confirmed it; the call never confirmed
+    is in another session: no sentence and no flag."""
+    held_then(
+        tmp_path,
+        [] if reason == "open" else [reason],
+        close=reason != "open",
+        number=1,
+        confirmed=True,
+    )
+    held_then(tmp_path, number=2)
+    assert data_of(tmp_path)["guard"]["never_confirmed"]["never_confirmed"] == 1
+    assert said(tmp_path) == dict.fromkeys(KEYS, False)
