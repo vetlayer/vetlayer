@@ -1,17 +1,21 @@
 """The report's count of held calls never confirmed is a lower bound that the recording proves, and
-with the held calls whose confirmation is not known it covers every call never confirmed.
+with the held calls whose confirmation is not known it covers every call never confirmed; each
+row of the table by tool is a lower bound for its tool.
 
 By the report's definition a held call is confirmed when a later call of its session, of the same
 tool with the same arguments, was confirmed. A call the recorder could not write as a request has
 no tool and no arguments in the recording, so the report cannot always tell. Random sessions are
 made through the real `Guard` and a real `Recorder`: calls of a few tools and arguments held,
-held again, confirmed by each route and plainly, and never confirmed. The truth is worked out
-from what the guard decided, with every call's tool and arguments known, and the report must say
-no more than it: never confirmed <= truth <= never confirmed + not known.
+held again, confirmed by each route and plainly, confirmations refused (`used`,
+`other_arguments`), sessions with a str id first and sessions that never end. The truth is worked
+out from what the guard decided, with every call's tool and arguments known, and the report must
+say no more than it: never confirmed <= truth <= never confirmed + not known, for each session
+alone, and for the sessions of a seed together.
 """
 
 import json
 import random
+import shutil
 from pathlib import Path
 
 import pytest
@@ -24,6 +28,7 @@ TOOLS = ("delete_ticket", "post_tickets")
 ROUTES = ("plain", "id", "meta")  # how a line is written: as a request, or as an `other` event
 META = {"_Meta": {}}  # a look-alike of `_meta`: the recorder writes the call as an `other` event
 SEEDS = range(60)
+SESSIONS = range(1, 4)
 
 
 def tools_call(name: str, arguments: dict, request_id: object, route: str) -> dict:
@@ -33,28 +38,38 @@ def tools_call(name: str, arguments: dict, request_id: object, route: str) -> di
 
 class Made:
     """One session of calls decided by a guard and handed to a recorder, as the stdio proxy hands
-    them; `said` is every held and confirmed call in order, with its tool and arguments."""
+    them; `said` is every held and confirmed call in order, with its tool and arguments. The
+    client's ids are ints, or with `str_first` strs; a route by the id gives a call an id of the
+    other kind."""
 
-    def __init__(self, directory: Path, number: int) -> None:
+    def __init__(self, directory: Path, number: int, str_first: bool = False) -> None:
         self.tokens = Tokens()
         self.guard = make(tokens=self.tokens)
         self.session = guarded(directory, number)
+        self.str_first = str_first
         self.ids = iter(range(10, 10_000))
         self.issued = 0
         self.open: list[tuple[int, str, dict, str]] = []  # token, tool, arguments, route
+        self.spent: list[tuple[int, str, dict, str]] = []
         self.said: list[tuple[str, str, str]] = []
-        self.line({"jsonrpc": "2.0", "id": 1, "method": "ping"}, "forward")
+        self.done = {"str first"} if str_first else set()  # what the session holds beside calls
+        ping = {"jsonrpc": "2.0", "id": "p1" if str_first else 1, "method": "ping"}
+        self.line(ping, "forward")
 
-    def line(self, message: dict, kind: str) -> object:
+    def line(self, message: dict, kind: str, cause: str | None = None) -> object:
         decision = self.guard.decide(message)
         assert decision.kind == kind or decision.guard == kind, decision
+        assert cause is None or decision.cause == cause, decision
+        if cause:
+            self.done.add(cause)
         told = {} if decision.guard is None else {"guard": decision.guard}
         self.session.recorder.message("client", message, **told)
         return decision
 
     def request_id(self, route: str) -> object:
         number = next(self.ids)
-        return f"s{number}" if route == "id" else number  # a str after an int is an `other` event
+        as_str = self.str_first != (route == "id")  # an id of the other kind is an `other` event
+        return f"s{number}" if as_str else number
 
     def hold(self, name: str, arguments: dict, route: str) -> None:
         self.line(tools_call(name, arguments, self.request_id(route), route), "held")
@@ -62,45 +77,65 @@ class Made:
         self.issued += 1
         self.said.append(("held", name, json.dumps(arguments, sort_keys=True)))
 
-    def confirm(self, place: int, route: str) -> None:
-        """Confirm an open proposal. A route by params goes on both lines of a call, as the guard
-        refuses a confirmation whose params differ; a route by the id can go on either."""
-        token, name, arguments, held_route = self.open.pop(place)
+    def confirming(self, held: tuple[int, str, dict, str], route: str, arguments: dict) -> dict:
+        """A confirmation of a proposal. A route by params goes on both lines of a call, as the
+        guard refuses a confirmation whose params differ; a route by the id can go on either."""
+        token, name, _, held_route = held
         route = "meta" if held_route == "meta" else route if route != "meta" else "plain"
-        message = tools_call(
-            name,
-            {**arguments, "confirm_token": self.tokens.token(token)},
-            self.request_id(route),
-            route,
-        )
-        self.line(message, "confirmed")
+        arguments = {**arguments, "confirm_token": self.tokens.token(token)}
+        return tools_call(name, arguments, self.request_id(route), route)
+
+    def confirm(self, place: int, route: str) -> None:
+        held = self.open.pop(place)
+        _, name, arguments, _ = held
+        self.line(self.confirming(held, route, arguments), "confirmed")
+        self.spent.append(held)
         self.said.append(("confirmed", name, json.dumps(arguments, sort_keys=True)))
+
+    def refuse_used(self, place: int, route: str) -> None:
+        held = self.spent[place]
+        self.line(self.confirming(held, route, held[2]), "refused", "used")
+
+    def refuse_other_arguments(self, place: int, route: str) -> None:
+        """The refusal spends the token: the proposal can no longer be confirmed."""
+        held = self.open.pop(place)
+        self.spent.append(held)
+        other = {"ticket_id": held[2]["ticket_id"] + 10}
+        self.line(self.confirming(held, route, other), "refused", "other_arguments")
 
     def close(self) -> None:
         self.session.close(guard_passed_on=self.guard.forwarded_calls)
 
 
-def never_confirmed(said: list[tuple[str, str, str]]) -> int:
-    """By the report's definition: the held calls with no later confirmed call of the same tool
-    and the same arguments."""
-    return sum(
-        1
-        for place, (word, name, arguments) in enumerate(said)
-        if word == "held" and ("confirmed", name, arguments) not in said[place + 1 :]
-    )
+def never_confirmed(said: list[tuple[str, str, str]]) -> dict[str, int]:
+    """By the report's definition, per tool: the held calls with no later confirmed call of the
+    same tool and the same arguments."""
+    found = dict.fromkeys(TOOLS, 0)
+    for place, (word, name, arguments) in enumerate(said):
+        if word == "held" and ("confirmed", name, arguments) not in said[place + 1 :]:
+            found[name] += 1
+    return found
 
 
-def random_session(directory: Path, number: int, chance: random.Random) -> int:
-    """A random session; how many of its held calls were never confirmed."""
-    made = Made(directory, number)
+def random_session(directory: Path, number: int, chance: random.Random) -> Made:
+    """A random session."""
+    made = Made(directory, number, str_first=chance.random() < 0.3)
     for _ in range(chance.randint(1, 9)):
-        if made.open and chance.random() < 0.4:
+        step = chance.random()
+        if made.open and step < 0.35:
             made.confirm(chance.randrange(len(made.open)), chance.choice(ROUTES))
+        elif made.spent and step < 0.45:
+            made.refuse_used(chance.randrange(len(made.spent)), chance.choice(ROUTES))
+        elif made.open and step < 0.55:
+            made.refuse_other_arguments(chance.randrange(len(made.open)), chance.choice(ROUTES))
         else:
             arguments = {"ticket_id": chance.randint(1, 3)}
             made.hold(chance.choice(TOOLS), arguments, chance.choice(ROUTES))
-    made.close()
-    return never_confirmed(made.said)
+    if chance.random() < 0.85:
+        made.close()
+    else:
+        made.done.add("no end")
+    return made
 
 
 def stated(directory: Path) -> tuple[int, int, int]:
@@ -108,30 +143,76 @@ def stated(directory: Path) -> tuple[int, int, int]:
     return never["held"], never["never_confirmed"], never.get("confirmation_not_known", 0)
 
 
+def rows(directory: Path) -> dict[str, int]:
+    never = make_report(directory).data["guard"]["never_confirmed"]
+    return {row["tool"]: row["never_confirmed"] for row in never["tools"]}
+
+
+def seeded(directory: Path, seed: int) -> tuple[list[tuple[Path, dict[str, int]]], set[str]]:
+    """The sessions of a seed, each alone in a folder, then all of them in one folder; each
+    folder with the truth for it, per tool; and what the sessions hold beside calls."""
+    chance = random.Random(seed)
+    made, done = [], set()
+    for number in SESSIONS:
+        folder = directory / f"session-{number}"
+        session = random_session(folder, number, chance)
+        made.append((folder, never_confirmed(session.said)))
+        done |= session.done
+    together = directory / "together"
+    (together / "sessions").mkdir(parents=True)
+    for folder, _ in made:
+        for path in (folder / "sessions").glob("*.jsonl"):
+            shutil.copy2(path, together / "sessions" / path.name)
+    truth = {name: sum(found[name] for _, found in made) for name in TOOLS}
+    return [*made, (together, truth)], done
+
+
+def bounded(folder: Path, truth: dict[str, int]) -> tuple[int, int, int]:
+    """Assert the bound for a folder; what the report says and the truth in all."""
+    _, never, not_known = stated(folder)
+    whole = sum(truth.values())
+    assert never <= whole <= never + not_known, folder.name
+    for name, row in rows(folder).items():
+        assert row <= truth[name], (folder.name, name)
+    return never, not_known, whole
+
+
 @pytest.mark.parametrize("seed", SEEDS)
 def test_never_confirmed_is_at_most_the_truth_and_with_not_known_at_least_it(tmp_path, seed):
-    chance = random.Random(seed)
-    truth = sum(random_session(tmp_path, number, chance) for number in range(1, 4))
-    _, never, not_known = stated(tmp_path)
-    assert never <= truth <= never + not_known
+    for folder, truth in seeded(tmp_path, seed)[0]:
+        bounded(folder, truth)
+
+
+REACHED = {
+    "both",
+    "bound below the truth",
+    "exact with some not known",
+    "str first",
+    "no end",
+    "used",
+    "other_arguments",
+}
 
 
 def test_the_random_sessions_reach_the_cases_that_matter(tmp_path):
     """Across the seeds some reports say a call was never confirmed and leave others not known,
-    and some leave calls not known that were in truth never confirmed."""
+    and some leave calls not known that were in truth never confirmed; and the sessions hold
+    each kind of line and end the random steps make."""
     seen = set()
     for seed in SEEDS:
-        chance = random.Random(seed)
-        directory = tmp_path / str(seed)
-        truth = sum(random_session(directory, number, chance) for number in range(1, 4))
-        _, never, not_known = stated(directory)
-        if never and not_known:
-            seen.add("both")
-        if never < truth:
-            seen.add("bound below the truth")
-        if never == truth and not_known:
-            seen.add("exact with some not known")
-    assert seen == {"both", "bound below the truth", "exact with some not known"}
+        folders, done = seeded(tmp_path / str(seed), seed)
+        seen |= done
+        for folder, truth in folders:
+            never, not_known, whole = bounded(folder, truth)
+            if never and not_known:
+                seen.add("both")
+            if never < whole:
+                seen.add("bound below the truth")
+            if never == whole and not_known:
+                seen.add("exact with some not known")
+        if seen == REACHED:
+            break
+    assert seen == REACHED
 
 
 # The fixed examples
@@ -143,7 +224,7 @@ def test_five_held_and_a_sixth_confirmed_on_a_line_not_recorded_as_a_request(tmp
         made.hold("delete_ticket", {"ticket_id": number}, "plain")
     made.confirm(5, "id")
     made.close()
-    assert never_confirmed(made.said) == 5
+    assert never_confirmed(made.said) == {"delete_ticket": 5, "post_tickets": 0}
     assert stated(tmp_path) == (6, 5, 1)
 
 
@@ -157,7 +238,7 @@ def test_one_confirmation_outside_settles_at_most_the_largest_group_of_each_tool
         made.hold("delete_ticket", {"ticket_id": number}, "plain")
     made.confirm(4, "id")
     made.close()
-    assert never_confirmed(made.said) == 4
+    assert sum(never_confirmed(made.said).values()) == 4
     assert stated(tmp_path) == (5, 2, 3)
 
 
@@ -165,7 +246,7 @@ def test_a_call_held_outside_with_no_confirmation_in_its_session_is_never_confir
     made = Made(tmp_path, 1)
     made.hold("delete_ticket", {"ticket_id": 1}, "id")
     made.close()
-    assert never_confirmed(made.said) == 1
+    assert sum(never_confirmed(made.said).values()) == 1
     assert stated(tmp_path) == (1, 1, 0)
 
 
@@ -175,5 +256,31 @@ def test_a_call_held_outside_beside_a_confirmed_row_is_not_known(tmp_path):
     made.hold("delete_ticket", {"ticket_id": 1}, "plain")
     made.confirm(1, "plain")
     made.close()
-    assert never_confirmed(made.said) == 0
+    assert sum(never_confirmed(made.said).values()) == 0
     assert stated(tmp_path) == (2, 0, 1)
+
+
+def test_a_confirmation_outside_of_one_tool_leaves_the_rows_of_another_tool_open(tmp_path):
+    """One held call of `post_tickets`, three held calls of one ticket of `delete_ticket`, then
+    the call of `post_tickets` confirmed on a line not recorded as a request. That line can have
+    settled the three calls of `delete_ticket`, so no row says a call was never confirmed."""
+    made = Made(tmp_path, 1)
+    made.hold("post_tickets", {"ticket_id": 1}, "plain")
+    for _ in range(3):
+        made.hold("delete_ticket", {"ticket_id": 2}, "plain")
+    made.confirm(0, "id")
+    made.close()
+    assert never_confirmed(made.said) == {"delete_ticket": 3, "post_tickets": 0}
+    assert stated(tmp_path) == (4, 0, 4)
+    assert make_report(tmp_path).data["guard"]["never_confirmed"]["tools"] == []
+
+
+def test_a_confirmed_row_of_another_session_leaves_a_call_held_outside_never_confirmed(tmp_path):
+    one = Made(tmp_path, 1)
+    one.hold("delete_ticket", {"ticket_id": 1}, "id")
+    one.close()
+    two = Made(tmp_path, 2)
+    two.hold("delete_ticket", {"ticket_id": 1}, "plain")
+    two.confirm(0, "plain")
+    two.close()
+    assert stated(tmp_path) == (2, 1, 0)
