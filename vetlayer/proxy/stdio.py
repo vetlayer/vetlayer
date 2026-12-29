@@ -207,7 +207,10 @@ when the session starts.
   nothing, is not queued. The server's chunks are queued as they are read, as without a guard,
   so the server's own tool list is what is recorded.
   The recorder is also given the names of the guarded tools when it is made, and writes them
-  before anything of the session.
+  before anything of the session. When the worker closes it, it is given the guard's
+  `forwarded_calls`, the `tools/call` lines the guard passed on, as `guard_passed_on`, which
+  ends the closing event; the count is read without `deciding`, and a guard that cannot give it
+  gives nothing.
 - The queue keeps one order over both sides and has a room for each, so neither side can use up
   the other's. At most `QUEUE_CHUNKS` chunks of the server wait. The client's lines are bounded
   by weight: an item weighs the bytes of the line and of the proxy's answer to it and

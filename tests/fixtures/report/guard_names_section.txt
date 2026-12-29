@@ -13,6 +13,12 @@
   A call that was lost before it could be recorded is not counted, here or above. So a confirmed
   call can have been passed on and be missing from these counts.
 
+  Sessions with the guard's count of calls passed on: 0 of 3
+
+  The proxy writes the guard's count when a session ends, so a session that did not end has none,
+  and so has one recorded by a proxy that does not write it. No difference is stated for a session
+  without the count.
+
   Tool           Held  Confirmed  Refused
   delete_ticket    12          0        0
 
