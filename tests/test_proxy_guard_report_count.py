@@ -100,6 +100,17 @@ def confirmed_twice(tmp_path: Path, outside: bool = True) -> Path:
     return session.directory
 
 
+def meta_both_listed(tmp_path: Path) -> Path:
+    """With a recorded tool list: a call held and confirmed with a look-alike of `_meta` on both
+    lines; the server runs it once, and no line of the call is recorded as a request."""
+    with Session(tmp_path, config(), answers={"9": LISTED}) as session:
+        session.works(1)
+        list_tools(session)
+        confirm(session, {"ticket_id": 7}, 3, 2, params=META)
+        session.finish()
+    return session.directory
+
+
 def report(directory: Path, *options: str) -> str:
     result = invoke("reindex", "--dir", str(directory))
     assert result.exit_code == 0, result.stderr
@@ -128,9 +139,10 @@ CASES = {
     "guard_proxy_held_outside_alone_section.txt": (held_outside_alone, 9),
     "guard_proxy_confirmed_outside_report.txt": (confirmed_outside, None),
     "guard_proxy_confirmed_twice_report.txt": (confirmed_twice, None),
+    "guard_proxy_meta_both_listed_report.txt": (meta_both_listed, None),
 }
 # The sections that count the calls recorded as requests alone.
-ROWS_ALONE = (2, 3, 4, 5, 7)
+ROWS_ALONE = (2, 3, 4, 5, 6, 7)
 
 
 def produced(name: str, tmp_path: Path) -> str:
@@ -186,7 +198,7 @@ def test_a_call_confirmed_outside_the_rows_is_set_apart_in_each_section_of_the_r
     for number in ROWS_ALONE:
         heading, rest = section(text, number).split("\n", 1)
         assert rest.startswith(scope(1) + "\n"), number
-    for number in (6, 8, 9):
+    for number in (8, 9):
         assert "This section counts the calls recorded as requests" not in section(text, number)
     expected = (FIXTURES / "guard_proxy_confirmed_outside_report.txt").read_text()
     assert whole(text) == expected
@@ -202,6 +214,22 @@ def test_a_call_confirmed_as_a_request_and_again_outside_the_rows_is_set_apart(t
     for number in ROWS_ALONE:
         assert section(text, number).split("\n", 1)[1].startswith(scope(1)), number
     expected = (FIXTURES / "guard_proxy_confirmed_twice_report.txt").read_text()
+    assert whole(text) == expected
+
+
+def test_a_tool_whose_call_is_outside_the_rows_is_listed_as_never_called_under_the_line(tmp_path):
+    directory = meta_both_listed(tmp_path)
+    data = json.loads(report(directory, "--json"))
+    assert data["totals"]["tool_calls_not_recorded_as_request"] == 1
+    assert "delete_ticket" in data["never_called"]["tools"]
+    text = report(directory)
+    heading, rest = section(text, 6).split("\n", 1)
+    assert rest.startswith(scope(1) + "\n")
+    assert "\n  delete_ticket\n" in rest
+    assert "Sections 2 to 7 are about the calls recorded as requests:" in flat(section(text, 1))
+    for number in ROWS_ALONE:
+        assert section(text, number).split("\n", 1)[1].startswith(scope(1)), number
+    expected = (FIXTURES / "guard_proxy_meta_both_listed_report.txt").read_text()
     assert whole(text) == expected
 
 

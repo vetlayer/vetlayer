@@ -12,8 +12,8 @@ VetLayer report
   First session start: <time>
   Last session start: <time>
 
-  Sections 2 to 5 and 7 are about the calls recorded as requests: a call on a line not recorded as
-  a request has no tool and no arguments in the recording, and is not counted there.
+  Sections 2 to 7 are about the calls recorded as requests: a call on a line not recorded as a
+  request has no tool and no arguments in the recording, and is not counted there.
 
 2. Tools
   This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
@@ -53,6 +53,9 @@ VetLayer report
   delete_ticket      1         1
 
 6. Tools listed and never called
+  This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
+  them.
+
   Tools a tool list named that no recorded call used; calls the guard held or refused count as
   calls here.
 

@@ -369,7 +369,7 @@ def test_each_section_of_the_rows_says_how_many_calls_passed_on_are_not_among_th
         "  This section counts the calls recorded as requests. 2 calls passed on (section 1) are "
         "not among\n  them.\n\n"
     )
-    assert text.count(scope) == 5
+    assert text.count(scope) == 6
     assert flat(SENTENCES["outside_scope"]) in flat(text)
 
 
