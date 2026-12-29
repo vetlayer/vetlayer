@@ -57,10 +57,32 @@ def test_without_a_count_the_closing_event_is_as_it_was(tmp_path):
     plain = guarded(tmp_path / "b")
     plain.close()
     fields = ["t", "session", "seq", "kind", "reason", "requests", "responses", "dropped"]
-    fields += ["pairing_stopped", "lost"]
+    fields += ["pairing_stopped", "lost", "guard_unsaid"]
     for session in (with_none, plain):
         assert list(closing(session)) == fields
         assert closing(session)["dropped"] == 0
+
+
+def test_the_count_ends_the_closing_event_after_the_fields_of_lost_words(tmp_path):
+    session = guarded(tmp_path)
+    session.recorder.lost("client")
+    session.recorder.guard_incomplete(2)
+    session.recorder.close("close", guard_passed_on=3)
+    event = closing(session)
+    assert list(event)[-4:] == ["lost", "guard_unsaid", "guard_unwritten", "guard_passed_on"]
+    assert (event["guard_unsaid"], event["guard_unwritten"], event["guard_passed_on"]) == (1, 2, 3)
+
+
+@pytest.mark.parametrize("value", [-1, True, 1.5, "3", 2**53])
+def test_a_count_that_is_not_a_count_beside_the_fields_of_lost_words_adds_to_dropped(
+    tmp_path, value
+):
+    session = guarded(tmp_path)
+    session.recorder.guard_incomplete(2)
+    session.recorder.close("close", guard_passed_on=value)
+    event = closing(session)
+    assert list(event)[-3:] == ["lost", "guard_unsaid", "guard_unwritten"]
+    assert (event["dropped"], event["guard_unwritten"]) == (1, 2)
 
 
 def test_a_later_close_writes_nothing(tmp_path):

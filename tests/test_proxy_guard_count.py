@@ -18,7 +18,7 @@ from vetlayer.proxy.stdio import GuardCounts
 
 ARGS = {"ticket_id": 7}
 FIELDS = ["t", "session", "seq", "kind", "reason", "requests", "responses", "dropped"]
-FIELDS += ["pairing_stopped", "lost"]
+FIELDS += ["pairing_stopped", "lost", "guard_unsaid"]
 
 
 def session_end(session: Session) -> dict:
@@ -123,7 +123,7 @@ def test_with_the_guard_off_the_closing_event_has_no_count(tmp_path):
         session.works(3)
         session.finish()
     end = session_end(session)
-    assert list(end) == FIELDS
+    assert list(end) == FIELDS[:-1]  # nor any other field of the guard
     assert "guard_passed_on" not in json.dumps(recorded(session))
 
 
