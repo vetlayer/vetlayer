@@ -327,3 +327,102 @@ def test_the_columns_stand_last_in_the_sessions_table(tmp_path):
     assert names[-6:] == ["tool_lists", "guard_unwritten", "guard_unsaid", *COUNT_COLUMNS]
     assert kinds["guard_passed_on"] == ("INTEGER", 0)
     assert kinds["held_outside_calls"] == kinds["confirmed_outside_calls"] == ("INTEGER", 1)
+
+
+# Beside the rows of lost messages: an `other` event of the client with a word of the guard is a
+# row of `calls` (tool `<lost>`) when it tells a lost message, and is counted outside the rows
+# when it is not one; never both, never neither.
+
+
+def lost_rows(directory: Path) -> list[str]:
+    reindex(directory)
+    return [row["guard"] for row in table(directory / "index.db", "calls")]
+
+
+def test_a_lost_message_told_by_its_word_is_a_row_and_is_not_counted_outside(tmp_path):
+    session = guarded(tmp_path)
+    for word in ("held", "confirmed", "held"):
+        session.recorder.lost("client", guard=word)
+    session.close(guard_passed_on=1)
+    assert counts(tmp_path) == (1, 0, 0)
+    assert lost_rows(tmp_path) == ["held", "confirmed", "held"]
+
+
+def test_lost_words_and_words_outside_the_rows_in_one_session_are_each_counted_once(tmp_path):
+    session = guarded(tmp_path)
+    outside(session, 5, "held")
+    session.recorder.lost("client", guard="held")
+    outside(session, 6, "confirmed")
+    session.recorder.lost("client", guard="confirmed")
+    session.recorder.lost("client", guard="confirmed")
+    outside(session, 7, "held")
+    session.close(guard_passed_on=3)
+    assert counts(tmp_path) == (3, 2, 1)
+    assert lost_rows(tmp_path) == ["held", "confirmed", "confirmed"]
+
+
+@pytest.mark.parametrize("seq", [None, -1, "7", 1.5, True])
+@pytest.mark.parametrize("word", WORDS)
+def test_a_lost_word_whose_seq_cannot_be_read_is_counted_outside_the_rows(tmp_path, seq, word):
+    """Such a line cannot be a row: it is counted as the other words outside the rows are, and
+    is not a skipped line counted nowhere."""
+    session = guarded(tmp_path)
+    session.recorder.lost("client", guard=word)
+    session.close(guard_passed_on=0)
+
+    def unreadable(events):
+        (event,) = [e for e in events if e.get("reason") == "lost"]
+        if seq is None:
+            del event["seq"]
+        else:
+            event["seq"] = seq
+
+    rewritten(tmp_path, unreadable)
+    assert counts(tmp_path) == (0, int(word == "held"), int(word == "confirmed"))
+    assert lost_rows(tmp_path) == []
+    (row,) = table(tmp_path / "index.db", "sessions")
+    assert row["tool_calls"] == 0
+
+
+@pytest.mark.parametrize("word", WORDS)
+def test_lost_words_beyond_the_bound_of_rows_are_counted_outside_the_rows(
+    tmp_path, monkeypatch, word
+):
+    from vetlayer import index
+
+    monkeypatch.setattr(index, "MAX_CALLS_PER_SESSION", 3)
+    session = guarded(tmp_path)
+    for _ in range(5):
+        session.recorder.lost("client", guard=word)
+    session.close(guard_passed_on=0)
+    assert lost_rows(tmp_path) == [word] * 3
+    assert counts(tmp_path) == (0, 2 * (word == "held"), 2 * (word == "confirmed"))
+
+
+def test_a_lost_word_repeated_in_a_file_is_one_row_and_is_not_counted_outside(tmp_path):
+    session = guarded(tmp_path)
+    session.recorder.lost("client", guard="confirmed")
+    session.close(guard_passed_on=1)
+
+    def twice(events):
+        (event,) = [e for e in events if e.get("reason") == "lost"]
+        events.insert(-1, dict(event))
+
+    rewritten(tmp_path, twice)
+    assert lost_rows(tmp_path) == ["confirmed"]
+    assert counts(tmp_path) == (1, 0, 0)
+
+
+def test_a_refused_lost_word_beyond_the_bound_is_counted_with_the_refused_lines(
+    tmp_path, monkeypatch
+):
+    from vetlayer import index
+
+    monkeypatch.setattr(index, "MAX_CALLS_PER_SESSION", 1)
+    session = guarded(tmp_path)
+    session.recorder.lost("client", guard="refused", cause="used")
+    session.recorder.lost("client", guard="refused", cause="used")
+    session.close(guard_passed_on=0)
+    assert lost_rows(tmp_path) == ["refused"]
+    (row,) = table(tmp_path / "index.db", "guard_other")
+    assert (row["cause"], row["n"]) == ("used", 1)

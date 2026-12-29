@@ -70,7 +70,9 @@ Tables (a `NULL` is an unknown):
   `guard` 1, that carry `held` or `confirmed`: calls the guard held or confirmed that the recorder
   could not write as a request (the guard holds and confirms `tools/call` lines alone, so such a
   word on a request of another method, a notification or an answer is not counted, nor is one on an
-  event of another side). They are no rows of `calls`, so their tool is not known.
+  event of another side). They are no rows of `calls`, so their tool is not known. An event that
+  tells a lost message by its word is a row of `calls` (below) and is not counted here, unless it
+  cannot be one: then it is counted here as the others are, so that each word is counted once.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
@@ -94,7 +96,10 @@ Tables (a `NULL` is an unknown):
   `guarded`, `confirmed` as for any call, and NULL for all else: it has no response, class or
   hash, and its place among the calls is where the recorder wrote it, which is near where the
   message would have stood. It is no tool: it is in no row of `tools_seen`. A lost event without
-  a word, or of a session without the guard, is no row.
+  a word, or of a session without the guard, is no row. Nor is one whose `seq` cannot be read or
+  that comes after the session's bound of calls: its word is counted in `held_outside_calls`,
+  `confirmed_outside_calls` or `guard_other` instead. One whose `seq` is a row's already is a
+  copy of that line and a skipped line.
 - `guard_other`: beyond the design document, one row `(session, cause, n)` per session and
   cause: how many accepted events of the session that are no row of `calls`, whatever their
   kind, carry `guard` `refused`: an `other` event, a request that is not a `tools/call`, a
@@ -596,7 +601,14 @@ class _Session:
         """Add one event of a known kind; False when it lacks what its kind needs. An accepted
         event that is no row of `calls` and carries `refused` is counted in `guard_other`; one
         that carries `held` or `confirmed` is counted outside the calls when it is an `other`
-        event of the client in a session recorded with the guard on."""
+        event of the client in a session recorded with the guard on.
+
+        So each `other` event of the client with a word of the guard, in such a session, is
+        counted once: a lost message told by its word (`reason` `lost`) is a row of `calls` with
+        the tool `LOST_CALL` (see `_lost`) and is not counted outside the rows; any other, such
+        as a call the recorder wrote as an `other` event because it could not read its line
+        plainly, is counted in `held_outside`, `confirmed_outside` or `guard_other`, and so is a
+        lost one that cannot be a row."""
         calls = len(self.calls)
         accepted = self._take(event)
         if not accepted or len(self.calls) != calls:
@@ -664,7 +676,10 @@ class _Session:
 
     def _lost(self, event: dict[str, Any], moment: str | None) -> bool:
         """An `other` event. One that tells a lost message of the client with a word of the
-        guard, in a session with the guard on, is a call of its own: see `LOST_CALL`."""
+        guard, in a session with the guard on, is a call of its own: see `LOST_CALL`. One whose
+        `seq` cannot be read, or that comes after the session's bound of calls, is no row and is
+        accepted, so that `take` counts its word as it counts the words outside the rows; one
+        whose `seq` is a row's already is a copy of that line and is skipped."""
         word = _guard_word(event)
         if (
             word is None
@@ -674,8 +689,10 @@ class _Session:
         ):
             return True
         seq = _count(event.get("seq"))
-        if seq is None or seq in self._seqs or len(self.calls) >= MAX_CALLS_PER_SESSION:
-            return False
+        if seq is not None and seq in self._seqs:
+            return False  # a copy of a line that is a row already
+        if seq is None or len(self.calls) >= MAX_CALLS_PER_SESSION:
+            return True  # no row: `take` counts the word as one outside the rows
         self._seqs.add(seq)
         call = _Call(seq, LOST_CALL, moment, None, None)
         call.guard = word
