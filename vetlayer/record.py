@@ -1555,6 +1555,7 @@ class Recorder:
         self._guard_fields: dict[str, object] = {}
         self._guard_calls = False  # the fields go on the events of `tools/call` requests only
         self._lose_words = True  # a message with a word that is not written is told as lost
+        self._word_missing = False  # a word was not written, and the caller said it would tell it
         self._wrote = False  # the event of the last `_write` is in the file (not as a marker)
         self._guard_unwritten = 0  # words of lost messages that could not be written
         self._told_plain = {side: False for side in _SIDES}  # the first lost event of a side
@@ -1712,6 +1713,14 @@ class Recorder:
             and fields.get("guard") in GUARD_WORDS
         ):
             self._lose_word(fields["guard"], fields.get("cause"))
+        elif (
+            not written
+            and not self._wrote
+            and not final
+            and kind in _WORD_KINDS
+            and fields.get("guard") in GUARD_WORDS
+        ):
+            self._word_missing = True
         return written
 
     def _lose_word(self, word: object, cause: object) -> None:
@@ -1802,6 +1811,7 @@ class Recorder:
                 return
             self._folds = _Folds()
             self._lose_words = lose_word is not False
+            self._word_missing = False
             self._guard_fields = self._guard_door(sender, guard, cause)
             self._enter(exchange, keep=side == "client")
             if sender == _PROXY:
@@ -1941,6 +1951,11 @@ class Recorder:
             self._dropped += 1
         finally:
             self._asking = None
+
+    @property
+    def word_missing(self) -> bool:
+        """Whether the last `message` with `lose_word` False had a word that was not written."""
+        return self._word_missing
 
     @property
     def guard_unwritten(self) -> int:

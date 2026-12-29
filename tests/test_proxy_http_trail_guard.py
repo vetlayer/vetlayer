@@ -424,10 +424,10 @@ def test_a_request_that_the_queue_did_not_take_is_told_as_lost_and_has_no_call_w
         at.trail.close()
         (events,) = at.files()
     assert not [e for e in events if e["kind"] == "request" and e.get("method") == "tools/call"]
-    assert [(e["kind"], e["from"]) for e in events if e["kind"] == "other"] == [
-        ("other", "client"),
-        ("other", "server"),
-    ]
+    # What the queue lost of the client is told with the words of the guard, each for itself.
+    assert sorted(
+        (e["from"], e.get("guard"), e.get("cause")) for e in events if e["kind"] == "other"
+    ) == [("client", "held", None), ("client", "refused", "used"), ("server", None, None)]
 
 
 def test_an_answer_that_the_queue_did_not_take_is_told_as_lost_after_its_call(tmp_path):

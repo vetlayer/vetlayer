@@ -237,7 +237,7 @@ def test_a_request_that_began_before_the_end_of_its_session_and_was_not_decided_
 
 # F3: the event that fills a file
 
-CAPS = range(1500, 3200, 8)  # the cap of a file, so that it turns at each event in turn
+CAPS = range(1500, 4400, 12)  # the cap of a file, so that it turns at each event in turn
 
 
 def _turn(at, then) -> None:

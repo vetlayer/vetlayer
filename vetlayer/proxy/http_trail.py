@@ -152,6 +152,7 @@ import shutil
 import stat
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -162,6 +163,8 @@ from typing import Any, Final, Literal, NamedTuple
 from vetlayer.config import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES
 from vetlayer.record import (
     BLANK,
+    GUARD_WORDS,
+    LOST_WORD_ROOM,
     Allowlist,
     Recorder,
     SaltRefused,
@@ -191,6 +194,7 @@ NO_KEEP: Final = Allowlist.empty()
 TICK = 0.5  # how often the worker looks for idle recordings, in seconds
 OVERHEAD = 256  # what a job weighs beside its bytes
 ENDING = 1024  # bytes that are left under the budget for each open file, for its last two lines
+_ASKED = {True: {"lose_word": False}, False: {}}  # see `Trail._tell`
 SHARED = b"shared"  # the key of the requests that nothing tells apart
 UNKNOWN = 0  # the number of an exchange of which nothing is recorded
 
@@ -595,7 +599,11 @@ class _Exchange(Unrecorded):
         if not taken:
             # Nothing of the exchange is recorded, so both sides miss something.
             self._form, self._untaken = None, True
-            self._trail.drop(self, "client", request=True)
+            if self.word is None:
+                self._trail.drop(self, "client", request=True)
+            else:
+                # The guard decided about it: the word is told, in a room of its own.
+                self._trail.lose_word(self)
             self._trail.drop(self, "server", request=True)
 
     def _hand_over(
@@ -738,6 +746,16 @@ class Trail:
         # The callers of the sessions whose recording the trail closed, as far as it was not their
         # end: the next event of one of them may be a call that the server never answers.
         self._left: dict[bytes, dict[bytes | None, None]] = {}
+        # The words of lost requests that the guard decided about. They have a room of their own,
+        # of at most LOST_WORD_ROOM in the loop's `_words`, and as many that wait for a recording
+        # to open (`_untold_words`): the queue and the memory limit that lost the request do not
+        # lose them. What does not fit is counted for its key (`_overflow`, by the loop;
+        # `_incomplete`, by the worker) and the recording says its counts are not complete.
+        self._words: deque[tuple[int, _Drop, str, str | None]] = deque()
+        self._overflow: dict[_Drop, int] = {}
+        self._untold_words: dict[bytes, list[tuple[str, str | None]]] = {}
+        self._kept_words = 0
+        self._incomplete: dict[bytes | None, int] = {}
 
     def guarded(self, token_param: str, tools: Iterable[str]) -> None:
         """The proxy has a guard: its recordings say so, and name the tools it holds calls to.
@@ -841,6 +859,20 @@ class Trail:
             else:
                 dropped.answers.add(exchange)
 
+    def lose_word(self, exchange: _Exchange) -> None:
+        """Remember the word of a request that the guard decided about and the queue did not take.
+        It is told after all that was put before it, as a drop is. With no room left, only that
+        one is missing is counted, for the key of the request."""
+        accepted = exchange.accepted
+        what = _Drop(exchange.key, "client", accepted, None if accepted else exchange.caller)
+        with self._lock:
+            if len(self._words) < LOST_WORD_ROOM and exchange.word in GUARD_WORDS:
+                self._words.append((self._put, what, exchange.word, exchange.cause))
+            else:
+                if what not in self._overflow and len(self._overflow) >= self.limits.jobs:
+                    what = _Drop(None, "client", accepted)
+                self._overflow[what] = self._overflow.get(what, 0) + 1
+
     # The worker
 
     def _work(self) -> None:
@@ -881,6 +913,7 @@ class Trail:
         """Tell the recordings what is missing, after all that was put before it, or keep it for
         one that will open. While recording is stopped nothing is lost, and the requests are
         counted with the others that are missed."""
+        self._tell_words()
         if not self._dropped:
             return
         with self._lock:
@@ -897,6 +930,51 @@ class Trail:
             # Also when recording stopped because that could not be written.
             if self._stop is not None and what.side == "client" and self._has_place(what):
                 self._stop.missed += dropped.requests
+
+    def _tell_words(self) -> None:
+        """Tell the recordings the words of the requests the queue did not take, and which
+        recordings are not complete for want of room for a word."""
+        if not self._words and not self._overflow:
+            return
+        with self._lock:
+            due = []
+            while self._words and self._words[0][0] <= self._done:
+                due.append(self._words.popleft())
+            over, self._overflow = self._overflow, {}
+        for _, what, word, cause in due:
+            self._tell_a_word(what, word, cause)
+        for what, count in over.items():
+            self._tell_incomplete(what, count)
+
+    def _tell_a_word(self, what: _Drop, word: str, cause: str | None) -> None:
+        if not self._has_place(what):
+            return
+        if self._stop is not None:
+            self._stop.missed += 1  # recording stopped: it is one of the requests that are missed
+            return
+        group = self._groups.get(what.key) if what.key is not None else None
+        if group is not None:
+            self._lose_word(group, word, cause)
+        elif what.key is not None and self._kept_words < LOST_WORD_ROOM:
+            self._untold_words.setdefault(what.key, []).append((word, cause))
+            self._kept_words += 1
+        else:
+            self._tell_incomplete(what, 1)
+
+    def _tell_incomplete(self, what: _Drop, count: int) -> None:
+        """Say, in the recording of the key, or in the next one that opens, that a word of
+        `count` requests could not be written."""
+        group = self._groups.get(what.key) if what.key is not None else None
+        if group is not None and self._has_place(what):
+            self._call(group, "guard_incomplete", count)
+        elif what.key is None or self._has_place(what):
+            full = what.key not in self._incomplete and len(self._incomplete) >= self.limits.jobs
+            key = None if full or what.key is None else what.key
+            self._incomplete[key] = self._incomplete.get(key, 0) + count
+
+    def _lose_word(self, group: _Group, word: str, cause: str | None) -> None:
+        self._call(group, "lost", "client", guard=word, cause=cause, exchange=UNKNOWN)
+        self._call(group, "finish", UNKNOWN)
 
     def _tell_a_drop(self, what: _Drop) -> None:
         if what.key is None:
@@ -983,7 +1061,10 @@ class Trail:
                 self._wait_for_the_server(exchange, body)
             recorded = False
         elif body is None:
-            recorded = self._tell(exchange, "lost", "client")
+            # Told as lost, with the word the guard decided: nothing of the request.
+            recorded = self._tell(
+                exchange, "lost", "client", guard=exchange.word, cause=exchange.cause
+            )
         else:
             message = parse_message(body, line=False)
             recorded = message is BLANK or self._tell(
@@ -993,6 +1074,14 @@ class Trail:
         exchange.skipped = not recorded
         if has_place and not recorded and self._stop is not None:
             self._stop.missed += 1
+        if has_place and not recorded and exchange.word in GUARD_WORDS:
+            # There was no recording to say it in: the next one of its key says it.
+            caller = None if exchange.accepted else exchange.caller
+            self._tell_incomplete(_Drop(exchange.key, "client", exchange.accepted, caller), 1)
+
+    def _tell_incomplete_of(self, exchange: _Exchange) -> None:
+        caller = None if exchange.accepted else exchange.caller
+        self._tell_incomplete(_Drop(exchange.key, "client", exchange.accepted, caller), 1)
 
     def _wait_for_the_server(self, exchange: _Exchange, body: bytes | None) -> None:
         """A confirmed call may have run, and its caller is not known to its recording yet: keep
@@ -1082,13 +1171,33 @@ class Trail:
             return False
         group.used = max(group.used, self._at[1])
         dropped = group.recorder.dropped
-        self._call(group, method, *args, exchange=exchange.number, **options)
+        # A single message of the client with a word that is not written is told again, or its
+        # word is told as lost, by the trail: the recorder is asked not to do that itself.
+        single = method == "message" and args[0] == "client" and type(args[1]) is not list
+        again = single and options.get("guard") in GUARD_WORDS
+        self._call(
+            group, method, *args, exchange=exchange.number, after=False, **options, **_ASKED[again]
+        )
+        cut = self._cut(group, method, args, dropped)
+        if again and not cut and group.recorder.word_missing:
+            # It cannot be written, and nothing more is done with it: only its word.
+            self._call(
+                group,
+                "lost",
+                "client",
+                guard=options["guard"],
+                cause=options.get("cause"),
+                exchange=exchange.number,
+                after=False,
+            )
         written = not (group.recorder.failed or group.recorder.no_room)
-        if self._cut(group, method, args, dropped):
+        self._after_a_call(group)
+        if cut:
             # The message filled the file and is not in it: it is the first of the next, once.
             callers = group.callers
             group = self._open(exchange.key)
             if group is None:
+                self._tell_incomplete_of(exchange)
                 return False
             group.callers = callers  # the same recording goes on
             self._call(group, method, *args, exchange=exchange.number, **options)
@@ -1150,6 +1259,14 @@ class Trail:
             return None
         for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
             self._lose(group, side)
+        for word, cause in self._untold_words.pop(key, []):
+            self._kept_words -= 1
+            if key in self._groups:
+                self._lose_word(self._groups[key], word, cause)
+        for kept in (key, None):
+            count = self._incomplete.get(kept, 0) if kept is None else self._incomplete.pop(kept, 0)
+            if count and key in self._groups:
+                self._call(self._groups[key], "guard_incomplete", count)
         return self._groups.get(key)
 
     def _say_at_times(self, key: str) -> None:
@@ -1170,14 +1287,19 @@ class Trail:
         self._call(group, "lost", side, exchange=UNKNOWN)
         self._call(group, "finish", UNKNOWN)
 
-    def _call(self, group: _Group, method: str, *args: object, **options: object) -> None:
+    def _call(
+        self, group: _Group, method: str, *args: object, after: bool = True, **options: object
+    ) -> None:
+        """Call a method of the recorder of a group, and then look at what became of it, unless
+        the caller has more to say to it first (`after` False) and looks itself."""
         if self._abandoned:
             return
         try:
             getattr(group.recorder, method)(*args, **options)
         except Exception:
             self.failures += 1
-        self._after_a_call(group)
+        if after:
+            self._after_a_call(group)
 
     def _after_a_call(self, group: _Group) -> None:
         self._count(group)
