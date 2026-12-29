@@ -58,7 +58,8 @@ it could not write such a word; those sessions are counted. A call that was lost
 counted. The report says so, whatever the transport, only when a session in scope that ran with the
 guard lost something of the client without a word (`session_end.guard_unsaid`), missed requests or
 stopped recording; a lost message of the server alone is no reason, for the sentence is about calls
-that are missing. When the guard's count states a difference in the same report, the sentence says
+that are missing. When the guard's count states a difference in the same report and a session that
+lost something with no word has the count itself (`unsaid_sessions_with_count`), the sentence says
 that the guard's own count has such a call when it was a call passed on. A session that has no
 closing line gets a sentence of its own, that it is counted as far as it was written. Section 6
 takes a tool for called when any call names it, held and refused ones included, and section 8 counts
@@ -1089,6 +1090,14 @@ def guard(source: Source) -> dict[str, Any]:
             (found,) = source.connection.execute(query, source.scope).fetchone()
             if type(found) is int and found > 0:
                 source._guard[key] = found
+        if "unsaid_sessions" in source._guard:
+            # The sessions that lost something with no word and end with the guard's count,
+            # whose count can have such a call.
+            counts = source.guard_counts()
+            query = source.connection.execute(_GUARD_REASON_IDS["unsaid_sessions"], source.scope)
+            counted = sum(1 for (name,) in query if counts.get(name, (None,))[0] is not None)
+            if counted:
+                source._guard["unsaid_sessions_with_count"] = min(MAX_COUNT, counted)
         # A word that could not be written, a call lost with no word and a call after the last
         # line of a session with no closing line can each be a confirmation that is nowhere on
         # record, which no range covers.
@@ -2029,9 +2038,12 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             "",
         ]
     if "unsaid_sessions" in found:
-        # When the guard's count below states a difference, it can have such a call.
+        # When the guard's count below states a difference and is had by a session that lost
+        # something with no word, it can have such a call.
         compared = found.get("guard_count", {})
-        stated = compared.get("not_recorded") or compared.get("recorded_beyond")
+        stated = "unsaid_sessions_with_count" in found and (
+            compared.get("not_recorded") or compared.get("recorded_beyond")
+        )
         body += [*_paragraph(SENTENCES["guard_unsaid_count" if stated else "guard_unsaid"]), ""]
     if "incomplete_sessions" in found:
         body += [

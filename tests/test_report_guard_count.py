@@ -775,6 +775,27 @@ def test_a_call_lost_with_no_word_is_said_to_be_missing_and_the_guards_count_has
     assert flat(SENTENCES["guard_count"]) in flat(guard)
 
 
+def test_the_count_is_promised_only_by_a_session_that_lost_a_message_and_has_the_count(tmp_path):
+    """Session 1 lost a message with no word and has no count; session 2 has the count and a
+    difference, from an unguarded call written as an `other` event. The count below does not
+    cover the session that lost the message, so the sentence does not promise it."""
+    one = guarded(tmp_path, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    one.recorder.lost("client")
+    one.close()
+    two = guarded(tmp_path, 2)
+    ask(two, "list_tickets", {"status": "closed"})
+    outside(two, "list_tickets", {"status": "open"})
+    two.close(guard_passed_on=2)
+    found = data_of(tmp_path)["guard"]
+    compared = found["guard_count"]
+    assert (compared["sessions_with_count"], compared["sessions_without_count"]) == (1, 1)
+    assert compared["not_recorded"] == 1
+    guard = flat(section(render_text(data_of(tmp_path))))
+    assert flat(SENTENCES["guard_unsaid"]) in guard and UNSAID_COUNT not in guard
+    assert "Sessions with the guard's count of calls passed on: 1 of 2" in guard
+
+
 @pytest.mark.parametrize("count", [1, None])
 def test_without_a_difference_stated_a_call_lost_with_no_word_is_said_not_to_be_counted(
     tmp_path, count
