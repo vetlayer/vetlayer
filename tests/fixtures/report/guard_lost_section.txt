@@ -23,15 +23,15 @@
 
   Sessions whose counts of guarded calls are not complete: 1
 
+  Tool           Held  Confirmed  Refused
+  <lost>            3          3        1
+  delete_ticket     4          1        0
+
   Sessions with the guard's count of calls passed on: 0 of 3
 
   The proxy writes the guard's count when a session ends, so a session that did not end has none,
   and so has one recorded by a proxy that does not write it. No difference is stated for a session
   without the count.
-
-  Tool           Held  Confirmed  Refused
-  <lost>            3          3        1
-  delete_ticket     4          1        0
 
   Refused calls by cause, most frequent first.
 

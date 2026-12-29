@@ -10,6 +10,8 @@
   Calls confirmed: 0
   Calls refused: 0
 
+  No line recorded as a request for a tool call was held, confirmed or refused.
+
   Sessions with the guard's count of calls passed on: 1 of 2
   Calls passed on by the guard's count, in the sessions with the count: 2
   Calls passed on as the recording shows them, in the sessions with the count: 1
@@ -24,8 +26,6 @@
   The proxy writes the guard's count when a session ends, so a session that did not end has none,
   and so has one recorded by a proxy that does not write it. No difference is stated for a session
   without the count.
-
-  No line recorded as a request for a tool call was held, confirmed or refused.
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.

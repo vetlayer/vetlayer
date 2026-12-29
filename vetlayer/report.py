@@ -1978,8 +1978,6 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
         ]
     if "open_sessions" in found:
         body += [*_paragraph(SENTENCES["guard_open"]), ""]
-    if "guard_count" in found:
-        body += [*_guard_count_lines(found["guard_count"]), ""]
     outside = found.get("outside_requests")
     if found["tools"]:
         show = _namer([row["tool"] for row in found["tools"]])
@@ -1998,6 +1996,9 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             "",
             *_paragraph(SENTENCES["guard_outside_calls"]),
         ]
+    if "guard_count" in found:
+        # Below the totals and their table, so the two stay together.
+        body += ["", *_guard_count_lines(found["guard_count"])]
     shown: set[str] = set()
     for key, sentence, header, count in (
         ("refused_by_cause", "guard_causes", "Calls", "calls"),

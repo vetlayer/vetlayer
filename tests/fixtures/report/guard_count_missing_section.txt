@@ -12,13 +12,13 @@
 
   A session that has no closing line is counted as far as it was written.
 
+  No line recorded as a request for a tool call was held, confirmed or refused.
+
   Sessions with the guard's count of calls passed on: 1 of 3
 
   The proxy writes the guard's count when a session ends, so a session that did not end has none,
   and so has one recorded by a proxy that does not write it. No difference is stated for a session
   without the count.
-
-  No line recorded as a request for a tool call was held, confirmed or refused.
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
   without a decision of the guard.

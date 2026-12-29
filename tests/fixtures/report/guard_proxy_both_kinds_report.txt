@@ -104,6 +104,15 @@ VetLayer report
   Calls confirmed: 1
   Calls refused: 0
 
+  Tool           Held  Confirmed  Refused
+  delete_ticket     1          0        0
+
+  Calls on lines not recorded as a request, tool not known: held 0, confirmed 1
+
+  A tool call is not recorded as a request when the recorder cannot read its line plainly, for
+  example when its id is of the other kind than the client's earlier ids, a key of its params
+  looks like one the recorder reads, or the keys of its params are too long to be compared.
+
   Sessions with the guard's count of calls passed on: 1 of 1
   Calls passed on by the guard's count, in the sessions with the count: 2
   Calls passed on as the recording shows them, in the sessions with the count: 1
@@ -114,15 +123,6 @@ VetLayer report
   on. A call the guard passed on that the recording does not show as passed on was recorded on a
   line that is not a request for a tool call, was lost before it could be recorded, or is on a
   line the index left out.
-
-  Tool           Held  Confirmed  Refused
-  delete_ticket     1          0        0
-
-  Calls on lines not recorded as a request, tool not known: held 0, confirmed 1
-
-  A tool call is not recorded as a request when the recorder cannot read its line plainly, for
-  example when its id is of the other kind than the client's earlier ids, a key of its params
-  looks like one the recorder reads, or the keys of its params are too long to be compared.
 
   A held call counts as never confirmed when no later call in the same session, of the same tool
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument
