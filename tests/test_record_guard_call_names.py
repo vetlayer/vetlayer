@@ -329,3 +329,13 @@ def test_an_event_shrunk_to_a_marker_does_not_give_its_names(tmp_path, monkeypat
     assert event["tools"] == record.TOO_LARGE
     session.call(name)
     assert names(session) == [UNLISTED]
+
+
+def test_another_guarded_name_in_an_error_text_is_not_a_tool_of_the_session(tmp_path):
+    session = guarded(tmp_path)
+    session.list_tools([tool("get_bike", ["bike_id"])])
+    request_id = session.call("delete_ticket", {"ticket_id": 7})
+    session.result(request_id, error={"code": -1, "message": "first post_tickets, then retry"})
+    error = session.last()["error"]
+    assert error["names_called_tool"] is False
+    assert error["names_tool"] is False
