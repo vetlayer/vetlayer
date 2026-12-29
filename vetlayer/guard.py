@@ -584,9 +584,9 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
         "call_id_range": (
             "Nothing was done. VetLayer holds or passes on a call of this tool only when its id is "
             "a whole number from 0 to 2147483647, or a string of 1 to 128 printable ASCII "
-            "characters (U+0020 to U+007E) that does not start or end with a space. Any "
-            "confirmation token in this call is now spent. Send the call again with such an id "
-            "and without a token."
+            "characters (U+0020 to U+007E) that does not start or end with a space. A "
+            "confirmation token sent with this call may now be spent: do not send it again. "
+            "Send the call again with such an id and without a token."
         ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "

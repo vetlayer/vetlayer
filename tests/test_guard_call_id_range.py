@@ -29,8 +29,9 @@ from vetlayer.guard import CAUSES, MAX_ANSWERED_ID, REFUSALS, Guard, serialize
 SENTENCE = (
     "Nothing was done. VetLayer holds or passes on a call of this tool only when its id is a "
     "whole number from 0 to 2147483647, or a string of 1 to 128 printable ASCII characters "
-    "(U+0020 to U+007E) that does not start or end with a space. Any confirmation token in this "
-    "call is now spent. Send the call again with such an id and without a token."
+    "(U+0020 to U+007E) that does not start or end with a space. A confirmation token sent with "
+    "this call may now be spent: do not send it again. Send the call again with such an id and "
+    "without a token."
 )
 MEANING = (
     "a call of a guarded tool had an id that VetLayer does not answer with a proposal: a whole "
@@ -126,7 +127,7 @@ def test_a_confirmation_with_such_an_id_does_not_run_and_spends_its_token(value)
     """The spending step runs before anything is decided (row 4): the token is spent by the
     message that presents it, whatever becomes of it. So the confirmation with an id out of
     range costs the token, and the same confirmation with a good id is refused as `used`; the
-    client is told so in the answer."""
+    answer tells the client that the token may be spent and not to send it again."""
     tokens = Tokens()
     made = make(tokens=tokens)
     hold(made)
@@ -147,6 +148,27 @@ def test_a_held_call_whose_confirmation_never_came_can_still_be_confirmed_after_
     made.decide(guarded_call(-1))
     decision = made.decide(confirming("delete_ticket", ARGS, tokens.token(0), 5))
     assert decision.guard == "confirmed" and made.forwarded_calls == 1
+
+
+# A token that stands in the call elsewhere than as the token parameter is not presented: the
+# answer says it may be spent, and it stays good for its own call.
+ELSEWHERE = {
+    "deeper in an argument": lambda token: {**ARGS, "note": {"confirm_token": token}},
+    "as the value of another argument": lambda token: {**ARGS, "reason": token},
+}
+
+
+@pytest.mark.parametrize("where", ELSEWHERE)
+def test_a_token_not_presented_by_such_a_call_still_confirms_its_own_call(where):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    hold(made)
+    token = tokens.token(0)
+    decision = made.decide(guarded_call(2**31, ELSEWHERE[where](token)))
+    assert decision.message == refusal(2**31, "call_id_range")
+    assert made.forwarded_calls == 0 and tokens.made == 1
+    again = made.decide(confirming("delete_ticket", ARGS, token, 3))
+    assert again.guard == "confirmed" and made.forwarded_calls == 1
 
 
 @pytest.mark.parametrize("value", ["-1", "2**31", "an empty string"])
