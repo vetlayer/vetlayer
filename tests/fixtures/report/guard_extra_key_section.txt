@@ -10,6 +10,9 @@
   Calls confirmed: 0
   Calls refused: 0
 
+  A call that was lost before it could be recorded is not counted, here or above. So a confirmed
+  call can have been passed on and be missing from these counts.
+
   No line recorded as a request for a tool call was held, confirmed or refused.
 
   Lines of the client that the guard refused and that are not recorded as a request for a tool

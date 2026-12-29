@@ -411,7 +411,7 @@ GUARD_WORDS = ("held", "confirmed", "refused")
 # The causes of `vetlayer.guard.CAUSES`, which imports this module, and then the two that only the
 # HTTP layer writes for its own sentences: `declined`, a person was asked and did not agree, and
 # `unknown_caller`, the layer could not tell who was asking or the server did not accept them. A
-# test holds the first twelve equal to the guard's, in order.
+# test holds all but those two equal to the guard's, in order.
 GUARD_CAUSES = (
     "expired",
     "used",
