@@ -332,12 +332,14 @@ def test_a_server_that_exited_and_left_a_process_with_its_pipes_gives_its_own_co
 
 
 def test_every_line_that_was_read_is_recorded_or_counted_as_not_recorded(held):
+    """The lines recorded are in the order they were sent, each once; a line that is not
+    recorded, such as one of a chunk the full queue to the recorder dropped, is counted."""
     session = held("stay")
     session.fill()
     session.leave()
     outcome = session.ends()
     seen = [e["id"] for e in events(session.recording) if e["kind"] == "request"]
-    assert seen == list(range(len(seen))) and len(seen) > 0
+    assert seen == sorted(set(seen)) and len(seen) > 0  # in order, each once
     assert len(seen) + outcome.dropped == session.sent.count(b"\n")
 
 
