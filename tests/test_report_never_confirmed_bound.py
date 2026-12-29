@@ -7,10 +7,12 @@ tool with the same arguments, was confirmed. A call the recorder could not write
 no tool and no arguments in the recording, so the report cannot always tell. Random sessions are
 made through the real `Guard` and a real `Recorder`: calls of a few tools and arguments held,
 held again, confirmed by each route and plainly, confirmations refused (`used`,
-`other_arguments`), sessions with a str id first and sessions that never end. The truth is worked
-out from what the guard decided, with every call's tool and arguments known, and the report must
-say no more than it: never confirmed <= truth <= never confirmed + not known, for each session
-alone, and for the sessions of a seed together.
+`other_arguments`), sessions with a str id first and sessions that never end. A route can also
+be a message the recorder lost and told by the guard's word alone (`Recorder.lost`), a call of
+the tool `<lost>` in the report: held, confirmed or refused. The truth is worked out from what
+the guard decided, with every call's tool and arguments known, and the report must say no more
+than it: never confirmed <= truth <= never confirmed + not known, for each session alone, and
+for the sessions of a seed together; and it counts every held call.
 """
 
 import json
@@ -25,9 +27,11 @@ from test_report_guard import guarded
 from vetlayer.report import make_report
 
 TOOLS = ("delete_ticket", "post_tickets")
-ROUTES = ("plain", "id", "meta")  # how a line is written: as a request, or as an `other` event
+# How a line is written: as a request, as an `other` event, or lost and told by its word alone.
+ROUTES = ("plain", "id", "meta", "lost")
 META = {"_Meta": {}}  # a look-alike of `_meta`: the recorder writes the call as an `other` event
 SEEDS = range(60)
+HELD = "<held calls>"  # the key of the held calls in all beside the tools of a truth
 SESSIONS = range(1, 4)
 
 
@@ -56,12 +60,18 @@ class Made:
         ping = {"jsonrpc": "2.0", "id": "p1" if str_first else 1, "method": "ping"}
         self.line(ping, "forward")
 
-    def line(self, message: dict, kind: str, cause: str | None = None) -> object:
+    def line(
+        self, message: dict, kind: str, cause: str | None = None, lost: bool = False
+    ) -> object:
         decision = self.guard.decide(message)
         assert decision.kind == kind or decision.guard == kind, decision
         assert cause is None or decision.cause == cause, decision
         if cause:
             self.done.add(cause)
+        if lost:
+            self.done.add(f"lost {decision.guard}")
+            self.session.recorder.lost("client", guard=decision.guard, cause=decision.cause)
+            return decision
         told = {} if decision.guard is None else {"guard": decision.guard}
         self.session.recorder.message("client", message, **told)
         return decision
@@ -72,14 +82,16 @@ class Made:
         return f"s{number}" if as_str else number
 
     def hold(self, name: str, arguments: dict, route: str) -> None:
-        self.line(tools_call(name, arguments, self.request_id(route), route), "held")
+        message = tools_call(name, arguments, self.request_id(route), route)
+        self.line(message, "held", lost=route == "lost")
         self.open.append((self.issued, name, arguments, route))
         self.issued += 1
         self.said.append(("held", name, json.dumps(arguments, sort_keys=True)))
 
     def confirming(self, held: tuple[int, str, dict, str], route: str, arguments: dict) -> dict:
         """A confirmation of a proposal. A route by params goes on both lines of a call, as the
-        guard refuses a confirmation whose params differ; a route by the id can go on either."""
+        guard refuses a confirmation whose params differ; a route by the id, and a lost message,
+        can go on either."""
         token, name, _, held_route = held
         route = "meta" if held_route == "meta" else route if route != "meta" else "plain"
         arguments = {**arguments, "confirm_token": self.tokens.token(token)}
@@ -88,20 +100,23 @@ class Made:
     def confirm(self, place: int, route: str) -> None:
         held = self.open.pop(place)
         _, name, arguments, _ = held
-        self.line(self.confirming(held, route, arguments), "confirmed")
+        lost = route == "lost" and held[3] != "meta"
+        self.line(self.confirming(held, route, arguments), "confirmed", lost=lost)
         self.spent.append(held)
         self.said.append(("confirmed", name, json.dumps(arguments, sort_keys=True)))
 
     def refuse_used(self, place: int, route: str) -> None:
         held = self.spent[place]
-        self.line(self.confirming(held, route, held[2]), "refused", "used")
+        lost = route == "lost" and held[3] != "meta"
+        self.line(self.confirming(held, route, held[2]), "refused", "used", lost=lost)
 
     def refuse_other_arguments(self, place: int, route: str) -> None:
         """The refusal spends the token: the proposal can no longer be confirmed."""
         held = self.open.pop(place)
         self.spent.append(held)
         other = {"ticket_id": held[2]["ticket_id"] + 10}
-        self.line(self.confirming(held, route, other), "refused", "other_arguments")
+        lost = route == "lost" and held[3] != "meta"
+        self.line(self.confirming(held, route, other), "refused", "other_arguments", lost=lost)
 
     def close(self) -> None:
         self.session.close(guard_passed_on=self.guard.forwarded_calls)
@@ -148,29 +163,35 @@ def rows(directory: Path) -> dict[str, int]:
     return {row["tool"]: row["never_confirmed"] for row in never["tools"]}
 
 
+def held_calls(said: list[tuple[str, str, str]]) -> int:
+    return sum(word == "held" for word, _, _ in said)
+
+
 def seeded(directory: Path, seed: int) -> tuple[list[tuple[Path, dict[str, int]]], set[str]]:
     """The sessions of a seed, each alone in a folder, then all of them in one folder; each
-    folder with the truth for it, per tool; and what the sessions hold beside calls."""
+    folder with the truth for it, per tool and, under `HELD`, the held calls in all; and what
+    the sessions hold beside calls."""
     chance = random.Random(seed)
     made, done = [], set()
     for number in SESSIONS:
         folder = directory / f"session-{number}"
         session = random_session(folder, number, chance)
-        made.append((folder, never_confirmed(session.said)))
+        made.append((folder, {**never_confirmed(session.said), HELD: held_calls(session.said)}))
         done |= session.done
     together = directory / "together"
     (together / "sessions").mkdir(parents=True)
     for folder, _ in made:
         for path in (folder / "sessions").glob("*.jsonl"):
             shutil.copy2(path, together / "sessions" / path.name)
-    truth = {name: sum(found[name] for _, found in made) for name in TOOLS}
+    truth = {name: sum(found[name] for _, found in made) for name in (*TOOLS, HELD)}
     return [*made, (together, truth)], done
 
 
 def bounded(folder: Path, truth: dict[str, int]) -> tuple[int, int, int]:
     """Assert the bound for a folder; what the report says and the truth in all."""
-    _, never, not_known = stated(folder)
-    whole = sum(truth.values())
+    held, never, not_known = stated(folder)
+    whole = sum(truth[name] for name in TOOLS)
+    assert held == truth[HELD], folder.name
     assert never <= whole <= never + not_known, folder.name
     for name, row in rows(folder).items():
         assert row <= truth[name], (folder.name, name)
@@ -184,6 +205,9 @@ def test_never_confirmed_is_at_most_the_truth_and_with_not_known_at_least_it(tmp
 
 
 REACHED = {
+    "lost held",
+    "lost confirmed",
+    "lost refused",
     "both",
     "bound below the truth",
     "exact with some not known",
@@ -287,3 +311,31 @@ def test_a_confirmed_row_of_another_session_leaves_a_call_held_outside_never_con
     # Session 2's call held outside may have been settled by its confirmed row; session 1's call
     # held outside has no confirmed call in its session.
     assert stated(tmp_path) == (3, 1, 1)
+
+
+def test_five_held_and_a_sixth_confirmed_in_a_lost_message(tmp_path):
+    made = Made(tmp_path, 1)
+    for number in range(1, 7):
+        made.hold("delete_ticket", {"ticket_id": number}, "plain")
+    made.confirm(5, "lost")
+    made.close()
+    assert never_confirmed(made.said) == {"delete_ticket": 5, "post_tickets": 0}
+    assert stated(tmp_path) == (6, 5, 1)
+
+
+def test_a_lost_held_call_with_no_confirmation_in_its_session_is_never_confirmed(tmp_path):
+    made = Made(tmp_path, 1)
+    made.hold("delete_ticket", {"ticket_id": 1}, "lost")
+    made.hold("post_tickets", {"ticket_id": 2}, "id")
+    made.close()
+    assert sum(never_confirmed(made.said).values()) == 2
+    assert stated(tmp_path) == (2, 2, 0)
+
+
+def test_a_lost_held_call_confirmed_in_a_lost_message_is_not_known(tmp_path):
+    made = Made(tmp_path, 1)
+    made.hold("delete_ticket", {"ticket_id": 1}, "lost")
+    made.confirm(0, "lost")
+    made.close()
+    assert sum(never_confirmed(made.said).values()) == 0
+    assert stated(tmp_path) == (1, 0, 1)
