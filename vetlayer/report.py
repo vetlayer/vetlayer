@@ -19,34 +19,37 @@ call in scope names it.
 The guard. A call the proxy's guard held or refused was not passed on to the server. Sections 1 to 5
 and 7 count the calls that were passed on: the rows of `calls` whose `guard` is NULL or `confirmed`.
 A call is recorded before it is written to the server, so one whose write failed counts as passed
-on. Over stdio a session with the guard on has at most one: its lines are written to the server
-one by one, no batch with a call is passed on, and nothing is written to it after a write to it
-failed. A call is passed on whether or not the recorder could take its message, unless the config of
-a proxy over HTTP has `require_recording`: one that it could not take is told by its word alone, as
-below. Over HTTP a session can have more: each confirmed
-call whose connection to the server failed. A held or refused call is counted
-in a line of its own in the totals and in the section "The guard", so that a held call does not read
-as a tool error, nor a held call and the call that confirms it as a repeated call. A call that was
-held in one session and confirmed in another, by the same caller, counts in its own session as one
-that was never confirmed. A call that the guard decided about and that was lost, for it did not fit
-in a recording, is told by its word alone, and the report counts it under that word as a call of the
-tool `<lost>`, which is no tool: a confirmed one is among the calls passed on, with no response, and
-breaks no run, pair or last call; a held one is none of those that were never confirmed; and a lost
-confirmed call can be the confirmation of a held call of its session, which the report says. A
-recording says that its counts are not complete (`session_end.guard_unwritten`) when it could not
-write such a word; those sessions are counted. A call that was lost with no word is not counted. The
-report says so, whatever the transport, only when a session in scope that ran with the guard lost
-something of the client without a word (`session_end.guard_unsaid`), missed requests, stopped
-recording, or has no closing line; a lost message of the server alone is no reason, for the sentence
-is about calls that are missing. Section 6 takes a tool for called when any call names it, held and
-refused ones included, and section 8 counts the proxy's own answers among the responses. When a
-session in scope ran with the guard on, the sentences say what is counted (`GUARDED_SENTENCES`,
-`GUARDED_HEADINGS`); without one the report has no word of it but the one sentence of section 9.
-That section also names the tools of the guard list that no recorded tool list of their session
-names, over the sessions that hold a recorded tool list; a session without one shows nothing about
-them and is only counted. A guarded tool that no tool list names can still have calls: the recorder
-writes its name on them, so its row in "The guard" counts them, and it
-stays in that list."""
+on. Over stdio a session with the guard on has at most one: its lines are written to the server one
+by one, no batch with a call is passed on, and nothing is written to it after a write to it failed.
+With `require_recording` a `confirmed` call that has no response may have been refused, when the
+flush of its file failed. So the section "The guard" has a sentence when a confirmed call has no
+response (`confirmed_no_response` in the JSON). One that the proxy answered itself was not sent, and
+the index has it as refused. A held one that was refused in that way counts as held. A call is
+passed on whether or not the recorder could take its message, unless the config of a proxy over HTTP
+has `require_recording`: one that it could not take is told by its word alone, as below. Over HTTP a
+session can have more: each confirmed call whose connection to the server failed. A held or refused
+call is counted in a line of its own in the totals and in the section "The guard", so that a held
+call does not read as a tool error, nor a held call and the call that confirms it as a repeated
+call. A call that was held in one session and confirmed in another, by the same caller, counts in
+its own session as one that was never confirmed. A call that the guard decided about and that was
+lost, for it did not fit in a recording, is told by its word alone, and the report counts it under
+that word as a call of the tool `<lost>`, which is no tool: a confirmed one is among the calls
+passed on, with no response, and breaks no run, pair or last call; a held one is none of those that
+were never confirmed; and a lost confirmed call can be the confirmation of a held call of its
+session, which the report says. A recording says that its counts are not complete
+(`session_end.guard_unwritten`) when it could not write such a word; those sessions are counted. A
+call that was lost with no word is not counted. The report says so, whatever the transport, only
+when a session in scope that ran with the guard lost something of the client without a word
+(`session_end.guard_unsaid`), missed requests, stopped recording, or has no closing line; a lost
+message of the server alone is no reason, for the sentence is about calls that are missing. Section
+6 takes a tool for called when any call names it, held and refused ones included, and section 8
+counts the proxy's own answers among the responses. When a session in scope ran with the guard on,
+the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without one the report
+has no word of it but the one sentence of section 9. That section also names the tools of the guard
+list that no recorded tool list of their session names, over the sessions that hold a recorded tool
+list; a session without one shows nothing about them and is only counted. A guarded tool that no
+tool list names can still have calls: the recorder writes its name on them, so its row in "The
+guard" counts them, and it stays in that list."""
 
 import heapq
 import json
@@ -460,6 +463,7 @@ class Scan:
     refused_causes: dict[str, int] = field(default_factory=dict)
     never_confirmed: dict[str, int] = field(default_factory=dict)
     held_without_hash: int = 0
+    confirmed_no_response: int = 0  # those may not have been sent
     lost_confirmed: bool = False  # a session in scope has a lost call that the guard confirmed
     open_writes: dict[bool, dict[str, int]] = field(default_factory=lambda: {True: {}, False: {}})
 
@@ -522,6 +526,8 @@ def _scan(source: Source) -> Scan:
             _guarded(scan, call, waiting)
             if call.tool == LOST_CALL and call.guard == "confirmed":
                 scan.lost_confirmed = True
+            if call.guard == "confirmed" and call.ok is None:
+                scan.confirmed_no_response += 1
         if not call.passed_on:
             continue
         sent = True
@@ -838,7 +844,8 @@ def guard(source: Source) -> dict[str, Any]:
     the calls to a tool the index classes as a write that the guard decided nothing about, for
     the sessions with the guard on and for those without, the TOP tools of each. A cause outside
     the guard's fixed set, or none, is `other`. When a session in scope ran with the guard on,
-    `guarded_not_listed` is there too (see `_guarded_not_listed`)."""
+    `guarded_not_listed` is there too (see `_guarded_not_listed`), and `confirmed_no_response`
+    when there are such calls."""
     if source._guard is None:
         scan = source.result()
         (on,) = source.connection.execute(_GUARD_SESSIONS, source.scope).fetchone()
@@ -874,6 +881,8 @@ def guard(source: Source) -> dict[str, Any]:
                 "guard_off": _most(scan.open_writes[False], "tool", "calls", TOP),
             },
         }
+        if scan.confirmed_no_response:
+            source._guard["confirmed_no_response"] = scan.confirmed_no_response
         if unlisted := scan.guarded.get(UNLISTED, [0])[0]:
             source._guard["never_confirmed"]["held_unlisted"] = unlisted
         if lost := scan.guarded.get(LOST_CALL):
@@ -1325,6 +1334,10 @@ SENTENCES = {
         "A call that was lost with no word of the guard is not counted, here or above, so a call "
         "that was confirmed or let through can be missing from these counts."
     ),
+    "guard_no_response": (
+        "A confirmed call with no recorded response may not have been sent: the recording cannot "
+        "tell."
+    ),
     "guard_open": "A session that has no closing line is counted as far as it was written.",
     "guard_incomplete": (
         "A recording says that its counts of guarded calls are not complete when it could not "
@@ -1691,6 +1704,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             f"{found['incomplete_sessions']}",
             "",
         ]
+    if "confirmed_no_response" in found:
+        body += [*_paragraph(SENTENCES["guard_no_response"]), ""]
     if "open_sessions" in found:
         body += [*_paragraph(SENTENCES["guard_open"]), ""]
     if found["tools"]:
