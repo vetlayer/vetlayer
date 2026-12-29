@@ -361,6 +361,11 @@ WRITES_TWO = (
     "recorded as calls passed on and are not judged here; among them may be calls to tools "
     "VetLayer classes as a write that the guard does not guard."
 )
+PAIRING_ONE = (
+    "counted above as a call with no recorded response: whether it returned an error is not "
+    "known. The 1 call the guard passed on that is not recorded as a call passed on is not "
+    "counted there: whether it was answered is not known. The responses include"
+)
 WRITES_NONE = (
     "In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went "
     "without a decision of the guard."
@@ -384,6 +389,7 @@ def test_an_unguarded_call_not_recorded_as_a_call_is_set_apart_in_sections_1_to_
     assert scoped(text) == {**dict.fromkeys(ROWS_ALONE, PASSED_ONE), 6: UNRECORDED_ONE}
     nine = paragraphs(section(text, 9))
     assert nine[nine.index(WRITES_NONE) + 1] == WRITES_ONE
+    assert PAIRING_ONE in flat(section(text, 8))
     expected = (FIXTURES / "guard_proxy_unguarded_unrecorded_report.txt").read_text()
     assert whole(text) == expected
 

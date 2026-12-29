@@ -1791,6 +1791,28 @@ def _empty_sentence(data: dict[str, Any]) -> str:
     return sentence
 
 
+def _pairing_sentence(say: dict[str, str], unrecorded: int) -> str:
+    """The sentence of section 8, which says where an unpaired response to a call passed on is
+    counted; with `unrecorded` calls the guard passed on that the recording does not show as
+    calls passed on, it says that those are not counted there."""
+    sentence = say["pairing"]
+    if not unrecorded:
+        return sentence
+    if unrecorded == 1:
+        added = (
+            "The 1 call the guard passed on that is not recorded as a call passed on is not "
+            "counted there: whether it was answered is not known."
+        )
+    else:
+        added = (
+            f"The {unrecorded} calls the guard passed on that are not recorded as calls passed on "
+            "are not counted there: whether they were answered is not known."
+        )
+    after = "whether it returned an error is not known."
+    place = sentence.index(after) + len(after)
+    return f"{sentence[:place]} {added}{sentence[place:]}"
+
+
 def _pairing_body(found: dict[str, Any], sentence: str) -> list[str]:
     body = [
         *_paragraph(sentence),
@@ -2230,7 +2252,7 @@ def render_text(data: dict[str, Any]) -> str:
     else:
         body = _paragraph(say["repeats_empty"])
     lines += _section(7, _scoped(body, not_rows))
-    lines += _section(8, _pairing_body(data["pairing"], say["pairing"]))
+    lines += _section(8, _pairing_body(data["pairing"], _pairing_sentence(say, unrecorded)))
     lines += _section(9, _guard_body(data["guard"], head["sessions"]))
     return "\n".join(lines[:-1]) + "\n"
 

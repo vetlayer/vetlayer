@@ -432,6 +432,20 @@ WRITES = {
 }
 
 
+PAIRING = {
+    1: (
+        "whether it returned an error is not known. The 1 call the guard passed on that is not "
+        "recorded as a call passed on is not counted there: whether it was answered is not known. "
+        "The responses include"
+    ),
+    2: (
+        "whether it returned an error is not known. The 2 calls the guard passed on that are not "
+        "recorded as calls passed on are not counted there: whether they were answered is not "
+        "known. The responses include"
+    ),
+}
+
+
 @pytest.mark.parametrize(("held", "confirmed", "unrecorded"), UNRECORDED_FORMS)
 def test_calls_the_guard_passed_on_and_not_recorded_are_named_in_each_form(
     tmp_path, held, confirmed, unrecorded
@@ -463,6 +477,7 @@ def test_calls_the_guard_passed_on_and_not_recorded_are_named_in_each_form(
     assert flat(SENTENCES["outside_scope_unrecorded"]) in text
     assert flat(SENTENCES["outside_scope"]) not in text
     assert WRITES[unrecorded] in text
+    assert PAIRING[unrecorded] in text
 
 
 def test_a_held_call_without_a_hash_is_never_confirmed_beside_a_confirmation_outside(tmp_path):
