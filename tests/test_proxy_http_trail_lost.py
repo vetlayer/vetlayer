@@ -82,13 +82,18 @@ def test_nothing_of_the_request_is_in_the_file(sync):
     assert sorted(found) == ["from", "guard", "kind", "reason", "seq", "session", "t"]
 
 
-def test_a_stop_counts_the_request_as_missed_and_does_not_write_the_word(sync):
+def test_a_stop_counts_the_request_as_missed_and_the_next_recording_says_it_is_not_complete(sync):
     at = sync()
     opened(at)
     at.trail._stop_recording("budget_spent")
     at.refuse = {"request"}
     at.decide(call(7), "confirmed", **OPEN)
-    assert lost(at.close()) == []
+    at.refuse = set()
+    at.trail._stop.retry = 0.0
+    at.ask(message(8), answer(8), **OPEN)
+    files = at.close()
+    assert lost(files) == []
+    assert [end.get("guard_unwritten") for end in ends(files)] == [None, 1]
 
 
 # Every way to lose one: the queue
@@ -234,3 +239,27 @@ def test_without_a_guard_a_lost_request_is_as_before(tmp_path, monkeypatch):
 
 def test_the_limits_have_no_new_field():
     assert "words" not in TrailLimits.__dataclass_fields__
+
+
+def test_the_memory_of_a_flood_does_not_grow_with_its_size(sync):
+    import tracemalloc
+
+    at = sync()
+    opened(at)
+    at.refuse = {"request"}
+    body = call(1)
+
+    def flood(count: int) -> None:
+        for _ in range(count):
+            at.decide(body, "confirmed", **OPEN)
+
+    flood(LOST_WORD_ROOM * 3)
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        flood(LOST_WORD_ROOM * 20)
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert grown < 256 * 1024
+    assert len(at.trail._words) <= LOST_WORD_ROOM and len(at.trail._overflow) <= 1

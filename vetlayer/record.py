@@ -350,6 +350,23 @@ Only the names that a `guard` event was written with, whole and not shrunk to a 
 that are clean (as door 3 says), count; so a name that is in the config and not in the file is
 never written on a call, and the file holds every name it writes this way.
 
+Lost messages that the guard decided about. A message of the client that the guard held, confirmed
+or refused, and that the proxy could not hand over whole, is not a message the report may forget:
+a confirmed one ran. `Recorder.lost(side, guard=, cause=)` tells it, and `Recorder.message(...)`
+tells it itself when it cannot write a message that has a word. Either writes one `other` event for
+each such message, with `from` `client`, `reason` `lost`, the word and, beside `refused`, the cause,
+and nothing of the message: no tool, name, id, hash, size or caller. A lost message without a word
+is told as before, by one event for a side and then a count. The counts of `session_end.lost` count
+each call of `lost`, whatever it says. These events have room of their own. A file with a
+`token_param` keeps `LOST_RESERVE` bytes (a quarter of a small file at most) that only they may
+use, so a message that filled the file cannot take their place; they are not asked of the `room`
+the proxy gives, so a spent budget does not refuse them; and they are written after the file is
+full, up to the end of the reserve. What does not fit the reserve, or a file that failed, is not
+written and is counted: `session_end` has `guard_unwritten`, how many, and a recording that has it
+says that its counts of guarded calls are not complete. A proxy that has words that no recording
+could take tells it with `guard_incomplete`. A recording that ends without `session_end` cannot say
+it. With no `token_param` none of this is written, and the files are as before.
+
 `session_start` carries `"shared": true` when the recorder was made with `shared=True`, and has no
 `shared` key otherwise. The HTTP proxy does that for a recording of requests that nothing tells
 apart: they can be of several clients. Their messages have exchanges, so that no client's request

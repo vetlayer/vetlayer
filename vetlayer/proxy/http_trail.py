@@ -14,7 +14,15 @@ answer is recorded with the sender `proxy`, in the exchange of its request. In s
 call without a word is one that was let through. Nothing of a request is handed over before the
 guard has decided: a client that leaves first leaves nothing. A decision and its call go in one
 job, so the call is never written without its word. If the queue has no room for the job, the call
-is told as `lost`, as any other message.
+is told as `lost`, as any other message, but with its word and nothing else of it: one event for
+each, from a room of its own (`LOST_WORD_ROOM` words, apart from the queue and its limits), which
+the file also has (`LOST_RESERVE`). What does not fit that room, or cannot be written, is counted,
+and the next recording of its key, or the one that is open, says in its `session_end` that its
+counts of guarded calls are not complete (`guard_unwritten`). A message that is lost in any of these
+ways has its word told the same way: the queue does not take it, it is over 16 MiB or does not fit
+the room for kept calls, it fills a file and does not fit an empty one, the recorder cannot write
+it, or there is no place for a recording of its key, which has the word and the mark in its next.
+A recording that stopped counts it as missed and its key says the same mark.
 
 **In which recording.**
 
@@ -54,8 +62,8 @@ for that session, or else in a new one for such calls. That ends with the last o
 caller has come to it by then. What is kept counts in what the trail holds, and one that does not
 fit is told as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted before,
 refused with a 401 or 403 now) can still add rows to a recording it had been in, until that ends.
-It runs nothing by it. A confirmed call that was lost, for it did not fit, is told as `lost` and is
-not among the confirmed calls the report counts. The body of a 401 or 403 stays out, and the call
+It runs nothing by it. A confirmed call that was lost, for it did not fit, is told as `lost` with its
+word, and the report counts it as one of the confirmed calls, with no tool. The body of a 401 or 403 stays out, and the call
 does not count in the sentence about refused requests. The end of the run closes them. At most 100
 are open: when another is needed, the one idle longest is closed if that is at least 60 seconds;
 otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is the same
@@ -950,7 +958,10 @@ class Trail:
         if not self._has_place(what):
             return
         if self._stop is not None:
-            self._stop.missed += 1  # recording stopped: it is one of the requests that are missed
+            # Recording has stopped: it is one of the requests that are missed, and the next
+            # recording of its key says that its counts of guarded calls are not complete.
+            self._stop.missed += 1
+            self._tell_incomplete(what, 1)
             return
         group = self._groups.get(what.key) if what.key is not None else None
         if group is not None:

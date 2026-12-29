@@ -25,9 +25,14 @@ HTTP it can have more: each confirmed call whose connection to the server failed
 refused call is counted in a line of its own in the totals and in the section "The guard", so that
 a held call does not read as a tool error, nor a held call and the call that confirms it as a
 repeated call. A call that was held in one session and confirmed in another, by the same caller,
-counts in its own session as one that was never confirmed. A confirmed call that was lost, for it
-did not fit in a recording and is told only as `lost`, is not among the confirmed calls the report
-counts. Section 6 takes a tool for called when any call names it, held and refused ones included,
+counts in its own session as one that was never confirmed. A call that the guard decided about and
+that was lost, for it did not fit in a recording, is told by its word alone, and the report counts
+it under that word as a call of the tool `<lost>`, which is no tool: a confirmed one is among the
+calls passed on, with no response, and breaks no run, pair or last call; a held one is none of
+those that were never confirmed; and a lost confirmed call can be the confirmation of a held call
+of its session, which the report says. A recording says that its counts are not complete
+(`session_end.guard_unwritten`) when it could not write such a word; those sessions are counted.
+A call that was lost with no word is not counted. Section 6 takes a tool for called when any call names it, held and refused ones included,
 and section 8 counts the proxy's own answers among the responses. When a session in scope ran with
 the guard on, the sentences say what is counted (`GUARDED_SENTENCES`, `GUARDED_HEADINGS`); without
 one the report has no word of it but the one sentence of section 9. That section also names the

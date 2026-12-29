@@ -215,7 +215,14 @@ when the session starts.
   the weight of the lines that wait over `QUEUE_CHUNKS * CHUNK`, unless none waits. A line the
   queue does not take is a lost line, and the proxy's answer to it is lost with it: the pair is
   counted once, as a dropped chunk is, and told with `lost("client")` before anything later is
-  handed over. A line, or a chunk of the server, on which handing over fails is lost in the same
+  handed over. When the guard decided about the line (its `verdict` has a word), it is told with
+  that word and its cause, and nothing else of it: each such line puts `(word, cause)` into a room
+  of its own, `lost_words`, which holds `LOST_WORD_ROOM` of them whatever the queue holds, and the
+  worker tells them one by one before anything else it hands over. A line that does not fit that
+  room is counted in `words_over`, and the worker tells the recorder `guard_incomplete(n)`, so
+  that `session_end` says that its counts of guarded calls are not complete. A line the guard did
+  not decide about, one that was read and not decided, and one of the server are told as before.
+  A line over `MAX_LINE` that the guard decided about is told with its word too. A line, or a chunk of the server, on which handing over fails is lost in the same
   way and counted in `Outcome.failures` too: what is relayed does not depend on it.
 - When the client is not read any more (the child closed its stdin, an answer of the proxy could
   not be written, or the session is stopped), the lines that were read with the last decided one

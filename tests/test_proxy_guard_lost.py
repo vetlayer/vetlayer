@@ -3,7 +3,10 @@ take, is told as lost with the guard's word and nothing of the line. The words w
 their own, bounded by a fixed number, so a full queue does not lose them; past the number they are
 counted, and the recording is told that its counts are not complete."""
 
+import json
+
 import pytest
+from proxy_support import WAIT
 from test_proxy_guard_queue import drain, over, sized
 from test_proxy_guard_queue import relay as queue_relay  # noqa: F401
 
@@ -111,3 +114,77 @@ def test_the_words_are_told_before_what_waits_behind_them(relay):
     over(relay, b"7", verdict=("confirmed", None))
     told = drain(relay)
     assert [t[:2] for t in told[:2]] == [("lost", "client"), ("message", "client")]
+
+
+def run_to_the_end(relay) -> None:
+    relay.worker.start()
+    relay.finish.set()
+    relay.worker.join(WAIT)
+    assert not relay.worker.is_alive()
+
+
+# Through a real recorder and the report
+
+
+def test_with_the_queue_full_n_confirmed_lines_have_n_words_and_the_report_counts_n(
+    relay, tmp_path
+):
+    from vetlayer.record import Recorder
+    from vetlayer.report import make_report
+
+    relay.recorder = Recorder(
+        tmp_path / "rec",
+        salt=bytes(range(16, 48)),
+        token_param="confirm_token",
+        guarded_tools=["delete_ticket"],
+    )
+    fill(relay)
+    for number in range(7):
+        over(relay, sized(number + 2, 60), verdict=("confirmed", None))
+    run_to_the_end(relay)
+    (path,) = (tmp_path / "rec" / "sessions").glob("*.jsonl")
+    events = [json.loads(text) for text in path.read_text().splitlines()]
+    found = [e for e in events if e.get("reason") == "lost"]
+    assert [(e["from"], e["guard"]) for e in found] == [("client", "confirmed")] * 7
+    assert events[-1]["lost"] == {"client": 7, "server": 0}
+    assert make_report(tmp_path / "rec").data["guard"]["lost"]["confirmed"] == 7
+
+
+def test_a_flood_through_a_real_recorder_says_the_counts_are_not_complete(relay, tmp_path):
+    from vetlayer.record import Recorder
+
+    relay.recorder = Recorder(
+        tmp_path / "rec",
+        salt=bytes(range(16, 48)),
+        token_param="confirm_token",
+        guarded_tools=["delete_ticket"],
+    )
+    fill(relay)
+    for _ in range(LOST_WORD_ROOM + 40):
+        over(relay, b"7", verdict=("confirmed", None))
+    run_to_the_end(relay)
+    (path,) = (tmp_path / "rec" / "sessions").glob("*.jsonl")
+    events = [json.loads(text) for text in path.read_text().splitlines()]
+    assert len([e for e in events if e.get("reason") == "lost"]) <= LOST_WORD_ROOM
+    assert events[-1]["guard_unwritten"] >= 40
+
+
+def test_the_memory_of_a_flood_does_not_grow_with_its_size(relay):
+    import tracemalloc
+
+    fill(relay)
+
+    def flood(count: int) -> None:
+        for _ in range(count):
+            over(relay, b"7", verdict=("confirmed", None))
+
+    flood(LOST_WORD_ROOM * 3)  # the room is full, and everything it needs is made
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        flood(LOST_WORD_ROOM * 60)
+        grown = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert grown < 64 * 1024
+    assert len(relay.lost_words) == LOST_WORD_ROOM
