@@ -12,11 +12,10 @@ here as it is so that no other kind joins it: a call of a tool that is not guard
 that is an int or a str and that pairing does not accept (2**31, -1, ""). The guard forwards it,
 since a call of a tool that is not guarded needs an id that is a str or an int, not one that
 pairing accepts (row 11 of the guard's specification), and the recorder writes an `other` event
-for it. Three of the 5 forwarded calls are of this kind. A call with no id, or with an id that
-is neither a str nor an int, is refused (`call_id`) and reaches no recorder. The recorder still
-writes such a call as an `other` event; the report counts it through the guard's own count of
-calls passed on, which the session ends with, and states it as a call passed on and not recorded
-as one.
+for it. Three of the 5 forwarded calls are of this kind. The report counts such a forwarded
+call through the guard's own count of calls passed on, which the session ends with, and states
+it as a call passed on and not recorded as one. A call with no id, or with an id that is neither
+a str nor an int, is refused (`call_id`) and reaches no recorder.
 
 One line and a fresh recorder do not reach everything the recorder reads. The tests after them
 take, in a whole session with one recorder of a proxy with the guard on, each route by which the
