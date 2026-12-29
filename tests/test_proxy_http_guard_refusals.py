@@ -1050,10 +1050,54 @@ def test_a_client_that_leaves_while_it_waits_for_its_turn_is_not_decided(monkeyp
         assert len(waiting) == 1
 
 
-def test_nothing_of_a_refusal_quotes_the_request():
+def test_each_sentence_is_plain_text_with_no_place_for_a_value():
     for sentence in SENTENCES.values():
         assert "{" not in sentence and re.fullmatch(r"[ -~]+", sentence)
         assert sentence.startswith(DONE_NOTHING) and sentence.endswith(".")
+
+
+CANARY = "canary7f3"
+
+
+@pytest.mark.parametrize(
+    ("message", "headers", "who"),
+    [
+        (rpc(CANARY, {"a": f"\n{CANARY}"}) | {"__proto__": CANARY}, [], RIDER),
+        ({"id": 1, CANARY: CANARY}, [], RIDER),
+        ({"jsonrpc": CANARY, "id": 1}, [], RIDER),
+        ([rpc(CANARY), CANARY], [], RIDER),
+        (rpc("ping", {CANARY: CANARY}), [f"Cookie: method={CANARY}"], RIDER),
+        (rpc("ping", {CANARY: CANARY}), [f"Mcp-Method: {CANARY}"], RIDER),
+        (rpc("ping", {CANARY: CANARY}), [f"Content-Encoding: {CANARY}"], RIDER),
+        (rpc("Tools/Call", {CANARY: CANARY}), [], RIDER),
+        (call({"confirm_token": CANARY}), [], RIDER),
+        (call({"Confirm_Token": CANARY}), [], RIDER),
+        (call({CANARY: CANARY}), [f"Mcp-Param-X: {CANARY}"], RIDER),
+        (call({CANARY: CANARY}), [], None),
+        (call({CANARY: CANARY}), [f"Mcp-Session-Id: {CANARY}"] * 2, None),
+        (call({CANARY: CANARY}, name=f"Delete_Ticket\u200b{CANARY}"), [], RIDER),
+        (call(requestState=f"vetlayer-confirm:{CANARY}"), [], RIDER),
+    ],
+    ids=lambda value: json.dumps(value)[:50],
+)
+@pytest.mark.parametrize("indent", [None, 1])
+@pytest.mark.parametrize("known", [False, True])
+def test_no_refusal_quotes_the_request(message, headers, who, indent, known):
+    with rig() as shop:
+        if known:
+            shop.hold()
+            shop.upstream.requests.clear()
+        answer = shop.send(json.dumps(message, indent=indent).encode(), *headers, who=who)
+        assert CANARY.encode() not in answer.body and shop.shop.ran == []
+        assert not any(CANARY in value for _, value in answer.headers)
+        said = answer.body.decode()
+        assert any(
+            json.dumps(text)[1:-1] in said for text in (*SENTENCES.values(), *REFUSALS.values())
+        )
+        assert all(
+            seen.body != json.dumps(message, indent=indent).encode()
+            for seen in shop.upstream.requests
+        )
 
 
 def test_a_form_is_not_asked_with_a_text_that_is_a_token():
