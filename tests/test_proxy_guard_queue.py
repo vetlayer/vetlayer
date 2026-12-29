@@ -45,8 +45,12 @@ class Told:
         request_id = message.get("id") if type(message) is dict else None
         self.calls.append(("message", sender, request_id, decided))
 
-    def lost(self, side) -> None:
-        self.calls.append(("lost", side))
+    def lost(self, side, **told) -> None:
+        word = told.get("guard")
+        self.calls.append(("lost", side, word, told.get("cause")) if word else ("lost", side))
+
+    def guard_incomplete(self, count=1) -> None:
+        self.calls.append(("incomplete", count))
 
     def note(self, what) -> None:
         self.calls.append(("note", what))
@@ -157,7 +161,11 @@ def test_a_line_over_the_limit_weighs_the_overhead(relay):
     over(relay, sized(1, 180))
     over(relay, stdio.OVERSIZE, None, ("refused", "unreadable"))
     assert relay.queue.weight == 200
-    assert drain(relay) == [("message", "client", 1, {}), ("lost", "client"), ("close", "close")]
+    assert drain(relay) == [
+        ("message", "client", 1, {}),
+        ("lost", "client", "refused", "unreadable"),  # the word of the line that was decided
+        ("close", "close"),
+    ]
     assert relay.queue.weight == 0
 
 
@@ -236,7 +244,7 @@ def test_a_line_that_is_not_taken_is_told_before_anything_later_and_its_answer_i
     over(relay, b'{"id":3}', b"{}\n", ("refused", "used"))
     assert relay.drops == {"client": 1, "server": 0}
     assert drain(relay) == [
-        ("lost", "client"),
+        ("lost", "client", "held", None),  # the pair is one loss, and it has the word
         ("message", "client", 1, {}),
         ("message", "client", 3, {"guard": "refused", "cause": "used"}),
         ("message", "proxy", None, {}),

@@ -328,7 +328,7 @@ def test_a_line_over_the_cap_is_told_as_lost(tmp_path, monkeypatch):
     assert [said(event) for event in events[1:-1]] == [
         ("request", "client"),
         ("response", "server"),
-        ("other", "client"),
+        ("other", "client", "refused", "unreadable"),
         ("request", "client"),
         ("response", "server"),
     ]

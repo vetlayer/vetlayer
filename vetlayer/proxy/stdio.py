@@ -258,6 +258,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -268,6 +269,7 @@ from vetlayer.config import DEFAULT_MAX_FILE_BYTES
 from vetlayer.guard import OVERSIZE as GUARD_OVERSIZE
 from vetlayer.guard import Decision, FirstToolList, Guard, GuardConfig, serialize
 from vetlayer.record import (
+    LOST_WORD_ROOM,
     Allowlist,
     Recorder,
     SaltRefused,
@@ -948,14 +950,14 @@ class _Relay:
         finally:
             self.worker_done.set()
 
-    def _call(self, method: str, *arguments: str) -> bool:
+    def _call(self, method: str, *arguments: object, **options: object) -> bool:
         """Call a recorder method from the worker; False when the worker has been abandoned."""
         recorder = self.recorder
         with self.gate:
             if self.abandon.is_set() or recorder is None:
                 return False
         try:
-            getattr(recorder, method)(*arguments)
+            getattr(recorder, method)(*arguments, **options)
         except Exception:
             self.failures += 1
         return True
@@ -1173,6 +1175,14 @@ class _GuardedRelay(_Relay):
         self.verdict: tuple[str | None, str | None] = (None, None)
         self.queue = _LineQueue()  # type: ignore[assignment]
         self.blank_lines = 0  # of the client; written by the thread that reads the client only
+        # The words of the lost lines that the guard decided about, `(word, cause)`: a room of
+        # their own, apart from the queue, of at most LOST_WORD_ROOM. The reader appends, the
+        # worker takes. `words_over` counts those that did not fit; `words_told` those of them the
+        # recorder was told of, and `words_lost` all the lines that were counted as lost with a
+        # word, which the plain report of lost lines does not stand for.
+        self.lost_words: deque[tuple[str, str | None]] = deque()
+        self.words_over = 0
+        self.words_lost = 0
         # The client line in hand is counted in `drops`; of the thread that reads the client only.
         self.counted = False
         self.deciding = threading.Lock()  # held for every call into the guard
@@ -1270,6 +1280,7 @@ class _GuardedRelay(_Relay):
             if isinstance(fault, Exception):
                 self.failures += 1
             if not self.counted:
+                self.verdict = (None, None)  # what was in hand was not decided
                 self._hand_over(OVERSIZE, "nowhere", b"")
             if not isinstance(fault, Exception):
                 raise
@@ -1398,16 +1409,31 @@ class _GuardedRelay(_Relay):
             answer = data if target == "client" else None
             self.queue.put_nowait(("line", line, *self.verdict, answer))
         except queue.Full:
-            self.drops["client"] += 1
+            self._lose_line()
         except Exception:
-            self.drops["client"] += 1
+            self._lose_line()
             self.failures += 1
+
+    def _lose_line(self) -> None:
+        """Count a decided line that the recorder will not be given. With a word of the guard it
+        has a place of its own in the room for words; without room it is only counted, and the
+        recorder says that its counts are not complete."""
+        self.drops["client"] += 1
+        word, cause = self.verdict
+        if word is None:
+            return
+        self.words_lost += 1
+        if len(self.lost_words) < LOST_WORD_ROOM:
+            self.lost_words.append((word, cause))
+        else:
+            self.words_over += 1
 
     def _undecided(self, lines: list[object]) -> None:
         """Tell the recorder, once, that `lines` were read and will not be decided, unless every
         one of them is blank. It is told in order after the lines before them, or ahead of those
         that still wait when the queue does not take it."""
         self.counted = False
+        self.verdict = (None, None)  # they were not decided: no word is theirs
         if self.worker is None:
             return
         blank = sum(type(line) is bytes and not line.strip(_JSON_SPACE) for line in lines)
@@ -1441,13 +1467,23 @@ class _GuardedRelay(_Relay):
         splitter = LineSplitter()
         reported = {"client": 0, "server": 0}
         noted = False
+        over = 0
 
         def settle() -> bool:
             """Tell the recorder of every drop and of the note that it has not been told of,
-            before anything else is handed over."""
-            nonlocal noted
+            before anything else is handed over. A lost line with a word of the guard is told
+            with it, each for itself, and is not in the count of the plain report."""
+            nonlocal noted, over
+            while self.lost_words:
+                word, cause = self.lost_words.popleft()
+                if not self._call("lost", "client", guard=word, cause=cause):
+                    return False
+            if self.words_over != over:
+                missing, over = self.words_over - over, self.words_over
+                if not self._call("guard_incomplete", missing):
+                    return False
             for side in ("client", "server"):
-                count = self.drops[side]
+                count = self.drops[side] - (self.words_lost if side == "client" else 0)
                 if count != reported[side]:
                     reported[side] = count
                     if not self._call("lost", side):
@@ -1515,7 +1551,7 @@ class _GuardedRelay(_Relay):
         proxy's own answer to it; False when the worker has been abandoned. A client line over
         the limit is told as lost, and an answer to it is not handed over."""
         if line is OVERSIZE:
-            return self._call("lost", "client")
+            return self._call("lost", "client", guard=guard, cause=cause)
         decided = {} if guard is None and cause is None else {"guard": guard, "cause": cause}
         if not self._tell("client", line, decided):
             return False
