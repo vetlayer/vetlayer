@@ -1704,3 +1704,8 @@ def test_a_table_of_the_longest_names_holds_a_call_and_confirms_it(tmp_path, mon
     assert {key: sent[key] for key in ARGS} == ARGS
     assert folded and max(folded) <= MAX_FOLDED
     assert {len(tool), len(token_param), len(fill)} <= set(folded)
+
+
+def test_the_docstring_says_that_a_limit_of_calls_is_refused_over_http():
+    text = " ".join(config_module.__doc__.split())
+    assert "A proxy over HTTP does not start with a file that sets `max_calls`" in text

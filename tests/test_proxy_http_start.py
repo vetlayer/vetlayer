@@ -2,6 +2,7 @@
 says where it listens and ends. A refusal binds nothing and records nothing."""
 
 import contextlib
+import json
 import os
 import resource
 import select
@@ -17,6 +18,7 @@ from test_cli import plain_env
 from test_config import REFUSED, SECRET, SENTENCES, put
 from test_config_guard import BIKE_SHOP, guard
 from test_proxy_config import USAGE as STDIO_USAGE
+from test_proxy_require_guard import REQUIRED
 from typer.testing import CliRunner
 
 from vetlayer.cli import app
@@ -25,10 +27,11 @@ from vetlayer.proxy import http, stdio
 PREFIX = "vetlayer proxy: "
 EXPECTED = {
     "usage": PREFIX + "give the server's address with --upstream-url and the address to listen on "
-    "with --listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host and "
-    "--allow-origin may be added; --stdio may not; nothing else is accepted.",
-    "guard": PREFIX + "the guard does not work over HTTP yet; nothing was started, because the "
-    "config file has a [guard] table or --require-guard is given.",
+    "with --listen, each once; --dir and --max-body-mb may be given once, and --rewrite-host, "
+    "--allow-origin, --require-guard and --allow-anonymous may be added; --stdio may not; nothing "
+    "else is accepted.",
+    "max_calls": PREFIX + "[guard] in config.toml sets max_calls, which counts the calls of one "
+    "session. Over HTTP no session is counted, so this limit would not hold: remove it.",
     "upstream_url": PREFIX + "--upstream-url must be an http or https address with a host.",
     "upstream_url_parts": PREFIX
     + "--upstream-url must not hold a user name, a password, a query or a fragment.",
@@ -54,6 +57,8 @@ EXPECTED = {
     "Nothing is recorded until there is room: VetLayer deletes no recording.",
     "write_failed": PREFIX + "recording has stopped: a recording could not be written. Requests "
     "are still relayed. Recording is tried again every 60 seconds.",
+    "guarded_not_listed": PREFIX + "at least one name in the guard's list is not in the server's "
+    "tool list, so the tool you meant may not be guarded; check the names in config.toml.",
     "recording_on": PREFIX + "recording has started again.",
     "refused": PREFIX + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",
@@ -109,11 +114,13 @@ def test_the_table_of_sentences_is_the_one_in_these_tests():
         ["--stdio", "server", "--rewrite-host"],
         ["--stdio", "server", "--allow-origin", "http://bikeshop.example"],
         ["--stdio", "server", "--max-body-mb", "1"],
+        ["--stdio", "server", "--allow-anonymous"],
         ["--upstream-url", URL],
         ["--listen", LISTEN],
         ["--rewrite-host"],
         ["--allow-origin", "http://bikeshop.example"],
         ["--max-body-mb", "1"],
+        ["--allow-anonymous"],
         [*GOOD, "--upstream-url", URL],
         [*GOOD, "--listen", LISTEN],
         [*GOOD, "--max-body-mb", "1", "--max-body-mb", "1"],
@@ -237,7 +244,9 @@ def test_a_body_cap_that_is_not_a_number_in_range_is_refused(tmp_path, bound, si
     assert_refused(result, EXPECTED["max_body_mb"], bound, tmp_path)
 
 
-# The config, and the guard that does not work over HTTP yet
+# The config, and the guard
+
+GUARDED = guard('tools = ["delete_ticket"]')
 
 
 @pytest.mark.parametrize(
@@ -245,18 +254,91 @@ def test_a_body_cap_that_is_not_a_number_in_range_is_refused(tmp_path, bound, si
     [
         (BIKE_SHOP, []),
         (BIKE_SHOP, ["--require-guard"]),
-        ("[guard]\n", []),
-        (guard("tools = []"), []),
-        ("", ["--require-guard"]),
-        ("[record]\nmax_file_mb = 8\n", ["--require-guard"]),
-        (None, ["--require-guard"]),
-        (None, ["--require-guard", "--require-guard"]),
+        (BIKE_SHOP, ["--allow-anonymous"]),
+        (guard("tools = []", "max_calls = 1"), []),
     ],
 )
-def test_a_guard_that_is_asked_for_stops_the_command(tmp_path, bound, text, words):
-    directory = tmp_path if text is None else put(tmp_path, text)
+def test_a_limit_of_calls_stops_the_command(tmp_path, bound, text, words):
+    directory = put(tmp_path, text)
     result = invoke(*GOOD, "--dir", str(directory), *words)
-    assert_refused(result, EXPECTED["guard"], bound, directory)
+    assert_refused(result, EXPECTED["max_calls"], bound, directory)
+
+
+def test_a_limit_of_calls_in_the_default_folder_stops_the_command(tmp_path, bound):
+    (tmp_path / ".vetlayer").mkdir()
+    (tmp_path / ".vetlayer" / "config.toml").write_text(BIKE_SHOP)
+    assert_refused(invoke(*GOOD), EXPECTED["max_calls"], bound, tmp_path / ".vetlayer")
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        (None, "require_guard_no_file"),
+        ("", "require_guard_no_table"),
+        ("[record]\nmax_file_mb = 8\n", "require_guard_no_table"),
+        ("[guard]\n", "require_guard_no_tools"),
+        (guard("tools = []", "max_calls = 1"), "require_guard_no_tools"),
+    ],
+)
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_guard_that_is_required_and_missing_stops_the_command(tmp_path, bound, text, key, times):
+    directory = tmp_path if text is None else put(tmp_path, text)
+    result = invoke(*GOOD, "--dir", str(directory), *["--require-guard"] * times)
+    assert_refused(result, REQUIRED[key], bound, directory)
+
+
+@pytest.mark.parametrize(
+    ("text", "words", "tools", "anonymous"),
+    [
+        (None, [], None, False),
+        ("[record]\nmax_file_mb = 8\n", ["--allow-anonymous"], None, True),
+        ("[guard]\n", [], frozenset(), False),
+        (GUARDED, [], {"delete_ticket"}, False),
+        (GUARDED, ["--require-guard", "--allow-anonymous"], {"delete_ticket"}, True),
+    ],
+)
+def test_the_guard_of_the_config_reaches_the_relay(
+    tmp_path, monkeypatch, text, words, tools, anonymous
+):
+    given = {}
+
+    def relay(settings, directory, **options):
+        given.update(options)
+        return 143
+
+    monkeypatch.setattr(http, "relay_http", relay)
+    directory = tmp_path if text is None else put(tmp_path, text)
+    assert invoke(*GOOD, "--dir", str(directory), *words).exit_code == 143
+    assert (given["guard"] and given["guard"].tools) == tools
+    assert (given["guard"] is None) == (tools is None)
+    assert given["allow_anonymous"] is anonymous
+
+
+def test_a_guard_that_cannot_be_made_starts_nothing(tmp_path, monkeypatch, bound):
+    def fail(*args, **options):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(http, "HttpGuard", fail)
+    result = invoke(*GOOD, "--dir", str(put(tmp_path, GUARDED)))
+    assert (result.exit_code, result.stderr) == (1, EXPECTED["internal"] + "\n")
+    assert bound == []
+
+
+CALL = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "delete_ticket"}}
+
+
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_the_command_guards(tmp_path, anonymous):
+    directory = put(tmp_path, GUARDED)
+    words = ["--require-guard", *(["--allow-anonymous"] if anonymous else [])]
+    data = post("/mcp", "Content-Type: application/json", body=json.dumps(CALL).encode())
+    with server(always(OK)) as upstream:
+        with command(upstream.url, directory, *words) as proxy:
+            told = ask(proxy.port, data).body.decode()
+            assert proxy.stop() == 143 and proxy.quiet
+        assert ("VetLayer is holding this call" in told) == anonymous
+        # The one request is the layer's own question.
+        assert [b"tools/call" in seen.body for seen in upstream.requests] == [False]
 
 
 @pytest.mark.parametrize(("text", "total"), [("", None), ("max_total_mb = 3\n", 3 * 1024 * 1024)])
@@ -271,12 +353,6 @@ def test_the_total_budget_of_the_config_reaches_the_recording(tmp_path, monkeypa
     (tmp_path / "config.toml").write_text("[record]\n" + text)
     assert invoke(*GOOD, "--dir", str(tmp_path)).exit_code == 143
     assert given["max_total_bytes"] == total
-
-
-def test_a_guard_in_the_default_folder_stops_the_command(tmp_path, bound):
-    (tmp_path / ".vetlayer").mkdir()
-    (tmp_path / ".vetlayer" / "config.toml").write_text(BIKE_SHOP)
-    assert_refused(invoke(*GOOD), EXPECTED["guard"], bound, tmp_path / ".vetlayer")
 
 
 @pytest.mark.parametrize("words", [[], ["--require-guard"]])
@@ -300,7 +376,7 @@ def test_a_require_guard_in_the_value_of_dir_is_looked_for_first(tmp_path, bound
 def test_the_guard_is_looked_for_before_the_addresses_are_read(tmp_path, bound):
     directory = put(tmp_path, BIKE_SHOP)
     result = invoke("--upstream-url", SECRET, "--listen", SECRET, "--dir", str(directory))
-    assert_refused(result, EXPECTED["guard"], bound, directory)
+    assert_refused(result, EXPECTED["max_calls"], bound, directory)
 
 
 # What did not change
