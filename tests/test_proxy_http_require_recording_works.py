@@ -476,6 +476,19 @@ def test_a_worker_that_gives_up_answers_the_calls_that_wait_at_once(tmp_path, mo
         assert [text_of(answer) for answer in got] == [REFUSED]
 
 
+@pytest.mark.parametrize("method", ["_request", "_tell_drops"])
+def test_a_fault_of_the_worker_answers_the_call_that_waits_at_once(tmp_path, monkeypatch, method):
+    def raises(*given):
+        raise RuntimeError("zq")
+
+    with strict(tmp_path, trail={"confirm": 10 * WAIT}) as shop:
+        shop.send(rpc("ping", number=1))
+        settled(TRAILS[-1])
+        monkeypatch.setattr(TRAILS[-1], method, raises)
+        assert text_of(shop.send(call())) == REFUSED
+        monkeypatch.undo()
+
+
 # Everything at once
 
 
