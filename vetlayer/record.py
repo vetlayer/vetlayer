@@ -511,12 +511,8 @@ _PROTOCOL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,4}(?:\.[0-9]{1,4}){0
 _WORD_OR_SIGN = re.compile(r"\w+|[^\w\s]")
 _CLEAN_NAME = re.compile(r"[!-~]+(?: [!-~]+)*")
 _SIDES = {"client": "server", "server": "client"}
-_WORD_KINDS = (
-    "request",
-    "other",
-    "notification",
-    "response",
-)  # the events that carry a word of the guard
+# The events that carry a word of the guard.
+_WORD_KINDS = ("request", "other", "notification", "response")
 _PROXY = "proxy"  # the sender of a response the proxy wrote to the client in the server's place
 _REASONS = ("close", "timeout", "error")
 
@@ -1887,6 +1883,13 @@ class Recorder:
                 self._unsaid += (len(items) - MAX_BATCH) * (side == "client")
         except Exception:
             self._dropped += 1
+            if self._sender == "client":
+                # A fault outside the items: the message is in no file. The caller that tells it
+                # again owes it; any other is counted as unsaid.
+                if self._lose_words:
+                    self._unsaid += 1
+                else:
+                    self._word_missing = True
         finally:
             self._guard_fields = {}
             self._guard_calls = False

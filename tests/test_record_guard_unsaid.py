@@ -229,3 +229,34 @@ def test_a_message_told_by_its_word_alone_is_one_of_the_lost_messages_of_the_cli
     session.recorder.message("client", CALL, guard="confirmed")
     ending = end_of(session)
     assert ending["lost"]["client"] == 1 and ending["guard_unsaid"] == 1  # the filling call
+
+
+@pytest.mark.parametrize("place", ["_guard_door", "_enter", "_batch_shapes"])
+def test_a_fault_outside_the_items_of_a_message_of_the_client_is_counted(
+    tmp_path, monkeypatch, place
+):
+    session = guarded(tmp_path)
+
+    def broken(*args, **options):
+        raise RuntimeError("zq")
+
+    monkeypatch.setattr(session.recorder, place, broken)
+    session.recorder.message(
+        "client", [READ, READ] if place == "_batch_shapes" else READ, guard="held"
+    )
+    session.recorder.message("server", {"jsonrpc": "2.0", "id": 9, "result": {}})
+    assert end_of(session)["guard_unsaid"] == 1  # the message of the server is not counted
+
+
+def test_a_fault_outside_the_items_of_a_message_that_is_told_again_owes_its_word(
+    tmp_path, monkeypatch
+):
+    session = guarded(tmp_path)
+
+    def broken(*args, **options):
+        raise RuntimeError("zq")
+
+    monkeypatch.setattr(session.recorder, "_guard_door", broken)
+    session.recorder.message("client", CALL, guard="confirmed", lose_word=False)
+    assert session.recorder.word_missing
+    assert end_of(session)["guard_unsaid"] == 0
