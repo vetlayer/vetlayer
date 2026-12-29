@@ -109,12 +109,12 @@ off. The rows, in order:
    other than `tools/call`, and an answer, are forwarded: the guard decides the calls of
    `tools/call`, and every other request, every notification and every answer passes.
 7. A `tools/call` without an `id` that is exactly a str or exactly an int is refused, cause
-   `call_id`, whatever tool it names, before the checks of `params` in this row and after it
-   (see "Clear messages" below). Such a call has no readable id, so the line is dropped. Then a
-   `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name` exactly
-   a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when `params`
-   has a key that looks like `name` or `arguments` without being it. The look-alike is named
-   before a `name` that is missing or of another type. Absent arguments are `{}`.
+   `call_id`, whatever tool it names, before the checks of `params` in this row and after it (see
+   "Clear messages" below). Such a call has no id that is written back, so the line is dropped. Then
+   a `tools/call` is refused, cause `unreadable`, unless `params` is exactly a dict, `name` exactly
+   a str and `arguments` exactly a dict or absent; and refused, cause `lookalike`, when `params` has
+   a key that looks like `name` or `arguments` without being it. The look-alike is named before a
+   `name` that is missing or of another type. Absent arguments are `{}`.
 8. A `name` that is not exactly a guarded one is refused, cause `lookalike`, when it has a
    character outside printable ASCII or looks like a guarded one. A tool name is compared more
    widely than a key (see "Tool names" below). A name that is exactly a guarded one is matched
@@ -136,10 +136,10 @@ off. The rows, in order:
     a. No readable id (`vetlayer.record.id_kind`): refused, cause `call_id_range`. Row 7 has
        refused a call with no id, or with one that is neither a str nor an int, so this is an
        int below 0 or of 2**31 or more, or a str that pairing does not accept. The refusal is
-       answered with the tool result of a refused `tools/call` and the id written back exactly,
-       so the client does not wait; it is dropped when the id cannot be written back within a
-       bound (see `_refuse_id_range`). Either way nothing is held, forwarded or counted toward
-       the cap, and no token is made.
+       answered as every refusal is: with the tool result of a refused `tools/call` and the id
+       written back exactly, so the client does not wait, or dropped when the id cannot be
+       written back within the bound (see "Answers" below). Either way nothing is held,
+       forwarded or counted toward the cap, and no token is made.
     b. The cap is reached: `cap`.
     c. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
     d. No token parameter among the arguments: the call is held. The guard makes a token,
@@ -230,12 +230,12 @@ with, after an exact match is decided:
   for private use is not: no version of Unicode gives it another form, so it folds away like any
   character nobody sees.
 
-So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a
-batch: the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or
-argument name. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of
-the token parameter, so a token that stands under it is spent. The cost of the first kind is that a
-message of any method, a response included, with a top-level key outside printable ASCII is refused,
-or dropped when it has no `method` or no readable id or stands in a batch.
+So a message with a top-level key or a `method` like that is refused, cause `lookalike` (in a batch:
+the batch is dropped), and so is a `tools/call` with such a key of `params`, tool name or argument
+name. In row 4 such a key counts as a look-alike of `params`, of `arguments` and of the token
+parameter, so a token that stands under it is spent. The cost of the first kind is that a message of
+any method, a response included, with a top-level key outside printable ASCII is refused, or dropped
+when it has no `method` that is a str or no id that is written back, or stands in a batch.
 
 Clear messages
 ==============
@@ -291,14 +291,14 @@ and the empty string are within JSON-RPC, and a call of a tool that is not guard
 is forwarded. A guarded call needs more, an id that pairing accepts (row 12a). A call refused
 with cause `call_id` has no id to write back, so it is never answered: the line is dropped. A
 guarded call refused with cause `call_id_range` has an id that is exactly a str or an int, and
-is answered with that id, within a bound (see `_refuse_id_range`).
+is answered with that id when it is within the bound, as every refusal is (see "Answers" below).
 
 A refusal for a key that changes objects, for `jsonrpc` or for an extra key is answered, as any
-refusal is, when the message has a readable id and a `method` that is a str. A refusal for the
-form is never answered, because a message with a `method` that is a str is clear. So each of the
-five lines a server may read as a call without being asked (a call under `__proto__`, under
-`constructor.prototype`, in a JSON string, under a `method` that is a list, and an object with
-an id and no other part of a message) is dropped.
+refusal is, when the message has an id that is written back and a `method` that is a str (see
+"Answers" below). A refusal for the form is never answered, because a message with a `method` that
+is a str is clear. So each of the five lines a server may read as a call without being asked (a call
+under `__proto__`, under `constructor.prototype`, in a JSON string, under a `method` that is a list,
+and an object with an id and no other part of a message) is dropped.
 
 What bounds the time of a decision is the length of the line: the work grows in proportion to
 it, and `decide_line` is given a cap. The slowest line of 16 MiB that was measured, with argument
@@ -306,13 +306,18 @@ names that run through all of Unicode, took about ten seconds of CPU. A caller t
 session holds up only the client that sent the line; one that serves several sessions on one event
 loop holds up all of them for that time.
 
-A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
-`method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. One cause
-is answered more widely: `call_id_range` (row 12a), the refusal of a guarded call whose id is a
-str or an int that is not readable, is answered with that id written back exactly, when it is
-written in at most `MAX_ANSWERED_ID` characters and can be serialized; otherwise it is dropped
-too. The answer is a JSON-RPC response with the request's id, in the form the client expects
-for the `method` it sent, whatever the cause, `internal` included.
+Answers. A refusal of the guard, whatever its cause, is answered when the message is exactly a
+dict that a strict reader read, its `id` is exactly an int or exactly a str within the bound,
+and its `method` is exactly a str (`_answered_id`). Within the bound is an int whose JSON has at
+most `MAX_ANSWERED_ID` characters, or a str that is strict UTF-8, with no lone surrogate, whose
+JSON as `serialize` writes it has at most `MAX_ANSWERED_ID` characters; every id that pairing
+accepts is within it. The id is written back exactly as the client sent it, of the same type and
+value, so the client does not wait. Everything else is dropped and counted in `Guard.dropped`,
+with the same cause: a line no strict reader read, a batch, a message whose `method` is not
+exactly a str (so every `not_a_message` and every answer), and a message with no `id`, with an
+id of another type, or with one past the bound. The answer is a JSON-RPC response with the
+request's id, in the form the client expects for the `method` it sent, whatever the cause,
+`internal` included.
 
 A held call, and a refused message whose `method` is exactly `tools/call`, get a tool result:
 one text block and `isError` true, because nothing was done, and because a client that checks a
@@ -621,8 +626,8 @@ MAX_BESIDE_CHARS = 1000
 # 140 characters and the digits of two numbers.
 MAX_FIXED_CHARS = 200
 MAX_FOLDED = 256
-# The most characters the id of a guarded call refused for its id (`call_id_range`) may take as
-# `serialize` writes it, for the answer to carry it back; with a longer one the call is dropped.
+# The most characters the id of a refused message may take as `serialize` writes it, for the
+# answer to carry it back; with a longer one the message is dropped.
 MAX_ANSWERED_ID = 1024
 
 
@@ -2193,7 +2198,7 @@ class Guard:
 
     def _check_readable_id(self, message: object) -> bool:
         """A guarded call has an id that pairing accepts, so its proposal can be paired with the
-        confirmation and recorded; without one the call is refused by `_refuse_id_range`."""
+        confirmation and recorded; without one the call is refused, cause `call_id_range`."""
         return _readable_id(message)
 
     def _check_token_param_free(self, tool: str) -> bool:

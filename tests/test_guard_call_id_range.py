@@ -3,8 +3,8 @@
 Such a call is refused, cause `call_id_range`: never held, never forwarded, no token made and
 nothing counted as forwarded. It is answered with the tool result of a refused `tools/call`, its
 id written back exactly as the client sent it, so the client does not wait for an answer that
-never comes. When that id cannot be written back within a bound (`MAX_ANSWERED_ID`), or at all,
-the call is dropped instead, as every refusal without a readable id is.
+never comes. When that id cannot be written back within the bound (`MAX_ANSWERED_ID`), or at
+all, the call is dropped instead, as every refusal is whose id cannot be written back.
 """
 
 import json
@@ -190,7 +190,7 @@ def test_a_session_at_its_cap_names_the_id_before_the_cap():
 
 
 # Later rows: the id is named before row 12c and before the rows of the token, so a call that
-# one of them refuses is still answered with its id.
+# one of them would refuse gets `call_id_range`, with its id.
 
 LATER = {
     "a tool marked as having the token parameter": ARGS,

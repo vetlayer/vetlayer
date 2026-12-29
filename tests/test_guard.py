@@ -91,7 +91,7 @@ def call(name: object, arguments: object = None, request_id: object = 1, **param
 
 
 def refusal(request_id: object, cause: str) -> dict:
-    """The exact answer a refused `tools/call` with a readable id gets."""
+    """The exact answer a refused `tools/call` with an id that is written back gets."""
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -3911,7 +3911,7 @@ def test_decide_never_raises_and_never_forwards_what_it_cannot_read(name):
 # The answer as a client of each protocol version reads it
 
 # `not_a_message` is never answered: a message with a `method` that is a str is a message. Nor
-# is `call_id`: a call refused for its id has no readable id.
+# is `call_id`: a call refused for its id has no id that is written back.
 ANSWERS = ("held", *(cause for cause in CAUSES if cause not in ("not_a_message", "call_id")))
 RESULT_KEYS = ["content", "isError", "resultType"]
 

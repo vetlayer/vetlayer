@@ -38,11 +38,10 @@ answers the client received. Its rules:
 - no call that reaches the upstream, guarded or not, has an argument that looks like the token
   parameter without being it;
 - each proposal authorizes one forward at most;
-- a line is answered only when it has a readable id, which the answer has too, and a method: a
-  `tools/call` with a tool result that is an error, any other request with a JSON-RPC error; but
-  for one: a `tools/call` whose id is a string or a whole number that is not readable and that
-  is written in at most 1024 characters is answered with the refusal for that id alone
-  (`call_id_range`), which has the id too;
+- a line is answered only when it has an id that is a string or a whole number written in at
+  most 1024 characters, which the answer has too, and a method: a `tools/call` with a tool
+  result that is an error, any other request with a JSON-RPC error; a refusal of such a line is
+  always answered, and one of a `tools/call` whose id is not readable is a refusal;
 - a `tools/call` alone has an id that is a string or a whole number;
 - a guarded call has a readable id, and its tool was not marked as having the token parameter;
 - a value built by hand is never one clear call: it gets no proposal and confirms nothing;
@@ -1042,7 +1041,7 @@ def _check_answer(setup, model, index, step, client, presented, say) -> None:
     out_of_range = not canonical_id(request_id) and id_written_back(request_id)
     readable = canonical_id(request_id) or out_of_range
     if not readable or not same(step.answer["id"], request_id):  # type: ignore[index]
-        say(index, "answer-shape", "an answer does not echo a readable id of its line")
+        say(index, "answer-shape", "an answer does not echo an id of its line that is written back")
     if out_of_range and text not in REFUSALS.values():
         say(
             index, "answer-shape", "a call with an id out of range got an answer that is no refusal"
