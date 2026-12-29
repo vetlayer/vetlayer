@@ -166,7 +166,7 @@ def test_the_report_of_both_is_the_same_but_for_the_guards_count(tmp_path):
     over_http(tmp_path / "http")
     one = report_of(tmp_path / "stdio" / "recording")
     two = report_of(tmp_path / "http" / "recording")
-    assert "guard_count" not in one
+    assert "guard_count" not in one["guard"]
     assert two["guard"].pop("guard_count") == WITHOUT_COUNT
     assert one == two
     assert one["guard"]["held"] == 3 and one["guard"]["confirmed"] == 1
