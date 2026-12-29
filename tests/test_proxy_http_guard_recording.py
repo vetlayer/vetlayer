@@ -316,6 +316,22 @@ def test_a_line_refused_for_an_extra_key_is_recorded_with_its_cause(tmp_path, wh
     assert answered == (status == 200)
 
 
+@pytest.mark.parametrize("answer", [{"result": {}}, {"error": {}}], ids=["result", "error"])
+@pytest.mark.parametrize("form", [False, True], ids=["token", "form"])
+def test_a_call_that_is_an_answer_too_does_not_run_with_a_good_confirmation(tmp_path, form, answer):
+    """A call with a `result` beside its method is a call for one server and an answer for
+    another. It is not held, and the confirmation of the plain call does not let it through."""
+    with rig(tmp_path) as shop:
+        assert "holding this call" not in shop.send(call() | answer).body.decode()
+        plain = with_answer(FORM_CALL, shop.ask()) if form else with_token(call(), shop.hold())
+        shop.send(plain | answer)
+        assert shop.shop.ran == shop.shop.others == []
+    said = decisions(tmp_path)
+    assert [word for word, _ in said].count("held") == 1
+    assert "confirmed" not in [word for word, _ in said]
+    assert said[-1] == ("refused", "extra_key")
+
+
 def test_a_fault_of_the_guard_is_recorded_as_internal(tmp_path, monkeypatch):
     def fail(guard, message):
         raise RuntimeError("zq-fault")
