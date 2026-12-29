@@ -172,6 +172,31 @@ def partial_sessions(directory: Path) -> None:
     two.close()
 
 
+def mixed_sessions(directory: Path) -> None:
+    """The events of both kinds that are no request in one folder. Session 1: an unguarded call;
+    a call held and confirmed on lines not recorded as requests; a call held; a confirmed and a
+    held call lost and told by their word. Session 2: an unguarded call passed on and lost with
+    no word. Session 3: a call held, in a recording that says its counts are not complete."""
+    one = guarded(directory, 1)
+    ask(one, "list_tickets", {"status": "open"})
+    outside(one, "delete_ticket", DELETE, "held")
+    outside(one, "delete_ticket", DELETE, "confirmed")
+    ask(one, "post_tickets", {"subject": "bell"}, "held")
+    one.recorder.lost("client", guard="confirmed")
+    one.recorder.lost("client", guard="held")
+    one.close(guard_passed_on=3)
+    two = guarded(directory, 2)
+    ask(two, "list_tickets", {"status": "closed"})
+    two.recorder.lost("client")
+    two.close(guard_passed_on=2)
+    three = guarded(directory, 3)
+    ask(three, "put_ticket_by_id", {"ticket_id": 3}, "held")
+    three.recorder.guard_incomplete(1)
+    three.close(guard_passed_on=0)
+
+
+MIXED = "guard_count_lost_mixed_report.txt"  # the whole report, not a section
+
 SECTIONS = {
     "guard_count_outside_section.txt": outside_section_sessions,
     "guard_count_difference_section.txt": difference_sessions,
@@ -796,6 +821,11 @@ def test_lost_confirmed_calls_without_calls_outside_the_rows_have_no_scope_line(
 # The text as a whole, and the JSON.
 
 
+def test_the_report_of_both_kinds_of_events_that_are_no_request_is_the_expected_text(tmp_path):
+    mixed_sessions(tmp_path)
+    assert render_text(data_of(tmp_path)) == (FIXTURES / MIXED).read_text()
+
+
 @pytest.mark.parametrize("name", SECTIONS)
 def test_the_section_is_the_expected_text(tmp_path, name):
     assert section_of(SECTIONS[name], tmp_path) == (FIXTURES / name).read_text()
@@ -839,3 +869,7 @@ if __name__ == "__main__":
             (FIXTURES / name).write_text(section_of(make, Path(folder)), encoding="utf-8")
             assert recording.START == saved
         print(f"wrote {FIXTURES / name}")
+    with tempfile.TemporaryDirectory() as folder:
+        mixed_sessions(Path(folder))
+        (FIXTURES / MIXED).write_text(render_text(data_of(Path(folder))), encoding="utf-8")
+    print(f"wrote {FIXTURES / MIXED}")
