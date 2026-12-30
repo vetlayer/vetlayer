@@ -156,7 +156,9 @@ def test_the_recorders_description_says_which_event_a_line_refused_for_its_versi
     assert (
         "which is the event of every single line the guard refused for its form "
         "(`not_a_message`), for its `jsonrpc` (`jsonrpc_version`) or for the id of a "
-        "`tools/call` that has an `id` (`call_id`), none of them plain, "
+        "`tools/call` that has an `id` (`call_id`), none of them plain, of every call of a "
+        "guarded tool it refused for an id that is a str or an int pairing does not accept "
+        "(`call_id_range`), which is not plain either, "
         "and of every single line it refused for a key at its top"
     ) in text
     assert (

@@ -248,6 +248,11 @@ def lookalike(shop) -> None:
 
 def unreadable(shop) -> None:
     known(shop)
+    shop.send(call([7], number=2**31))
+
+
+def call_id_range(shop) -> None:
+    known(shop)
     shop.send(call(number=2**31))
 
 
@@ -295,13 +300,16 @@ CAUSES = {
     "extra_key": (extra_key, {}, True),
     "jsonrpc_version": (jsonrpc_version, {}, True),
     "call_id": (call_id, {}, False),
+    # The proxy answers, with the id written back, but the recorder pairs no answer with an
+    # id it does not accept, so the call is an `other` event and no response follows it.
+    "call_id_range": (call_id_range, {}, False),
     "cap": (cap, {"config": {"max_calls": 1}}, True),
     "token_param_taken": (token_param_taken, {}, True),
 }
 
 
 def test_every_cause_of_the_guard_has_a_row():
-    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:15])
+    assert [*CAUSES, "internal"] == list(record.GUARD_CAUSES[:16])
 
 
 @pytest.mark.parametrize("cause", CAUSES)

@@ -198,3 +198,44 @@ def test_a_known_callers_guarded_call_without_an_id_of_a_str_or_an_int_runs_noth
         if again is not None:
             assert text_of(shop.send(again)) == then
         assert shop.shop.ran == []
+
+
+OUT_OF_RANGE = {
+    "-1": -1,
+    "2**31": 2**31,
+    "an empty string": "",
+    "129 characters": "x" * 129,
+    "outside ASCII": "caf\u00e9",
+}
+
+
+@pytest.mark.parametrize("what", ["a guarded call", "a confirmation", "a form's yes"])
+@pytest.mark.parametrize("value", OUT_OF_RANGE)
+def test_a_known_callers_guarded_call_with_an_id_out_of_range_is_answered_with_it(what, value):
+    """An id that is a str or an int that pairing does not accept is written back, over HTTP as
+    over stdio: the body is the line the guard gives, a tool result with the sentence of
+    `call_id_range`. A confirmation, or a form's yes, refused for its id is spent: the same one
+    with a readable id after it is refused too."""
+    request_id = OUT_OF_RANGE[value]
+    with rig() as shop:
+        shop.hold()
+        if what == "a guarded call":
+            sent, again, then = {**http_call(), "id": request_id}, None, None
+        elif what == "a confirmation":
+            confirming = with_token(http_call(), shop.hold())
+            sent, again, then = {**confirming, "id": request_id}, confirming, REFUSALS["used"]
+        else:
+            form_call = http_call(_meta=FORMS)
+            yes = with_answer(form_call, shop.ask(form_call))
+            sent, again, then = {**yes, "id": request_id}, yes, SENTENCES["state"]
+        answer = shop.send(sent)
+        assert text_of(answer) == REFUSALS["call_id_range"]
+        written = json.loads(answer.body)["id"]
+        assert (type(written), written) == (type(request_id), request_id)
+        if what == "a guarded call":
+            line = make().decide_line(encoded(sent) + b"\n", 1 << 20).line
+            assert answer.body == line
+        assert shop.shop.ran == []
+        if again is not None:
+            assert text_of(shop.send(again)) == then
+        assert shop.shop.ran == []

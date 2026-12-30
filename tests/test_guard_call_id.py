@@ -6,7 +6,8 @@ writes it as a `notification` or an `other` event, and the report counts it as n
 on. The guard refuses every such call, guarded or not, cause `call_id`, after the checks of the
 message and before the checks of `params`, its name and its arguments (row 7 of the guard's
 specification and after). Such a call has no readable id, so it is dropped. Any str and any int
-pass this rule; a guarded call still needs an id that pairing accepts (row 12a).
+pass this rule; a guarded call still needs an id that pairing accepts, and is refused without
+one, cause `call_id_range`, with its id written back (row 12a).
 """
 
 import pytest
@@ -22,6 +23,7 @@ from test_guard import (
     confirming,
     hold,
     make,
+    refusal,
 )
 
 import vetlayer.guard as guard_module
@@ -60,18 +62,18 @@ PASSED_IDS = {
     '"r-1"': "r-1",
 }
 # What a guarded first call with each of `PASSED_IDS` gets: held when pairing accepts its id,
-# dropped `unreadable` otherwise (row 12a).
+# refused `call_id_range` otherwise, with its id written back (row 12a).
 GUARDED_DECISIONS = {
-    "-1": "unreadable",
+    "-1": "call_id_range",
     "0": "held",
     "1": "held",
-    "2**31": "unreadable",
-    "2**63": "unreadable",
-    "10**30": "unreadable",
-    "an empty string": "unreadable",
-    '" a "': "unreadable",
-    "a string of 200 characters": "unreadable",
-    "a string outside ASCII": "unreadable",
+    "2**31": "call_id_range",
+    "2**63": "call_id_range",
+    "10**30": "call_id_range",
+    "an empty string": "call_id_range",
+    '" a "': "call_id_range",
+    "a string of 200 characters": "call_id_range",
+    "a string outside ASCII": "call_id_range",
     '"r-1"': "held",
 }
 
@@ -106,7 +108,8 @@ KINDS = {
 
 def test_the_cause_stands_after_jsonrpc_version_and_before_cap_and_has_its_sentence():
     assert CAUSES[CAUSES.index("jsonrpc_version") + 1] == "call_id"
-    assert CAUSES[CAUSES.index("call_id") + 1] == "cap"
+    assert CAUSES[CAUSES.index("call_id") + 1] == "call_id_range"
+    assert CAUSES[CAUSES.index("call_id_range") + 1] == "cap"
     assert REFUSALS["call_id"] == SENTENCE
     assert tuple(REFUSALS) == CAUSES
 
@@ -114,7 +117,8 @@ def test_the_cause_stands_after_jsonrpc_version_and_before_cap_and_has_its_sente
 def test_the_recorder_knows_the_cause_and_the_report_says_what_it_means():
     causes = record.GUARD_CAUSES
     assert causes[causes.index("jsonrpc_version") + 1] == "call_id"
-    assert causes[causes.index("call_id") + 1] == "cap"
+    assert causes[causes.index("call_id") + 1] == "call_id_range"
+    assert causes[causes.index("call_id_range") + 1] == "cap"
     assert report.GUARD_CAUSE_MEANINGS["call_id"] == MEANING
 
 
@@ -197,9 +201,12 @@ def test_a_guarded_call_with_an_id_that_is_a_str_or_an_int_needs_one_that_pairin
         assert decision.guard == "held"
         assert tokens.made == 1
     else:
-        assert_dropped(decision, "unreadable")
+        assert decision.guard == "refused"
+        assert decision.cause == "call_id_range"
+        assert decision.message == refusal(PASSED_IDS[value], "call_id_range")
         assert decision.tool == "delete_ticket"
         assert tokens.made == 0
+        assert made.dropped == 0
 
 
 # Only a `tools/call`
