@@ -83,8 +83,8 @@ def calls_of(directory: Path) -> list[tuple]:
 # Refusals first
 
 
-def test_the_version_is_six():
-    assert SCHEMA_VERSION == 6
+def test_the_version_is_seven():
+    assert SCHEMA_VERSION == 7
     assert TABLE_NAMES == (
         "sessions",
         "calls",
@@ -144,7 +144,7 @@ def test_reindex_replaces_an_index_of_version_two(tmp_path):
     reindex(tmp_path)
     connection = open_index(tmp_path / "index.db")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone() == (6,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (7,)
         assert connection.execute("SELECT count(*) FROM guard_other").fetchone() == (2,)
     finally:
         connection.close()
@@ -275,7 +275,7 @@ def test_the_session_row_says_the_guard_was_on(tmp_path):
     reindex(tmp_path)
     (row,) = table(tmp_path / "index.db", "sessions")
     assert row["guard"] == 1
-    assert list(row)[-4:] == ["guard", "tool_lists", "guard_unwritten", "guard_unsaid"]
+    assert list(row)[-7:-3] == ["guard", "tool_lists", "guard_unwritten", "guard_unsaid"]
     assert row["tool_calls"] == 4
     assert row["responses"] == len(session.of_kind("response")) == 6
 
@@ -379,7 +379,7 @@ def test_the_columns(tmp_path):
             name: [row[1] for row in connection.execute(f"PRAGMA table_info({name})")]
             for name in ("calls", "guard_other", "guarded_tools")
         }
-        last = [row[1] for row in connection.execute("PRAGMA table_info(sessions)")][-4:]
+        last = [row[1] for row in connection.execute("PRAGMA table_info(sessions)")][-7:-3]
     finally:
         connection.close()
     assert last == ["guard", "tool_lists", "guard_unwritten", "guard_unsaid"]

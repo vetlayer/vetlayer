@@ -61,6 +61,9 @@ def test_the_session_row(tmp_path):
         "tool_lists": 2,
         "guard_unwritten": 0,
         "guard_unsaid": 0,
+        "guard_passed_on": None,
+        "held_outside_calls": 0,
+        "confirmed_outside_calls": 0,
     }
 
 
@@ -292,6 +295,9 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "tool_lists",
             "guard_unwritten",
             "guard_unsaid",
+            "guard_passed_on",
+            "held_outside_calls",
+            "confirmed_outside_calls",
         ],
         "calls": [
             "session",

@@ -207,7 +207,10 @@ when the session starts.
   nothing, is not queued. The server's chunks are queued as they are read, as without a guard,
   so the server's own tool list is what is recorded.
   The recorder is also given the names of the guarded tools when it is made, and writes them
-  before anything of the session.
+  before anything of the session. When the worker closes it, it is given the guard's
+  `forwarded_calls`, the `tools/call` lines the guard passed on, as `guard_passed_on`, which
+  ends the closing event; the count is read without `deciding`, and a guard that cannot give it
+  gives nothing.
 - The queue keeps one order over both sides and has a room for each, so neither side can use up
   the other's. At most `QUEUE_CHUNKS` chunks of the server wait. The client's lines are bounded
   by weight: an item weighs the bytes of the line and of the proxy's answer to it and
@@ -991,9 +994,13 @@ class _Relay:
             if self.abandon.is_set() or recorder is None:
                 return
         try:
-            recorder.close(self.reason)
+            recorder.close(self.reason, **self._closing())
         except Exception:
             self.failures += 1
+
+    def _closing(self) -> dict[str, int]:
+        """What the closing event is given beside the reason: nothing here."""
+        return {}
 
     def _finish_recording(self) -> None:
         """Let the worker drain and close the recorder; abandon it after `Timings.recorder`."""
@@ -1242,6 +1249,15 @@ class _GuardedRelay(_Relay):
             self._stop_threads()
             self._finish_recording()
         return code
+
+    def _closing(self) -> dict[str, int]:
+        """The number of `tools/call` lines the guard passed on, for the closing event. It is
+        read without `deciding`, so a thread that still holds it cannot delay the close; a guard
+        that cannot give it gives nothing, and the event is written without it."""
+        try:
+            return {"guard_passed_on": self.guard.forwarded_calls}
+        except Exception:
+            return {}
 
     def counts(self) -> GuardCounts:
         with self.deciding:

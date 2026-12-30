@@ -62,6 +62,17 @@ Tables (a `NULL` is an unknown):
   in a tool list. `tool_lists` is the number of
   accepted `tools` events whose `tools` is a list, an empty one included; one that shrank to a
   size marker names no tool and is not counted.
+  `guard_passed_on` is the `session_end` event's `guard_passed_on`, the number of `tools/call` lines
+  the guard of its proxy passed on, when the session is one with `guard` 1 and the value is an
+  integer from 0 to MAX_GUARD_PASSED_ON (not a boolean); else NULL, as it is for a session with no
+  `session_end` and for one whose proxy did not write the count. `held_outside_calls` and
+  `confirmed_outside_calls` count the accepted `other` events of the client, in a session with
+  `guard` 1, that carry `held` or `confirmed`: calls the guard held or confirmed that the recorder
+  could not write as a request (the guard holds and confirms `tools/call` lines alone, so such a
+  word on a request of another method, a notification or an answer is not counted, nor is one on an
+  event of another side). They are no rows of `calls`, so their tool is not known. An event that
+  tells a lost message by its word is a row of `calls` (below) and is not counted here, unless it
+  cannot be one: then it is counted here as the others are, so that each word is counted once.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
@@ -85,7 +96,10 @@ Tables (a `NULL` is an unknown):
   `guarded`, `confirmed` as for any call, and NULL for all else: it has no response, class or
   hash, and its place among the calls is where the recorder wrote it, which is near where the
   message would have stood. It is no tool: it is in no row of `tools_seen`. A lost event without
-  a word, or of a session without the guard, is no row.
+  a word, or of a session without the guard, is no row. Nor is one whose `seq` cannot be read or
+  that comes after the session's bound of calls: its word is counted in `held_outside_calls`,
+  `confirmed_outside_calls` or `guard_other` instead. One whose `seq` is a row's already is a
+  copy of that line and a skipped line.
 - `guard_other`: beyond the design document, one row `(session, cause, n)` per session and
   cause: how many accepted events of the session that are no row of `calls`, whatever their
   kind, carry `guard` `refused`: an `other` event, a request that is not a `tools/call`, a
@@ -168,6 +182,7 @@ from vetlayer.record import (
     GUARD_WORDS,
     MAX_ERROR_CODE,
     MAX_ERROR_TEXT,
+    MAX_GUARD_PASSED_ON,
     MAX_KEPT_STRING,
     MAX_NAME,
     MAX_TOOLS,
@@ -190,7 +205,7 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 LOST_CALL = "<lost>"  # the `tool` of a lost message that the guard decided about; no tool has it
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
@@ -232,7 +247,8 @@ SCHEMA = (
     " end_reason TEXT, last_event TEXT, pairing_stopped_client TEXT,"
     " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
     " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL, guard_unwritten INTEGER NOT NULL,"
-    " guard_unsaid INTEGER NOT NULL)",
+    " guard_unsaid INTEGER NOT NULL, guard_passed_on INTEGER,"
+    " held_outside_calls INTEGER NOT NULL, confirmed_outside_calls INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
@@ -248,7 +264,7 @@ SCHEMA = (
     " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
     "CREATE TABLE built_from (files INTEGER NOT NULL, digest TEXT NOT NULL)",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (" + ", ".join(["?"] * 18) + ")"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (" + ", ".join(["?"] * 21) + ")"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
@@ -428,6 +444,14 @@ def _guard_cause(event: dict[str, Any]) -> str | None:
     return cause if isinstance(cause, str) and cause in GUARD_CAUSES else OTHER
 
 
+def _outside_call(event: dict[str, Any]) -> bool:
+    """Whether an event can be a `tools/call` line of the client that the recorder did not
+    write as a request: an `other` event of the client. The guard holds and confirms nothing
+    but `tools/call` lines, so a word on a request of another method, a notification or an
+    answer is not of a call."""
+    return event.get("kind") == "other" and event.get("from") == "client"
+
+
 def _write_flag(kind: object) -> int | None:
     return {"write": 1, "read": 0}.get(kind) if isinstance(kind, str) else None
 
@@ -526,6 +550,9 @@ class _Session:
     missed: int = 0
     stopped_notes: int = 0
     cut: bool = False
+    guard_passed_on: int | None = None
+    held_outside: int = 0
+    confirmed_outside: int = 0
     guard_other: dict[str, int] = field(default_factory=dict)
     guarded: dict[str, int] = field(default_factory=dict)
     late: bool = False
@@ -572,12 +599,29 @@ class _Session:
 
     def take(self, event: dict[str, Any]) -> bool:
         """Add one event of a known kind; False when it lacks what its kind needs. An accepted
-        event that is no row of `calls` and carries `refused` is counted in `guard_other`."""
+        event that is no row of `calls` and carries `refused` is counted in `guard_other`; one
+        that carries `held` or `confirmed` is counted outside the calls when it is an `other`
+        event of the client in a session recorded with the guard on.
+
+        So each `other` event of the client with a word of the guard, in such a session, is
+        counted once: a lost message told by its word (`reason` `lost`) is a row of `calls` with
+        the tool `LOST_CALL` (see `_lost`) and is not counted outside the rows; any other, such
+        as a call the recorder wrote as an `other` event because it could not read its line
+        plainly, is counted in `held_outside`, `confirmed_outside` or `guard_other`, and so is a
+        lost one that cannot be a row."""
         calls = len(self.calls)
         accepted = self._take(event)
-        if accepted and len(self.calls) == calls and _guard_word(event) == "refused":
+        if not accepted or len(self.calls) != calls:
+            return accepted
+        word = _guard_word(event)
+        if word == "refused":
             cause = _guard_cause(event) or OTHER
             self.guard_other[cause] = self.guard_other.get(cause, 0) + 1
+        elif word is not None and self.guard and _outside_call(event):
+            if word == "held":
+                self.held_outside += 1
+            else:
+                self.confirmed_outside += 1
         return accepted
 
     def _take(self, event: dict[str, Any]) -> bool:
@@ -610,6 +654,10 @@ class _Session:
                 self.stopped_client, self.stopped_server = _stopped(event["pairing_stopped"])
             reason = event.get("reason")
             self.end_reason = reason if isinstance(reason, str) and reason in END_REASONS else None
+            if self.guard:
+                self.guard_passed_on = _count(
+                    event.get("guard_passed_on"), high=MAX_GUARD_PASSED_ON
+                )
             self.guard_unwritten = _unreadable_is_one(event, "guard_unwritten")
             if "guard_unsaid" in event:
                 self.unsaid = _unreadable_is_one(event, "guard_unsaid")
@@ -628,7 +676,10 @@ class _Session:
 
     def _lost(self, event: dict[str, Any], moment: str | None) -> bool:
         """An `other` event. One that tells a lost message of the client with a word of the
-        guard, in a session with the guard on, is a call of its own: see `LOST_CALL`."""
+        guard, in a session with the guard on, is a call of its own: see `LOST_CALL`. One whose
+        `seq` cannot be read, or that comes after the session's bound of calls, is no row and is
+        accepted, so that `take` counts its word as it counts the words outside the rows; one
+        whose `seq` is a row's already is a copy of that line and is skipped."""
         word = _guard_word(event)
         if (
             word is None
@@ -638,8 +689,10 @@ class _Session:
         ):
             return True
         seq = _count(event.get("seq"))
-        if seq is None or seq in self._seqs or len(self.calls) >= MAX_CALLS_PER_SESSION:
-            return False
+        if seq is not None and seq in self._seqs:
+            return False  # a copy of a line that is a row already
+        if seq is None or len(self.calls) >= MAX_CALLS_PER_SESSION:
+            return True  # no row: `take` counts the word as one outside the rows
         self._seqs.add(seq)
         call = _Call(seq, LOST_CALL, moment, None, None)
         call.guard = word
@@ -1029,6 +1082,9 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.tool_lists,
             session.guard_unwritten,
             session.guard_unsaid,
+            session.guard_passed_on,
+            session.held_outside,
+            session.confirmed_outside,
         ),
     )
     connection.executemany(

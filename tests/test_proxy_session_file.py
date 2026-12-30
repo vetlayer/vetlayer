@@ -26,6 +26,8 @@ from vetlayer.record import Allowlist, Recorder, load_salt
 
 GATED = Path(__file__).resolve().parent / "fixtures" / "proxy" / "gated.py"
 FAST = Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=2.0)
+# The worker's bound is reached only on a failure, so a slow worker still finishes its queue.
+UNHURRIED = Timings(grace=0.3, kill_after=0.3, drain=0.5, recorder=60.0)
 PLANTED = "zq-planted-value-31"
 BANNER = "ZQBANNERWORD"
 INVALID = "ZQINVALIDWORD"
@@ -513,7 +515,7 @@ def test_the_upstream_closing_its_stdin_is_noted_once_in_order(tmp_path, monkeyp
         argv_for("closes"),
         [first, after_close],
         tmp_path / "d",
-        FAST,
+        UNHURRIED,
         gate_after=b"notifications/before",
         on_write_failed=gate.touch,  # the note is queued before the client's write fails
     )
