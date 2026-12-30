@@ -114,6 +114,11 @@ VetLayer report
 
   Held calls never confirmed: 0 of 1
 
+  The recording has no tool and no arguments for one or more of the held and confirmed calls, so
+  these cannot be matched by tool and arguments. In a session over stdio whose recording has every
+  held and confirmed call, each confirmed call used up one held call, and that makes the number
+  never confirmed exact there.
+
   No held call is without a later confirmed call.
 
   In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went

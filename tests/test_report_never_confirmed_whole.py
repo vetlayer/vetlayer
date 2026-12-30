@@ -180,7 +180,8 @@ def test_the_difference_is_not_used_when_a_held_call_may_be_off_the_record(
     assert never <= 1 <= never + not_known  # in truth one held call was never confirmed
     assert (never, not_known) == (0, held)
     assert LIMITED not in never_of(tmp_path)
-    assert flat(SENTENCES["guard_never_at_most"]) not in text_of(tmp_path)
+    for key in ("guard_never_at_most", "guard_never_exact"):
+        assert flat(SENTENCES[key]) not in text_of(tmp_path)
     assert is_whole(tmp_path) == [0]
 
 
@@ -304,6 +305,7 @@ def test_four_held_and_three_confirmed_is_at_most_one_and_the_report_says_why(tm
     assert "Held calls never confirmed: at least 0 and at most 1 of 4" in text
     unknown, limit = (flat(SENTENCES[k]) for k in ("guard_never_unknown", "guard_never_at_most"))
     assert f"{unknown} {limit}" in text
+    assert flat(SENTENCES["guard_never_exact"]) not in text
 
 
 def test_a_session_where_every_held_call_was_confirmed_reads_as_an_exact_count(tmp_path):
@@ -318,11 +320,13 @@ def test_a_session_where_every_held_call_was_confirmed_reads_as_an_exact_count(t
         "never_confirmed": 0,
         "without_hash": 0,
         "tools": [],
+        LIMITED: True,
     }
     text = text_of(tmp_path)
-    assert "Held calls never confirmed: 0 of 2" in text
-    assert flat(SENTENCES["guard_never_none"]) in text
-    assert "at least" not in text[text.index("Held calls never confirmed") :]
+    exact, none = (flat(SENTENCES[key]) for key in ("guard_never_exact", "guard_never_none"))
+    assert f"Held calls never confirmed: 0 of 2 {exact} {none}" in text
+    said = text[text.index("Held calls never confirmed") :]
+    assert "at least" not in said and "at most" not in said[: said.index(none)]
     for key in ("guard_never_unknown", "guard_never_at_most"):
         assert flat(SENTENCES[key]) not in text
 
@@ -336,10 +340,77 @@ def test_an_exact_count_above_zero_has_its_table_without_at_least(tmp_path):
     never = never_of(tmp_path)
     assert (never["held"], never["never_confirmed"]) == (6, 5)
     assert never["tools"] == [{"tool": "delete_ticket", "held": 6, "never_confirmed": 5}]
-    assert not {"confirmation_not_known", "never_confirmed_at_most", LIMITED} & set(never)
+    assert not {"confirmation_not_known", "never_confirmed_at_most"} & set(never)
+    assert never[LIMITED] is True
+    exact = flat(SENTENCES["guard_never_exact"])
+    assert (
+        f"Held calls never confirmed: 5 of 6 {exact} Tool Never confirmed Held delete_ticket 5 6"
+        in text_of(tmp_path)
+    )
+
+
+def test_a_closed_range_says_why_when_only_the_held_call_has_no_tool_on_record(tmp_path):
+    """The confirmed call is a row, so the sentence cannot say that a confirmed call has none."""
+    made = Made(tmp_path, 1)
+    made.hold("delete_ticket", ONE, "id")
+    made.confirm(0, "plain")
+    made.close()
+    assert make_report(tmp_path).data["guard"]["outside_requests"] == {"held": 1, "confirmed": 0}
+    assert stated(tmp_path) == (1, 0, 0)
+    assert never_of(tmp_path)[LIMITED] is True
+    assert flat(SENTENCES["guard_never_exact"]) in text_of(tmp_path)
+
+
+def test_a_closed_session_beside_one_that_lost_messages_speaks_of_whole_sessions_alone(tmp_path):
+    """The other session has a held call that a lost message may have confirmed, and the report
+    says so. The sentence on the closed range says exact of the whole sessions, not of the number
+    over both."""
+    made = Made(tmp_path, 1)
+    made.hold("delete_ticket", ONE, "plain")
+    made.confirm(0, "id")
+    made.close()
+    other = guarded(tmp_path, 2)
+    ask(other, "delete_ticket", TWO, "held")
+    other.recorder.lost("client")
+    other.close()
+    never = never_of(tmp_path)
+    assert (never["held"], never["never_confirmed"]) == (2, 1)
+    assert never[LIMITED] is True and never["unsaid_may_confirm"] is True
+    exact = flat(SENTENCES["guard_never_exact"])
+    assert "In a session over stdio" in exact and exact.endswith("exact there.")
     text = text_of(tmp_path)
-    assert "Held calls never confirmed: 5 of 6" in text
-    assert "Tool Never confirmed Held delete_ticket 5 6" in text
+    assert f"Held calls never confirmed: 1 of 2 {exact}" in text
+    assert flat(SENTENCES["guard_maybe_unsaid"]) in text
+
+
+def test_a_closed_session_beside_one_with_a_range_leaves_the_sentence_of_a_range(tmp_path):
+    made = Made(tmp_path, 1)
+    made.hold("delete_ticket", ONE, "plain")
+    made.confirm(0, "id")
+    made.close()
+    other = over_http(tmp_path, 2)
+    rest(other)
+    other.close()
+    assert stated(tmp_path) == (2, 0, 1)
+    assert never_of(tmp_path)[LIMITED] is True
+    text = text_of(tmp_path)
+    assert flat(SENTENCES["guard_never_at_most"]) in text
+    assert flat(SENTENCES["guard_never_exact"]) not in text
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_count_that_the_rows_make_exact_has_no_word_of_the_difference(tmp_path, confirmed):
+    made = Made(tmp_path, 1)
+    made.hold("delete_ticket", ONE, "plain")
+    made.hold("delete_ticket", TWO, "plain")
+    if confirmed:
+        made.confirm(0, "plain")
+    made.close()
+    assert is_whole(tmp_path) == [1]
+    assert LIMITED not in never_of(tmp_path)
+    text = text_of(tmp_path)
+    for key in ("guard_never_exact", "guard_never_at_most"):
+        assert flat(SENTENCES[key]) not in text
 
 
 @pytest.mark.parametrize("times", [2, 5])

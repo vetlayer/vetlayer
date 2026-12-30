@@ -90,16 +90,19 @@ either kind held in a session with a confirmed call. A call of either kind held 
 confirmed call was never confirmed. In a session over stdio with every held and confirmed call on
 record (`sessions.guard_whole`), each confirmed call used up one held call, so its range ends at its
 held calls less its confirmed ones when that is lower, and where nothing is left between the two
-ends the count is exact. A held call counted as never confirmed may have been confirmed by a call
-that is not on record, and the report says so, a sentence for each reason, when a session in scope
-says its counts are not complete (a word it could not write), lost calls with no word of the guard,
-or has no closing line (a call after its last line), and only when such a session has a held call of
-its own counted as never confirmed. When a session ends, the stdio proxy writes its guard's own
-count of the calls it passed on, the calls it neither held nor refused (`sessions.guard_passed_on`).
-Per session in scope that has it, the report compares it with the calls it counts as passed on
-there, the rows passed on and the confirmed calls outside them, and states how many more the guard
-counted and how many more the recording shows; for a session without the count it states no
-difference and only counts the session.
+ends the count is exact. Whenever that brought the upper end down, the report says why, in one
+sentence beside a range that is left and in a paragraph of its own for a count that became exact;
+that paragraph speaks of such sessions alone, for a session of another kind in scope can have a
+caveat of its own. A held call counted as never confirmed may have been confirmed by a call that is
+not on record, and the report says so, a sentence for each reason, when a session in scope says its
+counts are not complete (a word it could not write), lost calls with no word of the guard, or has no
+closing line (a call after its last line), and only when such a session has a held call of its own
+counted as never confirmed. When a session ends, the stdio proxy writes its guard's own count of the
+calls it passed on, the calls it neither held nor refused (`sessions.guard_passed_on`). Per session
+in scope that has it, the report compares it with the calls it counts as passed on there, the rows
+passed on and the confirmed calls outside them, and states how many more the guard counted and how
+many more the recording shows; for a session without the count it states no difference and only
+counts the session.
 """
 
 import heapq
@@ -1057,15 +1060,16 @@ def guard(source: Source) -> dict[str, Any]:
     call of either kind held in a session with any confirmed call, is in
     `never_confirmed.confirmation_not_known` (only when there are any) and not among the calls never
     confirmed, less those that were settled for certain (see `_settled`): it is how far the range
-    goes above its lower end, and `never_confirmed.at_most_held_minus_confirmed` is there when that
-    made a range smaller and left one; a call of either kind held in a session with no confirmed
-    call is never confirmed, and `never_confirmed.never_confirmed_tool_not_known` counts those (only
-    when there are any). When calls are counted as never confirmed,
-    `never_confirmed.lost_may_confirm` is there when a session in scope says that its counts of
-    guarded calls are not complete, `unsaid_may_confirm` when one lost calls with no word of the
-    guard (`unsaid_sessions`), and `open_may_confirm` when one has no closing line
-    (`open_sessions`): each is a session where a confirmation may be nowhere on record, and each
-    flag is there only when such a session has a held call of its own counted as never confirmed.
+    goes above its lower end, and `never_confirmed.at_most_held_minus_confirmed` is there whenever
+    that brought the upper end down, also when it closed the range; a call of either kind held in a
+    session with no confirmed call is never confirmed, and
+    `never_confirmed.never_confirmed_tool_not_known` counts those (only when there are any). When
+    calls are counted as never confirmed, `never_confirmed.lost_may_confirm` is there when a session
+    in scope says that its counts of guarded calls are not complete, `unsaid_may_confirm` when one
+    lost calls with no word of the guard (`unsaid_sessions`), and `open_may_confirm` when one has no
+    closing line (`open_sessions`): each is a session where a confirmation may be nowhere on record,
+    and each flag is there only when such a session has a held call of its own counted as never
+    confirmed.
     `guard_count` compares the guard's own count of calls passed on with the recording's (see
     `_guard_count`), only when they differ or a session has no count."""
     if source._guard is None:
@@ -1131,8 +1135,8 @@ def guard(source: Source) -> dict[str, Any]:
             never_["never_confirmed_at_most"] = min(
                 MAX_COUNT, never_["never_confirmed"] + not_known
             )
-            if settled:
-                never_["at_most_held_minus_confirmed"] = True
+        if settled:
+            source._guard["never_confirmed"]["at_most_held_minus_confirmed"] = True
         if never_outside:
             source._guard["never_confirmed"]["never_confirmed_tool_not_known"] = min(
                 MAX_COUNT, never_outside
@@ -1771,6 +1775,12 @@ SENTENCES = {
         "In a session over stdio whose recording has every held and confirmed call, each confirmed "
         "call used up one held call, so the number never confirmed is at most held minus confirmed."
     ),
+    "guard_never_exact": (
+        "The recording has no tool and no arguments for one or more of the held and confirmed "
+        "calls, so these cannot be matched by tool and arguments. In a session over stdio whose "
+        "recording has every held and confirmed call, each confirmed call used up one held call, "
+        "and that makes the number never confirmed exact there."
+    ),
     "guard_writes_on": (
         "In sessions recorded with the guard on: calls to a tool VetLayer classes as a write "
         "from its tool list entry that the guard neither held, confirmed nor refused. Most "
@@ -2198,6 +2208,8 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
             if never.get("at_most_held_minus_confirmed"):
                 said.append(SENTENCES["guard_never_at_most"])
             body += ["", *_paragraph(" ".join(said))]
+        elif never.get("at_most_held_minus_confirmed"):
+            body += ["", *_paragraph(SENTENCES["guard_never_exact"])]
         for flag, key in (
             ("lost_may_confirm", "guard_maybe"),
             ("unsaid_may_confirm", "guard_maybe_unsaid"),

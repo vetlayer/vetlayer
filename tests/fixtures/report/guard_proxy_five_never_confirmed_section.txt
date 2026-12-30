@@ -25,6 +25,11 @@
 
   Held calls never confirmed: 5 of 6
 
+  The recording has no tool and no arguments for one or more of the held and confirmed calls, so
+  these cannot be matched by tool and arguments. In a session over stdio whose recording has every
+  held and confirmed call, each confirmed call used up one held call, and that makes the number
+  never confirmed exact there.
+
   Tool           Never confirmed  Held
   delete_ticket                5     6
 
