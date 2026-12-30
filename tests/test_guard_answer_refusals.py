@@ -5,8 +5,11 @@ reader read, its `id` is exactly an int or exactly a str, its `method` is exactl
 id can be written back within `MAX_ANSWERED_ID`. The id is written back as the client sent it.
 Everything else is dropped and counted, with the same cause.
 
-Each message below that is still dropped has an id that would be written back if the check that
-drops it were missing.
+Most messages below that are still dropped carry an id that would be written back if the check
+that drops them were missing. The others are the messages with no id; those with an infinite
+float or an int too long to write as their id, which `serialize` cannot write either; and three
+lines no strict reader read, from which no id is taken at all: invalid JSON, an id of 1e400 and
+an id with a lone surrogate.
 """
 
 import json
@@ -387,15 +390,22 @@ def test_a_refusal_with_such_an_id_is_answered_with_its_id(what, value):
 
 def test_the_bound_is_the_same_for_every_row():
     """A str whose JSON has exactly `MAX_ANSWERED_ID` characters is written back, one more is
-    not, for a row other than 12a as for row 12a."""
-    for message in (ping(x=1), {**call("get_tickets", {}), "x": 1}):
-        fits = "x" * (MAX_ANSWERED_ID - 2)
-        decision = make().decide({**message, "id": fits})
-        assert decision.kind == "answer" and json.loads(decision.line)["id"] == fits
-        digits = int("9" * MAX_ANSWERED_ID)
-        assert make().decide({**message, "id": digits}).kind == "answer"
-        assert make().decide({**message, "id": -int("9" * (MAX_ANSWERED_ID - 1))}).kind == "answer"
-        assert_dropped(make().decide({**message, "id": fits + "x"}), "extra_key")
+    not, for rows other than 12a as for row 12a."""
+    rows = {
+        "extra_key": (ping(x=1), {**call("get_tickets", {}), "x": 1}),
+        "call_id_range": (call("delete_ticket", ARGS),),
+    }
+    for cause, messages in rows.items():
+        for message in messages:
+            fits = "x" * (MAX_ANSWERED_ID - 2)
+            decision = make().decide({**message, "id": fits})
+            assert decision.kind == "answer" and json.loads(decision.line)["id"] == fits
+            assert decision.cause == cause
+            digits = int("9" * MAX_ANSWERED_ID)
+            assert make().decide({**message, "id": digits}).kind == "answer"
+            negative = -int("9" * (MAX_ANSWERED_ID - 1))
+            assert make().decide({**message, "id": negative}).kind == "answer"
+            assert_dropped(make().decide({**message, "id": fits + "x"}), cause)
 
 
 @pytest.mark.parametrize("key", LOOKALIKE_IDS)

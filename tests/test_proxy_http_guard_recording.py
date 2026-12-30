@@ -282,8 +282,8 @@ CAUSES = {
     "other_tool": (other_tool, {"tools": ("delete_ticket", "post_tickets")}, True),
     "other_arguments": (other_arguments, {}, True),
     "lookalike": (lookalike, {}, True),
-    # As with `call_id_range` below: the proxy answers with the id 2**31 written back, and the
-    # recorder pairs no answer with it.
+    # As with `call_id_range` below: the proxy answers with the id 2**31 written back, and no
+    # answer is recorded for such an id.
     "unreadable": (unreadable, {}, False),
     "not_a_message": (message, {}, False),
     "unsafe_key": (keys, {}, True),
