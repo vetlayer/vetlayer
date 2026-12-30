@@ -197,17 +197,20 @@ def test_a_word_on_a_call_that_is_a_row_is_not_counted_outside(tmp_path):
     assert row["guard"] == "held"
 
 
-# An index of the versions before: 5, without the two columns of a lost message's word, and 6,
-# without the three of the guard's count. Each is refused and rebuilt.
+# An index of the versions before: 5, without the two columns of a lost message's word, 6, without
+# the three of the guard's count, and 7, without the one that says a session is whole. Each is
+# refused and rebuilt.
 
 LOST_COLUMNS = ", guard_unwritten INTEGER NOT NULL, guard_unsaid INTEGER NOT NULL"
 COUNT_SCHEMA = (
     ", guard_passed_on INTEGER, held_outside_calls INTEGER NOT NULL,"
     " confirmed_outside_calls INTEGER NOT NULL"
 )
+WHOLE_COLUMN = ", guard_whole INTEGER NOT NULL"
 BEFORE = {
     5: tuple(statement.replace(LOST_COLUMNS, "") for statement in SCHEMA),
     6: tuple(statement.replace(COUNT_SCHEMA, "") for statement in SCHEMA),
+    7: tuple(statement.replace(WHOLE_COLUMN, "") for statement in SCHEMA),
 }
 
 
@@ -220,16 +223,17 @@ def version_before(path: Path, version: int) -> None:
     connection.close()
 
 
-def test_the_version_is_seven_and_the_indexes_before_it_differ_only_by_the_new_columns():
-    assert SCHEMA_VERSION == 7
+def test_the_version_is_eight_and_the_indexes_before_it_differ_only_by_the_new_columns():
+    assert SCHEMA_VERSION == 8
     for version, schema in BEFORE.items():
         assert schema[1:] == SCHEMA[1:], version
         assert schema[0] != SCHEMA[0], version
-    assert BEFORE[5][0].endswith("tool_lists INTEGER NOT NULL" + COUNT_SCHEMA + ")")
-    assert BEFORE[6][0].endswith("tool_lists INTEGER NOT NULL" + LOST_COLUMNS + ")")
+    assert BEFORE[5][0].endswith("tool_lists INTEGER NOT NULL" + COUNT_SCHEMA + WHOLE_COLUMN + ")")
+    assert BEFORE[6][0].endswith("tool_lists INTEGER NOT NULL" + LOST_COLUMNS + WHOLE_COLUMN + ")")
+    assert BEFORE[7][0].endswith("tool_lists INTEGER NOT NULL" + LOST_COLUMNS + COUNT_SCHEMA + ")")
 
 
-@pytest.mark.parametrize("version", [4, 5, 6])
+@pytest.mark.parametrize("version", [4, 5, 6, 7])
 def test_an_index_of_a_version_before_is_refused_with_the_sentence_that_names_reindex(
     tmp_path, version
 ):
@@ -252,7 +256,7 @@ def test_reindex_replaces_an_index_of_a_version_before(tmp_path, version):
     reindex(tmp_path)
     connection = open_index(tmp_path / "index.db")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone() == (7,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (8,)
         columns = ", ".join(["guard_unsaid", *COUNT_COLUMNS])
         found = connection.execute(f"SELECT {columns} FROM sessions").fetchall()
         assert found == [(1, 0, 1, 0)]
@@ -314,7 +318,7 @@ def test_held_and_confirmed_calls_outside_the_rows_are_counted_and_refused_ones_
     assert table(tmp_path / "index.db", "calls") == []
 
 
-def test_the_columns_stand_last_in_the_sessions_table(tmp_path):
+def test_the_columns_stand_together_in_the_sessions_table(tmp_path):
     reindex(tmp_path)
     connection = sqlite3.connect(tmp_path / "index.db")
     try:
@@ -324,7 +328,7 @@ def test_the_columns_stand_last_in_the_sessions_table(tmp_path):
         }
     finally:
         connection.close()
-    assert names[-6:] == ["tool_lists", "guard_unwritten", "guard_unsaid", *COUNT_COLUMNS]
+    assert names[-7:-1] == ["tool_lists", "guard_unwritten", "guard_unsaid", *COUNT_COLUMNS]
     assert kinds["guard_passed_on"] == ("INTEGER", 0)
     assert kinds["held_outside_calls"] == kinds["confirmed_outside_calls"] == ("INTEGER", 1)
 
