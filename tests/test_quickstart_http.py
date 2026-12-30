@@ -643,6 +643,7 @@ def test_a_guarded_name_that_the_server_does_not_list_is_told():
     with rig(tools=("delete_ticket", "no_such_tool")) as shop_behind:
         assert shop_behind.said == []
         shop_behind.send(rpc("tools/list"))
+        wait_until(lambda: shop_behind.said)  # the client has its list before the line is printed
         assert shop_behind.said == ["guarded_not_listed"]
 
 
