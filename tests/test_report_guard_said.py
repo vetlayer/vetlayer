@@ -71,8 +71,8 @@ def make(directory, reasons=(), close=True, number=1):
     return session
 
 
-def test_the_schema_is_six():
-    assert SCHEMA_VERSION == 6
+def test_the_schema_is_seven():
+    assert SCHEMA_VERSION == 7
 
 
 def test_a_clean_guarded_report_has_no_word_of_lost_calls(tmp_path):

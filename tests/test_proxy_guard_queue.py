@@ -55,8 +55,9 @@ class Told:
     def note(self, what) -> None:
         self.calls.append(("note", what))
 
-    def close(self, reason) -> None:
+    def close(self, reason, guard_passed_on=None) -> None:
         self.calls.append(("close", reason))
+        self.guard_passed_on = guard_passed_on
 
 
 @pytest.fixture

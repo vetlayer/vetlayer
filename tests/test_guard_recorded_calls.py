@@ -1,4 +1,5 @@
-"""Calls the guard lets through, and the events the recorder writes for them.
+"""Calls the guard lets through, the events the recorder writes for them, and what the report
+counts of them.
 
 The first two tests try the keys at the top of one line. The lines are every combination of the
 six keys of a message and of `x` and `_meta` at the top, with several values for `jsonrpc`, the
@@ -11,19 +12,23 @@ here as it is so that no other kind joins it: a call of a tool that is not guard
 that is an int or a str and that pairing does not accept (2**31, -1, ""). The guard forwards it,
 since a call of a tool that is not guarded needs an id that is a str or an int, not one that
 pairing accepts (row 11 of the guard's specification), and the recorder writes an `other` event
-for it. Three of the 5 forwarded calls are of this kind. A call with no id, or with an id that
-is neither a str nor an int, is refused (`call_id`) and reaches no recorder.
+for it. Three of the 5 forwarded calls are of this kind. The report counts such a forwarded
+call through the guard's own count of calls passed on, which the session ends with, and states
+it as a call passed on and not recorded as one. A call with no id, or with an id that is neither
+a str nor an int, is refused (`call_id`) and reaches no recorder.
 
 One line and a fresh recorder do not reach everything the recorder reads. The tests after them
-pin known gaps in a whole session with one recorder of a proxy with the guard on: calls that the
-guard holds and confirms, or forwards, and that the recorder writes as `other` events, so that
-the report counts them as neither passed on, held nor confirmed. Each pin asserts what is
-recorded today, which is no wanted behavior: the kind and the guard's word of each event of the
-client, the calls the report counts as passed on, and the whole of the report's guard section.
-So a pin fails when the recorder writes such a call as another kind, when the report counts it
-as a call passed on, held or confirmed, and when the report counts the guard's `held` or
-`confirmed` on these events in any number of its guard section, among the lines refused outside
-calls or as a number of its own.
+take, in a whole session with one recorder of a proxy with the guard on, each route by which the
+recorder writes a call the guard held, confirmed or forwarded as an `other` event: the event
+carries the guard's word and no tool. A call held and confirmed is counted by the report as
+passed on once, held once and confirmed once, whether both of its lines took the route or, for a
+route by its id, only the first or only the confirmation: a route by params is taken by both
+lines or by neither, for the guard refuses a confirmation whose params differ from the held
+call's. On every route the call is one with no recorded response, even where the server
+answered it: the recorder stops pairing the client's requests at the first line it writes as an
+`other` event, and the index pairs a response only with a request. A call forwarded is counted
+through the guard's count. The last tests run each route through the real stdio proxy: the
+server runs the call once, and the report agrees.
 """
 
 import itertools
@@ -31,13 +36,15 @@ import json
 from pathlib import Path
 
 import pytest
+from guard_proxy_support import Session as ProxySession
+from guard_proxy_support import config, line, stub_line
+from guard_proxy_support import ping as proxy_ping
 from recording import Session
 from test_guard import ARGS, Tokens, hold, make
-from test_proxy_guard_message_kinds import report_of
+from test_proxy_guard_message_kinds import calls_upstream, report_of
 
 from vetlayer.record import id_kind, parse_message
 
-GAP_KIND = "other"  # what the recorder writes for each call of a known gap below
 KEYS = ("jsonrpc", "id", "method", "params", "result", "error", "x", "_meta")
 UNGUARDED = {"name": "get_tickets", "arguments": {}}
 GUARDED = {"name": "delete_ticket", "arguments": ARGS}
@@ -125,55 +132,52 @@ def test_every_call_the_guard_lets_through_is_recorded_as_a_request(tmp_path: Pa
         assert kinds == ["other"], message
 
 
-# Known gaps in a whole session: what the guard lets through and the recorder writes as `other`
+# The routes by which the recorder writes a call the guard let through as an `other` event
 
-GAP_FIXED = (
-    "The recorder now writes this call as a request: the known gap {gap!r} is closed. Rewrite "
-    "this test as one of a call recorded as a request and counted in the report, and take the "
-    "gap out of this file's docstring."
+GAP_KIND = "other"
+ROUTE_CLOSED = (
+    "The recorder now writes this call as a request: the route {gap!r} is closed. Take it out of "
+    "GAPS, or keep it as a call recorded as a request, and say so in this file's docstring."
 )
-REPORT_CHANGED = (
-    "The report's count of calls passed on, or its guard section, changed for the known gap "
-    "{gap!r}. If the report now counts this call as passed on, held or confirmed, the gap is "
-    "closed: rewrite this test as one of a call recorded as a request and counted in the report, "
-    "and take the gap out of this file's docstring. Otherwise update NOTHING_COUNTED to what the "
-    "report now says of a session where no call is counted."
-)
-NOTHING_COUNTED = {
-    "passed on": 0,
-    "guard": {
-        "sessions": 1,
-        "held": 0,
-        "confirmed": 0,
-        "refused": 0,
-        "tools": [],
-        "refused_by_cause": [],
-        "refused_outside_calls": [],
-        "never_confirmed": {"held": 0, "never_confirmed": 0, "without_hash": 0, "tools": []},
-        "writes_not_guarded": {"guard_on": [], "guard_off": []},
-        "guarded_not_listed": {
-            "sessions": 0,
-            "sessions_without_tool_list": 1,
-            "tools": [],
-            "more_tools": 0,
-        },
-    },
-}
 LONG_KEYS = {f"k{number:03d}" + "x" * 246: number for number in range(300)}
+# Per route: the id of the ping that opens the session, the ids of the two lines of a call when
+# they take the route and when they do not, and the keys the route adds to params.
 GAPS = {
-    "an id of a str after an id of an int": {"ids": ("a", "b")},
-    "an id of an int after an id of a str": {"ping": "p"},
+    "an id of a str after an id of an int": {"routed": ("a", "b")},
+    "an id of an int after an id of a str": {"ping": "p", "plain": ("q", "r")},
     "a look-alike of _meta in params: _Meta": {"params": {"_Meta": {}}},
     "a look-alike of _meta in params: _META": {"params": {"_META": {}}},
     "a look-alike of _meta in params: _me ta": {"params": {"_me ta": {}}},
     "a look-alike of _meta in params: _me-ta": {"params": {"_me-ta": {}}},
     "keys of params of more than 65,536 characters": {"params": LONG_KEYS},
 }
+FORMS = {"both": (True, True), "first": (True, False), "confirmation": (False, True)}
+# A route by params is taken by both lines of a call or by neither: the guard refuses a
+# confirmation whose params differ from the held call's (`other_arguments`).
+BY_ID = [gap for gap in GAPS if "params" not in GAPS[gap]]
+ROUTED_CALLS = [(gap, form) for gap in GAPS for form in (FORMS if gap in BY_ID else ["both"])]
+# What the report says of a session whose one call the guard passed on is not recorded as one.
+NOT_RECORDED = {
+    "sessions_with_count": 1,
+    "sessions_without_count": 0,
+    "passed_on_by_guard": 1,
+    "passed_on_recorded": 0,
+    "not_recorded": 1,
+    "recorded_beyond": 0,
+}
 
 
 def tools_call(name: str, arguments: dict, request_id: object, params: dict) -> dict:
     inner = {"name": name, "arguments": arguments, **params}
     return {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": inner}
+
+
+def shaped(gap: str, place: int, routed: bool) -> tuple[object, dict]:
+    """The id and the keys added to params of the first (0) or second (1) line of a call."""
+    shape = GAPS[gap]
+    if routed:
+        return shape.get("routed", (2, 3))[place], shape.get("params", {})
+    return shape.get("plain", (2, 3))[place], {}
 
 
 def told(decision: object) -> dict:
@@ -188,58 +192,172 @@ def client_events(session: Session) -> list[tuple[str, str | None]]:
     ]
 
 
-def report_numbers(directory: Path) -> dict[str, object]:
-    """What the report says of the session: the calls passed on, and the whole of its guard
-    section, so that a number of the guard that changes, or a number the section gains, shows."""
-    data = report_of(directory)
-    return {"passed on": data["totals"]["tool_calls"], "guard": data["guard"]}
-
-
-def a_session(directory: Path, gap: str, guarded: bool) -> Session:
-    """A ping, with the id 1 unless the gap names another, then the call: held and confirmed
-    when its tool is guarded, forwarded when it is not. Each line is decided by the guard and
-    handed to one recorder, one of a proxy with the guard on."""
-    shape = GAPS[gap]
-    first_id, second_id = shape.get("ids", (2, 3))
-    params = shape.get("params", {})
+def a_session(directory: Path, gap: str, form: str | None) -> Session:
+    """A ping, then a call: with a `form`, a guarded call held and confirmed, whose lines take
+    the route as the form says; without one, an unguarded call that takes it. Each line is
+    decided by the guard and handed to one recorder, one of a proxy with the guard on, and the
+    session ends with the guard's count, as the stdio proxy writes it."""
     tokens = Tokens()
     made = make(tokens=tokens)
     session = Session(directory, token_param="confirm_token", guarded_tools=["delete_ticket"])
-    ping_id = shape.get("ping", 1)
+    ping_id = GAPS[gap].get("ping", 1)
     ping = {"jsonrpc": "2.0", "id": ping_id, "method": "ping"}
     assert made.decide(ping).kind == "forward"
     session.recorder.message("client", ping)
     session.recorder.message("server", {"jsonrpc": "2.0", "id": ping_id, "result": {}})
-    if guarded:
-        first = tools_call("delete_ticket", ARGS, first_id, params)
-        decision = made.decide(first)
-        assert decision.guard == "held"
-        session.recorder.message("client", first, **told(decision))
-        arguments = {**ARGS, "confirm_token": tokens.token(0)}
-        second = tools_call("delete_ticket", arguments, second_id, params)
-        decision = made.decide(second)
-        assert decision.guard == "confirmed"
-        session.recorder.message("client", second, **told(decision))
-    else:
-        unguarded = tools_call("get_tickets", {}, first_id, params)
+    if form is None:
+        request_id, params = shaped(gap, 0, True)
+        unguarded = tools_call("get_tickets", {}, request_id, params)
         decision = made.decide(unguarded)
         assert decision.kind == "forward"
         session.recorder.message("client", unguarded, **told(decision))
-    session.close()
+    else:
+        first_routed, second_routed = FORMS[form]
+        request_id, params = shaped(gap, 0, first_routed)
+        first = tools_call("delete_ticket", ARGS, request_id, params)
+        decision = made.decide(first)
+        assert decision.guard == "held"
+        session.recorder.message("client", first, **told(decision))
+        request_id, params = shaped(gap, 1, second_routed)
+        arguments = {**ARGS, "confirm_token": tokens.token(0)}
+        second = tools_call("delete_ticket", arguments, request_id, params)
+        decision = made.decide(second)
+        assert decision.guard == "confirmed"
+        session.recorder.message("client", second, **told(decision))
+    session.close(guard_passed_on=made.forwarded_calls)
     return session
 
 
-@pytest.mark.parametrize("gap", GAPS)
-def test_known_gap_a_held_and_confirmed_call_is_recorded_as_other_events(tmp_path, gap):
-    session = a_session(tmp_path, gap, guarded=True)
-    expected = [("request", None), (GAP_KIND, "held"), (GAP_KIND, "confirmed")]
-    assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
-    assert report_numbers(tmp_path) == NOTHING_COUNTED, REPORT_CHANGED.format(gap=gap)
+def counted(data: dict) -> dict:
+    """What the report counts of the guard's calls."""
+    found = data["guard"]
+    return {
+        "passed on": data["totals"]["tool_calls"],
+        "no response": data["totals"]["no_response"],
+        "held": found["held"],
+        "confirmed": found["confirmed"],
+        "refused": found["refused"],
+        "outside": found.get("outside_requests"),
+        "guard count": found.get("guard_count"),
+    }
+
+
+@pytest.mark.parametrize(("gap", "form"), ROUTED_CALLS)
+def test_a_call_held_and_confirmed_by_any_route_is_passed_on_held_and_confirmed_once(
+    tmp_path, gap, form
+):
+    session = a_session(tmp_path, gap, form)
+    kinds = [GAP_KIND if routed else "request" for routed in FORMS[form]]
+    expected = [("request", None), (kinds[0], "held"), (kinds[1], "confirmed")]
+    assert client_events(session) == expected, ROUTE_CLOSED.format(gap=gap)
+    first_routed, second_routed = FORMS[form]
+    assert counted(report_of(tmp_path)) == {
+        "passed on": 1,
+        "no response": 1,
+        "held": 1,
+        "confirmed": 1,
+        "refused": 0,
+        "outside": {"held": int(first_routed), "confirmed": int(second_routed)},
+        "guard count": None,
+    }
+
+
+@pytest.mark.parametrize("gap", [gap for gap in GAPS if gap not in BY_ID])
+@pytest.mark.parametrize("routed", [0, 1])
+def test_a_route_by_params_on_one_line_of_a_call_only_is_refused_by_the_guard(gap, routed):
+    tokens = Tokens()
+    made = make(tokens=tokens)
+    params = GAPS[gap]["params"]
+    first = tools_call("delete_ticket", ARGS, 2, params if routed == 0 else {})
+    assert made.decide(first).guard == "held"
+    arguments = {**ARGS, "confirm_token": tokens.token(0)}
+    decision = made.decide(tools_call("delete_ticket", arguments, 3, params if routed else {}))
+    assert (decision.guard, decision.cause) == ("refused", "other_arguments")
 
 
 @pytest.mark.parametrize("gap", GAPS)
-def test_known_gap_a_forwarded_unguarded_call_is_recorded_as_an_other_event(tmp_path, gap):
-    session = a_session(tmp_path, gap, guarded=False)
-    expected = [("request", None), (GAP_KIND, None)]
-    assert client_events(session) == expected, GAP_FIXED.format(gap=gap)
-    assert report_numbers(tmp_path) == NOTHING_COUNTED, REPORT_CHANGED.format(gap=gap)
+def test_an_unguarded_call_by_any_route_is_stated_as_passed_on_and_not_recorded(tmp_path, gap):
+    session = a_session(tmp_path, gap, None)
+    assert client_events(session) == [("request", None), (GAP_KIND, None)]
+    assert counted(report_of(tmp_path)) == {
+        "passed on": 0,
+        "no response": 0,
+        "held": 0,
+        "confirmed": 0,
+        "refused": 0,
+        "outside": None,
+        "guard count": NOT_RECORDED,
+    }
+
+
+@pytest.mark.parametrize("request_id", [2**31, -1, ""])
+def test_an_unguarded_call_whose_id_pairing_does_not_accept_is_stated_as_not_recorded(
+    tmp_path, request_id
+):
+    made = make()
+    session = Session(tmp_path, token_param="confirm_token", guarded_tools=["delete_ticket"])
+    message = tools_call("get_tickets", {}, request_id, {})
+    decision = made.decide(message)
+    assert decision.kind == "forward"
+    session.recorder.message("client", message, **told(decision))
+    session.close(guard_passed_on=made.forwarded_calls)
+    assert client_events(session) == [(GAP_KIND, None)]
+    assert counted(report_of(tmp_path))["guard count"] == NOT_RECORDED
+
+
+# Through the real stdio proxy
+
+
+def proxied(tmp_path: Path, gap: str, form: str | None) -> tuple[ProxySession, dict]:
+    """The session of `a_session` through the real stdio proxy; the proxy's session and what
+    the report says of it."""
+    ping_id = GAPS[gap].get("ping", 1)
+    with ProxySession(tmp_path, config()) as session:
+        session.passes(line(proxy_ping(ping_id)), stub_line(ping_id, "ping"))
+        if form is None:
+            request_id, params = shaped(gap, 0, True)
+            data = line(tools_call("get_tickets", {}, request_id, params))
+            session.passes(data, stub_line(request_id, "tools/call"))
+        else:
+            first_routed, second_routed = FORMS[form]
+            request_id, params = shaped(gap, 0, first_routed)
+            token = session.held(
+                line(tools_call("delete_ticket", ARGS, request_id, params)), (request_id)
+            )
+            request_id, params = shaped(gap, 1, second_routed)
+            arguments = {**ARGS, "confirm_token": token}
+            session.passes_rewritten(
+                line(tools_call("delete_ticket", arguments, request_id, params)),
+                line(tools_call("delete_ticket", ARGS, request_id, params)),
+                stub_line(request_id, "tools/call"),
+            )
+        session.finish()
+    return session, report_of(session.directory)
+
+
+@pytest.mark.parametrize(("gap", "form"), ROUTED_CALLS)
+def test_through_the_proxy_the_server_runs_the_call_once_and_the_report_agrees(tmp_path, gap, form):
+    session, data = proxied(tmp_path, gap, form)
+    ran = [
+        message
+        for message in calls_upstream(session)
+        if message["params"]["name"] == ("delete_ticket")
+    ]
+    assert len(ran) == 1 and "confirm_token" not in json.dumps(ran)
+    first_routed, second_routed = FORMS[form]
+    assert counted(data) == {
+        "passed on": 1,
+        "no response": 1,
+        "held": 1,
+        "confirmed": 1,
+        "refused": 0,
+        "outside": {"held": int(first_routed), "confirmed": int(second_routed)},
+        "guard count": None,
+    }
+
+
+@pytest.mark.parametrize("gap", GAPS)
+def test_through_the_proxy_an_unguarded_call_runs_once_and_is_stated_as_not_recorded(tmp_path, gap):
+    session, data = proxied(tmp_path, gap, None)
+    assert len(calls_upstream(session)) == 1
+    assert counted(data)["guard count"] == NOT_RECORDED

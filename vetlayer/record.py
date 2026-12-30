@@ -262,7 +262,12 @@ calls that were refused, and messages that could not be recorded), `lost` (per s
 times `lost` was called) and `pairing_stopped`. For each of `client` and `server`,
 `pairing_stopped` is `null` while pairing runs, or `{"seq": N, "cause": C}` once it stopped: N is
 the `seq` of the last line written before the gap, and C is one of the causes above. Only integers
-and these fixed strings are written there.
+and these fixed strings are written there. In a session recorded with the guard on, the proxy
+can also give the number of `tools/call` lines its guard passed on, an unguarded call forwarded
+or a confirmed call rewritten, and the event then ends with `guard_passed_on`, that integer. It
+is written only in such a session and only when it is exactly an int from 0 to
+MAX_GUARD_PASSED_ON; any other value given is not written and is counted in `dropped`. A
+recording made with the guard off never has it.
 
 A `note` event (`Recorder.note`) is written by the proxy for something it did itself; its
 `what` is one of the fixed strings in `NOTES`, so it carries nothing from either peer and has
@@ -498,6 +503,7 @@ _SHRINKABLE = ("args", "result", "tools", "params", "error")
 SAFE_INTEGER = 2**53 - 1
 MAX_ID = 2**31
 MAX_ERROR_CODE = 100_000
+MAX_GUARD_PASSED_ON = SAFE_INTEGER  # the largest count of calls a JSON number says exactly
 UNLISTED = "<unlisted>"
 KEY_MARKER = "<redacted:key>"
 TOO_LARGE = "<redacted:too-large>"
@@ -2140,12 +2146,31 @@ class Recorder:
         except Exception:
             self._dropped += 1
 
-    def close(self, reason: Literal["close", "timeout", "error"] = "close") -> None:
-        """Write the closing event and release the file. Never raises; later calls do nothing."""
+    def close(
+        self,
+        reason: Literal["close", "timeout", "error"] = "close",
+        guard_passed_on: int | None = None,
+    ) -> None:
+        """Write the closing event and release the file. Never raises; later calls do nothing.
+
+        `guard_passed_on` is the number of `tools/call` lines the proxy's guard passed on in the
+        session. It is written last, only in a session recorded with the guard on and only when
+        it is exactly an int from 0 to MAX_GUARD_PASSED_ON; any other value given is not written
+        and is counted once in `dropped`."""
         if self._closed:
             return
         self._closed = True
         try:
+            count: dict[str, object] = {}
+            if guard_passed_on is not None:
+                if (
+                    self._token_param is not None
+                    and type(guard_passed_on) is int
+                    and 0 <= guard_passed_on <= MAX_GUARD_PASSED_ON
+                ):
+                    count = {"guard_passed_on": guard_passed_on}
+                else:
+                    self._dropped += 1
             ending: dict[str, object] = {
                 "reason": reason if type(reason) is str and reason in _REASONS else "error",
                 "requests": self._requests,
@@ -2158,7 +2183,7 @@ class Recorder:
                 ending["guard_unsaid"] = self._unsaid
             if self._guard_unwritten:
                 ending["guard_unwritten"] = self._guard_unwritten
-            self._write("session_end", ending, final=True)
+            self._write("session_end", {**ending, **count}, final=True)
         except Exception:
             self._dropped += 1
         try:
