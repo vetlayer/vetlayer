@@ -1,13 +1,13 @@
 """With the guard on, a `tools/call` is passed on only with an id that is a str or an int.
 
-A `tools/call` without an id is a notification, and one with an id of null, a bool, a number
-with a fraction or an exponent, a list or an object is no request a peer agrees on: the recorder
-writes it as a `notification` or an `other` event, and the report counts it as no call passed
-on. The guard refuses every such call, guarded or not, cause `call_id`, after the checks of the
-message and before the checks of `params`, its name and its arguments (row 7 of the guard's
-specification and after). Such a call has no readable id, so it is dropped. Any str and any int
-pass this rule; a guarded call still needs an id that pairing accepts, and is refused without
-one, cause `call_id_range`, with its id written back (row 12a).
+A `tools/call` without an id is a notification, and one with an id of null, a bool, a number with a
+fraction or an exponent, a list or an object is no request a peer agrees on: the recorder writes it
+as a `notification` or an `other` event, and the report counts it as no call passed on. The guard
+refuses every such call, guarded or not, cause `call_id`, after the checks of the message and
+before the checks of `params`, its name and its arguments (row 7 of the guard's specification and
+after). Such a call has no id that is written back, so it is dropped. Any str and any int pass this
+rule; a guarded call still needs an id that pairing accepts, and is refused without one, cause
+`call_id_range`, with its id written back (row 12a).
 """
 
 import pytest

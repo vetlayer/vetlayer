@@ -3,8 +3,8 @@
 Such a call is refused, cause `call_id_range`: never held, never forwarded, no token made and
 nothing counted as forwarded. It is answered with the tool result of a refused `tools/call`, its
 id written back exactly as the client sent it, so the client does not wait for an answer that
-never comes. When that id cannot be written back within a bound (`MAX_ANSWERED_ID`), or at all,
-the call is dropped instead, as every refusal without a readable id is.
+never comes. When that id cannot be written back within the bound (`MAX_ANSWERED_ID`), or at
+all, the call is dropped instead, as every refusal is whose id cannot be written back.
 """
 
 import json
@@ -52,6 +52,8 @@ ANSWERED = {
     "U+0000": "a\u0000b",
     "U+007F": "a\u007fb",
     "an astral character": "\U0001f6b2",
+    # Changed by lower-casing, by NFC and by NFKC: it comes back as it was sent.
+    "a string that case and normalization change": "Caf\u00c9 e\u0301 \uff21",
 }
 # Ids that are such an int or str too, and that cannot be written back within the bound, or at
 # all: the call is dropped.
@@ -190,7 +192,7 @@ def test_a_session_at_its_cap_names_the_id_before_the_cap():
 
 
 # Later rows: the id is named before row 12c and before the rows of the token, so a call that
-# one of them refuses is still answered with its id.
+# one of them would refuse gets `call_id_range`, with its id.
 
 LATER = {
     "a tool marked as having the token parameter": ARGS,
@@ -320,9 +322,9 @@ def test_an_unguarded_call_with_such_an_id_is_still_forwarded():
     assert made.forwarded_calls == 1
 
 
-# Earlier rows that still drop such a call. A refusal before row 12a is answered only with a
-# readable id, so a guarded-looking call with an id out of range that an earlier row refuses is
-# dropped: each line below, with the id 1, gets that cause as an answer.
+# Earlier rows. A refusal before row 12a is answered with such an id written back as row 12a's
+# is, so a guarded-looking call with an id out of range that an earlier row refuses gets that
+# row's cause as an answer, as it does with the id 1. A batch is never answered.
 
 EARLIER = {
     "row 3, a batch": (
@@ -379,13 +381,20 @@ def earlier_line(template: str, request_id: str) -> bytes:
 
 
 @pytest.mark.parametrize("what", EARLIER)
-def test_an_earlier_row_drops_a_call_with_an_id_out_of_range(what):
+def test_an_earlier_row_answers_a_call_with_an_id_out_of_range(what):
     template, cause = EARLIER[what]
     made = make()
-    assert_dropped(made.decide_line(earlier_line(template, "2147483648"), 1 << 20), cause)
-    assert made.dropped == 1 and made.forwarded_calls == 0
+    decision = made.decide_line(earlier_line(template, "2147483648"), 1 << 20)
     readable = make().decide_line(earlier_line(template, "1"), 1 << 20)
+    assert made.forwarded_calls == 0
     if what.startswith("row 3"):
-        assert_dropped(readable, cause)  # a batch is never answered
+        assert_dropped(decision, cause)  # a batch is never answered
+        assert_dropped(readable, cause)
+        assert made.dropped == 1
     else:
+        assert (decision.kind, decision.cause) == ("answer", cause)
         assert (readable.kind, readable.cause) == ("answer", cause)
+        assert json.loads(decision.line)["id"] == 2147483648
+        assert decision.message == {**readable.message, "id": 2147483648}
+        assert decision.tool == readable.tool
+        assert made.dropped == 0
