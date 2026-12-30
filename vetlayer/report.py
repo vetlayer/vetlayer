@@ -482,6 +482,7 @@ class Source:
         self._pairing: dict[str, Any] | None = None
         self._guard: dict[str, Any] | None = None
         self._guard_counts: dict[str, GuardCount] | None = None
+        self._orphan_calls: int | None = None
 
     @property
     def skipped(self) -> int:
@@ -500,6 +501,19 @@ class Source:
     def calls(self) -> Iterator[Call]:
         """Every usable call of the window, ordered by session and `seq`."""
         return self.rows("calls", _CALLS, _call)
+
+    def orphan_calls(self) -> int:
+        """The calls whose session has no row in `sessions`, in scope or not, for their session
+        cannot say (read once)."""
+        if self._orphan_calls is None:
+            (self._orphan_calls,) = self.connection.execute(_ORPHANS).fetchone()
+        return self._orphan_calls
+
+    def calls_left_out(self) -> int:
+        """The rows of `calls` the report could not use: those of the window with a value of the
+        wrong type, and those of no session. Each can be a call the guard held."""
+        self.result()  # the pass over the calls counts the first kind
+        return self._bad["calls"] + self.orphan_calls()
 
     def guard_counts(self) -> dict[str, GuardCount]:
         """Per session of the window recorded with the guard on, its `GuardCount` (read once)."""
@@ -1095,11 +1109,12 @@ def guard(source: Source) -> dict[str, Any]:
         # it was never confirmed. So with a lost held call (see `_scan`).
         never_outside, open_outside = scan.lost_never, 0
         settled = 0  # of the calls that are not known, how many were settled for certain
+        all_read = not source.calls_left_out()
         for session, count in source.guard_counts().items():
             rows_ = scan.held_rows.get(session, HeldRows(0, 0, 0, 0))
             if count.confirmed or rows_.confirmed:
                 open_outside += count.held
-                settled += _settled(rows_, count)
+                settled += _settled(rows_, count, all_read)
             else:
                 never_outside += count.held
                 if count.held:
@@ -1190,15 +1205,17 @@ def guard(source: Source) -> dict[str, Any]:
     return source._guard
 
 
-def _settled(rows: HeldRows, count: GuardCount) -> int:
+def _settled(rows: HeldRows, count: GuardCount, all_read: bool) -> int:
     """Of the held calls of a session with a confirmed call whose confirmation is not known, how
     many were settled for certain, though not which: as many as the range of the session is above
     its held calls less its confirmed ones (see `_never_confirmed`).
 
     0 when a held or confirmed call may be off the record, for a held call that is missing makes
-    the difference too small; and when the difference is below the calls that were never confirmed
-    whatever happened, which no recorder writes."""
-    if not count.whole:
+    the difference too small; 0 for every session when a row of `calls` was left out (`all_read` is
+    False, see `Source.calls_left_out`), for `guard_whole` speaks of the recording and not of the
+    rows this report could use; and 0 when the difference is below the calls that were never
+    confirmed whatever happened, which no recorder writes."""
+    if not count.whole or not all_read:
         return 0
     difference = rows.held + count.held - rows.confirmed - count.confirmed
     if difference < rows.never:
@@ -1348,11 +1365,12 @@ def build_data(source: Source, folder: Path | str) -> dict[str, Any]:
             source.since, Path(folder), source.client, head.get("sessions_without_client_name", 0)
         )
     scan = source.result()
-    (orphans,) = source.connection.execute(_ORPHANS).fetchone()
     (orphan_listings,) = source.connection.execute(_ORPHAN_LISTINGS).fetchone()
     (orphan_refusals,) = source.connection.execute(_ORPHAN_GUARD_OTHER).fetchone()
     (orphan_names,) = source.connection.execute(_ORPHAN_GUARDED_TOOLS).fetchone()
-    source._bad["orphans"] = orphans + orphan_listings + orphan_refusals + orphan_names
+    source._bad["orphans"] = (
+        source.orphan_calls() + orphan_listings + orphan_refusals + orphan_names
+    )
     return {
         "schema": SCHEMA_NUMBER,
         "since": source.since,

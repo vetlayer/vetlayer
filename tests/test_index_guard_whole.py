@@ -228,8 +228,12 @@ def test_a_word_that_the_index_counts_nowhere_is_not_whole(tmp_path, word, chang
 
 @pytest.mark.parametrize("form", ["request", "other"])
 @pytest.mark.parametrize("word", ["Held", "paused", "", 1, True, ["held"]])
-def test_a_word_of_the_guard_that_is_not_known_is_not_whole(tmp_path, form, word):
-    calls(guarded(tmp_path)).close(guard_passed_on=3)
+@pytest.mark.parametrize("count", [{}, {"guard_passed_on": 9}])
+def test_a_word_of_the_guard_that_is_not_known_is_not_whole(tmp_path, form, word, count):
+    """A request with such a word is a row the guard decided nothing about, one more call passed
+    on; the count of the guard is absent or high enough to leave that no matter."""
+    calls(guarded(tmp_path)).close(**count)
+    assert whole(tmp_path) == 1
     edited(tmp_path, lambda events: events[place(events, form, "held")].update(guard=word))
     assert whole(tmp_path) == 0
 
@@ -242,14 +246,21 @@ def test_a_held_or_confirmed_row_without_a_hash_is_not_whole(tmp_path, word):
     assert whole(tmp_path) == 0
 
 
-@pytest.mark.parametrize("form", ["request", "other"])
+@pytest.mark.parametrize(
+    ("form", "word"), [("request", "confirmed"), ("request", None), ("other", "confirmed")]
+)
 def test_a_session_that_shows_more_calls_passed_on_than_the_guard_counted_is_not_whole(
-    tmp_path, form
+    tmp_path, form, word
 ):
-    calls(guarded(tmp_path)).close(guard_passed_on=3)
+    """Every call passed on counts, one the guard decided nothing about too: here there is one
+    beside the three confirmed calls, and the guard counted the four."""
+    session = guarded(tmp_path)
+    session.recorder.message("client", call(8, "list_tickets", {}))
+    calls(session).close(guard_passed_on=4)
+    assert whole(tmp_path) == 1
 
     def edit(events):
-        at = place(events, form, "confirmed")
+        at = next(n for n, e in enumerate(events) if e["kind"] == form and e.get("guard") == word)
         events.insert(at + 1, {**events[at], "id": 99})
         numbered(events)
 

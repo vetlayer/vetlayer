@@ -21,10 +21,17 @@ from report_sessions import day
 from test_index_guard_whole import edited, place
 from test_report_guard import ask, guarded
 from test_report_guard_count import flat, loose, of, outside
-from test_report_never_confirmed_bound import Made, never_confirmed, over_http, stated
+from test_report_never_confirmed_bound import (
+    Made,
+    never_confirmed,
+    over_http,
+    stated,
+    without_the_difference,
+)
 
 from vetlayer import index
-from vetlayer.report import SENTENCES, make_report, render_text
+from vetlayer.index import open_index
+from vetlayer.report import SENTENCES, Source, guard, make_report, render_text
 
 ONE, TWO = {"ticket_id": 1}, {"ticket_id": 2}
 LIMITED = "at_most_held_minus_confirmed"
@@ -267,6 +274,63 @@ def test_only_an_integer_1_in_the_index_says_that_a_session_is_whole(tmp_path, v
     never = data["guard"]["never_confirmed"]
     assert (never["held"], never["never_confirmed"], skipped) == (1, 0, 0)
     assert never.get("confirmation_not_known", 0) == not_known
+
+
+def two_held_one_confirmed_in_a_lost_message(directory: Path) -> Path:
+    """The index of a whole session: in truth one of the two held calls was never confirmed."""
+    made = Made(directory, 1)
+    made.hold("delete_ticket", ONE, "plain")
+    made.hold("delete_ticket", TWO, "plain")
+    made.confirm(0, "lost")
+    made.close()
+    assert is_whole(directory) == [1]
+    assert stated(directory) == (2, 1, 0)
+    return directory / "index.db"
+
+
+@pytest.mark.parametrize(
+    "edit", ["ok = 5", "is_write = 'x'", "guard = 'Held'", "session = 's_gone'"]
+)
+def test_no_difference_is_used_when_a_row_of_a_call_is_left_out(tmp_path, edit):
+    """The index was changed by hand, and the row of a held call cannot be used, or is of no
+    session. The session still says that it is whole, and the difference would be 0 of 1."""
+    path = two_held_one_confirmed_in_a_lost_message(tmp_path)
+    connection = sqlite3.connect(path)
+    first = "(SELECT MIN(seq) FROM calls WHERE guard = 'held')"
+    assert connection.execute(f"UPDATE calls SET {edit} WHERE seq = {first}").rowcount == 1
+    connection.commit()
+    connection.close()
+    data, skipped = of(path)
+    never = data["guard"]["never_confirmed"]
+    assert skipped == 1
+    assert (never["held"], never["never_confirmed"]) == (1, 0)
+    assert never["never_confirmed_at_most"] == 1 and LIMITED not in never
+    assert never == without_the_difference(tmp_path)
+    text = flat(render_text(data))
+    assert "Held calls never confirmed: at least 0 and at most 1 of 1" in text
+    for key in ("guard_never_at_most", "guard_never_exact"):
+        assert flat(SENTENCES[key]) not in text
+
+
+def test_a_row_of_a_call_left_out_outside_the_window_changes_nothing_in_it(tmp_path):
+    path = two_held_one_confirmed_in_a_lost_message(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "INSERT INTO sessions SELECT 'old', started, ended, client, client_version, protocol,"
+        " tool_calls, errors, end_reason, '2020-01-01T00:00:00.000Z', pairing_stopped_client,"
+        " pairing_stopped_server, responses, unpaired, guard, tool_lists, guard_unwritten,"
+        " guard_unsaid, guard_passed_on, 0, 0, guard_whole FROM sessions"
+    )
+    connection.execute("INSERT INTO calls (session, seq, tool, ok) VALUES ('old', 1, 't', 5)")
+    connection.commit()
+    connection.close()
+    connection = open_index(path)
+    try:
+        found = guard(Source(connection, "2021-01-01T00:00:00.000Z"))["never_confirmed"]
+        assert (found["held"], found["never_confirmed"], found[LIMITED]) == (2, 1, True)
+        assert LIMITED not in guard(Source(connection))["never_confirmed"]
+    finally:
+        connection.close()
 
 
 # Whole sessions
