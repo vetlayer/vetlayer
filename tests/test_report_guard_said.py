@@ -92,6 +92,48 @@ def test_a_session_without_a_closing_line_says_so_alone(tmp_path):
     assert said(tmp_path) == {**dict.fromkeys(KEYS, False), "guard_open": True}
 
 
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_confirmed_call_without_a_response_may_not_have_been_sent(tmp_path, answered):
+    session = make(tmp_path, close=False)
+    ask(session, "delete_ticket", {"ticket_id": 9}, "confirmed")
+    if not answered:
+        params = {"name": "delete_ticket", "arguments": {"ticket_id": 9}}
+        message = {"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": params}
+        session.recorder.message("client", message, guard="confirmed")
+    session.close()
+    data = data_of(tmp_path)
+    assert data["guard"].get("confirmed_no_response") == (None if answered else 1)
+    text = " ".join(render_text(data).split())
+    assert (SENTENCES["guard_no_response"] in text) == (not answered)
+    assert said(tmp_path) == dict.fromkeys(KEYS, False)
+
+
+def test_the_sentence_is_true_of_a_response_that_cannot_be_matched(tmp_path):
+    """The server answered the call, and the recording does not know which request that was for."""
+    session = make(tmp_path, ["unsaid"], close=False)
+    ask(session, "delete_ticket", {"ticket_id": 9}, "confirmed")
+    session.close()
+    last = session.events()[-2]
+    assert (last["kind"], last["from"], last["unpaired"]) == ("response", "server", "gap")
+    data = data_of(tmp_path)
+    assert data["guard"]["confirmed_no_response"] == 1
+    assert (
+        "A confirmed call may not have been sent when the recording has no response that can be "
+        "matched to it: the recording cannot tell."
+    ) in " ".join(render_text(data).split())
+
+
+def test_a_call_without_a_word_and_without_a_response_brings_no_sentence(tmp_path):
+    session = make(tmp_path, close=False)
+    params = {"name": "list_tickets", "arguments": {}}
+    message = {"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": params}
+    session.recorder.message("client", message)
+    session.close()
+    data = data_of(tmp_path)
+    assert data["totals"]["no_response"] == 1
+    assert "confirmed_no_response" not in data["guard"]
+
+
 def test_all_four_together(tmp_path):
     make(tmp_path, list(REASONS), number=1)
     make(tmp_path, [], close=False, number=2)

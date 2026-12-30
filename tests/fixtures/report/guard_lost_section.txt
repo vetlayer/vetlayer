@@ -23,6 +23,9 @@
 
   Sessions whose counts of guarded calls are not complete: 1
 
+  A confirmed call may not have been sent when the recording has no response that can be matched
+  to it: the recording cannot tell.
+
   Tool           Held  Confirmed  Refused
   <lost>            3          3        1
   delete_ticket     4          1        0

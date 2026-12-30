@@ -350,6 +350,7 @@ def test_the_api_has_no_parameter_for_headers_tokens_or_commands():
         "cause",
         "lose_word",
         "exchange",
+        "whole",
     }
     assert set(inspect.signature(Recorder.lost).parameters) == {
         "self",

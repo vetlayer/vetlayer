@@ -48,6 +48,9 @@ SENTENCES = {
     "max_total_mb_stdio": PREFIX
     + "config.toml: [record] max_total_mb works over HTTP only, not yet with --stdio; nothing "
     "was started.",
+    "require_recording_stdio": PREFIX
+    + "config.toml: [guard] require_recording works over HTTP only, not yet with --stdio; nothing "
+    "was started.",
 }
 
 
@@ -333,7 +336,7 @@ def test_a_symlink_to_a_regular_file_is_read(tmp_path):
 def test_the_config_is_frozen_and_has_no_switch_for_redaction():
     with pytest.raises(AttributeError):
         DEFAULTS.max_file_bytes = 1  # type: ignore[misc]
-    fields = {"allowlist", "max_file_bytes", "max_total_bytes", "guard"}
+    fields = {"allowlist", "max_file_bytes", "max_total_bytes", "guard", "require_recording"}
     assert set(Config.__dataclass_fields__) == fields
 
 

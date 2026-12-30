@@ -279,17 +279,17 @@ many requests, of all callers, were not recorded meanwhile.
 The guard. When the proxy runs with its guard on, it tells the recorder what the guard decided
 about a client's line: `Recorder.message(..., guard=, cause=)`. The event that the message produces
 then carries `guard`, one of `GUARD_WORDS` (`held`, `confirmed`, `refused`), and, when it is
-`refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes, and `declined` and
-`unknown_caller`, which only the HTTP proxy writes). The two fields stand last in the event,
-`guard` before `cause`, on whatever event the message produces: the `request` event of a call or of
-another request; the `notification` or `response` event of a notification or an answer the guard
-refused for a key that changes objects (`unsafe_key`), and the `notification` event of a
+`refused`, `cause`, one of `GUARD_CAUSES` (the guard's own fixed causes, and `declined`,
+`unknown_caller` and `not_recorded`, which only the HTTP proxy writes). The two fields stand last in
+the event, `guard` before `cause`, on whatever event the message produces: the `request` event of a
+call or of another request; the `notification` or `response` event of a notification or an answer
+the guard refused for a key that changes objects (`unsafe_key`), and the `notification` event of a
 `tools/call` without an id, which it refuses for that (`call_id`); or the `other` event of a line
 that is not plain, which is the event of every single line the guard refused for its form
-(`not_a_message`), for its `jsonrpc` (`jsonrpc_version`) or for the id of a `tools/call` that has
-an `id` (`call_id`), none of them plain, of every call of a guarded tool it refused for an id that
-is a str or an int pairing does not accept (`call_id_range`), which is not plain either, and of
-every single line it refused for a key at its top that does not belong to its kind of message
+(`not_a_message`), for its `jsonrpc` (`jsonrpc_version`) or for the id of a `tools/call` that has an
+`id` (`call_id`), none of them plain, of every call of a guarded tool it refused for an id that is a
+str or an int pairing does not accept (`call_id_range`), which is not plain either, and of every
+single line it refused for a key at its top that does not belong to its kind of message
 (`extra_key`), but for one: an answer whose extra key is `params` is plain when the rest of it is,
 since the recorder reads the six keys and not the kinds, and its event is then a `response` event
 that carries the cause. The guard decides a line as a whole, and a batch is one line with several
@@ -297,12 +297,12 @@ events. In a batch that holds `tools/call` requests, the event of each of them c
 fields and no other event of the batch does, so no `request` event of a call in a refused batch
 reads as one that was let through; in a batch without one (a `tools/call` without an id is a
 notification), the first event of the batch carries them and no other, whatever its kind: a batch
-refused for its form, for its `jsonrpc`, for a key that changes objects or for an extra key can
-have a `request`, a `notification`, a `response` or an `other` event first. A line is therefore in
-the file with the guard's word once for each call it holds, or once. Both are fixed words chosen by
-the proxy, so they carry nothing from either peer and have no door. The HTTP proxy tells the
-recorder the same things, so that a report does not care which proxy made the file; it writes
-`declined` and `unknown_caller` too, for sentences of its own that the guard does not have. They
+refused for its form, for its `jsonrpc`, for a key that changes objects or for an extra key can have
+a `request`, a `notification`, a `response` or an `other` event first. A line is therefore in the
+file with the guard's word once for each call it holds, or once. Both are fixed words chosen by the
+proxy, so they carry nothing from either peer and have no door. The HTTP proxy tells the recorder
+the same things, so that a report does not care which proxy made the file; it writes `declined`,
+`unknown_caller` and `not_recorded` too, for sentences of its own that the guard does not have. They
 are written only for a message of the client; a word or a cause outside the sets, a cause beside a
 word that is not `refused`, and either of them on a message that is not the client's are not
 written, the event is written without them, and the message is counted once in `dropped`.
@@ -456,10 +456,11 @@ MAX_UNANSWERED = 10_000  # written ids of requests of an exchange that are not u
 _STARTED_AGAIN = "recording_started_again"  # the only note with fields of its own
 NOTES = frozenset({"upstream_stdin_closed", "recording_stopped", _STARTED_AGAIN})
 GUARD_WORDS = ("held", "confirmed", "refused")
-# The causes of `vetlayer.guard.CAUSES`, which imports this module, and then the two that only the
-# HTTP layer writes for its own sentences: `declined`, a person was asked and did not agree, and
-# `unknown_caller`, the layer could not tell who was asking or the server did not accept them. A
-# test holds all but those two equal to the guard's, in order.
+# The causes of `vetlayer.guard.CAUSES`, which imports this module, and then the three that only the
+# HTTP layer writes for its own sentences: `declined`, a person was asked and did not agree,
+# `unknown_caller`, the layer could not tell who was asking or the server did not accept them, and
+# `not_recorded`, the config wants a guarded call to be in a recording first, and it was not. A
+# test holds all but those three equal to the guard's, in order.
 GUARD_CAUSES = (
     "expired",
     "used",
@@ -479,6 +480,7 @@ GUARD_CAUSES = (
     "internal",
     "declined",
     "unknown_caller",
+    "not_recorded",
 )
 MAX_ID_TEXT = 128
 _MESSAGE_KEYS = frozenset({"jsonrpc", "id", "method", "params", "result", "error"})
@@ -1535,7 +1537,8 @@ class Recorder:
     `no_room` says that it refused one, after which no other is written. The words are not asked
     of `room`: they go into a reserve of at most `LOST_RESERVE` bytes of each file (a quarter of
     a small one), so a spent budget can be passed by that much for each file that is open, and
-    by no more.
+    by no more. `flush` puts what was written on the disk, for a caller that must know that it is
+    there; nothing else does.
     `written` is the size of the file. An unusable directory of any kind never raises; the
     recorder then only counts dropped events. After a failed write the next line starts on a new
     line, so a torn line stands alone (a blank line is possible). There is no parameter for
@@ -1602,6 +1605,9 @@ class Recorder:
         self._guard_calls = False  # the fields go on the events of `tools/call` requests only
         self._lose_words = True  # a message with a word that is not written is told as lost
         self._word_missing = False  # a word was not written, and the caller said it would tell it
+        self._whole = False  # the message is written as a whole request or not at all
+        self._removed = False  # somebody removed, moved or cut the file, as `flush` found
+        self._request_written = False  # the last message is in the file so, with its word
         self._wrote = False  # the event of the last `_write` is in the file (not as a marker)
         self._guard_unwritten = 0  # words of lost messages that could not be written
         self._unsaid = 0  # messages of the client that are in no file and have no word there
@@ -1754,6 +1760,8 @@ class Recorder:
             elif kind == "request" and fields.get("method") == "tools/call":
                 fields = {**fields, **self._guard_fields}
         written = self._put(kind, fields, final=final)
+        if written and self._sender == "client" and kind == "request" and "guard" in fields:
+            self._request_written = True
         if written or self._wrote or final or self._sender != "client":
             return written
         # A message of the client is in no file.
@@ -1783,8 +1791,13 @@ class Recorder:
     ) -> bool:
         """`_write` after the guard's fields are in. A `reserved` event is a lost event of a
         guarded message: it is not asked of the room, not stopped by a full file, and it may use
-        the reserve of the file."""
+        the reserve of the file. With `whole` (see `message`), no other event than a request is
+        written, and none with a field shrunk."""
         self._wrote = False
+        whole_only = self._whole and not reserved
+        if whole_only and kind != "request":
+            self._dropped += 1
+            return False
         spared = final or reserved or kind == "note"  # from the question whether there is room
         stopped = self._failed if reserved else self._failed or self._truncated
         if not final and (stopped or (self._no_room and not spared)):
@@ -1794,6 +1807,9 @@ class Recorder:
             data = self._line(kind, fields)
             whole = len(data) <= MAX_LINE_BYTES
             if len(data) > MAX_LINE_BYTES:
+                if whole_only:
+                    self._dropped += 1
+                    return False
                 shrunk = {k: TOO_LARGE if k in _SHRINKABLE else v for k, v in fields.items()}
                 data = self._line(kind, shrunk)
                 if len(data) > MAX_LINE_BYTES:
@@ -1831,6 +1847,7 @@ class Recorder:
         cause: str | None = None,
         exchange: int | None = None,
         lose_word: bool = True,
+        whole: bool = False,
     ) -> None:
         """Record one parsed JSON-RPC message, or each item of a batch. Never raises.
 
@@ -1838,12 +1855,17 @@ class Recorder:
         nothing else of it (see `lost`), unless `lose_word` is False: the caller says it will
         tell the message again and owes the word then.
 
+        With `whole`, a message of the client is written only as the event of a plain request with
+        nothing missing in it. One that is not plain or does not fit in a line is then one that
+        cannot be written. It is for a single message; `request_written` says what became of it.
+
         `message` may be `AMBIGUOUS` (see `parse_message`). `guard` and `cause` say what the
         proxy's guard decided about a client's line, and the sender `"proxy"` is for a response
         the proxy wrote to the client itself; see "The guard" in the module docstring.
         `exchange` is the number of the HTTP request that the message came in or was answered
         on; see "Exchanges" there. A recording has a number for every message or for none.
         """
+        self._request_written = False
         try:
             if self._closed:
                 self._dropped += 1
@@ -1858,6 +1880,7 @@ class Recorder:
             self._sender = sender
             self._lose_words = lose_word is not False
             self._word_missing = False
+            self._whole = whole is True and sender == "client"
             self._guard_fields = self._guard_door(sender, guard, cause)
             self._enter(exchange, keep=side == "client")
             if sender == _PROXY:
@@ -1868,6 +1891,8 @@ class Recorder:
                 self._write("other", {"from": side})
                 return
             batch = type(message) is list and bool(message)
+            if batch:
+                self._whole = False
             items = message if batch else [message]
             if batch and side == "client":
                 # First, so that nothing else of the batch has a say in what is plain, and it is
@@ -1893,6 +1918,8 @@ class Recorder:
                 self._stop_pairing(side, "batch")
                 self._dropped += len(items) - MAX_BATCH
                 self._unsaid += (len(items) - MAX_BATCH) * (side == "client")
+            if batch:
+                self._request_written = False  # it says nothing of one of many
         except Exception:
             self._dropped += 1
             if self._sender == "client":
@@ -1905,6 +1932,7 @@ class Recorder:
         finally:
             self._guard_fields = {}
             self._guard_calls = False
+            self._whole = False
             self._sender = None
             self._asking = None
 
@@ -2020,6 +2048,45 @@ class Recorder:
     def word_missing(self) -> bool:
         """Whether the last `message` with `lose_word` False had a word that was not written."""
         return self._word_missing
+
+    @property
+    def request_written(self) -> bool:
+        """Whether the last `message` is in the file as the event of a request, whole and with the
+        word of the guard. False after a batch, and after one that had no word. What was written is
+        not on the disk before `flush`."""
+        return self._request_written
+
+    @property
+    def removed(self) -> bool:
+        """Whether `flush` found that somebody removed, moved, emptied or cut the file. Only
+        `flush` looks."""
+        return self._removed
+
+    def flush(self) -> bool:
+        """Have the disk take what was written (`os.fsync`); whether that is done. When it cannot
+        be, `failed` holds as after a write that failed. Never raises. A file that somebody removed
+        or moved, or whose folder was, is no recording any more: no report looks where it is. That
+        is no success either, but no fault of the disk, so `removed` holds then and not `failed`.
+        The same when another file, or a link, has its name, and when the file is shorter than what
+        was written, for somebody emptied it or cut it short; a folder that is reached through a
+        link is fine. On macOS the drive can still have the bytes in a cache of its own, and the
+        entry of a new file in its folder is not flushed."""
+        try:
+            if self._closed or self._failed:
+                return False
+            descriptor = self._file.fileno()
+            os.fsync(descriptor)
+            try:
+                there = os.lstat(self.path)  # as the report opens it, which follows no link
+            except FileNotFoundError:
+                there = None
+            opened = os.fstat(descriptor)
+            whole = opened.st_size >= self._written  # nobody emptied it or cut it short
+            self._removed = there is None or not os.path.samestat(opened, there) or not whole
+            return not self._removed
+        except Exception:
+            self._failed = True
+            return False
 
     @property
     def guard_unwritten(self) -> int:

@@ -10,6 +10,9 @@
   Calls confirmed: 1
   Calls refused: 0
 
+  A confirmed call may not have been sent when the recording has no response that can be matched
+  to it: the recording cannot tell.
+
   Tool           Held  Confirmed  Refused
   delete_ticket     1          1        0
 

@@ -62,6 +62,9 @@ EXPECTED = {
     "guarded_not_listed": PREFIX + "at least one name in the guard's list is not in the server's "
     "tool list, so the tool you meant may not be guarded; check the names in config.toml.",
     "recording_on": PREFIX + "recording has started again.",
+    "not_recorded": PREFIX + "a call of a guarded tool was refused, because it could not be "
+    "recorded first, or too many calls were waiting for that, and [guard] in config.toml has "
+    "require_recording. This is said at most once an hour.",
     "refused": PREFIX + "{0} requests that the server refused with a 401 or 403 were not recorded.",
     "refused_one": PREFIX + "1 request that the server refused with a 401 or 403 was not recorded.",
     "not_loopback": PREFIX
@@ -111,6 +114,16 @@ def assert_refused(result, sentence: str, bound: list, directory=None) -> None:
 
 def test_the_table_of_sentences_is_the_one_in_these_tests():
     assert dict(http.DIAGNOSTICS) == EXPECTED
+    # Each sentence that says that requests go on is another one when guarded calls do not.
+    assert set(http.STRICT) == {"disk_low", "budget_spent", "write_failed"}
+    for key, sentence in EXPECTED.items():
+        assert ("still relayed" in sentence) == (key in http.STRICT)
+    for key, sentence in http.STRICT.items():
+        assert sentence == EXPECTED[key].replace(
+            "still relayed.",
+            "still relayed, but calls of guarded tools are refused until they can be recorded "
+            "again.",
+        )
     for key in ("recording_off", "salt_unusable"):
         assert EXPECTED[key] == stdio.DIAGNOSTICS[key]
 
