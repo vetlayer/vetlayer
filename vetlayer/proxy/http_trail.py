@@ -65,14 +65,17 @@ as `lost` when the 2xx comes. A caller whose access was withdrawn (accepted befo
 by it. A confirmed call that was lost, for it did not fit, is told as `lost` with its word, and the
 report counts it as one of the confirmed calls, with no tool. The body of a 401 or 403 stays out,
 and the call does not count in the sentence about refused requests. The end of the run closes them.
-At most 100 are open: when another is needed, the one idle longest is closed if that is at least 60
-seconds; otherwise the new one is not recorded, and a sentence says so, at most once an hour. It is
-the same when a file cannot be opened because too many are open; the other recordings go on. A file
-that is full is closed, and the next message opens another. A single message of a client that
-filled a file is told again, once, as the first of the next, so that its answer pairs there; if it
-does not fit in an empty file either, it is lost. An answer of the server that does not fit stays
-lost, and so does a batch, because a part of it can be in the file already. The answer of the layer
-itself that fills a file is lost, as one of the server is.
+At most 1,000 are open. There are fewer, but 100 at least, where the process may open so few files
+that requests would lack them, and where `max_total_mb` is under 8. Each keeps in memory what the
+tool list says of each tool, 1 to 6 KB for a tool, by its parameters, and the ids it has seen that
+are text, about 130 bytes each and 100,000 at most. When another is needed, the one idle longest is
+closed if that is at least 60 seconds; otherwise the new one is not recorded, and a sentence says
+so, at most once an hour. It is the same when a file cannot be opened because too many are open; the
+other recordings go on. A file that is full is closed, and the next message opens another. A single
+message of a client that filled a file is told again, once, as the first of the next, so that its
+answer pairs there; if it does not fit in an empty file either, it is lost. An answer of the server
+that does not fit stays lost, and so does a batch, because a part of it can be in the file already.
+The answer of the layer itself that fills a file is lost, as one of the server is.
 
 **Room.** Recordings grow with use, and VetLayer deletes none of them. Whoever runs it needs a plan
 for how long to keep them, and removes old ones themselves. A recording that has ended, one whose
@@ -131,7 +134,8 @@ stricter than without the option:
   kept until the server accepts it. Any other request that the server accepts gives it a place.
 - The request must be in the file whole. One that is told as `lost`, or that would be shortened to
   fit its line, is refused each time it is sent.
-- While 100 recordings are open and in use, the guarded calls of one more client are refused.
+- While 1,000 recordings are open and in use, or as many as the process may have, the guarded
+  calls of one more client are refused.
 
 What is told of such a call, in the file or later, is `refused` with `not_recorded`, never `held` or
 `confirmed`. The limit of that is a call that is in the file already when it is refused: the flush
@@ -194,11 +198,13 @@ that say how a body is read.
   confirmed call that was kept stands where its answer began. An event has
   the time its request came or its answer was sent, but never one before that of the event above.
 
-**The relay does not wait for it**, but for a guarded call with `require_recording`. It hands
-over a copy after a part was sent. One thread owns
-every recorder. That thread shares the interpreter with the relay, so while it reads a message of
-many MiB other parts can be late by a fraction of a second. At the end it gets 3 seconds; what is
-not written by then is missing, and the files it did not close have no `session_end`.
+**The relay does not wait for it**, but for a guarded call with `require_recording`. It hands over a
+copy after a part was sent. One thread owns every recorder. That thread shares the interpreter with
+the relay, so while it reads a message of many MiB other parts can be late by a fraction of a
+second. At the end it gets 3 seconds; what is not written by then is missing, and the files it did
+not close have no `session_end`. With many recordings open and a slow disk those can be most of
+them; what is owed for a guarded call is told first. A guarded call that has to be recorded can be
+refused when the worker is busy with all of them for so long.
 """
 
 import asyncio
@@ -256,6 +262,7 @@ OVERSIZE: Final = object()
 NO_KEEP: Final = Allowlist.empty()
 LEFT_SESSIONS = 4096  # the sessions whose callers are remembered, whatever the queue holds
 TICK = 0.5  # how often the worker looks for idle recordings, in seconds
+PASS = 0.1  # how long it closes idle ones at one look, in seconds
 OVERHEAD = 256  # what a job weighs beside its bytes
 ENDING = 1024  # bytes that are left under the budget for each open file, for its last two lines
 _ASKED = {True: {"lose_word": False}, False: {}}  # see `Trail._tell`
@@ -277,7 +284,7 @@ Moment = tuple[datetime, float]  # of the clock on the wall and of the one for d
 class TrailLimits:
     """Bounds of the recording: counts, seconds and bytes."""
 
-    recordings: int = 100  # open at once
+    recordings: int = 1000  # open at once; `recordings_at_once` in http.py can give fewer
     callers: int = 16  # of a session, that are remembered
     idle: float = 30 * 60.0  # without a request, before the recording of a caller ends
     spare: float = 60.0  # idle, before a recording is closed to make room
@@ -1104,7 +1111,9 @@ class Trail:
     def _finish(self) -> None:
         """The run ends: tell what is due and close every recording, the last one last. What is
         still owed for a key whose recording is not open (words and marks) is told in one recording
-        for all of them, with the shared key, which is then closed. If that one cannot be opened,
+        for all of them, with the shared key, which is then closed. That comes before the others
+        are closed, for the time can end among them when they are many and the disk is slow; only
+        one is closed before, so that a file can be opened. If that one cannot be opened,
         the last recording that is open says that its counts are not complete, and stays open until
         then: with the time out (`_abandoned`) it has no closing line, and that says it. While
         recording is stopped no file is opened: the note `recording_stopped` in the recordings that
@@ -1115,16 +1124,15 @@ class Trail:
             self._tell_drops()
         except Exception:
             self.failures += 1
-        groups = list(self._groups.values())
-        last = groups.pop() if groups else None
-        for group in groups:
-            self._close(group)
         keyed = {key: n for key, n in self._incomplete.items() if key is not None}
         if self._untold_words or keyed or self._loose:
             try:
-                group = last if last is not None and last.key == SHARED else None
+                group = self._groups.get(SHARED)
                 if group is None and not self._abandoned and self._stop is None:
-                    group = self._open(SHARED, ending=True)
+                    if len(self._groups) > 1:
+                        self._close(next(iter(self._groups.values())))
+                    if not self._abandoned:  # the time can end in that closing
+                        group = self._open(SHARED, ending=True)
                 if group is not None:
                     for key in list(self._untold_words):
                         for word, cause in self._untold_words.pop(key):
@@ -1134,12 +1142,12 @@ class Trail:
                         self._incomplete, self._loose = {}, 0
                         self._call(group, "guard_incomplete", count)
                     self._close(group)
-                elif last is not None:
-                    self._call(last, "guard_incomplete")
+                elif self._groups:
+                    self._call(list(self._groups.values())[-1], "guard_incomplete")
             except Exception:
                 self.failures += 1
-        if last is not None:
-            self._close(last)
+        for group in list(self._groups.values()):
+            self._close(group)
         if self._stop is not None and not self._abandoned:
             self._say_a_stop_alone(self._stop)
 
@@ -1655,11 +1663,15 @@ class Trail:
             self._say(key)
 
     def _close_idle(self) -> None:
-        now = self._monotonic()
+        """Close the idle recordings, for `PASS` seconds: many can be idle at once, and a guarded
+        call can wait for the worker. The rest are closed at the next looks."""
+        now, began = self._monotonic(), time.monotonic()
         for group in list(self._groups.values()):
             idle = now - group.used >= self.limits.idle and group.key not in self.flying
             if idle and not group.lasts:
                 self._close(group)
+                if time.monotonic() - began >= PASS:
+                    break
 
     def _lose(self, group: _Group, side: str) -> None:
         """Tell a recording that something is missing of an exchange it does not know."""

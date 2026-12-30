@@ -689,10 +689,68 @@ def test_a_limit_that_cannot_be_read_is_not_known(monkeypatch):
 
 
 def test_the_files_for_every_place():
-    """Two connections for each request, a file for each recording, and a few of the process."""
+    """Two connections for each request, a few of the process, and as many recordings as there are
+    at least."""
     assert http.files_needed(http.Limits()) == 2 * 2500 + 100 + 100
     assert http.files_needed(http.Limits(posts=1, others=2)) == 6 + 200
-    assert http.files_needed(http.Limits()) <= http.OPEN_FILES
+
+
+@pytest.mark.parametrize(
+    ("files", "found"),
+    [
+        (0, 100),
+        (300, 100),
+        (5200, 100),
+        (5201, 101),
+        (5350, 250),
+        (6099, 999),
+        (6100, 1000),
+        (http.OPEN_FILES, 1000),
+        (None, 1000),
+    ],
+)
+def test_recordings_take_no_file_from_the_requests(files, found):
+    assert http.recordings_at_once(http.Limits(), files, None) == found
+
+
+@pytest.mark.parametrize(
+    ("mib", "found"), [(1, 128), (2, 256), (7, 896), (8, 1000), (10_240, 1000), (None, 1000)]
+)
+def test_recordings_do_not_spend_the_budget_by_being_open(mib, found):
+    budget = None if mib is None else mib * http.MIB
+    assert http.recordings_at_once(http.Limits(), None, budget) == found
+    assert http.recordings_at_once(http.Limits(), 300, budget) == 100
+
+
+def test_many_clients_do_not_stop_the_recording_of_all_with_the_smallest_budget(tmp_path):
+    (tmp_path / "config.toml").write_text("[record]\nmax_total_mb = 1\n")
+    with server(always(OK)) as upstream, command(upstream.url, tmp_path) as proxy:
+        for number in range(1000):
+            who = f"Authorization: Bearer zq-{number}"
+            body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+            assert ask(proxy.port, post("/mcp", who, body=body)).status == 200
+        proxy.stop()
+        lines = proxy.err.decode().splitlines()
+    assert lines[-1] == EXPECTED["recordings_full"]
+
+
+@pytest.mark.parametrize(("files", "most"), [(300, 100), (5350, 250), (http.OPEN_FILES, 1000)])
+def test_how_many_recordings_the_command_opens(tmp_path, files, most):
+    """Each caller has a recording, up to the limit; the next one is relayed and not recorded."""
+
+    def allowed() -> None:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (256, files))
+
+    with server(always(OK)) as upstream:
+        with command(upstream.url, tmp_path, preexec_fn=allowed) as proxy:
+            for number in range(most + 1):
+                who = f"Authorization: Bearer zq-{number}"
+                body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+                assert ask(proxy.port, post("/mcp", who, body=body)).status == 200
+            proxy.stop()
+            lines = proxy.err.decode().splitlines()
+    assert len(list((tmp_path / "sessions").iterdir())) == most
+    assert lines[-1] == EXPECTED["recordings_full"]
 
 
 @pytest.mark.parametrize(("files", "enough"), [(300, False), (5199, False), (5200, True)])

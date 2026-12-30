@@ -689,8 +689,8 @@ def test_what_the_wait_does_not_promise_is_written_down():
     limits = http_trail.TrailLimits()
     for sentence in (
         f"for up to {limits.confirm:.0f} seconds (`TrailLimits.confirm`)",
-        f"While {limits.recordings} recordings are open and in use, the guarded calls of one more "
-        "client are refused.",
+        f"While {limits.recordings:,} recordings are open and in use, or as many as the process "
+        "may have, the guarded calls of one more client are refused.",
         "The limit of that is a call that is in the file already when it is refused",
         "Other requests do not wait for the disk.",
         f"Up to {limits.waiting} calls (`TrailLimits.waiting`) wait at once, "
