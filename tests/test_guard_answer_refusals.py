@@ -223,6 +223,12 @@ def unguarded(token: str, **arguments: object) -> dict:
     return call("get_tickets", {"confirm_token": token, **arguments})
 
 
+def met_twice() -> dict:
+    """A call of a guarded tool in which one list stands twice (row 9)."""
+    shared = [1]
+    return call("delete_ticket", {**ARGS, "a": shared, "b": shared})
+
+
 def ping(**top: object) -> dict:
     return {"jsonrpc": "2.0", "id": 1, "method": "ping", **top}
 
@@ -315,11 +321,26 @@ ANSWERED = {
         "plain",
         False,
     ),
+    "unreadable, a list met twice in a call of a guarded tool": (
+        "unreadable",
+        "result",
+        lambda _: met_twice(),
+        "plain",
+        False,
+    ),
     "cap, a tool that is not guarded": ("cap", "result", unguarded, "capped", True),
     "internal, tools/call": ("internal", "result", confirmation, "broken", False),
     "internal, ping": ("internal", "error", lambda _: ping(), "broken", False),
     "call_id_range, a confirmation": ("call_id_range", "result", confirmation, "plain", True),
 }
+
+
+# The cases whose row names the tool of the call: rows 9, 10 and 12a, for a guarded tool.
+NAMING_THE_TOOL = (
+    "unreadable, a list met twice in a call of a guarded tool",
+    "lookalike, the token parameter of a guarded tool",
+    "call_id_range, a confirmation",
+)
 
 
 def guard_for(kind: str, tokens: Tokens) -> Guard:
@@ -340,9 +361,14 @@ def test_a_refusal_with_such_an_id_is_answered_with_its_id(what, value):
     cause, form, build, kind, presents = ANSWERED[what]
     request_id = IDS[value]
     answer = refusal if form == "result" else error
-    if cause != "call_id_range":  # with the id 1, the same refusal
+    if cause == "call_id_range":
+        tool = "delete_ticket"
+    else:  # with the id 1, the same refusal, which names the same tool
         twin = guard_for(kind, Tokens()).decide(build(Tokens.token(0)))
         assert twin.message == answer(1, cause), twin
+        tool = twin.tool
+    if what in NAMING_THE_TOOL:
+        assert tool == "delete_ticket"
     tokens = Tokens()
     made = guard_for(kind, tokens)
     forwarded = made.forwarded_calls
@@ -350,6 +376,7 @@ def test_a_refusal_with_such_an_id_is_answered_with_its_id(what, value):
     assert (decision.kind, decision.guard, decision.cause) == ("answer", "refused", cause)
     assert decision.message == answer(request_id, cause)
     assert decision.line == serialize(decision.message)
+    assert decision.tool == tool
     written = json.loads(decision.line)["id"]
     assert type(written) is type(request_id) and written == request_id
     assert made.dropped == 0

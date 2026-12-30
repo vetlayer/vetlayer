@@ -396,4 +396,5 @@ def test_an_earlier_row_answers_a_call_with_an_id_out_of_range(what):
         assert (readable.kind, readable.cause) == ("answer", cause)
         assert json.loads(decision.line)["id"] == 2147483648
         assert decision.message == {**readable.message, "id": 2147483648}
+        assert decision.tool == readable.tool
         assert made.dropped == 0
