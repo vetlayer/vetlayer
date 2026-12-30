@@ -13,6 +13,12 @@
   Tool           Held  Confirmed  Refused
   delete_ticket    12          0        0
 
+  Sessions with the guard's count of calls passed on: 0 of 4
+
+  The proxy writes the guard's count when a session ends, so a session that did not end has none,
+  and so has one recorded by a proxy that does not write it. No difference is stated for a session
+  without the count.
+
   A held call counts as never confirmed when no later call in the same session, of the same tool
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument
   hash; the value of a call's token parameter is not recorded.

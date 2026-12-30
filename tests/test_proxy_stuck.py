@@ -332,13 +332,22 @@ def test_a_server_that_exited_and_left_a_process_with_its_pipes_gives_its_own_co
 
 
 def test_every_line_that_was_read_is_recorded_or_counted_as_not_recorded(held):
+    """The lines recorded are lines that were sent, in the order they were sent, each once; a
+    line that is not recorded, such as one of a chunk the full queue to the recorder dropped
+    with the guard off, is counted."""
     session = held("stay")
     session.fill()
     session.leave()
     outcome = session.ends()
     seen = [e["id"] for e in events(session.recording) if e["kind"] == "request"]
-    assert seen == list(range(len(seen))) and len(seen) > 0
-    assert len(seen) + outcome.dropped == session.sent.count(b"\n")
+    sent = session.sent.count(b"\n")
+    assert seen == sorted(set(seen)) and len(seen) > 0  # in order, each once
+    assert set(seen) <= set(range(sent))
+    assert len(seen) + outcome.dropped == sent
+    if session.guarded:
+        # With the guard on the client's lines are queued one by one, in a room of
+        # QUEUE_CHUNKS * CHUNK bytes, far beyond what `fill` sends, so none is dropped.
+        assert seen == list(range(len(seen)))
 
 
 def test_a_process_that_left_the_servers_group_with_its_stdin_does_not_keep_the_session(held):
