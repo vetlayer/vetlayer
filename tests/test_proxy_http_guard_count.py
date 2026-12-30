@@ -176,9 +176,10 @@ def test_a_call_that_is_too_large_to_be_recorded_first_is_not_counted(tmp_path):
 
 def test_a_call_that_the_worker_wrote_too_late_is_not_counted(tmp_path, monkeypatch):
     """The time is up while the disk is at it, and the layer has refused the call."""
-    with strict(tmp_path, trail={"confirm": 0.3}) as shop:
+    with strict(tmp_path) as shop:
         token = shop.hold()
         settled(TRAILS[-1])
+        TRAILS[-1].limits = replace(TRAILS[-1].limits, confirm=0.3)  # not for the call above
         disk = Flush(monkeypatch)
         try:
             assert text_of(shop.send(with_token(call(number=2), token))) == REFUSED
