@@ -1605,7 +1605,7 @@ class Recorder:
         self._lose_words = True  # a message with a word that is not written is told as lost
         self._word_missing = False  # a word was not written, and the caller said it would tell it
         self._whole = False  # the message is written as a whole request or not at all
-        self._removed = False  # somebody removed, moved or cut the file, as `flush` found
+        self._removed = False  # somebody removed, moved or changed the file: `flush` found it
         self._request_written = False  # the last message is in the file so, with its word
         self._wrote = False  # the event of the last `_write` is in the file (not as a marker)
         self._guard_unwritten = 0  # words of lost messages that could not be written
@@ -2057,8 +2057,8 @@ class Recorder:
 
     @property
     def removed(self) -> bool:
-        """Whether `flush` found that somebody removed, moved, emptied or cut the file. Only
-        `flush` looks."""
+        """Whether `flush` found that somebody removed, moved, emptied or cut the file, or added
+        to it. Only `flush` looks."""
         return self._removed
 
     def flush(self) -> bool:
@@ -2066,10 +2066,11 @@ class Recorder:
         be, `failed` holds as after a write that failed. Never raises. A file that somebody removed
         or moved, or whose folder was, is no recording any more: no report looks where it is. That
         is no success either, but no fault of the disk, so `removed` holds then and not `failed`.
-        The same when another file, or a link, has its name, and when the file is shorter than what
-        was written, for somebody emptied it or cut it short; a folder that is reached through a
-        link is fine. On macOS the drive can still have the bytes in a cache of its own, and the
-        entry of a new file in its folder is not flushed."""
+        The same when another file, or a link, has its name, and when the file has not the size of
+        what was written, for somebody emptied it, cut it short or added to it. Only the size is
+        looked at, so a file that was cut and filled up again to the same size is not noticed. A
+        folder that is reached through a link is fine. On macOS the drive can still have the bytes
+        in a cache of its own, and the entry of a new file in its folder is not flushed."""
         try:
             if self._closed or self._failed:
                 return False
@@ -2080,7 +2081,7 @@ class Recorder:
             except FileNotFoundError:
                 there = None
             opened = os.fstat(descriptor)
-            whole = opened.st_size >= self._written  # nobody emptied it or cut it short
+            whole = opened.st_size == self._written  # nobody emptied it, cut it or added to it
             self._removed = there is None or not os.path.samestat(opened, there) or not whole
             return not self._removed
         except Exception:

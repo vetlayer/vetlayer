@@ -221,14 +221,30 @@ def test_a_file_that_was_emptied_or_cut_short_is_no_recording_any_more(tmp_path,
     session.recorder.close()
 
 
-def test_a_file_that_somebody_added_to_is_still_the_recording(tmp_path):
+@pytest.mark.parametrize("more", [b"\n", b"{}\n", b"\0" * 5000])
+def test_a_file_that_somebody_added_to_is_no_recording_any_more(tmp_path, more):
+    """Somebody else writes in it, so what it says is not all the proxy's."""
+    session = made(tmp_path)
+    session.list_tools()
+    assert session.recorder.flush() is True
+    with session.recorder.path.open("ab") as file:
+        file.write(more)
+    tell(session)
+    assert session.recorder.flush() is False
+    assert session.recorder.removed and not session.recorder.failed
+    session.recorder.close()
+
+
+def test_a_file_that_was_filled_up_to_the_same_size_is_not_noticed(tmp_path):
+    """The limit that the docs name: only the size is looked at, not what is in the file."""
     session = made(tmp_path)
     tell(session)
-    with session.recorder.path.open("ab") as file:
-        file.write(b"\n")
+    path = session.recorder.path
+    path.write_bytes(b"\n" * path.stat().st_size)
     assert session.recorder.flush() is True and not session.recorder.removed
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
 def test_a_file_that_cannot_be_looked_for_counts_as_a_failed_write(tmp_path):
     session = made(tmp_path)
     tell(session)

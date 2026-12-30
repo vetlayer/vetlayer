@@ -83,10 +83,10 @@ last line is a `session_end` or that an earlier run left without one, can be rem
 at any time. One that is still open can be too, but what is written to it after that is gone with
 it, and the disk has its room back only when the recording ends. Nobody is told, with one exception:
 with `require_recording`, the next confirmed call of that recording finds that its file or the
-folder of it was removed or moved, that another file has its name, or that the file was emptied or
-cut short, as by a tool that copies a log and empties it. That call is refused and that recording
-ends, no other. The next request of its caller or session opens a new file, which has the word of
-the refused call.
+folder of it was removed or moved, that another file has its name, or that the file was emptied,
+cut short or added to, as by a tool that copies a log and empties it. That call is refused and that
+recording ends, no other. The next request of its caller or session opens a new file, which has the
+word of the refused call.
 
 **When recording stops.** For one of three reasons; requests are relayed as before, but for
 guarded calls with `require_recording` (see below).
@@ -125,10 +125,10 @@ else a session id, or else all.
 
 A call that is not recorded first is refused with the cause `not_recorded`, and the token or the
 form it came with is used up. The reason does not matter: there is no recording at all, it has
-stopped, this write or the flush fails, somebody removed, moved, emptied or cut the file, the queue
-is full, too many calls wait, no recording or no next file can be opened, the session has ended, the
-worker does not answer in time, something is at fault, or the proxy is ending. Three cases are
-stricter than without the option:
+stopped, this write or the flush fails, somebody removed, moved, emptied or cut the file or added
+to it, the queue is full, too many calls wait, no recording or no next file can be opened, the
+session has ended, the worker does not answer in time, something is at fault, or the proxy is
+ending. Three cases are stricter than without the option:
 
 - A caller that has no place in a recording yet is refused, where its confirmed call is otherwise
   kept until the server accepts it. Any other request that the server accepts gives it a place.
@@ -139,7 +139,8 @@ stricter than without the option:
 
 What is told of such a call, in the file or later, is `refused` with `not_recorded`, never `held` or
 `confirmed`. The limit of that is a call that is in the file already when it is refused: the flush
-failed, the worker was in the middle of it when the time was up, or the proxy was told to end. The
+failed, the worker was in the middle of it when the time was up, the proxy was told to end, or
+somebody had cut the file at the end of a line, or added to it, before the call was written. The
 file can then say `confirmed` or `held`, and has the layer's refusal as the answer, if that can
 still be written. The report counts a `confirmed` call with an answer of the layer as refused. It
 cannot tell a `held` one with a refusal from one with a proposal, so that stays `held`. Of a
@@ -152,6 +153,8 @@ What this does not promise:
 - The answer of the server is recorded as any other. It can be lost, and the call has run then.
 - The flush is `os.fsync`. On macOS that does not empty the drive's own cache, so a loss of power
   can still take the last lines. The entry of a new file in its folder is not flushed either.
+- Of the file only its place and its size are looked at. A file that somebody cut and filled up
+  again to the same size is not noticed. Who can write in the folder can change what it says.
 - The worker does the flush. A slow disk delays the recording of all other messages, never the
   messages.
 
