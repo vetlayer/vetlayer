@@ -10,6 +10,7 @@ drops it were missing.
 """
 
 import json
+import unicodedata
 
 import pytest
 from test_guard import (
@@ -28,6 +29,7 @@ from test_guard import (
 )
 
 from vetlayer.guard import MAX_ANSWERED_ID, Guard, serialize
+from vetlayer.record import id_kind
 
 OUT = 2**31  # an id that pairing does not accept and that is written back
 
@@ -206,6 +208,8 @@ IDS = {
     "a trailing space": "a ",
     "an accented string": "caf\u00e9",
     "a string of 129 characters": "x" * 129,
+    # Changed by lower-casing, by NFC and by NFKC: it comes back as it was sent.
+    "a string that case and normalization change": "Caf\u00c9 e\u0301 \uff21",
 }
 
 
@@ -376,3 +380,12 @@ def test_a_look_alike_of_id_beside_an_id_out_of_range_is_answered_with_the_id(ke
         decision = made.decide({"jsonrpc": "2.0", "id": request_id, key: 3, "method": "ping"})
         assert decision.message == error(request_id, "lookalike")
         assert made.dropped == 0
+
+
+def test_the_id_that_case_and_normalization_change_is_one_they_change_within_the_bound():
+    value = IDS["a string that case and normalization change"]
+    assert value.lower() != value
+    assert unicodedata.normalize("NFC", value) != value
+    assert unicodedata.normalize("NFKC", value) != value
+    assert id_kind(value) is None
+    assert len(json.dumps(value)) <= MAX_ANSWERED_ID

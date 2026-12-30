@@ -52,6 +52,8 @@ ANSWERED = {
     "U+0000": "a\u0000b",
     "U+007F": "a\u007fb",
     "an astral character": "\U0001f6b2",
+    # Changed by lower-casing, by NFC and by NFKC: it comes back as it was sent.
+    "a string that case and normalization change": "Caf\u00c9 e\u0301 \uff21",
 }
 # Ids that are such an int or str too, and that cannot be written back within the bound, or at
 # all: the call is dropped.
