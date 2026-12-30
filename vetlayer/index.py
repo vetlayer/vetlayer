@@ -86,7 +86,11 @@ Tables (a `NULL` is an unknown):
   and NULL when `guarded` is 0. A response whose `from` is `proxy`, the proxy's own answer to
   a call it held or refused, is attached to its call as a server's is, so `ok`, `ms` and
   `bytes` of such a call are those of the proxy's answer, and it counts in
-  `sessions.responses`.
+  `sessions.responses`. The proxy answers no call that it passes on, so a request with the word
+  `confirmed` that has an answer of the proxy was not sent: `require_recording` refused it after
+  its line was written. It is `refused` with the cause `not_recorded` here. A `held` request that
+  was refused in the same way stays `held`: its answer is the proxy's in both cases, and the
+  recording has too little of an answer to tell the two apart.
   Beyond the design's columns the table holds `args_hash` (the request's argument hash) and
   `t` (the request's timestamp).
   A message of the client that the guard decided about and that could not be recorded is told by
@@ -786,6 +790,8 @@ class _Session:
             if ok:
                 self.answered = _protocol_label(event.get("protocol"))
             return True
+        if side == "proxy" and call.guard == "confirmed":
+            call.guard, call.guard_cause = "refused", "not_recorded"  # it was not sent
         call.ok = None if ok is None else int(ok)
         call.ms = _count(event.get("ms"))
         call.bytes = _count(event.get("bytes"))

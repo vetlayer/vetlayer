@@ -158,6 +158,7 @@ def test_every_config_key_is_one_that_the_config_reader_takes(tmp_path):
     named = re.findall(r"`(\w+)(?: = ([^`]+))?`[^`.]{0,30}under `\[(\w+)\]`", WORDS)
     assert {(table, key) for key, _, table in named} == {
         ("guard", "expires_s"),
+        ("guard", "require_recording"),
         ("record", "keep"),
         ("record", "max_total_mb"),
     }
@@ -589,7 +590,7 @@ def test_a_restart_forgets_the_token_and_recording_that_stopped_holds_up_nothing
     says(
         "After a restart, an old token is refused and the client has to ask again.",
         "so another one refuses them.",
-        "Requests go on, confirmed calls of guarded tools too.",
+        "Requests go on, guarded calls too.",
     )
     with rig() as shop_behind:
         old = shop_behind.hold()
@@ -599,6 +600,18 @@ def test_a_restart_forgets_the_token_and_recording_that_stopped_holds_up_nothing
         shop_behind.send(with_token(call(), shop_behind.hold()))
         assert shop_behind.shop.ran == [call()]
     assert '"confirmed"' not in recorded(tmp_path)
+
+
+def test_with_require_recording_a_guarded_call_that_cannot_be_recorded_is_refused(tmp_path):
+    says(
+        "With `require_recording = true` under `[guard]`, guarded calls that cannot be recorded "
+        "are refused."
+    )
+    with rig(tmp_path, trail={"max_total_bytes": 1}, require_recording=True) as shop_behind:
+        assert text_of(shop_behind.send(call())) == SENTENCES["not_recorded"]
+        read = call(name="get_ticket")
+        shop_behind.send(read)
+        assert shop_behind.shop.ran == [read]
 
 
 def test_a_refusal_with_a_200_causes_a_recording_and_a_401_does_not(tmp_path):

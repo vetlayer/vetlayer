@@ -328,7 +328,10 @@ def test_a_client_can_pile_up_64_kib_behind_a_request_and_no_more():
 
 
 def test_an_answer_given_before_a_large_body_was_read_is_lost():
+    """The body must not fit into the buffers between the two: once all of it is sent, the layer
+    reads the answer and passes it on."""
     listener = socket.create_server(("127.0.0.1", 0))
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
 
     def refuse_at_once():
         connection, _ = listener.accept()

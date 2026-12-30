@@ -12,6 +12,7 @@ The format has two tables, and nothing else is accepted:
     expires_s = 300                                 # how long a confirmation token lasts
     max_calls = 200                                 # the most tool calls one session forwards
     token_param = "confirm_token"                   # the argument a token is carried in
+    # require_recording = true                      # no guarded call unrecorded; over HTTP only
 
     [guard.proposal]
     delete_ticket = "Delete ticket {ticket_id}"     # tool = the template of its proposal
@@ -26,8 +27,8 @@ name the upstream: the upstream command comes from `--stdio` alone, and a file w
 Defaults. Without the file, or for a table or key the file leaves out: an empty allowlist (every
 value is redacted), a cap of 64 MiB per session file, over HTTP one of 10240 MiB for all of them,
 and no guard. A `[guard]` table that leaves a key out has no guarded tools, tokens that last 300
-seconds, no cap on calls, the token parameter `confirm_token`, no templates and no idempotency
-parameters.
+seconds, no cap on calls, the token parameter `confirm_token`, no templates, no idempotency
+parameters, and goes on while nothing is recorded.
 
 `keep` holds at most 1,000 entries of the form `<tool>:<path>`, the form `Allowlist.parse`
 reads: the tool is a tool name or `*`, the path is `args.<key>...`, `result.<key>...` or
@@ -63,7 +64,13 @@ the name. The list has no wildcard: an entry that is `*`, which in `keep` stands
 refused. `expires_s` is an integer from 30 to 3600 and `max_calls` an integer from 1 to
 1,000,000,000 (a boolean or a float is refused for both). A proxy over HTTP does not start with a
 file that sets `max_calls`: it counts the calls of one session, and over HTTP there is no one
-session to count for. `token_param` is 1 to 64 of `A-Z`, `a-z`,
+session to count for. `require_recording` is `true` or `false` and nothing else. With `true`, a
+confirmed call goes to the server only once its request is in a recording and on the disk, and a
+call is held only once its request is in one; one that cannot be recorded is refused (see "When a
+guarded call has to be recorded" in `vetlayer.proxy.http_trail`). That works over HTTP only: the
+stdio proxy does not start with a file that sets it to `true`, for there one thread carries all
+lines of the client in order, and a call that waits for the disk would hold up the reads behind
+it. `token_param` is 1 to 64 of `A-Z`, `a-z`,
 `0-9` and `_`, and is neither `__proto__` nor `json_class`. A key of `[guard.proposal]` and of
 `[guard.idempotency]` is one of `tools`. A template is at most 2,000 characters of text and `{name}`
 placeholders, as `vetlayer.guard.is_template` reads it: any other brace (`{}`, `{{`, `{a.b}`,
@@ -193,7 +200,15 @@ DEFAULT_EXPIRES_S = 300
 DEFAULT_TOKEN_PARAM = "confirm_token"
 
 _GUARD_KEYS = frozenset(
-    {"tools", "expires_s", "max_calls", "token_param", "proposal", "idempotency"}
+    {
+        "tools",
+        "expires_s",
+        "max_calls",
+        "require_recording",
+        "token_param",
+        "proposal",
+        "idempotency",
+    }
 )
 _TOKEN_PARAM = re.compile(r"[A-Za-z0-9_]{1,64}")
 
@@ -226,9 +241,12 @@ CONFIG_ERRORS: Final = {
     + "config.toml: [record] max_file_mb must be a whole number from 1 to 1024.",
     "max_total_mb": _PREFIX
     + "config.toml: [record] max_total_mb must be a whole number from 1 to 1048576.",
-    # For the command: `load_config` does not know which form of the proxy asks.
+    # These two are for the command: `load_config` does not know which form of the proxy asks.
     "max_total_mb_stdio": _PREFIX
     + "config.toml: [record] max_total_mb works over HTTP only, not yet with --stdio; nothing "
+    "was started.",
+    "require_recording_stdio": _PREFIX
+    + "config.toml: [guard] require_recording works over HTTP only, not yet with --stdio; nothing "
     "was started.",
 }
 
@@ -238,7 +256,7 @@ GUARD_CONFIG_ERRORS: Final = {
     "guard_not_table": _FILE + "guard must be a table.",
     "unknown_guard_key": _FILE
     + "[guard] has a key that is not known; the keys are tools, expires_s, max_calls, "
-    "token_param, proposal and idempotency.",
+    "token_param, require_recording, proposal and idempotency.",
     "tools_type": _FILE + "[guard] tools must be an array of strings.",
     "tools_many": _FILE + f"[guard] tools holds more than {MAX_GUARD_TOOLS} entries.",
     "tools_entry": _FILE
@@ -255,6 +273,7 @@ GUARD_CONFIG_ERRORS: Final = {
     "token_param_changing": _FILE
     + "[guard] token_param must not be __proto__ or json_class: some servers read such a key as "
     "a change to an object, not as a name. Give it another name.",
+    "require_recording": _FILE + "[guard] require_recording must be true or false.",
     "proposal_not_table": _FILE + "[guard] proposal must be a table.",
     "proposal_tool": _FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
     "proposal_template": _FILE
@@ -310,12 +329,14 @@ class ConfigError(Exception):
 class Config:
     """What the proxy reads at start-up: the allowlist, the caps, and what the guard is set up
     with. `guard` is None when the file has no `[guard]` table: the guard is off.
-    `max_total_bytes` is None when the file does not set it."""
+    `max_total_bytes` is None when the file does not set it. `require_recording` is for the relay
+    over HTTP: the guard itself knows nothing of recordings."""
 
     allowlist: Allowlist = Allowlist.empty()
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     guard: GuardConfig | None = None
     max_total_bytes: int | None = None
+    require_recording: bool = False
 
 
 def load_config(directory: Path, *, require_guard: bool = False) -> Config:
@@ -398,6 +419,7 @@ def _build(text: str) -> Config:
         max_file_bytes=_megabytes(record, "max_file_mb", 1024) or DEFAULT_MAX_FILE_BYTES,
         max_total_bytes=_megabytes(record, "max_total_mb", 1024 * 1024),
         guard=_guard(document, record),
+        require_recording=document.get("guard", {}).get("require_recording", False),
     )
 
 
@@ -455,6 +477,8 @@ def _guard(document: dict, record: dict) -> GuardConfig | None:
     tools = _guard_tools(table)
     expires_s = _expires_s(table)
     max_calls = _max_calls(table)
+    if type(table.get("require_recording", False)) is not bool:
+        raise ConfigError("require_recording")
     token_param = _token_param(table)
     proposals = _proposals(table, tools)
     idempotency = _idempotency(table, tools, token_param)

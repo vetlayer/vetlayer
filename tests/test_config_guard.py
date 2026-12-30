@@ -46,7 +46,7 @@ GUARD_SENTENCES = {
     "guard_not_table": FILE + "guard must be a table.",
     "unknown_guard_key": FILE
     + "[guard] has a key that is not known; the keys are tools, expires_s, max_calls, "
-    "token_param, proposal and idempotency.",
+    "token_param, require_recording, proposal and idempotency.",
     "tools_type": FILE + "[guard] tools must be an array of strings.",
     "tools_many": FILE + "[guard] tools holds more than 1000 entries.",
     "tools_entry": FILE
@@ -62,6 +62,7 @@ GUARD_SENTENCES = {
     "token_param_changing": FILE
     + "[guard] token_param must not be __proto__ or json_class: some servers read such a key as "
     "a change to an object, not as a name. Give it another name.",
+    "require_recording": FILE + "[guard] require_recording must be true or false.",
     "proposal_not_table": FILE + "[guard] proposal must be a table.",
     "proposal_tool": FILE + "[guard.proposal] has a key that is not an entry of [guard] tools.",
     "proposal_template": FILE
@@ -392,6 +393,8 @@ GUARD_REFUSED: list[tuple[str, str, int | None]] = [
         (guard(f"max_calls = {value}"), "max_calls", None)
         for value in ("0", "-1", "1000000001", "100000000000000000000000000000000", "0x3b9aca01")
     ],
+    (guard("require_recording = 1"), "require_recording", None),
+    (guard(f'require_recording = "{SECRET}"'), "require_recording", None),
     *[(guard(f"token_param = {value}"), "token_param", None) for value in BAD_TOKEN_PARAMS],
     *[(guard(f"proposal = {value}"), "proposal_not_table", None) for value in NOT_A_SUBTABLE],
     (
@@ -517,7 +520,8 @@ def test_more_than_a_thousand_tools_are_refused_before_any_is_looked_at(tmp_path
         (guard("tools = 5", f"{SECRET} = 1"), "unknown_guard_key", None),
         (guard("tools = 5", "expires_s = 1"), "tools_type", None),
         (guard("expires_s = 1", "max_calls = 0"), "expires_s", None),
-        (guard("max_calls = 0", 'token_param = ""'), "max_calls", None),
+        (guard("max_calls = 0", "require_recording = 1"), "max_calls", None),
+        (guard("require_recording = 1", 'token_param = ""'), "require_recording", None),
         (guard('token_param = ""', "proposal = 5"), "token_param", None),
         (guard("proposal = 5", "idempotency = 5"), "proposal_not_table", None),
         (f"[guard]\ntools = 5\n[upstream]\n{SECRET} = 1\n", "upstream_table", None),
@@ -899,7 +903,15 @@ SWEPT_VALUES = [
     "inf",
     "nan",
 ]
-SWEPT_KEYS = ["tools", "expires_s", "max_calls", "token_param", "proposal", "idempotency"]
+SWEPT_KEYS = [
+    "tools",
+    "expires_s",
+    "max_calls",
+    "require_recording",
+    "token_param",
+    "proposal",
+    "idempotency",
+]
 
 
 def test_every_type_of_value_in_every_position_gives_a_config_or_a_config_error(tmp_path):
@@ -907,7 +919,7 @@ def test_every_type_of_value_in_every_position_gives_a_config_or_a_config_error(
     for value in SWEPT_VALUES:
         texts += [guard(f"{key} = {value}") for key in SWEPT_KEYS]
         texts += [guard('tools = ["x"]', f"{key} = {value}") for key in SWEPT_KEYS[1:]]
-        texts += [under(table, f"x = {value}", tools='["x"]') for table in SWEPT_KEYS[4:]]
+        texts += [under(table, f"x = {value}", tools='["x"]') for table in SWEPT_KEYS[5:]]
         texts.append(f"[record]\nkeep = {value}\n[guard]\n")
     refused = 0
     for text in texts:
@@ -1596,7 +1608,7 @@ def test_the_config_and_its_guard_cannot_be_changed(tmp_path):
         found.guard.proposals["post_tickets"] = "{"  # type: ignore[index,union-attr]
     with pytest.raises(TypeError):
         found.guard.idempotency["delete_ticket"] = "confirm_token"  # type: ignore[index,union-attr]
-    fields = {"allowlist", "max_file_bytes", "max_total_bytes", "guard"}
+    fields = {"allowlist", "max_file_bytes", "max_total_bytes", "guard", "require_recording"}
     assert set(Config.__dataclass_fields__) == fields
 
 
@@ -1709,3 +1721,37 @@ def test_a_table_of_the_longest_names_holds_a_call_and_confirms_it(tmp_path, mon
 def test_the_docstring_says_that_a_limit_of_calls_is_refused_over_http():
     text = " ".join(config_module.__doc__.split())
     assert "A proxy over HTTP does not start with a file that sets `max_calls`" in text
+
+
+# `require_recording`, which the relay over HTTP keeps to and the guard itself does not know
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["1", "0", "1.0", '"true"', '""', f'"{SECRET}"', "[true]", "{ on = true }", "2000-01-01"],
+)
+def test_require_recording_is_a_boolean_and_nothing_else(tmp_path, value):
+    error = refusal(put(tmp_path, guard(TOOLS_LINE, f"require_recording = {value}")))
+    assert error.key == "require_recording"
+    assert str(error) == sentence("require_recording")
+
+
+def test_require_recording_is_no_key_of_the_record_table(tmp_path):
+    assert loader_key(put(tmp_path, "[record]\nrequire_recording = true\n")) == "unknown_record_key"
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [("require_recording = true", True), ("require_recording = false", False), ("", False)],
+)
+def test_require_recording_is_what_the_file_says_and_false_when_it_is_left_out(
+    tmp_path, line, found
+):
+    config = load_config(put(tmp_path, guard(TOOLS_LINE, line)))
+    assert config.require_recording is found
+    assert config.guard == load_config(put(tmp_path, guard(TOOLS_LINE))).guard
+
+
+def test_without_a_table_or_a_file_nothing_has_to_be_recorded(tmp_path):
+    assert load_config(tmp_path).require_recording is False
+    assert load_config(put(tmp_path, "[record]\n")).require_recording is False
