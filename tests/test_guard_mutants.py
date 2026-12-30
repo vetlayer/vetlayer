@@ -572,7 +572,8 @@ def _holding_itself() -> list:
 
 # With one check alone off, the lines `_check_message` refuses all the same, as `not_a_message`,
 # `_check_version`, as `jsonrpc_version`, or `_check_message_keys`, as `extra_key`; and those of
-# `_check_call_id` that name a guarded tool, `_check_readable_id`, as `unreadable`.
+# `_check_call_id` that name a guarded tool, `_check_readable_id`, as `call_id_range`, dropped
+# since such an id is not written back.
 BACKED_UP = [
     ("batch", [[_CALL]], "not_a_message"),
     ("batch", _holding_itself(), "not_a_message"),
@@ -620,13 +621,13 @@ BACKED_UP = [
     ("unsafe_keys", {"jsonrpc": {"__proto__": {}}, "id": 1, "method": "ping"}, "jsonrpc_version"),
     ("fold_cap", {"jsonrpc": "2.0", "id": 1, "method": "ping", "k" * 300: 1}, "extra_key"),
     ("plain", {"jsonrpc": "2.0", "id": 1, "method": "ping", "x\u00e9": 1}, "extra_key"),
-    ("call_id", {key: item for key, item in _CALL.items() if key != "id"}, "unreadable"),
-    ("call_id", dict(_CALL, id=None), "unreadable"),
-    ("call_id", dict(_CALL, id=True), "unreadable"),
+    ("call_id", {key: item for key, item in _CALL.items() if key != "id"}, "call_id_range"),
+    ("call_id", dict(_CALL, id=None), "call_id_range"),
+    ("call_id", dict(_CALL, id=True), "call_id_range"),
     (
         "call_id",
         dict(_CALL, id=1.5, params={**_CALL_PARAMS, "arguments": {"confirm_token": "t"}}),
-        "unreadable",
+        "call_id_range",
     ),
 ]
 
@@ -668,6 +669,8 @@ def test_these_lines_of_a_check_that_is_off_are_refused_by_a_later_check(name, m
     assert _guard().decide(message).cause not in (None, cause)
     decision = _alone_off(name).decide(message)
     assert (decision.guard, decision.cause) == ("refused", cause)
+    if cause == "call_id_range":
+        assert decision.kind == "drop"
 
 
 @pytest.mark.parametrize(("name", "message"), NOT_BACKED_UP)
