@@ -61,7 +61,8 @@ def ask(session, name: str, arguments: dict, word: str | None = None, cause: str
 
 
 def guard_sessions(directory: Path) -> None:
-    """Two sessions with the guard on and one without."""
+    """Two sessions with the guard on, each ending with the guard's count of calls passed on as
+    the stdio proxy writes it, and one without."""
     one = guarded(directory, 1)
     ask(one, "list_tickets", {"status": "open"})
     ask(one, "delete_ticket", {"ticket_id": 1}, "held")
@@ -73,7 +74,7 @@ def guard_sessions(directory: Path) -> None:
     ask(one, "put_ticket_by_id", {"ticket_id": 1})
     ask(one, "put_ticket_by_id", {"ticket_id": 2})
     one.recorder.message("client", 7, guard="refused", cause="unreadable")
-    one.close()
+    one.close(guard_passed_on=4)
 
     two = guarded(directory, 2)
     ask(two, "delete_ticket", {"ticket_id": 1}, "held")
@@ -82,7 +83,7 @@ def guard_sessions(directory: Path) -> None:
     ask(two, "post_ticket_comments", {"ticket_id": 1})
     two.recorder.message("client", 7, guard="refused", cause="unreadable")
     two.recorder.message("client", [8], guard="refused", cause="lookalike")
-    two.close()
+    two.close(guard_passed_on=1)
 
     three = started(directory, day(3))
     run(three, "put_ticket_by_id", {"ticket_id": 1})
@@ -109,7 +110,8 @@ def loose(path: Path, sessions=(), calls=(), others=()) -> Path:
     for sid, flag in sessions:
         connection.execute(
             "INSERT INTO sessions (id, started, last_event, tool_calls, errors, responses,"
-            " unpaired, guard) VALUES (?, ?, ?, 0, 0, 0, 0, ?)",
+            " unpaired, guard, held_outside_calls, confirmed_outside_calls)"
+            " VALUES (?, ?, ?, 0, 0, 0, 0, ?, 0, 0)",
             (sid, "2026-03-01T00:00:00.000Z", "2026-03-01T00:00:00.000Z", flag),
         )
     for row in calls:

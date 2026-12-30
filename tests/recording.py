@@ -121,8 +121,8 @@ class Session:
         message.update(members if result is None and members else {"result": result})
         self.server(message)
 
-    def close(self, reason: str = "close") -> None:
-        self.recorder.close(reason)  # type: ignore[arg-type]
+    def close(self, reason: str = "close", **counts: Any) -> None:
+        self.recorder.close(reason, **counts)  # type: ignore[arg-type]
 
     def raw(self) -> bytes:
         return self.recorder.path.read_bytes()
