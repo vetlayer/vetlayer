@@ -1991,7 +1991,8 @@ class Client:
         self.carried: dict[str, dict] = {}  # by token: what the first call had beside them
         self.ids = iter(range(1, 10**6))
         self.string_ids = rng.random() < 0.3
-        # A stream of its own, so that the lines the main one gives stay the same for a seed.
+        # The id draws come from a stream of their own, so they take nothing from the main one;
+        # a session's later lines can still differ where a drawn id changes a decision.
         self.id_rng = random.Random(f"ids-{seed}")
 
     # Building blocks
