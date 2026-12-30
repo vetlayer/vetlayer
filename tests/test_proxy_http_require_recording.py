@@ -110,6 +110,14 @@ def hold_up_the_worker(shop: Rig) -> None:
     assert Gated.inside.wait(WAIT)
 
 
+def limit_the_wait(seconds: float) -> None:
+    """From now on a call waits at most this long for the recording. A test sets it after its
+    setup, which needs the usual wait: on a slow machine the worker takes longer than a short
+    limit to record the call that the setup holds."""
+    trail = TRAILS[-1]
+    trail.limits = replace(trail.limits, confirm=seconds)
+
+
 # The faults
 
 
@@ -294,7 +302,7 @@ def session_ended(shop, trail, monkeypatch) -> None:
 
 def long_queue(shop, trail, monkeypatch) -> None:
     hold_up_the_worker(shop)
-    trail.limits = replace(trail.limits, confirm=0.2)
+    limit_the_wait(0.2)
 
 
 def broken(what: str, at: Any = None) -> Callable:
@@ -637,9 +645,10 @@ def sending(shop: Rig, message: dict, *headers: str, **who: Any):
 def test_j_a_disk_that_hangs_is_not_waited_for_longer_than_the_limit(tmp_path, monkeypatch):
     """The worker is in the middle of it, so the file can say `confirmed`: the refusal of the layer
     is then the answer to that request."""
-    with strict(tmp_path, trail={"confirm": 0.2}) as shop:
+    with strict(tmp_path) as shop:
         token = shop.hold()
         settled(TRAILS[-1])
+        limit_the_wait(0.2)
         disk = Flush(monkeypatch)
         real = http_trail._Promise.kept
 

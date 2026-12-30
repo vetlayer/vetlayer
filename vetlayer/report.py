@@ -1925,6 +1925,11 @@ GUARD_CAUSE_MEANINGS = {
     ),
     "jsonrpc_version": 'a message did not have "jsonrpc": "2.0" at its top',
     "call_id": "a tool call had no id, or an id that is neither a string nor a whole number",
+    "call_id_range": (
+        "a call of a guarded tool had an id that VetLayer does not answer with a proposal: a whole "
+        "number below 0 or above 2147483647, or a string that is empty, longer than 128 "
+        "characters, with a character outside printable ASCII, or with a space at either end"
+    ),
     "cap": "the session had reached its limit of tool calls",
     "token_param_taken": (
         "the tool has a parameter of its own that the guard cannot tell from the confirmation "

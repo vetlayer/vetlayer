@@ -50,6 +50,7 @@ from test_proxy_http_require_recording import (
     confirming,
     gated,  # noqa: F401  (a fixture)
     hold_up_the_worker,
+    limit_the_wait,
     sending,
     settled,
     strict,
@@ -313,9 +314,10 @@ def test_a_call_that_fills_its_file_is_recorded_in_the_next_and_goes_on(tmp_path
 
 
 def test_a_refused_call_that_was_not_begun_has_the_refusal_as_its_answer(tmp_path):
-    with strict(tmp_path, trail={"confirm": 0.1}) as shop:
+    with strict(tmp_path) as shop:
         token = shop.hold()
         hold_up_the_worker(shop)
+        limit_the_wait(0.1)
         assert text_of(shop.send(with_token(call(number=2), token))) == REFUSED
         Gated.gate.set()
     events = [e for events in recordings(tmp_path) for e in events if e.get("id") == 2]
@@ -369,11 +371,11 @@ def test_no_secret_and_no_value_is_in_a_file_or_on_stderr_or_in_the_refusal(
     """The body that a call waits with has its token; what is told of a call that is refused has
     neither that nor a value."""
     refusals = []
-    limits = {"confirm": 0.2} if fault == "late" else {}
-    with strict(tmp_path, trail=limits) as shop:
+    with strict(tmp_path) as shop:
         trail = TRAILS[-1]
         for message in (call({"ticket_id": MARK}), call({"ticket_id": MARK}, _meta=FORMS)):
             Gated.gate.set()
+            limit_the_wait(WAIT)
             shop.send(message)
             settled(trail)
             if fault == "disk":
@@ -383,6 +385,7 @@ def test_no_secret_and_no_value_is_in_a_file_or_on_stderr_or_in_the_refusal(
                 recorder._file = Refuses(recorder._file, b"tools/call")
             if fault == "late":
                 hold_up_the_worker(shop)
+                limit_the_wait(0.2)
             if fault == "queue":
                 trail.submit = lambda job, always: False
             if fault == "flush":
@@ -689,8 +692,8 @@ def test_what_the_wait_does_not_promise_is_written_down():
     limits = http_trail.TrailLimits()
     for sentence in (
         f"for up to {limits.confirm:.0f} seconds (`TrailLimits.confirm`)",
-        f"While {limits.recordings} recordings are open and in use, the guarded calls of one more "
-        "client are refused.",
+        f"While {limits.recordings:,} recordings are open and in use, or as many as the process "
+        "may have, the guarded calls of one more client are refused.",
         "The limit of that is a call that is in the file already when it is refused",
         "Other requests do not wait for the disk.",
         f"Up to {limits.waiting} calls (`TrailLimits.waiting`) wait at once, "

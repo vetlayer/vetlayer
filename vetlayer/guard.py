@@ -54,10 +54,11 @@ not have, such as `params`. None of the three refuses a `method` that is a str, 
 below the top but the value of `jsonrpc`, so a look-alike method such as `Tools/Call`, a call at
 the top of a batch, a key that changes objects inside `params`, and a `method` that is too long
 or outside printable ASCII are stopped by their own check alone. A fourth, `_check_readable_id`
-(row 12a), refuses as `unreadable` all that `_check_call_id` refuses of a call that names a
+(row 12a), refuses as `call_id_range` all that `_check_call_id` refuses of a call that names a
 guarded tool exactly, when no check between them refuses it first, since an id that is neither
-exactly a str nor exactly an int is no id that pairing accepts; a call of any other tool with
-such an id is stopped by `_check_call_id` alone. One check, `_check_single_use`, refuses nothing
+exactly a str nor exactly an int is no id that pairing accepts; such a line is dropped, because
+only an id that is exactly a str or an int is written back. A call of any other tool with such
+an id is stopped by `_check_call_id` alone. One check, `_check_single_use`, refuses nothing
 itself: it is the step that spends a presented token. No flag, option or setting turns a check
 off. The rows, in order:
 
@@ -132,9 +133,13 @@ off. The rows, in order:
     sent. Its id, a str or an int by row 7, need not be one that pairing accepts.
 12. A call that names a guarded tool exactly:
 
-    a. No readable id (`vetlayer.record.id_kind`): the line is dropped, cause `unreadable`.
-       Row 7 has refused a call with no id, or with one that is neither a str nor an int, so
-       this is an int below 0 or of 2**31 or more, or a str that pairing does not accept.
+    a. No readable id (`vetlayer.record.id_kind`): refused, cause `call_id_range`. Row 7 has
+       refused a call with no id, or with one that is neither a str nor an int, so this is an
+       int below 0 or of 2**31 or more, or a str that pairing does not accept. The refusal is
+       answered with the tool result of a refused `tools/call` and the id written back exactly,
+       so the client does not wait; it is dropped when the id cannot be written back within a
+       bound (see `_refuse_id_range`). Either way nothing is held, forwarded or counted toward
+       the cap, and no token is made.
     b. The cap is reached: `cap`.
     c. The tool was marked with `mark_token_param_taken`: `token_param_taken`.
     d. No token parameter among the arguments: the call is held. The guard makes a token,
@@ -283,8 +288,10 @@ recorder pairs with nothing. So a `tools/call` needs an id that is exactly a str
 `1e3` too), a list or an object, is refused, cause `call_id`, whether its tool is guarded or not.
 Any str and any int pass this check, however long or large: an int below 0 or of 2**31 or more
 and the empty string are within JSON-RPC, and a call of a tool that is not guarded with such an id
-is forwarded. A guarded call needs more, an id that pairing accepts (row 12a). A call refused for
-its id has no readable id, so it is never answered: the line is dropped.
+is forwarded. A guarded call needs more, an id that pairing accepts (row 12a). A call refused
+with cause `call_id` has no id to write back, so it is never answered: the line is dropped. A
+guarded call refused with cause `call_id_range` has an id that is exactly a str or an int, and
+is answered with that id, within a bound (see `_refuse_id_range`).
 
 A refusal for a key that changes objects, for `jsonrpc` or for an extra key is answered, as any
 refusal is, when the message has a readable id and a `method` that is a str. A refusal for the
@@ -300,9 +307,12 @@ session holds up only the client that sent the line; one that serves several ses
 loop holds up all of them for that time.
 
 A refusal is answered when the message has a readable id (`vetlayer.record.id_kind`) and a
-`method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. The
-answer is a JSON-RPC response with the request's id, in the form the client expects for the
-`method` it sent, whatever the cause, `internal` included.
+`method` that is a str; otherwise the line is dropped and counted in `Guard.dropped`. One cause
+is answered more widely: `call_id_range` (row 12a), the refusal of a guarded call whose id is a
+str or an int that is not readable, is answered with that id written back exactly, when it is
+written in at most `MAX_ANSWERED_ID` characters and can be serialized; otherwise it is dropped
+too. The answer is a JSON-RPC response with the request's id, in the form the client expects
+for the `method` it sent, whatever the cause, `internal` included.
 
 A held call, and a refused message whose `method` is exactly `tools/call`, get a tool result:
 one text block and `isError` true, because nothing was done, and because a client that checks a
@@ -465,6 +475,7 @@ from vetlayer.record import AMBIGUOUS, BLANK, fold, id_kind, parse_message
 __all__ = [
     "CAUSES",
     "KINDS",
+    "MAX_ANSWERED_ID",
     "OVERSIZE",
     "REFUSALS",
     "Decision",
@@ -498,6 +509,7 @@ CAUSES = (
     "extra_key",
     "jsonrpc_version",
     "call_id",
+    "call_id_range",
     "cap",
     "token_param_taken",
     "internal",
@@ -569,6 +581,13 @@ REFUSALS: Mapping[str, str] = MappingProxyType(
             "Nothing was done. A tool call needs an id that is a string or a whole number, and "
             "this one has none. VetLayer does not pass on such a call. Send it again with an id."
         ),
+        "call_id_range": (
+            "Nothing was done. VetLayer holds or passes on a call of this tool only when its id is "
+            "a whole number from 0 to 2147483647, or a string of 1 to 128 printable ASCII "
+            "characters (U+0020 to U+007E) that does not start or end with a space. A "
+            "confirmation token sent with this call may now be spent: do not send it again. "
+            "Send the call again with such an id and without a token."
+        ),
         "cap": (
             "Nothing was done. This session has reached its limit of tool calls, so no more tool "
             "calls will run in it. Tell the user that the limit was reached."
@@ -602,6 +621,9 @@ MAX_BESIDE_CHARS = 1000
 # 140 characters and the digits of two numbers.
 MAX_FIXED_CHARS = 200
 MAX_FOLDED = 256
+# The most characters the id of a guarded call refused for its id (`call_id_range`) may take as
+# `serialize` writes it, for the answer to carry it back; with a longer one the call is dropped.
+MAX_ANSWERED_ID = 1024
 
 
 # Characters that show as nothing or as a blank and are not of a category `C`: the combining
@@ -1837,7 +1859,7 @@ class Guard:
         value = _member(arguments, self._config.token_param)
         entry = presented.get(value) if type(value) is str else None
         if not self._check_readable_id(message):
-            return self._refuse("unreadable", message, tool)
+            return self._refuse_id_range(message, tool)
         if not self._check_cap():
             return self._refuse("cap", message, tool)
         if not self._check_token_param_free(tool):
@@ -2150,7 +2172,8 @@ class Guard:
         )
 
     def _check_readable_id(self, message: object) -> bool:
-        """A guarded call has an id that can be read, so it can be answered and paired."""
+        """A guarded call has an id that pairing accepts, so its proposal can be paired with the
+        confirmation and recorded; without one the call is refused by `_refuse_id_range`."""
         return _readable_id(message)
 
     def _check_token_param_free(self, tool: str) -> bool:
@@ -2193,13 +2216,38 @@ class Guard:
         """The refusal for `cause`: answered when the message has a readable id and a `method`
         that is a str, else dropped. The answer is a tool result when the `method` is exactly
         `tools/call`, else a JSON-RPC error. A line refused with cause `not_a_message` has no
-        `method` that is a str, so it is always dropped."""
+        `method` that is a str, so it is always dropped. The refusal of row 12a is answered
+        more widely, by `_refuse_id_range`."""
         method = _member(message, "method")
         if _readable_id(message) and type(method) is str:
             form = _result if method == _CALL else _error
             answer = form(_member(message, "id"), REFUSALS[cause])
             return Decision("answer", answer, "refused", cause, tool, serialize(answer))
         return self._drop(cause, tool)
+
+    def _refuse_id_range(self, message: dict[Any, Any], tool: str) -> Decision:
+        """The refusal of a guarded call whose id is exactly a str or an int that pairing does
+        not accept (row 12a), cause `call_id_range`: answered with the tool result of a refused
+        `tools/call`, its id written back as the client sent it, so the client does not wait.
+
+        The id is written back only when it can be one line a strict reader reads, within a
+        bound: an int whose JSON has at most MAX_ANSWERED_ID characters (this Python writes no
+        int of more than 4300 digits at all), or a str that is strict UTF-8, with no lone
+        surrogate, whose JSON as `serialize` writes it has at most MAX_ANSWERED_ID characters.
+        Any other id, and an answer that cannot be serialized, gives the drop."""
+        request_id = _member(message, "id")
+        if type(request_id) is not int and type(request_id) is not str:
+            return self._drop("call_id_range", tool)
+        try:
+            if type(request_id) is str:
+                request_id.encode("utf-8")
+            if len(json.dumps(request_id, ensure_ascii=True)) > MAX_ANSWERED_ID:
+                return self._drop("call_id_range", tool)
+            answer = _result(request_id, REFUSALS["call_id_range"])
+            line = serialize(answer)
+        except ValueError:  # UnicodeEncodeError is one, and so is the int-to-str limit
+            return self._drop("call_id_range", tool)
+        return Decision("answer", answer, "refused", "call_id_range", tool, line)
 
     def _drop(self, cause: str, tool: str | None = None) -> Decision:
         self._dropped += 1
