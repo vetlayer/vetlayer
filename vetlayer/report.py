@@ -87,16 +87,19 @@ held call with no later confirmed call is counted as never confirmed only when n
 its session can have settled it, whichever call that was (see `_never_confirmed`); a held call that
 one may have settled is counted apart, as one whose confirmation is not known, and so is a call of
 either kind held in a session with a confirmed call. A call of either kind held in a session with no
-confirmed call was never confirmed. A held call counted as never confirmed may have been confirmed
-by a call that is not on record, and the report says so, a sentence for each reason, when a session
-in scope says its counts are not complete (a word it could not write), lost calls with no word of
-the guard, or has no closing line (a call after its last line), and only when such a session has a
-held call of its own counted as never confirmed. When a session ends, the stdio proxy writes its
-guard's own count of the calls it passed on, the calls it neither held nor refused
-(`sessions.guard_passed_on`). Per session in scope that has it, the report compares it with the
-calls it counts as passed on there, the rows passed on and the confirmed calls outside them, and
-states how many more the guard counted and how many more the recording shows; for a session without
-the count it states no difference and only counts the session.
+confirmed call was never confirmed. In a session over stdio with every held and confirmed call on
+record (`sessions.guard_whole`), each confirmed call used up one held call, so its range ends at its
+held calls less its confirmed ones when that is lower, and where nothing is left between the two
+ends the count is exact. A held call counted as never confirmed may have been confirmed by a call
+that is not on record, and the report says so, a sentence for each reason, when a session in scope
+says its counts are not complete (a word it could not write), lost calls with no word of the guard,
+or has no closing line (a call after its last line), and only when such a session has a held call of
+its own counted as never confirmed. When a session ends, the stdio proxy writes its guard's own
+count of the calls it passed on, the calls it neither held nor refused (`sessions.guard_passed_on`).
+Per session in scope that has it, the report compares it with the calls it counts as passed on
+there, the rows passed on and the confirmed calls outside them, and states how many more the guard
+counted and how many more the recording shows; for a session without the count it states no
+difference and only counts the session.
 """
 
 import heapq
@@ -333,11 +336,12 @@ _ORPHAN_GUARD_OTHER = (
     "SELECT COUNT(*) FROM guard_other AS g "
     "WHERE NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.id = g.session)"
 )
-# The guard's own count of calls passed on and the calls it held or confirmed on lines that are
-# no rows of `calls`, per session recorded with the guard on.
+# The guard's own count of calls passed on, the calls it held or confirmed on lines that are no
+# rows of `calls`, and whether every held and confirmed call is on record, per session recorded with
+# the guard on.
 _GUARD_COUNTS = (
-    "SELECT id, guard_passed_on, held_outside_calls, confirmed_outside_calls FROM sessions "
-    f"WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
+    "SELECT id, guard_passed_on, held_outside_calls, confirmed_outside_calls, guard_whole"
+    f" FROM sessions WHERE {_IN_WINDOW} AND typeof(guard) = 'integer' AND guard = 1"
 )
 _LISTS_RECORDED = "typeof(tool_lists) = 'integer' AND tool_lists > 0"
 _GUARD_SESSIONS_WITH_LIST = f"{_GUARD_SESSIONS} AND {_LISTS_RECORDED}"
@@ -416,15 +420,25 @@ def _plain_count(value: object) -> bool:
     return type(value) is int and 0 <= value <= MAX_COUNT
 
 
-def _guard_count_row(row: tuple[Any, ...]) -> tuple[str, int | None, int, int] | None:
-    session, count, held, confirmed = row
+class GuardCount(NamedTuple):
+    """What the index holds of the guard for a session, beside its rows of `calls`."""
+
+    passed_on: int | None  # the guard's own count, None when the recording has none
+    held: int  # calls held on lines not recorded as a request
+    confirmed: int  # calls confirmed on such lines
+    whole: bool  # every call the guard held or confirmed is on record; False when in doubt
+
+
+def _guard_count_row(row: tuple[Any, ...]) -> tuple[str, GuardCount] | None:
+    session, count, held, confirmed, whole = row
     if (
         isinstance(session, str)
         and (count is None or type(count) is int and 0 <= count <= MAX_GUARD_PASSED_ON)
         and _plain_count(held)
         and _plain_count(confirmed)
     ):
-        return session, count, held, confirmed
+        whole = type(whole) is int and whole == 1
+        return session, GuardCount(count, held, confirmed, whole)
     return None
 
 
@@ -464,7 +478,7 @@ class Source:
         self._scan: Scan | None = None
         self._pairing: dict[str, Any] | None = None
         self._guard: dict[str, Any] | None = None
-        self._guard_counts: dict[str, tuple[int | None, int, int]] | None = None
+        self._guard_counts: dict[str, GuardCount] | None = None
 
     @property
     def skipped(self) -> int:
@@ -484,24 +498,17 @@ class Source:
         """Every usable call of the window, ordered by session and `seq`."""
         return self.rows("calls", _CALLS, _call)
 
-    def guard_counts(self) -> dict[str, tuple[int | None, int, int]]:
-        """Per session of the window recorded with the guard on: the guard's own count of calls
-        passed on (None when the recording has none), and the calls it held and confirmed on
-        lines not recorded as a request (read once)."""
+    def guard_counts(self) -> dict[str, GuardCount]:
+        """Per session of the window recorded with the guard on, its `GuardCount` (read once)."""
         if self._guard_counts is None:
-            self._guard_counts = {
-                session: (count, held, confirmed)
-                for session, count, held, confirmed in self.rows(
-                    "guard_counts", _GUARD_COUNTS, _guard_count_row
-                )
-            }
+            self._guard_counts = dict(self.rows("guard_counts", _GUARD_COUNTS, _guard_count_row))
         return self._guard_counts
 
     def outside_calls(self) -> tuple[int, int]:
         """The calls the guard held and confirmed on lines not recorded as a request."""
         counts = self.guard_counts().values()
-        held = min(MAX_COUNT, sum(held for _, held, _ in counts))
-        return held, min(MAX_COUNT, sum(confirmed for _, _, confirmed in counts))
+        held = min(MAX_COUNT, sum(count.held for count in counts))
+        return held, min(MAX_COUNT, sum(count.confirmed for count in counts))
 
     def result(self) -> "Scan":
         """What one pass over the calls adds up to (made once)."""
@@ -542,6 +549,16 @@ def _cause(word: str) -> str:
 # One pass over the calls
 
 
+class HeldRows(NamedTuple):
+    """The held and confirmed rows of a session, lost ones included, and how many of the held ones
+    are counted as never confirmed and as not known."""
+
+    held: int
+    confirmed: int
+    never: int
+    not_known: int
+
+
 @dataclass
 class Scan:
     """The counts of every call-based section."""
@@ -577,6 +594,8 @@ class Scan:
     confirmed_no_response: int = 0  # those may not have been sent
     not_known: int = 0
     lost_never: int = 0
+    # Per session with a held or a confirmed row, what its rows say (see `HeldRows`).
+    held_rows: dict[str, HeldRows] = field(default_factory=dict)
     # The sessions with a held call of their own counted as never confirmed.
     never_sessions: set[str] = field(default_factory=set)
     confirmed_rows: set[str] = field(default_factory=set)
@@ -614,9 +633,10 @@ def _scan(source: Source) -> Scan:
     waiting: dict[tuple[str, str], int] = {}  # held calls not confirmed yet, by tool and hash
     unhashed: dict[str, int] = {}  # held calls without a hash, by tool
     lost = dict.fromkeys(("held", "confirmed"), 0)  # the session's lost held and confirmed calls
+    words = dict.fromkeys(("held", "confirmed"), 0)  # its held and confirmed calls, lost or not
     # Per session, the calls confirmed on lines not recorded as a request.
     counts = source.guard_counts()
-    outside = {name: confirmed for name, (_, _, confirmed) in counts.items() if confirmed}
+    outside = {name: count.confirmed for name, count in counts.items() if count.confirmed}
 
     def end_session() -> None:
         # A confirmed call with no tool on record, on a line not recorded as a request or lost,
@@ -624,6 +644,7 @@ def _scan(source: Source) -> Scan:
         # been settled by any confirmed call of its session.
         confirmed_there = outside.get(session, 0)  # type: ignore[arg-type]
         before = sum(scan.never_confirmed.values()) + scan.lost_never
+        not_known = scan.not_known
         _never_confirmed(scan, waiting, confirmed_there + lost["confirmed"])
         for name, n in unhashed.items():
             scan.never_confirmed[name] = scan.never_confirmed.get(name, 0) + n
@@ -632,11 +653,17 @@ def _scan(source: Source) -> Scan:
             scan.not_known += lost["held"]
         else:
             scan.lost_never += lost["held"]
-        if sum(scan.never_confirmed.values()) + scan.lost_never > before:
+        never = sum(scan.never_confirmed.values()) + scan.lost_never - before
+        if never:
             scan.never_sessions.add(session)  # type: ignore[arg-type]
+        if any(words.values()):
+            scan.held_rows[session] = HeldRows(  # type: ignore[index]
+                words["held"], words["confirmed"], never, scan.not_known - not_known
+            )
         waiting.clear()
         unhashed.clear()
         lost.update(held=0, confirmed=0)
+        words.update(held=0, confirmed=0)
         if not sent:
             return
         scan.sessions_with_calls += 1
@@ -661,8 +688,10 @@ def _scan(source: Source) -> Scan:
             if call.guard == "confirmed":
                 scan.confirmed_rows.add(call.session)
                 scan.confirmed_no_response += call.ok is None
-            if call.tool == LOST_CALL and call.guard in lost:
-                lost[call.guard] += 1
+            if call.guard in words:
+                words[call.guard] += 1
+                if call.tool == LOST_CALL:
+                    lost[call.guard] += 1
         if not call.passed_on:
             continue
         sent = True
@@ -724,7 +753,16 @@ def _never_confirmed(scan: Scan, waiting: dict[tuple[str, str], int], outside: i
     arguments, so it can settle the held calls of at most one (tool, hash) group. So of a tool's
     groups, at most the `outside` largest can have been settled there: their calls are not
     known, and every other held call of the tool was never confirmed whichever calls were
-    confirmed there. With no such call, every one of them was never confirmed."""
+    confirmed there. With no such call, every one of them was never confirmed.
+
+    That gives the lower end of the session's range, and with the calls that are not known the
+    upper end. A second rule can only bring the upper end down: the guard confirms a call by using
+    up one earlier held call of the same tool and arguments, each at most once, so the confirmed
+    calls of a session settled at least as many held calls as they are, and at most held minus
+    confirmed were never confirmed, over every held and confirmed call of the session, whatever
+    line told it. It is not the count itself: one confirmed call settles every earlier held call
+    of its group and uses up one. It holds only where every held and confirmed call is on record,
+    so `_settled` applies it per session, to a session that is whole (`sessions.guard_whole`)."""
     groups: dict[str, list[int]] = {}
     for (name, _), n in waiting.items():
         groups.setdefault(name, []).append(n)
@@ -1013,19 +1051,21 @@ def guard(source: Source) -> dict[str, Any]:
     `guarded_not_listed` is there too (see `_guarded_not_listed`), and `confirmed_no_response`
     when there are such calls among the rows.
     The held and confirmed calls include those on lines not recorded as a request, which have no
-    tool and so no row in `tools`; `outside_requests` counts them, only when there are any. A
-    lost call told by its word has no tool or arguments on record either, and is a row of the
-    tool `<lost>` in `tools`. A held call that a confirmed call of either kind may have settled,
-    and a call of either kind held in a session with any confirmed call, is in
-    `never_confirmed.confirmation_not_known` (only when there are any) and not among the calls
-    never confirmed; a call of either kind held in a session with no confirmed call is never
-    confirmed, and `never_confirmed.never_confirmed_tool_not_known` counts those (only when
-    there are any). When calls are counted as never confirmed, `never_confirmed.lost_may_confirm`
-    is there when a session in scope says that its counts of guarded calls are not complete,
-    `unsaid_may_confirm` when one lost calls with no word of the guard (`unsaid_sessions`), and
-    `open_may_confirm` when one has no closing line (`open_sessions`): each is a session where a
-    confirmation may be nowhere on record, and each flag is there only when such a session has a
-    held call of its own counted as never confirmed.
+    tool and so no row in `tools`; `outside_requests` counts them, only when there are any. A lost
+    call told by its word has no tool or arguments on record either, and is a row of the tool
+    `<lost>` in `tools`. A held call that a confirmed call of either kind may have settled, and a
+    call of either kind held in a session with any confirmed call, is in
+    `never_confirmed.confirmation_not_known` (only when there are any) and not among the calls never
+    confirmed, less those that were settled for certain (see `_settled`): it is how far the range
+    goes above its lower end, and `never_confirmed.at_most_held_minus_confirmed` is there when that
+    made a range smaller and left one; a call of either kind held in a session with no confirmed
+    call is never confirmed, and `never_confirmed.never_confirmed_tool_not_known` counts those (only
+    when there are any). When calls are counted as never confirmed,
+    `never_confirmed.lost_may_confirm` is there when a session in scope says that its counts of
+    guarded calls are not complete, `unsaid_may_confirm` when one lost calls with no word of the
+    guard (`unsaid_sessions`), and `open_may_confirm` when one has no closing line
+    (`open_sessions`): each is a session where a confirmation may be nowhere on record, and each
+    flag is there only when such a session has a held call of its own counted as never confirmed.
     `guard_count` compares the guard's own count of calls passed on with the recording's (see
     `_guard_count`), only when they differ or a session has no count."""
     if source._guard is None:
@@ -1050,12 +1090,15 @@ def guard(source: Source) -> dict[str, Any]:
         # call of its session, recorded either way, may have settled it. In a session with none,
         # it was never confirmed. So with a lost held call (see `_scan`).
         never_outside, open_outside = scan.lost_never, 0
-        for session, (_, held_there, confirmed_there) in source.guard_counts().items():
-            if confirmed_there or session in scan.confirmed_rows:
-                open_outside += held_there
+        settled = 0  # of the calls that are not known, how many were settled for certain
+        for session, count in source.guard_counts().items():
+            rows_ = scan.held_rows.get(session, HeldRows(0, 0, 0, 0))
+            if count.confirmed or rows_.confirmed:
+                open_outside += count.held
+                settled += _settled(rows_, count)
             else:
-                never_outside += held_there
-                if held_there:
+                never_outside += count.held
+                if count.held:
                     scan.never_sessions.add(session)
         source._guard = {
             "sessions": on,
@@ -1082,12 +1125,14 @@ def guard(source: Source) -> dict[str, Any]:
             source._guard["confirmed_no_response"] = scan.confirmed_no_response
         if unlisted := scan.guarded.get(UNLISTED, [0])[0]:
             source._guard["never_confirmed"]["held_unlisted"] = unlisted
-        if not_known := min(MAX_COUNT, scan.not_known + open_outside):
+        if not_known := min(MAX_COUNT, scan.not_known + open_outside - settled):
             never_ = source._guard["never_confirmed"]
             never_["confirmation_not_known"] = not_known
             never_["never_confirmed_at_most"] = min(
                 MAX_COUNT, never_["never_confirmed"] + not_known
             )
+            if settled:
+                never_["at_most_held_minus_confirmed"] = True
         if never_outside:
             source._guard["never_confirmed"]["never_confirmed_tool_not_known"] = min(
                 MAX_COUNT, never_outside
@@ -1106,7 +1151,9 @@ def guard(source: Source) -> dict[str, Any]:
             # whose count can have such a call.
             counts = source.guard_counts()
             query = source.connection.execute(_GUARD_REASON_IDS["unsaid_sessions"], source.scope)
-            counted = sum(1 for (name,) in query if counts.get(name, (None,))[0] is not None)
+            counted = sum(
+                1 for (name,) in query if name in counts and counts[name].passed_on is not None
+            )
             if counted:
                 source._guard["unsaid_sessions_with_count"] = min(MAX_COUNT, counted)
         # A word that could not be written, a call lost with no word and a call after the last
@@ -1139,6 +1186,22 @@ def guard(source: Source) -> dict[str, Any]:
     return source._guard
 
 
+def _settled(rows: HeldRows, count: GuardCount) -> int:
+    """Of the held calls of a session with a confirmed call whose confirmation is not known, how
+    many were settled for certain, though not which: as many as the range of the session is above
+    its held calls less its confirmed ones (see `_never_confirmed`).
+
+    0 when a held or confirmed call may be off the record, for a held call that is missing makes
+    the difference too small; and when the difference is below the calls that were never confirmed
+    whatever happened, which no recorder writes."""
+    if not count.whole:
+        return 0
+    difference = rows.held + count.held - rows.confirmed - count.confirmed
+    if difference < rows.never:
+        return 0
+    return max(0, rows.never + rows.not_known + count.held - difference)
+
+
 _DIFFERENCES = ("not_recorded", "recorded_beyond")
 
 
@@ -1159,16 +1222,16 @@ def _guard_count(source: Source, scan: Scan) -> dict[str, int]:
         ),
         0,
     )
-    for session, (count, _, confirmed) in source.guard_counts().items():
-        if count is None:
+    for session, count in source.guard_counts().items():
+        if count.passed_on is None:
             found["sessions_without_count"] += 1
             continue
-        recorded = scan.passed_by_session.get(session, 0) + confirmed
+        recorded = scan.passed_by_session.get(session, 0) + count.confirmed
         found["sessions_with_count"] += 1
-        found["passed_on_by_guard"] += count
+        found["passed_on_by_guard"] += count.passed_on
         found["passed_on_recorded"] += recorded
-        found["not_recorded"] += max(0, count - recorded)
-        found["recorded_beyond"] += max(0, recorded - count)
+        found["not_recorded"] += max(0, count.passed_on - recorded)
+        found["recorded_beyond"] += max(0, recorded - count.passed_on)
     return {key: min(MAX_COUNT, value) for key, value in found.items()}
 
 
@@ -1704,6 +1767,10 @@ SENTENCES = {
         "the lower end were never confirmed, whichever calls were confirmed there. A call held "
         "there may have been settled by any confirmed call of its session."
     ),
+    "guard_never_at_most": (
+        "In a session over stdio whose recording has every held and confirmed call, each confirmed "
+        "call used up one held call, so the number never confirmed is at most held minus confirmed."
+    ),
     "guard_writes_on": (
         "In sessions recorded with the guard on: calls to a tool VetLayer classes as a write "
         "from its tool list entry that the guard neither held, confirmed nor refused. Most "
@@ -2127,7 +2194,10 @@ def _guard_body(found: dict[str, Any], sessions: int) -> list[str]:
                 "later call could be matched with them."
             )
         if "confirmation_not_known" in never:
-            body += ["", *_paragraph(SENTENCES["guard_never_unknown"])]
+            said = [SENTENCES["guard_never_unknown"]]
+            if never.get("at_most_held_minus_confirmed"):
+                said.append(SENTENCES["guard_never_at_most"])
+            body += ["", *_paragraph(" ".join(said))]
         for flag, key in (
             ("lost_may_confirm", "guard_maybe"),
             ("unsaid_may_confirm", "guard_maybe_unsaid"),

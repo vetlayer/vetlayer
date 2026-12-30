@@ -142,13 +142,14 @@ def test_a_held_call_a_lost_confirmed_call_may_have_settled_is_in_the_range(tmp_
     lost_sessions(tmp_path)
     never = guard_of(tmp_path)["never_confirmed"]
     # Session one: two held calls of two tickets and two lost confirmed calls, which can have
-    # settled both, and three lost held calls beside confirmed calls. Two: one held, one lost
-    # confirmed. Three: held and confirmed.
+    # settled both, and three lost held calls beside confirmed calls: five held and two confirmed,
+    # so at most three. Two: one held, one lost confirmed, and its counts are not complete. Three:
+    # held and confirmed.
     assert (never["held"], never["never_confirmed"]) == (7, 0)
-    assert never["confirmation_not_known"] == 6 and never["never_confirmed_at_most"] == 6
+    assert never["confirmation_not_known"] == 4 and never["never_confirmed_at_most"] == 4
     assert "lost_may_confirm" not in never  # the range says it; no call is said never confirmed
     text = " ".join(render_text(data_of(tmp_path)).split())
-    assert "Held calls never confirmed: at least 0 and at most 6 of 7" in text
+    assert "Held calls never confirmed: at least 0 and at most 4 of 7" in text
     assert " ".join(SENTENCES["guard_never_unknown"].split()) in text
     assert (
         "a call was confirmed on a line not recorded as a request or in a message that was lost"
@@ -164,7 +165,8 @@ def test_a_lost_confirmed_call_settles_at_most_one_tool_and_arguments_of_held_ca
     lost(one, "confirmed")
     one.close()
     never = guard_of(tmp_path)["never_confirmed"]
-    assert (never["never_confirmed"], never["confirmation_not_known"]) == (1, 2)
+    # The two calls of ticket 1 are not known; three held less one confirmed leaves one open.
+    assert (never["never_confirmed"], never["confirmation_not_known"]) == (1, 1)
     assert never["tools"] == [{"tool": "delete_ticket", "held": 3, "never_confirmed": 1}]
 
 

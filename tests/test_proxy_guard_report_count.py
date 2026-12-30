@@ -459,10 +459,10 @@ def test_five_calls_no_confirmation_can_have_settled_are_never_confirmed(tmp_pat
     directory = five_never_confirmed(tmp_path)
     never = json.loads(report(directory, "--json"))["guard"]["never_confirmed"]
     assert never["held"] == 6 and never["never_confirmed"] == 5
-    assert never["confirmation_not_known"] == 1 and never["never_confirmed_at_most"] == 6
+    assert "confirmation_not_known" not in never and "never_confirmed_at_most" not in never
     assert never["tools"] == [{"tool": "delete_ticket", "held": 6, "never_confirmed": 5}]
     text = report(directory)
-    assert "  Held calls never confirmed: at least 5 and at most 6 of 6\n" in text
+    assert "  Held calls never confirmed: 5 of 6\n" in text
     expected = (FIXTURES / "guard_proxy_five_never_confirmed_section.txt").read_text()
     assert section(text, 9) == expected
 
