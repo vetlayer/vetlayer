@@ -264,7 +264,8 @@ times `lost` was called) and `pairing_stopped`. For each of `client` and `server
 the `seq` of the last line written before the gap, and C is one of the causes above. Only integers
 and these fixed strings are written there. In a session recorded with the guard on, the proxy
 can also give the number of `tools/call` lines its guard passed on, an unguarded call forwarded
-or a confirmed call rewritten, and the event then ends with `guard_passed_on`, that integer. It
+or a confirmed call rewritten, and the event then ends with `guard_passed_on`, that integer; over
+HTTP it is the number of those that belong to this recording (see `proxy/http_trail.py`). It
 is written only in such a session and only when it is exactly an int from 0 to
 MAX_GUARD_PASSED_ON; any other value given is not written and is counted in `dropped`. A
 recording made with the guard off never has it.

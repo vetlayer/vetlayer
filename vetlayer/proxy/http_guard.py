@@ -312,13 +312,15 @@ class Verdict:
 class Forward:
     """What goes to the server in place of the request. With `listing`, the answer comes back to
     `HttpGuard.read_list`. A `verdict` is there for a confirmed call: the recording has the call
-    as the client sent it. `unrecorded` is the answer for the case that the call cannot be
+    as the client sent it. `call` says that the guard counted it as a tool call that it passed on
+    and decided nothing else about. `unrecorded` is the answer for the case that the call cannot be
     recorded first: with `require_recording` every confirmed call has one."""
 
     body: bytes = field(repr=False)
     headers: Headers = field(repr=False)
     listing: Listing | None = None
     verdict: Verdict | None = None
+    call: bool = False
     unrecorded: "Reply | None" = None
 
 
@@ -1149,6 +1151,7 @@ class HttpGuard:
                 caller.spend(message)
             return _told(_refusal(message, SENTENCES["misplaced"]), "refused")
         guard = self._new_guard() if caller is None else caller.guard
+        before = guard.forwarded_calls
         decision = guard.decide(message)
         if decision.cause == "not_a_message" or (
             decision.kind == "forward" and not _are_messages(message)
@@ -1156,7 +1159,8 @@ class HttpGuard:
             reply = _error(message, INVALID_REQUEST, SENTENCES["message"])
             return _told(reply, "refused", "not_a_message")
         if decision.kind == "forward":
-            return Forward(body, headers, self._listing(message, who))
+            call = guard.forwarded_calls > before
+            return Forward(body, headers, self._listing(message, who), call=call)
         if decision.guard != "refused":
             raise _Failed
         return self._refused(decision)

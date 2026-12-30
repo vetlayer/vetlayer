@@ -712,7 +712,8 @@ class _Relay:
                 decided = decided.unrecorded
             if type(decided) is Forward:
                 if not waits:
-                    noted.decided(*self._of(told), accepted=told is not None and told.accepted)
+                    accepted = told is not None and told.accepted
+                    noted.decided(*self._of(told), accepted=accepted, call=decided.call)
                 sent = {**scope, "headers": decided.headers}
                 await self._exchange(
                     sent, decided.body, send, close=close, listing=decided.listing, noted=noted

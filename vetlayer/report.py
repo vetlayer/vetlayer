@@ -1643,9 +1643,11 @@ SENTENCES = {
         "the guard or with a word that could not be written, or is on a line the index left out."
     ),
     "guard_count_beyond": (
-        "The guard counts every tool call it passes on before the proxy hands the line to the "
-        "recorder, so a recording shows more calls passed on than the guard's count only when its "
-        "session file was changed after the proxy wrote it, or holds more than the proxy wrote."
+        "The proxy counts every tool call its guard passes on, also when the call cannot be "
+        "recorded, so a recording shows more calls passed on than the guard's count only when its "
+        "session file was changed after the proxy wrote it, or holds more than the proxy wrote, "
+        "or, over HTTP with require_recording, when a call was written as confirmed and then "
+        "refused, because the disk did not take it in time."
     ),
     "guard_count_missing": (
         "The proxy writes the guard's count when a session ends, so a session that did not end has "

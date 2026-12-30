@@ -149,25 +149,12 @@ def report_of(directory: Path) -> dict:
     return data
 
 
-# What the report says of a recording whose proxy did not write the guard's count of calls
-# passed on: the HTTP proxy does not write it, and the stdio proxy does.
-WITHOUT_COUNT = {
-    "sessions_with_count": 0,
-    "sessions_without_count": 1,
-    "passed_on_by_guard": 0,
-    "passed_on_recorded": 0,
-    "not_recorded": 0,
-    "recorded_beyond": 0,
-}
-
-
-def test_the_report_of_both_is_the_same_but_for_the_guards_count(tmp_path):
+def test_the_report_of_both_is_the_same(tmp_path):
     over_stdio(tmp_path / "stdio")
     over_http(tmp_path / "http")
     one = report_of(tmp_path / "stdio" / "recording")
     two = report_of(tmp_path / "http" / "recording")
-    assert "guard_count" not in one["guard"]
-    assert two["guard"].pop("guard_count") == WITHOUT_COUNT
+    assert "guard_count" not in one["guard"], "the guard's count is there and shows no difference"
     assert one == two
     assert one["guard"]["held"] == 3 and one["guard"]["confirmed"] == 1
     assert one["guard"]["refused"] == 5 and one["totals"]["calls_answered_by_guard"] == 8

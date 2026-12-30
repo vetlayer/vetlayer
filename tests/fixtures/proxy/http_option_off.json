@@ -977,7 +977,8 @@
       "client": 0,
       "server": 0
      },
-     "guard_unsaid": 0
+     "guard_unsaid": 0,
+     "guard_passed_on": 4
     }
    ],
    [
@@ -1075,7 +1076,8 @@
       "client": 0,
       "server": 0
      },
-     "guard_unsaid": 0
+     "guard_unsaid": 0,
+     "guard_passed_on": 0
     }
    ],
    [
@@ -1202,7 +1204,8 @@
       "client": 0,
       "server": 0
      },
-     "guard_unsaid": 0
+     "guard_unsaid": 0,
+     "guard_passed_on": 1
     }
    ],
    [
@@ -1281,7 +1284,8 @@
       "client": 0,
       "server": 0
      },
-     "guard_unsaid": 0
+     "guard_unsaid": 0,
+     "guard_passed_on": 0
     }
    ],
    [
@@ -1341,7 +1345,8 @@
       "client": 0,
       "server": 0
      },
-     "guard_unsaid": 0
+     "guard_unsaid": 0,
+     "guard_passed_on": 0
     }
    ]
   ]

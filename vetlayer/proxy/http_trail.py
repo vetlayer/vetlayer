@@ -158,6 +158,18 @@ What this does not promise:
 - The worker does the flush. A slow disk delays the recording of all other messages, never the
   messages.
 
+**The guard's count.** With a guard, the last line of a recording ends with `guard_passed_on`, how
+many of its tool calls the guard passed on: those it let through and those it confirmed. The worker
+counts a call for the recording that it gives it to, before the recorder has it, so a call whose
+message is lost or cannot be written is in the count and not in the file, and the report says how
+many are. That is so for a call that the queue did not take, too; when nobody knows any more whose
+it was, it is counted in one recording. A call that is in no recording is in no count: one that came
+while recording was stopped, was refused by the server with a 401 or 403, or had no place. A
+confirmed one of these whose word is told later counts where that is told, and one whose word there
+was no room for is not counted, for the recording says that it is not complete. With
+`require_recording`, a confirmed call counts once it is recorded and goes on, so a call that was
+written as `confirmed` and then refused is not in it, and the file can show more than the count.
+
 **What is not recorded.** The layer's own answers, but those that the guard gives to a request of
 the client, and answers of another type. A guard answer that has no id answers no request, such as
 the one to a batch, and is not recorded. The question that the layer asks the server, to learn
@@ -473,12 +485,17 @@ class Unrecorded:
         nothing."""
 
     def decided(
-        self, word: str | None, cause: str | None = None, *, accepted: bool = False
+        self,
+        word: str | None,
+        cause: str | None = None,
+        *,
+        accepted: bool = False,
+        call: bool = False,
     ) -> None:
         """The guard decided about the request of this exchange, which was `withheld` until now:
         `word` is `held`, `confirmed` or `refused`, with `cause` for the last, or None for a
-        request that goes on as it is. `accepted` says that the server has accepted this caller in
-        this session."""
+        request that goes on as it is; `call` says that this is a tool call. `accepted` says that
+        the server has accepted this caller in this session."""
 
     async def on_record(self, word: str, *, accepted: bool = False) -> bool:
         """As `decided`, for a call that may only go on, or be asked about, when it is recorded:
@@ -511,35 +528,43 @@ class _Promise:
 
     def __init__(self) -> None:
         self._loop = asyncio.get_running_loop()
-        self._end: asyncio.Future[bool] = self._loop.create_future()
+        self._end: asyncio.Future[None] = self._loop.create_future()
         self._lock = threading.Lock()  # of the next two, held for a moment
-        self._begun = self._taken_back = False
+        self._said: bool | None = None
+        self._taken_back = False
 
     async def kept(self, seconds: float) -> bool:
         """What the worker said, or False when it says nothing for so long."""
         await asyncio.wait({self._end}, timeout=seconds)
-        return self._end.done() and self._end.result()
+        return self.take_back()
 
-    def take_back(self) -> None:
-        """The call is refused. When the worker is in the middle of it, that is too late for the
-        file."""
+    def take_back(self) -> bool:
+        """Nobody waits any longer: the call is refused, unless the worker had said that it is
+        kept, which is what is returned. When the worker is in the middle of it, that is too late
+        for the file."""
         with self._lock:
-            self._taken_back = not self._begun
+            self._taken_back = self._said is None
+            return self._said is True
 
     def begin(self) -> bool:
         """The worker's turn; False when the call was refused already."""
         with self._lock:
-            self._begun = True
             return not self._taken_back
 
-    def settle(self, kept: bool) -> None:
-        """What the worker says; only the first time counts."""
+    def settle(self, kept: bool) -> bool:
+        """What the worker says; only the first time counts. False when that came too late or was
+        said before."""
+        with self._lock:
+            if self._taken_back or self._said is not None:
+                return False
+            self._said = kept
         with contextlib.suppress(RuntimeError):  # the loop has ended
-            self._loop.call_soon_threadsafe(self._settle, kept)
+            self._loop.call_soon_threadsafe(self._wake)
+        return True
 
-    def _settle(self, kept: bool) -> None:
+    def _wake(self) -> None:
         if not self._end.done():
-            self._end.set_result(kept)
+            self._end.set_result(None)
 
 
 def _quiet(method: Callable[..., None]) -> Callable[..., None]:
@@ -576,6 +601,7 @@ class _Exchange(Unrecorded):
         self._request: bytes | None = None if withheld else self._body
         self.word: str | None = None  # what the guard decided about the request
         self.cause: str | None = None
+        self.call = False  # it is a tool call that the guard let through and decided nothing about
         self._fixed = False  # the request was handed over, and so the key may not change
         self._untaken = False  # the queue did not take it, and so nothing of its answer is told
         self._came = trail.now()
@@ -605,7 +631,13 @@ class _Exchange(Unrecorded):
         # For a call that waits to be recorded; `kept` says that it is, and on the disk if it must.
         self.promise: _Promise | None = None
         self.kept = False
+        self.passed_in: _Group | None = None  # the recording that counted that call
         self._take_off(session or caller or SHARED)
+
+    @property
+    def passes(self) -> bool:
+        """Whether this is a tool call that the guard passed on."""
+        return self.call or self.word == "confirmed"
 
     def _take_off(self, key: bytes) -> None:
         """This exchange runs from now on, for this key."""
@@ -661,8 +693,14 @@ class _Exchange(Unrecorded):
 
     @_quiet
     def decided(
-        self, word: str | None, cause: str | None = None, *, accepted: bool = False
+        self,
+        word: str | None,
+        cause: str | None = None,
+        *,
+        accepted: bool = False,
+        call: bool = False,
     ) -> None:
+        self.call = call and word is None
         self._decide(word, cause, accepted)
 
     def _decide(self, word: str | None, cause: str | None, accepted: bool) -> None:
@@ -700,8 +738,10 @@ class _Exchange(Unrecorded):
             trail.waiters[who] -= 1
             if not trail.waiters[who]:
                 del trail.waiters[who]
-            if not kept and self.promise is not None:
-                self.promise.take_back()
+            if not kept and self.promise is not None and self.promise.take_back():
+                # It is recorded and counted, and is refused all the same: the proxy ends, or the
+                # client has left.
+                self._hand_over("back", None, always=True)
         return kept
 
     @_quiet
@@ -800,6 +840,7 @@ class _Group:
     # Who has the session, the last ones, the one who was accepted last at the end.
     callers: dict[bytes | None, None] = field(default_factory=dict)
     counted: int = 0  # how much of its file is in the size of the folder
+    passed_on: int = 0  # the tool calls of it that the guard passed on
 
 
 @dataclass(eq=False)
@@ -838,6 +879,7 @@ class _Dropped:
 
     put: int  # how many jobs were put before
     requests: int = 0  # that were dropped, with all that belongs to them
+    calls: int = 0  # of which are tool calls that the guard passed on
     # Of which only a part of the answer was: that is missing if the request is recorded.
     answers: set[_Exchange] = field(default_factory=set)
 
@@ -906,6 +948,7 @@ class Trail:
         self._groups: dict[bytes, _Group] = {}
         # The sides of which something is missing in the recording of a key that is not open.
         self._untold: dict[bytes | None, set[str]] = {}
+        self._untold_calls: dict[bytes | None, int] = {}  # the tool calls among it, passed on
         self._at: Moment = (datetime.now(UTC), 0.0)  # what the clocks of the recorders say
         self._held = 0
         self._told: dict[str, float] = {}  # when a sentence that is no stop was said
@@ -1031,6 +1074,7 @@ class Trail:
             dropped = self._dropped.setdefault(what, _Dropped(self._put))
             if request:
                 dropped.requests += 1
+                dropped.calls += side == "client" and exchange.passes
             else:
                 dropped.answers.add(exchange)
 
@@ -1171,7 +1215,7 @@ class Trail:
                 del self._dropped[what]
         for what, dropped in due:
             if self._stop is None and dropped.is_lost():
-                self._tell_a_drop(what)
+                self._tell_a_drop(what, dropped.calls)
             # Also when recording stopped because that could not be written.
             if self._stop is not None and what.side == "client" and self._has_place(what):
                 self._stop.missed += dropped.requests
@@ -1239,24 +1283,38 @@ class Trail:
                 self._loose += count  # a mark without a key that no recording has heard yet
 
     def _lose_word(self, group: _Group, word: str, cause: str | None) -> None:
-        self._call(group, "lost", "client", guard=word, cause=cause, exchange=UNKNOWN)
+        before = group.recorder.guard_unwritten
+        told = self._call(
+            group, "lost", "client", guard=word, cause=cause, exchange=UNKNOWN, after=False
+        )
+        if word == "confirmed" and told and group.recorder.guard_unwritten == before:
+            group.passed_on += 1  # one that is not written is told in the next, or is a mark
         self._call(group, "finish", UNKNOWN)
 
-    def _tell_a_drop(self, what: _Drop) -> None:
+    def _tell_a_drop(self, what: _Drop, calls: int) -> None:
+        """Tell what was dropped, with the tool `calls` in it that the guard passed on: those are
+        counted in one recording, also when every one is told."""
         if what.key is None:
+            groups = list(self._groups.values())
             if what.accepted:
-                self._keep(what)
-            for group in list(self._groups.values()):
+                self._keep(what, 0 if groups else calls)
+            for group in groups:
+                group.passed_on += calls
+                calls = 0
                 self._lose(group, what.side)
         elif what.key not in self._groups:
             if what.accepted:
-                self._keep(what)
+                self._keep(what, calls)
         elif self._has_place(what):
+            self._groups[what.key].passed_on += calls
             self._lose(self._groups[what.key], what.side)
 
-    def _keep(self, what: _Drop) -> None:
+    def _keep(self, what: _Drop, calls: int) -> None:
         full = what.key not in self._untold and len(self._untold) >= self.limits.jobs
-        self._untold.setdefault(None if full else what.key, set()).add(what.side)
+        key = None if full else what.key
+        self._untold.setdefault(key, set()).add(what.side)
+        if calls:
+            self._untold_calls[key] = self._untold_calls.get(key, 0) + calls
 
     def _do(self, kind: str, exchange: _Exchange, data: Any, gap: bool, at: Moment) -> None:
         if exchange.waiting is not None and exchange.accepted:
@@ -1281,6 +1339,10 @@ class Trail:
             self._request(exchange, data)
             if exchange.promise is not None:
                 exchange.promise.settle(exchange.kept)
+        elif kind == "back":
+            group = self._groups.get(exchange.key)
+            if group is not None and group is exchange.passed_in:
+                group.passed_on -= 1
         elif kind == "own":
             self._own(exchange, data)
         elif kind == "unreadable":
@@ -1480,6 +1542,10 @@ class Trail:
             self._keep_the_word(exchange, method, args, owed)
             return False
         group.used = max(group.used, self._at[1])
+        # A tool call that the guard passed on counts from here, whatever the recorder makes of it.
+        # One that has to be recorded first counts when it is (`_record_first`), or not at all.
+        passes = args[0] == "client" and exchange.passes and exchange.promise is None
+        group.passed_on += passes
         dropped = group.recorder.dropped
         # A single message of the client with a word that is not written is told again, or its
         # word is told as lost, by the trail: the recorder is asked not to do that itself.
@@ -1519,7 +1585,10 @@ class Trail:
                 self._leave(full)
             group = self._open(exchange.key)
             if guarded:
-                if group is None:
+                if group is not None:
+                    full.passed_on -= passes
+                    group.passed_on += passes
+                else:
                     self._lose_message(full, exchange.number, owed)
                     if self._stop is not None:
                         self._call(full, "guard_incomplete", after=False)
@@ -1563,6 +1632,10 @@ class Trail:
         )
         if there:
             exchange.kept = options["guard"] == "held" or group.recorder.flush()
+            # The relay is told here, for only now it is sure whether the call goes on.
+            if exchange.kept and exchange.promise.settle(True) and exchange.passes:
+                group.passed_on += 1
+                exchange.passed_in = group
         return there
 
     def _lose_message(self, group: _Group, number: int, options: dict[str, object]) -> None:
@@ -1637,6 +1710,8 @@ class Trail:
             self._tell_of_a_stop(group)
         if key not in self._groups:
             return None
+        for kept in (key, None):
+            group.passed_on += self._untold_calls.pop(kept, 0)
         for side in sorted(self._untold.pop(key, set()) | self._untold.get(None, set())):
             self._lose(group, side)
         # What was kept is taken off only when it was told in a recording that is still open: one
@@ -1719,12 +1794,18 @@ class Trail:
         before = self._at
         try:
             self._at = self.now()
-            group.recorder.close(reason or self._reason)
+            group.recorder.close(reason or self._reason, self._count_of(group))
         except Exception:
             self.failures += 1
         finally:
             self._at = before
             self._count(group)
+
+    def _count_of(self, group: _Group | None) -> int | None:
+        """The guard's count for the closing line; without a guard there is none."""
+        if self._token_param is None:
+            return None
+        return 0 if group is None else group.passed_on
 
     def _leave(self, group: _Group) -> None:
         """Remember who had the session of a recording that is closed. A session that ends forgets
@@ -1827,7 +1908,7 @@ class Trail:
             recorder = self._recorder(True, None)
             if not recorder.out_of_files:
                 self._note_a_stop(stop, recorder)
-                recorder.close(self._reason)
+                recorder.close(self._reason, self._count_of(None))
                 self._total += recorder.written
         except Exception:
             self.failures += 1
