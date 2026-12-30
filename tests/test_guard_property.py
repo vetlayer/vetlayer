@@ -1991,8 +1991,17 @@ class Client:
         self.carried: dict[str, dict] = {}  # by token: what the first call had beside them
         self.ids = iter(range(1, 10**6))
         self.string_ids = rng.random() < 0.3
+        # A stream of its own, so that the lines the main one gives stay the same for a seed.
+        self.id_rng = random.Random(f"ids-{seed}")
 
     # Building blocks
+
+    def maybe_bad_id(self, message: object) -> object:
+        """A quarter of the time, a message with an id gets one of `BAD_IDS` in its place, so
+        that the refusals of every row meet ids that pairing does not accept."""
+        if type(message) is dict and "id" in message and self.id_rng.random() < 0.25:
+            message["id"] = self.id_rng.choice(BAD_IDS)
+        return message
 
     def fresh_id(self) -> object:
         number = next(self.ids)
@@ -2261,14 +2270,14 @@ class Client:
             message[twin] = message[target]
         if rng.random() < 0.3:
             message["method"] = "ping"
-        self.send(message)
+        self.send(self.maybe_bad_id(message))
         self.then_confirm(offer)
 
     def method_twin(self) -> None:
         offer = self.some_offer()
         message = self.confirmation(offer)
         message["method"] = self.rng.choice([*METHOD_TWINS, "ping", "tools/list"])
-        self.send(message)
+        self.send(self.maybe_bad_id(message))
         self.then_confirm(offer)
 
     def params_twin(self) -> None:
@@ -2288,14 +2297,14 @@ class Client:
                 params[twin] = params.pop("arguments")
             else:
                 params[twin] = params["arguments"]
-        self.send(message)
+        self.send(self.maybe_bad_id(message))
         self.then_confirm(offer)
 
     def name_twin(self) -> None:
         offer = self.some_offer()
         message = self.confirmation(offer)
         message["params"]["name"] = self.rng.choice(name_twins(message["params"]["name"]))
-        self.send(message)
+        self.send(self.maybe_bad_id(message))
         self.then_confirm(offer)
 
     def long_text(self) -> str:
@@ -2384,7 +2393,7 @@ class Client:
             del params["name"]
         else:
             del message["params"]
-        self.send(message)
+        self.send(self.maybe_bad_id(message))
         self.then_confirm(offer)
 
     def batch(self) -> None:
@@ -2577,7 +2586,7 @@ class Client:
             sent = [{"jsonrpc": "2.0", "method": "notifications/initialized"}, {key: carried}]
         else:
             sent = [message["params"]]
-        self.send(sent)
+        self.send(self.maybe_bad_id(sent))
         self.then_confirm(offer)
 
     def extra_key(self) -> None:
@@ -2608,7 +2617,7 @@ class Client:
         else:
             ping = {"jsonrpc": "2.0", "id": self.fresh_id(), "method": "ping"}
             sent = rng.choice([[ping, {**ping, key: value}], [{**message, key: value}]])
-        self.send(sent)
+        self.send(self.maybe_bad_id(sent))
         self.then_confirm(offer)
 
     def jsonrpc_version(self) -> None:
@@ -2640,7 +2649,7 @@ class Client:
             del target["jsonrpc"]
         else:
             target["jsonrpc"] = value
-        self.send(sent)
+        self.send(self.maybe_bad_id(sent))
         self.then_confirm(offer)
 
     def first_call(self) -> None:
@@ -2965,12 +2974,32 @@ def test_the_guard_counts_what_the_upstream_received_and_what_it_dropped():
                     assert text in fixed, seed
 
 
+# The causes of a refusal that the client meets with an id that pairing does not accept. The
+# `internal` refusal is not among them: the client causes it only by a fault of the clock or of
+# the token, which a guarded call meets after row 12a has refused an id out of range, and which a
+# call of a tool that is not guarded and every other message never meet.
+MET_OUT_OF_RANGE = (
+    "unsafe_key",
+    "lookalike",
+    "unreadable",
+    "extra_key",
+    "jsonrpc_version",
+    "call_id_range",
+    "cap",
+)
+
+
 def test_a_refusal_is_answered_exactly_when_its_line_has_an_id_and_a_method_to_answer():
     """A refusal is answered only when a strict reader read its line, within the cap of a line,
     as one object with no key twice, whose `id` is an int or a str written back within the bound
-    and whose `method` is a str; the answer then has that id, in type and value. Every other
-    refusal is dropped."""
+    and whose `method` is a str; the answer then has that id, in type and value, and the sentence
+    of the decision's own cause, in the form of the method. Every other refusal is dropped.
+
+    The checker of the invariant, `_check_answer`, is given what the client saw and not the
+    guard's decision, so it cannot tell which cause a refusal had; this test reads the decision.
+    """
     answered = dropped = 0
+    out_of_range: dict[str, int] = {}
     for seed in range(300):
         session = Client(seed).run()
         for step, decision in zip(session.steps, session.decisions, strict=True):
@@ -2991,11 +3020,20 @@ def test_a_refusal_is_answered_exactly_when_its_line_has_an_id_and_a_method_to_a
             if to_answer and type(request.get("method")) is str:
                 assert decision.kind == "answer", (seed, step.line)
                 assert same(step.answer["id"], request_id), (seed, step.line)  # type: ignore[index]
+                if request["method"] == "tools/call":
+                    text = answer_text(step.answer)
+                else:
+                    text = error_text(step.answer)
+                assert text == REFUSALS[decision.cause], (seed, step.line)  # type: ignore[index]
                 answered += 1
+                if not canonical_id(request_id):
+                    cause = decision.cause or ""
+                    out_of_range[cause] = out_of_range.get(cause, 0) + 1
             else:
                 assert decision.kind == "drop", (seed, step.line)
                 dropped += 1
     assert answered and dropped, (answered, dropped)
+    assert set(out_of_range) == set(MET_OUT_OF_RANGE), out_of_range
 
 
 def test_the_client_reaches_every_decision_and_every_cause():
