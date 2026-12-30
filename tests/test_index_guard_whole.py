@@ -71,6 +71,17 @@ def test_a_session_without_the_guard_is_not_whole(tmp_path):
     assert whole(tmp_path) == 0
 
 
+@pytest.mark.parametrize("value", [None, False, 1, "true"])
+def test_a_session_that_does_not_say_plainly_that_the_guard_was_on_is_not_whole(tmp_path, value):
+    session = guarded(tmp_path)
+    for number, word in enumerate(("held", "confirmed")):
+        session.recorder.message("client", call(number, "delete_ticket", ARGS), guard=word)
+    session.close(guard_passed_on=1)
+    assert whole(tmp_path) == 1
+    edited(tmp_path, lambda events: events[0].update(guard=value))
+    assert whole(tmp_path) == 0
+
+
 def test_a_session_over_http_is_not_whole(tmp_path):
     calls(guarded(tmp_path, transport="http")).close(guard_passed_on=3)
     assert whole(tmp_path) == 0
@@ -124,8 +135,13 @@ def test_a_count_of_the_closing_line_that_cannot_be_read_is_not_whole(tmp_path, 
 
 
 def test_a_closing_line_that_does_not_say_what_was_lost_with_no_word_is_not_whole(tmp_path):
-    """A recording of before has no `guard_unsaid`, and says only in numbers what it lost."""
-    calls(guarded(tmp_path)).close(guard_passed_on=3)
+    """A recording of before has no `guard_unsaid`, and says only in numbers what it lost: here,
+    nothing."""
+    session = guarded(tmp_path)
+    for word in ("held", "confirmed"):
+        outside(session, 5, word)
+    session.close(guard_passed_on=1)
+    assert whole(tmp_path) == 1
     edited(tmp_path, lambda events: events[-1].pop("guard_unsaid"))
     assert whole(tmp_path) == 0
 

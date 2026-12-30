@@ -342,6 +342,20 @@ def test_an_exact_count_above_zero_has_its_table_without_at_least(tmp_path):
     assert "Tool Never confirmed Held delete_ticket 5 6" in text
 
 
+@pytest.mark.parametrize("times", [2, 5])
+def test_the_difference_never_adds_a_call_to_what_the_rows_say(tmp_path, times):
+    """The same call held several times and confirmed once, each as a request: the confirmed call
+    settles every one of them, and the difference is above the count, which stays exact."""
+    made = Made(tmp_path, 1)
+    for _ in range(times):
+        made.hold("delete_ticket", ONE, "plain")
+    made.confirm(0, "plain")
+    made.close()
+    assert is_whole(tmp_path) == [1]
+    assert stated(tmp_path) == (times, 0, 0)
+    assert "never_confirmed_at_most" not in never_of(tmp_path)
+
+
 def test_the_same_call_held_twice_and_confirmed_once_stays_a_range(tmp_path):
     """The difference is the upper end alone: here it is 1, and no held call is without a later
     confirmed call."""
