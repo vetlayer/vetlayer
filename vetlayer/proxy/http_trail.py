@@ -168,7 +168,9 @@ while recording was stopped, was refused by the server with a 401 or 403, or had
 confirmed one of these whose word is told later counts where that is told, and one whose word there
 was no room for is not counted, for the recording says that it is not complete. With
 `require_recording`, a confirmed call counts once it is recorded and goes on, so a call that was
-written as `confirmed` and then refused is not in it, and the file can show more than the count.
+written as `confirmed` and then refused is not in it, and the file can show more than the count:
+the disk did not take it in time, the client had left, or the proxy was ending. In the last two
+cases the call can be counted already; it is taken off, unless its file had ended before that.
 
 **What is not recorded.** The layer's own answers, but those that the guard gives to a request of
 the client, and answers of another type. A guard answer that has no id answers no request, such as

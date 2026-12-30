@@ -28,11 +28,12 @@
   line that is not a request for a tool call, was lost with no word of the guard or with a word
   that could not be written, or is on a line the index left out.
 
-  The proxy counts every tool call its guard passes on, also when the call cannot be recorded, so
-  a recording shows more calls passed on than the guard's count only when its session file was
-  changed after the proxy wrote it, or holds more than the proxy wrote, or, over HTTP with
-  require_recording, when a call was written as confirmed and then refused, because the disk did
-  not take it in time.
+  Of the calls that belong to a session's recording, the proxy counts each one its guard passed
+  on, also when its line could not be written. So a recording shows more calls passed on than the
+  guard's count only when its session file was changed after the proxy wrote it, or holds more
+  than the proxy wrote, or, over HTTP with require_recording, when a call was written as confirmed
+  and then refused: the disk did not take it in time, the client had left, or the proxy was
+  ending.
 
   A held call counts as never confirmed when no later call in the same session, of the same tool
   with the same arguments, was confirmed. This is counted from the recording, by tool and argument

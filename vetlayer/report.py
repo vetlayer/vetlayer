@@ -91,9 +91,10 @@ confirmed call was never confirmed. A held call counted as never confirmed may h
 by a call that is not on record, and the report says so, a sentence for each reason, when a session
 in scope says its counts are not complete (a word it could not write), lost calls with no word of
 the guard, or has no closing line (a call after its last line), and only when such a session has a
-held call of its own counted as never confirmed. When a session ends, the stdio proxy writes its
+held call of its own counted as never confirmed. When a session ends, the proxy writes its
 guard's own count of the calls it passed on, the calls it neither held nor refused
-(`sessions.guard_passed_on`). Per session in scope that has it, the report compares it with the
+(`sessions.guard_passed_on`); over HTTP that is of the calls that belong to the recording. Per
+session in scope that has it, the report compares it with the
 calls it counts as passed on there, the rows passed on and the confirmed calls outside them, and
 states how many more the guard counted and how many more the recording shows; for a session without
 the count it states no difference and only counts the session.
@@ -1643,11 +1644,12 @@ SENTENCES = {
         "the guard or with a word that could not be written, or is on a line the index left out."
     ),
     "guard_count_beyond": (
-        "The proxy counts every tool call its guard passes on, also when the call cannot be "
-        "recorded, so a recording shows more calls passed on than the guard's count only when its "
-        "session file was changed after the proxy wrote it, or holds more than the proxy wrote, "
-        "or, over HTTP with require_recording, when a call was written as confirmed and then "
-        "refused, because the disk did not take it in time."
+        "Of the calls that belong to a session's recording, the proxy counts each one its guard "
+        "passed on, also when its line could not be written. So a recording shows more calls "
+        "passed on than the guard's count only when its session file was changed after the proxy "
+        "wrote it, or holds more than the proxy wrote, or, over HTTP with require_recording, when "
+        "a call was written as confirmed and then refused: the disk did not take it in time, the "
+        "client had left, or the proxy was ending."
     ),
     "guard_count_missing": (
         "The proxy writes the guard's count when a session ends, so a session that did not end has "

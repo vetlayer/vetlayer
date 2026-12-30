@@ -6,6 +6,7 @@ one is passed on and the recording does not show it, which the count does; then 
 A count that is lower than what a file shows means that the file was changed, or that a call was
 written as confirmed and then refused: nothing else may make it so."""
 
+import asyncio
 import json
 import os
 from dataclasses import replace
@@ -15,16 +16,18 @@ import pytest
 from http_guard_support import (
     FORMS,
     OTHER,
+    RIDER,
     SESSION,
     call,
+    encoded,
     rig,
     rpc,
     text_of,
     with_answer,
     with_token,
 )
-from http_proxy_support import LAYERS, TRAILS, reply
-from http_trail_support import Sync, answer, message, recordings, shown
+from http_proxy_support import LAYERS, TRAILS, post, reply, sent
+from http_trail_support import Sync, answer, desk, message, recordings, shown
 from proxy_support import wait_until
 from test_proxy_http_guard_refusals import SENTENCES
 from test_proxy_http_require_recording import Flush, no_flush, sending, settled, strict
@@ -78,6 +81,21 @@ def closed(at: Sync) -> list[list[dict]]:
         [json.loads(line) for line in b"".join(made._file.parts).splitlines() if line]
         for made in at.made
     ]
+
+
+class Refuses:
+    """A file in memory that takes no line with this in it."""
+
+    def __init__(self, file, mark: bytes) -> None:
+        self.file, self.mark, self.parts = file, mark, file.parts
+
+    def write(self, data) -> int:
+        if self.mark in bytes(data):
+            raise OSError(28, "zq")
+        return self.file.write(data)
+
+    def close(self) -> None:
+        pass
 
 
 # A call that is not passed on
@@ -158,7 +176,6 @@ def test_a_call_that_was_written_as_confirmed_and_not_flushed_is_not_counted(
     assert set(counts(files)) == {0} and sum(map(shown, files)) == 1
     found = make_report(tmp_path).data["guard"]["guard_count"]
     assert (found["recorded_beyond"], found["not_recorded"]) == (1, 0)
-    assert "over HTTP with require_recording" in REPORT["guard_count_beyond"]
 
 
 def test_a_call_that_is_too_large_to_be_recorded_first_is_not_counted(tmp_path):
@@ -207,9 +224,64 @@ def test_a_call_that_is_on_the_disk_when_the_proxy_ends_is_not_counted(tmp_path,
     assert counts([events]) == [0] == [shown(events)]
 
 
+def test_a_call_whose_client_leaves_while_the_disk_takes_it_is_not_counted(tmp_path, monkeypatch):
+    """The disk works. The file says `confirmed`, nobody is there to be answered, and the report
+    names this among the reasons why a recording can show more than the count."""
+    with strict(tmp_path) as shop:
+        token = shop.hold()
+        settled(TRAILS[-1])
+        disk = Flush(monkeypatch)
+        body = encoded(with_token(call(number=2), token))
+        with sent(shop.port, post("/mcp", "Content-Type: application/json", RIDER, body=body)):
+            wait_until(disk.inside.is_set, WAIT, "the flush")
+        wait_until(lambda: TRAILS[-1].waits == 0, WAIT, "the end of the waiting")
+        disk.gate.set()
+        settled(TRAILS[-1])
+        assert shop.shop.ran == []
+    (events,) = recordings(tmp_path)
+    assert (counts([events]), shown(events)) == ([0], 1)
+    assert make_report(tmp_path).data["guard"]["guard_count"]["recorded_beyond"] == 1
+
+
+def test_the_report_says_when_a_recording_shows_more():
+    assert REPORT["guard_count_beyond"] == (
+        "Of the calls that belong to a session's recording, the proxy counts each one its guard "
+        "passed on, also when its line could not be written. So a recording shows more calls "
+        "passed on than the guard's count only when its session file was changed after the proxy "
+        "wrote it, or holds more than the proxy wrote, or, over HTTP with require_recording, when "
+        "a call was written as confirmed and then refused: the disk did not take it in time, the "
+        "client had left, or the proxy was ending."
+    )
+
+
+def test_a_call_that_is_taken_back_after_its_file_closed_is_not_taken_off_the_next_file(tmp_path):
+    """The file has ended with the call in its count: the docstring says so. The next one of the
+    same session keeps its own."""
+
+    async def run(at) -> None:
+        at.ask(message(1), answer(1), gives="s-1", caller="a")
+        at.settle()
+        waits = at.begin(tcall(2, "delete_ticket"), withheld=True, **OPEN)
+        kept = asyncio.ensure_future(waits.on_record("confirmed", accepted=True))
+        await asyncio.sleep(0)  # it is handed over, and the loop does nothing until the worker did
+        at.ask(b"", method="DELETE", **OPEN)
+        opened(at, 3)
+        passes(at, tcall(4))
+        at.settle()
+        at.trail.ending = True
+        assert await kept is False
+        waits.ended(whole=True)
+
+    with desk(tmp_path, guard=True) as at:
+        asyncio.run(run(at))
+        at.settle()
+    assert counts(recordings(tmp_path)) == [1, 1]
+    text = " ".join(http_trail.__doc__.split())
+    assert "unless its file had ended before that" in text
+
+
 def test_what_the_worker_says_in_time_counts_though_the_loop_hears_it_late(monkeypatch):
     """The worker and the relay cannot disagree about whether a call goes on."""
-    import asyncio
 
     async def both() -> list[tuple[bool, bool]]:
         found = []
@@ -283,6 +355,18 @@ def test_calls_that_the_queue_does_not_take_are_counted_each(sync, word):
     assert counts([events]) == [5] and shown(events) == (5 if word else 0)
 
 
+@pytest.mark.parametrize("word, cause", [("held", None), ("refused", "cap")])
+def test_a_lost_call_that_was_held_or_refused_is_told_and_not_counted(sync, word, cause):
+    at = sync()
+    opened(at)
+    at.refuse = {"request"}
+    at.decide(tcall(1, "delete_ticket"), word, cause, accepted=True, **OPEN)
+    at.refuse = set()
+    (events,) = closed(at)
+    assert [e["guard"] for e in events if "guard" in e and e["kind"] == "other"] == [word]
+    assert counts([events]) == [0]
+
+
 def test_calls_lost_before_their_recording_opens_are_counted_in_it_once(sync):
     at = sync()
     at.refuse = {"request"}
@@ -312,6 +396,32 @@ def test_a_lost_call_that_nobody_knows_whose_it_was_is_counted_in_one_recording(
     assert sum(counts(files)) == 3 and sum(map(shown, files)) == 0
 
 
+def test_lost_calls_that_nobody_knows_whose_they_were_wait_for_the_next_recording(sync):
+    at = sync(jobs=1)
+    at.refuse = {"request"}
+    for who in ("b", "c", "d"):
+        passes(at, tcall(1), None, 200, caller=who)
+    at.refuse = set()
+    at.trail._tell_drops()
+    assert at.made == []
+    opened(at, caller="z")
+    opened(at, caller="y")
+    opened(at, caller="b")
+    assert counts(closed(at)) == [2, 0, 1]
+
+
+def test_a_lost_word_that_cannot_be_written_is_a_mark_and_is_not_counted(sync):
+    at = sync()
+    opened(at)
+    at.made[0]._file = Refuses(at.made[0]._file, b'"reason":"lost"')
+    at.refuse = {"request"}
+    passes(at, tcall(1, "delete_ticket"), "confirmed")
+    at.refuse = set()
+    events = closed(at)[0]
+    assert events[-1]["guard_unwritten"] == 1
+    assert counts([events]) == [0] == [shown(events)]
+
+
 def test_a_call_that_no_recording_hears_of_stays_out_of_every_count(sync):
     at = sync()
     opened(at)
@@ -325,20 +435,7 @@ def test_a_call_that_no_recording_hears_of_stays_out_of_every_count(sync):
 def test_a_call_whose_line_cannot_be_written_is_counted_in_the_file_that_missed_it(sync, word):
     at = sync()
     opened(at)
-
-    class Refuses:
-        def __init__(self, file) -> None:
-            self.file, self.parts = file, file.parts
-
-        def write(self, data) -> int:
-            if b"tools/call" in bytes(data):
-                raise OSError(28, "zq")
-            return self.file.write(data)
-
-        def close(self) -> None:
-            pass
-
-    at.made[0]._file = Refuses(at.made[0]._file)
+    at.made[0]._file = Refuses(at.made[0]._file, b"tools/call")
     passes(at, tcall(1, "delete_ticket" if word else "get_ticket"), word)
     events = closed(at)[0]
     assert counts([events]) == [1]
