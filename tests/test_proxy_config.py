@@ -271,6 +271,22 @@ def test_a_total_budget_is_refused_and_nothing_starts(tmp_path, words, more):
     assert_refused(ran, SENTENCES["max_total_mb_stdio"])
 
 
+@pytest.mark.parametrize("words", [["--stdio", command_for("echo")], []])
+@pytest.mark.parametrize("more", [[], ["--require-guard"]])
+def test_a_guard_that_requires_recording_is_refused_and_nothing_starts(tmp_path, words, more):
+    """Over stdio a call that waits for the disk would hold up the reads behind it."""
+    text = '[guard]\ntools = ["delete_ticket"]\nrequire_recording = true\n'
+    ran = run(tmp_path, text, *words, *more, data=LINE)
+    assert_refused(ran, SENTENCES["require_recording_stdio"])
+
+
+def test_a_guard_that_does_not_require_recording_works_with_stdio(tmp_path):
+    text = '[guard]\ntools = ["delete_ticket"]\nrequire_recording = false\n'
+    ran = run(tmp_path, text, "--stdio", command_for("echo"), data=LINE)
+    assert ran.code == 0 and ran.out == LINE
+    assert ran.started
+
+
 def test_the_stdio_command_is_split_without_a_shell(tmp_path):
     marker = tmp_path / "ran-in-a-shell"
     command = f"{command_for('echo')} ; touch {marker}"

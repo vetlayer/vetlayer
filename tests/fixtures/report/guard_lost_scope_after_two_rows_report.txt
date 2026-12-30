@@ -114,6 +114,9 @@ VetLayer report
 
   Calls whose message was lost, told by their word: 1 (held 0, confirmed 1, refused 0)
 
+  A confirmed call may not have been sent when the recording has no response that can be matched
+  to it: the recording cannot tell.
+
   Tool    Held  Confirmed  Refused
   <lost>     0          1        0
 

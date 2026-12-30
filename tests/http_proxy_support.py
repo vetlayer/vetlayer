@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from http.client import HTTPException, HTTPResponse
 from pathlib import Path
 from urllib.parse import quote
@@ -362,7 +363,8 @@ def layer(
         bounds = {n: options.pop(n) for n in list(options) if hasattr(http_trail.TrailLimits(), n)}
         bounds = http_trail.TrailLimits(**bounds)
         options.setdefault("free", lambda directory: 2**40)  # not what this machine has
-        trail = http_trail.Trail(directory, say=http._say, limits=bounds, **options)
+        say = partial(http._say, strict=guard is not None and guard.require_recording)
+        trail = http_trail.Trail(directory, say=say, limits=bounds, **options)
     settings = replace(settings, limits=replace(settings.limits, **limits))
     proxy = http.HttpProxy(settings, trail, guard)
     TRAILS.append(trail)

@@ -22,7 +22,7 @@ from http_guard_support import (
     with_answer,
     with_token,
 )
-from http_proxy_support import ask, closed_by_peer, post, reply, sent
+from http_proxy_support import TRAILS, ask, closed_by_peer, post, reply, sent
 from http_trail_support import recordings
 
 from vetlayer import record
@@ -161,6 +161,15 @@ def state(shop) -> None:
     shop.send(with_answer(FORM_CALL, given))
 
 
+def not_recorded(shop) -> None:
+    """The queue of the recording does not take the call."""
+    known(shop)
+    trail = TRAILS[-1]
+    trail.submit, real = (lambda job, always: False), trail.submit
+    shop.send(call())
+    trail.submit = real
+
+
 def misplaced(shop) -> None:
     known(shop)
     shop.send(rpc("ping", {"requestState": "vetlayer-confirm:zq"}))
@@ -182,6 +191,9 @@ SENTENCES = {
     "kept": Scene(kept, None, options={"limits": {"kept": 0}}),
     "declined": Scene(declined, "declined"),
     "state": Scene(state, "unknown_token"),
+    "not_recorded": Scene(
+        not_recorded, "not_recorded", answered=False, options={"require_recording": True}
+    ),
     "misplaced": Scene(misplaced, None),
 }
 

@@ -2,7 +2,7 @@
 
 `vetlayer proxy` in front of an HTTP server is not released yet and may change.
 
-Try it here with a small example server, then read what changes with a real one.
+Try it with a small example server, then read what changes with a real one.
 
 ## What you get
 
@@ -29,7 +29,7 @@ uv sync
 
 Open three terminals in that folder.
 
-**Terminal 1: the server.** It is an invented bike shop with nine tools and no sign-in. Its made-up data is kept in memory. Leave it running.
+**Terminal 1: the server.** It is an invented bike shop with nine tools and no sign-in. Its made-up data is in memory. Leave it running.
 
 ```sh
 uv run python examples/bikeshop/server.py --http 9101
@@ -144,7 +144,7 @@ Section 9 of the report is about the guard:
   delete_ticket     1          1        0
 ```
 
-The recording is in `tryout/sessions`, one JSON object on each line. To keep the ticket number in it, add `keep = ["delete_ticket:args.ticket_id"]` under `[record]` in the config, then restart the layer.
+The recording is in `tryout/sessions`, one JSON object a line. To keep the ticket number in it, add `keep = ["delete_ticket:args.ticket_id"]` under `[record]` in the config, then restart the layer.
 
 To clean up, press Ctrl-C in terminals 1 and 2, then:
 
@@ -164,7 +164,7 @@ If a name in your config is not in the server's tool list, the layer prints a li
 
 Use plain HTTP between layer and server: each request gets its own connection, and with TLS its own handshake. On a laptop the layer added about 1.4 ms to a request.
 
-Then check these points:
+Then check:
 
 1. **Nobody can reach the server around the layer**, or it has no guard. Let the server listen on `127.0.0.1`. If a load balancer on another machine sends sign-in pages straight to it (point 2), let it listen where only that machine can reach it.
 2. **The load balancer sends everything to the layer.**
@@ -198,11 +198,11 @@ Let the load balancer reach the server again (point 1), point it there, then sto
 - **More than one instance.** Run one. Tokens are in the memory of the instance that made them, so another one refuses them. An update that runs old and new side by side counts too.
 - **Deleting recordings.** They grow, and VetLayer deletes none, so plan how long you keep them. A file whose last line is a `session_end` can be removed at any time. Recording stops when `sessions` reaches 10 GiB (`max_total_mb` under `[record]`) or the disk has less than 512 MiB free.
 - **More than 100 recordings at once.** Each session, or each caller without one, has its own. When 100 are open and none was idle for 60 seconds, a new client is not recorded and the layer prints a line. The guard goes on. Of that client's calls, a later recording counts only those the guard held, confirmed or refused, as `<lost>` in place of the tool.
-- **Stopping writes when recording stops.** Requests go on, confirmed calls of guarded tools too.
+- **Stopping all writes when recording stops.** Requests go on, guarded calls too. With `require_recording = true` under `[guard]`, guarded calls that cannot be recorded are refused.
 - **A limit on memory.** 500 POSTs at once with 4 MiB each took about 3 GB in a test.
 - **More requests at once.** It takes 500 POSTs and 2,000 other requests, such as open streams. One more gets a 503 with `Retry-After`, and the server does not see it.
 - **Large bodies and slow answers.** A request body over 4 MiB gets a 413; `--max-body-mb` changes that. A server that has not begun its answer after 300 seconds is given up with a 504.
-- **Slow and idle connections.** The layer does not limit them, and a client that never finishes its request keeps its place. The load balancer has to cut these off.
+- **Slow and idle connections.** The layer does not limit them, and a client that never finishes its request keeps its place. The load balancer must cut these off.
 - **Refusals with status 200.** A server that refuses callers with a 200 and an error inside looks as if it accepted them, so they can cause recordings.
 - **Other names and places for a call.** The guard looks for the tool's name where MCP puts it. List every name a guarded tool has. A server that also looks for a message inside another value can run a call that the guard did not see.
 - **Guarded tools that ask for something while they run.** With a session id this works as before. In the newest version of MCP, a client with forms has its user confirm twice, the second time with the answers shown. One without forms cannot finish: its answers come with the token that is used up.

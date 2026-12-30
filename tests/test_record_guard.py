@@ -32,8 +32,8 @@ def session(tmp_path):
 
 def test_the_words_and_the_causes_are_fixed_sets():
     assert record.GUARD_WORDS == ("held", "confirmed", "refused")
-    # The guard's causes, and then the two that only the HTTP layer writes.
-    assert record.GUARD_CAUSES == (*guard.CAUSES, "declined", "unknown_caller")
+    # The guard's causes, and then the three that only the HTTP layer writes.
+    assert record.GUARD_CAUSES == (*guard.CAUSES, "declined", "unknown_caller", "not_recorded")
     assert "caller" not in record.GUARD_CAUSES  # the old word is a cause nowhere
     assert type(record.GUARD_CAUSES) is tuple
 

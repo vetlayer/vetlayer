@@ -735,6 +735,7 @@ def _over_http(
             max_total_bytes=config.max_total_bytes,
             guard=config.guard,
             allow_anonymous=allow_anonymous,
+            require_recording=config.require_recording,
         )
         return typer.Exit(code)
     except proxy_http.StartRefused as exc:
@@ -882,6 +883,8 @@ def proxy(
             config = load_config(where, require_guard=require_guard)
             if config.max_total_bytes is not None:
                 raise ConfigError("max_total_mb_stdio")
+            if config.require_recording:
+                raise ConfigError("require_recording_stdio")
         except ConfigError as exc:
             raise _refuse_with(str(exc)) from None
         if not stdio:

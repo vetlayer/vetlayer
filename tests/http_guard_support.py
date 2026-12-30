@@ -164,6 +164,7 @@ def rig(
     tools: tuple[str, ...] = ("delete_ticket",),
     limits: dict | None = None,
     allow_anonymous: bool = False,
+    require_recording: bool = False,
     config: dict | None = None,
     **changed: Any,
 ) -> Iterator[Rig]:
@@ -174,6 +175,7 @@ def rig(
         GuardConfig(tools=frozenset(tools), **(config or {})),
         say=lambda key: said.append(key) or True,
         allow_anonymous=allow_anonymous,
+        require_recording=require_recording,
         limits=GuardLimits(**(limits or {})),
         clock=clock,
         new_secret=secrets,

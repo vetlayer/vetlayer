@@ -83,6 +83,30 @@ def calls_of(directory: Path) -> list[tuple]:
 # Refusals first
 
 
+def confirmed_with(directory: Path, sender: str, unpaired: bool = False) -> None:
+    """One confirmed call, and an answer from this sender. With `unpaired` two requests have the
+    id, so that nothing is known of whose answer it is."""
+    session = Session(directory, token_param="confirm_token")
+    session.list_tools(FIRST_LIST)
+    for _ in range(1 + unpaired):
+        session.recorder.message("client", call(10, "delete_ticket", {}), guard="confirmed")
+    session.recorder.message(sender, answer(10, HELD))
+    session.close()
+
+
+def test_a_confirmed_call_that_the_proxy_answered_is_a_refused_one(tmp_path):
+    """The proxy answers only what it did not send, so the server never got this call."""
+    confirmed_with(tmp_path, "proxy")
+    assert calls_of(tmp_path) == [("delete_ticket", 1, 0, "refused", "not_recorded")]
+
+
+def test_a_confirmed_call_that_the_server_answered_or_whose_answer_is_not_known_stays(tmp_path):
+    confirmed_with(tmp_path / "server", "server")
+    assert calls_of(tmp_path / "server") == [("delete_ticket", 1, 1, "confirmed", None)]
+    confirmed_with(tmp_path / "two", "proxy", unpaired=True)
+    assert calls_of(tmp_path / "two") == 2 * [("delete_ticket", 1, 1, "confirmed", None)]
+
+
 def test_the_version_is_seven():
     assert SCHEMA_VERSION == 7
     assert TABLE_NAMES == (
