@@ -1599,7 +1599,7 @@ class Recorder:
         self._lose_words = True  # a message with a word that is not written is told as lost
         self._word_missing = False  # a word was not written, and the caller said it would tell it
         self._whole = False  # the message is written as a whole request or not at all
-        self._removed = False  # somebody removed or moved the file, as `flush` found
+        self._removed = False  # somebody removed, moved or cut the file, as `flush` found
         self._request_written = False  # the last message is in the file so, with its word
         self._wrote = False  # the event of the last `_write` is in the file (not as a marker)
         self._guard_unwritten = 0  # words of lost messages that could not be written
@@ -2051,7 +2051,8 @@ class Recorder:
 
     @property
     def removed(self) -> bool:
-        """Whether `flush` found that somebody removed or moved the file. Only `flush` looks."""
+        """Whether `flush` found that somebody removed, moved, emptied or cut the file. Only
+        `flush` looks."""
         return self._removed
 
     def flush(self) -> bool:
@@ -2059,7 +2060,8 @@ class Recorder:
         be, `failed` holds as after a write that failed. Never raises. A file that somebody removed
         or moved, or whose folder was, is no recording any more: no report looks where it is. That
         is no success either, but no fault of the disk, so `removed` holds then and not `failed`.
-        The same when another file, or a link, has its name; a folder that is reached through a
+        The same when another file, or a link, has its name, and when the file is shorter than what
+        was written, for somebody emptied it or cut it short; a folder that is reached through a
         link is fine. On macOS the drive can still have the bytes in a cache of its own, and the
         entry of a new file in its folder is not flushed."""
         try:
@@ -2072,7 +2074,8 @@ class Recorder:
             except FileNotFoundError:
                 there = None
             opened = os.fstat(descriptor)
-            self._removed = there is None or not os.path.samestat(opened, there)
+            whole = opened.st_size >= self._written  # nobody emptied it or cut it short
+            self._removed = there is None or not os.path.samestat(opened, there) or not whole
             return not self._removed
         except Exception:
             self._failed = True
