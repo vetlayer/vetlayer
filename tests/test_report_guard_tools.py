@@ -21,7 +21,8 @@ KEY = "guarded_not_listed"
 
 
 def session(directory: Path, number: int, names, *lists, guard_on: bool = True):
-    """A closed session on day `number` whose guard list is `names`, with these tool lists."""
+    """A closed session on day `number` whose guard list is `names`, with these tool lists; with
+    the guard on it ends with the guard's count, as the stdio proxy writes it."""
     saved = recording.START
     recording.START = day(number)
     try:
@@ -31,7 +32,7 @@ def session(directory: Path, number: int, names, *lists, guard_on: bool = True):
         recording.START = saved
     for listed in lists:
         made.list_tools(listed)
-    made.close()
+    made.close(**({"guard_passed_on": 0} if guard_on else {}))
     return made
 
 

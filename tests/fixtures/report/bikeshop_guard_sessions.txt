@@ -8,8 +8,8 @@ VetLayer report
   Tool calls held or refused by the guard and not passed on: 7
   Sessions in which pairing stopped: 0
   Responses recorded as unpaired: 0
-  First session start: 2026-12-29T04:45:44.744Z
-  Last session start: 2026-12-29T04:45:48.725Z
+  First session start: 2026-12-29T19:37:27.144Z
+  Last session start: 2026-12-29T19:37:31.629Z
 
 2. Tools
   Tool calls passed on, per tool; calls the guard held or refused are left out. Err rate is the

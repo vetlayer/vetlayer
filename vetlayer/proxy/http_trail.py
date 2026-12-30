@@ -83,9 +83,10 @@ last line is a `session_end` or that an earlier run left without one, can be rem
 at any time. One that is still open can be too, but what is written to it after that is gone with
 it, and the disk has its room back only when the recording ends. Nobody is told, with one exception:
 with `require_recording`, the next confirmed call of that recording finds that its file or the
-folder of it was removed or moved, or that another file has its name. That call is refused and that
-recording ends, no other. The next request of its caller or session opens a new file, which has the
-word of the refused call.
+folder of it was removed or moved, that another file has its name, or that the file was emptied or
+cut short, as by a tool that copies a log and empties it. That call is refused and that recording
+ends, no other. The next request of its caller or session opens a new file, which has the word of
+the refused call.
 
 **When recording stops.** For one of three reasons; requests are relayed as before, but for
 guarded calls with `require_recording` (see below).
@@ -124,10 +125,10 @@ else a session id, or else all.
 
 A call that is not recorded first is refused with the cause `not_recorded`, and the token or the
 form it came with is used up. The reason does not matter: there is no recording at all, it has
-stopped, this write or the flush fails, somebody removed or moved the file, the queue is full, too
-many calls wait, no recording or no next file can be opened, the session has ended, the worker does
-not answer in time, something is at fault, or the proxy is ending. Three cases are stricter than
-without the option:
+stopped, this write or the flush fails, somebody removed, moved, emptied or cut the file, the queue
+is full, too many calls wait, no recording or no next file can be opened, the session has ended, the
+worker does not answer in time, something is at fault, or the proxy is ending. Three cases are
+stricter than without the option:
 
 - A caller that has no place in a recording yet is refused, where its confirmed call is otherwise
   kept until the server accepts it. Any other request that the server accepts gives it a place.

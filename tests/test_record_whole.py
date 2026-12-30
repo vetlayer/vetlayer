@@ -205,6 +205,30 @@ def test_a_file_that_was_moved_or_replaced_is_no_recording_any_more(tmp_path):
     assert linked.recorder.flush() is True and not linked.recorder.removed
 
 
+@pytest.mark.parametrize("left", [0, 1, 0.5, -1])
+def test_a_file_that_was_emptied_or_cut_short_is_no_recording_any_more(tmp_path, left):
+    """It has its name and is the same file, as after `: > file` or a tool that copies a log and
+    empties it, but what was written is not in it. What is written later does not mend it."""
+    session = made(tmp_path)
+    session.list_tools()
+    assert session.recorder.flush() is True
+    path = session.recorder.path
+    size = path.stat().st_size
+    os.truncate(path, {0.5: size // 2, -1: size - 1}.get(left, left))
+    tell(session)
+    assert session.recorder.flush() is False
+    assert session.recorder.removed and not session.recorder.failed
+    session.recorder.close()
+
+
+def test_a_file_that_somebody_added_to_is_still_the_recording(tmp_path):
+    session = made(tmp_path)
+    tell(session)
+    with session.recorder.path.open("ab") as file:
+        file.write(b"\n")
+    assert session.recorder.flush() is True and not session.recorder.removed
+
+
 def test_a_file_that_cannot_be_looked_for_counts_as_a_failed_write(tmp_path):
     session = made(tmp_path)
     tell(session)

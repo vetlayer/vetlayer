@@ -1,0 +1,2710 @@
+{
+ "guard": {
+  "answers": [
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"get_ticket\",\"description\":\"get_ticket.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{\"type\":\"integer\"}}}},{\"name\":\"delete_ticket\",\"description\":\"delete_ticket. VetLayer guards this tool: a call without a confirmation token does nothing and returns a proposal to show the user and a token; calling again with the same arguments and that token runs it.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"ticket_id\":{},\"confirm_token\":{\"type\":\"string\",\"description\":\"The confirmation token from the proposal for this call. Leave it out on the first call.\"}}}}]}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 3, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer is holding this call until it is confirmed.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 1\\n\\nConfirmation token: TOKEN\\nThe token works once and lasts 300 seconds.\\n\\nNext: show the proposal to the user. If the user agrees, send the same call again with the token added as the argument \\\"confirm_token\\\".\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. The confirmation token was already spent: a token works once, and any request that carries it spends it, also one that is refused. Call the tool again without a token to get a new proposal.\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer is holding this call until it is confirmed.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 1\\n\\nConfirmation token: TOKEN\\nThe token works once and lasts 300 seconds.\\n\\nNext: show the proposal to the user. If the user agrees, send the same call again with the token added as the argument \\\"confirm_token\\\".\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. The call is not the one the confirmation token was given for: its arguments, or something else it carries in params, differ, and the token is now spent. Call the tool again without a token to get a proposal for this call, then confirm with exactly the same call and the token.\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer has no proposal for this confirmation token. Call the tool again without a token to get a proposal and its token.\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"resultType\":\"input_required\",\"requestState\":\"vetlayer-confirm:TOKEN\",\"inputRequests\":{\"vetlayer-confirm\":{\"method\":\"elicitation/create\",\"params\":{\"mode\":\"form\",\"message\":\"VetLayer is holding this call until you confirm it.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 7\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\",\"title\":\"Run this call\",\"default\":false}},\"required\":[\"confirm\"]}}}}}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. The user did not agree to this call, and it is not held any more. Do not call the tool again unless the user asks for it.\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"resultType\":\"input_required\",\"requestState\":\"vetlayer-confirm:TOKEN\",\"inputRequests\":{\"vetlayer-confirm\":{\"method\":\"elicitation/create\",\"params\":{\"mode\":\"form\",\"message\":\"VetLayer is holding this call until you confirm it.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 7\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\",\"title\":\"Run this call\",\"default\":false}},\"required\":[\"confirm\"]}}}}}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":\"large\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer is holding this call until it is confirmed.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 3\\n  \\\"note\\\": \\\"zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq zq z [cut; characters left out: 89802]\\n\\nConfirmation token: TOKEN\\nThe token works once and lasts 300 seconds.\\n\\nNext: show the proposal to the user. If the user agrees, send the same call again with the token added as the argument \\\"confirm_token\\\".\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": \"large\", \"result\": {\"content\": []}}"
+   ],
+   [
+    400,
+    "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Nothing was done. VetLayer could not read this request as one tool call. Send it again with params as an object, name as a string and arguments as an object.\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    400,
+    "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Nothing was done. A tool call needs an id that is a string or a whole number, and this one has none. VetLayer does not pass on such a call. Send it again with an id.\"}}\n"
+   ],
+   [
+    400,
+    "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Nothing was done. A tool call needs an id that is a string or a whole number, and this one has none. VetLayer does not pass on such a call. Send it again with an id.\"}}\n"
+   ],
+   [
+    400,
+    "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Nothing was done. VetLayer could not read this request as one tool call. Send it again with params as an object, name as a string and arguments as an object.\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 10, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer is holding this call until it is confirmed.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 7\\n\\nConfirmation token: TOKEN\\nThe token works once and lasts 300 seconds.\\n\\nNext: show the proposal to the user. If the user agrees, send the same call again with the token added as the argument \\\"confirm_token\\\".\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer has no proposal for this confirmation token. Call the tool again without a token to get a proposal and its token.\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 12, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. VetLayer is holding this call until it is confirmed.\\n\\nProposal:\\n  Tool: delete_ticket\\n  \\\"ticket_id\\\": 7\\n\\nConfirmation token: TOKEN\\nThe token works once and lasts 300 seconds.\\n\\nNext: show the proposal to the user. If the user agrees, send the same call again with the token added as the argument \\\"confirm_token\\\".\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nothing was done. This request has no Authorization header and no session id, so VetLayer cannot tell who is asking, and it holds a guarded call only for somebody it can tell apart. Tell the user.\"}],\"isError\":true,\"resultType\":\"complete\"}}\n"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 13, \"result\": {\"content\": []}}"
+   ]
+  ],
+  "server": [
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"get_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":\"vetlayer\",\"method\":\"ping\"}\n"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_ticket\",\"arguments\":{\"ticket_id\":1}}}\n"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_ticket\",\"arguments\":{\"ticket_id\":7},\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{\"elicitation\":{\"form\":{}}}}}}\n"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":\"large\",\"method\":\"tools/call\",\"params\":{\"name\":\"delete_ticket\",\"arguments\":{\"ticket_id\":3,\"note\":\"<30,000 times zq>\"}}}\n"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/cancelled\", \"params\": {\"requestId\": 4}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-2",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"ping\"}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-2",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":\"vetlayer\",\"method\":\"ping\"}\n"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 12, \"method\": \"ping\"}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_ticket\",\"arguments\":{\"ticket_id\":7}}}\n"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\":\"2.0\",\"id\":\"vetlayer\",\"method\":\"ping\"}\n"
+   ],
+   [
+    "DELETE",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    ""
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 13, \"method\": \"ping\"}"
+   ]
+  ],
+  "files": [
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http",
+     "guard": true
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "guard",
+     "tools": [
+      "delete_ticket"
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "request",
+     "from": "client",
+     "method": "initialize",
+     "id": 1,
+     "client": {
+      "name": "<redacted:null>",
+      "version": "<redacted:null>"
+     },
+     "protocol": "2025-06-18",
+     "capabilities": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "response",
+     "from": "server",
+     "id": 1,
+     "method": "initialize",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "server": {
+      "name": "<redacted:null>",
+      "version": "<redacted:null>"
+     },
+     "protocol": "other"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/list",
+     "id": 2
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 5,
+     "kind": "response",
+     "from": "server",
+     "id": 2,
+     "method": "tools/list",
+     "ok": true,
+     "bytes": 257,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 6,
+     "kind": "tools",
+     "tools": [
+      {
+       "name": "get_ticket",
+       "class": "read"
+      },
+      {
+       "name": "delete_ticket",
+       "class": "write"
+      }
+     ],
+     "params": {
+      "get_ticket": [
+       "ticket_id"
+      ],
+      "delete_ticket": [
+       "ticket_id"
+      ]
+     }
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 7,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 3,
+     "tool": "get_ticket",
+     "class": "read",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 8,
+     "kind": "response",
+     "from": "server",
+     "id": 3,
+     "method": "tools/call",
+     "tool": "get_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 9,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 10,
+     "kind": "response",
+     "from": "proxy",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 457,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 366
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 11,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "confirmed"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 12,
+     "kind": "response",
+     "from": "server",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 13,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "used"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 14,
+     "kind": "response",
+     "from": "proxy",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 285,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 207
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 15,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 16,
+     "kind": "response",
+     "from": "proxy",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 457,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 366
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 17,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 5,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "other_arguments"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 18,
+     "kind": "response",
+     "from": "proxy",
+     "id": 5,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 372,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 294
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 19,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 6,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "unknown_token"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 20,
+     "kind": "response",
+     "from": "proxy",
+     "id": 6,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 218,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 140
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 21,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 22,
+     "kind": "response",
+     "from": "proxy",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 466,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 23,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "declined"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 24,
+     "kind": "response",
+     "from": "proxy",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 217,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 139
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 25,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 26,
+     "kind": "response",
+     "from": "proxy",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 466,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 27,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "confirmed"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 28,
+     "kind": "response",
+     "from": "server",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 29,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": "#0",
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 30,
+     "kind": "response",
+     "from": "proxy",
+     "id": "#0",
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 706,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 611
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 31,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": "#0",
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 2
+     },
+     "args_hash": "H",
+     "guard": "confirmed"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 32,
+     "kind": "response",
+     "from": "server",
+     "id": "#0",
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 33,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 8
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 34,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 9,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "unreadable"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 35,
+     "kind": "notification",
+     "from": "client",
+     "method": "notifications/cancelled"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 36,
+     "kind": "response",
+     "from": "server",
+     "id": "#1",
+     "unpaired": "unknown",
+     "ok": true,
+     "bytes": 14
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 37,
+     "kind": "notification",
+     "from": "client",
+     "method": "tools/call",
+     "guard": "refused",
+     "cause": "call_id"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 38,
+     "kind": "other",
+     "from": "client",
+     "guard": "refused",
+     "cause": "call_id"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 39,
+     "kind": "other",
+     "from": "client",
+     "guard": "refused",
+     "cause": "unreadable"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 40,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "unknown_token"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 41,
+     "kind": "response",
+     "from": "proxy",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 218,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 140
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 42,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 18,
+     "responses": 17,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     },
+     "guard_unsaid": 0
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http",
+     "guard": true
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "guard",
+     "tools": [
+      "delete_ticket"
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 10
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "response",
+     "from": "server",
+     "id": 10,
+     "method": "ping",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "delete_ticket",
+     "args": {
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 5,
+     "kind": "response",
+     "from": "proxy",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 457,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 366
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 6,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 2,
+     "responses": 2,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     },
+     "guard_unsaid": 0
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http",
+     "guard": true
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "guard",
+     "tools": [
+      "delete_ticket"
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 12
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "response",
+     "from": "server",
+     "id": 12,
+     "method": "ping",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "delete_ticket",
+     "args": {
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "held"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 5,
+     "kind": "response",
+     "from": "proxy",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 457,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 366
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 6,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "delete_ticket",
+     "args": {
+      "<redacted:key>": 2
+     },
+     "args_hash": "H",
+     "guard": "confirmed"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 7,
+     "kind": "response",
+     "from": "server",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 8,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 3,
+     "responses": 3,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     },
+     "guard_unsaid": 0
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http",
+     "shared": true,
+     "guard": true
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "guard",
+     "tools": [
+      "delete_ticket"
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "delete_ticket",
+     "args": {
+      "<redacted:key>": 1
+     },
+     "args_hash": "H",
+     "guard": "refused",
+     "cause": "unknown_caller"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "response",
+     "from": "proxy",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": false,
+     "bytes": 274,
+     "ms": 0,
+     "error": {
+      "code": null,
+      "message": "<redacted:null>"
+     },
+     "content": [
+      {
+       "type": "text",
+       "len": 196
+      }
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 1,
+     "responses": 1,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     },
+     "guard_unsaid": 0
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http",
+     "guard": true
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "guard",
+     "tools": [
+      "delete_ticket"
+     ]
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 13
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "response",
+     "from": "server",
+     "id": 13,
+     "method": "ping",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 1,
+     "responses": 1,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     },
+     "guard_unsaid": 0
+    }
+   ]
+  ]
+ },
+ "no guard": {
+  "answers": [
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"tools\": [{\"name\": \"get_ticket\", \"description\": \"get_ticket.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"ticket_id\": {\"type\": \"integer\"}}}}, {\"name\": \"delete_ticket\", \"description\": \"delete_ticket.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"ticket_id\": {}}}}]}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 3, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 5, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 6, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": \"large\", \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": \"large\", \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 1.5, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 10, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 12, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": null, \"result\": {\"content\": []}}"
+   ],
+   [
+    200,
+    "{\"jsonrpc\": \"2.0\", \"id\": 13, \"result\": {\"content\": []}}"
+   ]
+  ],
+  "server": [
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\"}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"get_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 1}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 1, \"confirm_token\": \"zq-none\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 1, \"confirm_token\": \"zq-none\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 1}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 5, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 2, \"confirm_token\": \"zq-none\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 6, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7, \"confirm_token\": \"zq-unknown\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}, \"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\", \"io.modelcontextprotocol/clientCapabilities\": {\"elicitation\": {\"form\": {}}}}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}, \"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\", \"io.modelcontextprotocol/clientCapabilities\": {\"elicitation\": {\"form\": {}}}}, \"requestState\": \"vetlayer-confirm:zq-none\", \"inputResponses\": {\"vetlayer-confirm\": {\"action\": \"decline\"}}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}, \"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\", \"io.modelcontextprotocol/clientCapabilities\": {\"elicitation\": {\"form\": {}}}}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}, \"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\", \"io.modelcontextprotocol/clientCapabilities\": {\"elicitation\": {\"form\": {}}}}, \"requestState\": \"vetlayer-confirm:zq-none\", \"inputResponses\": {\"vetlayer-confirm\": {\"action\": \"accept\", \"content\": {\"confirm\": true}}}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": \"large\", \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 3, \"note\": \"<30,000 times zq>\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": \"large\", \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 3, \"note\": \"<30,000 times zq>\", \"confirm_token\": \"zq-none\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "[{\"jsonrpc\": \"2.0\", \"id\": 8, \"method\": \"ping\"}, {\"jsonrpc\": \"2.0\", \"id\": 9, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}}}]"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/cancelled\", \"params\": {\"requestId\": 4}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 1.5, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "zq"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-2",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"ping\"}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-2",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7, \"confirm_token\": \"zq-none\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 12, \"method\": \"ping\"}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7, \"confirm_token\": \"zq-none\"}}}"
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "content-type: application/json",
+     "host: localhost"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"delete_ticket\", \"arguments\": {\"ticket_id\": 7}}}"
+   ],
+   [
+    "DELETE",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    ""
+   ],
+   [
+    "POST",
+    "/mcp",
+    [
+     "accept-encoding: identity",
+     "authorization: Bearer rider-1",
+     "content-type: application/json",
+     "host: localhost",
+     "mcp-session-id: bikeshop-session-1"
+    ],
+    "{\"jsonrpc\": \"2.0\", \"id\": 13, \"method\": \"ping\"}"
+   ]
+  ],
+  "files": [
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "request",
+     "from": "client",
+     "method": "initialize",
+     "id": 1,
+     "client": {
+      "name": "<redacted:null>",
+      "version": "<redacted:null>"
+     },
+     "protocol": "2025-06-18",
+     "capabilities": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "response",
+     "from": "server",
+     "id": 1,
+     "method": "initialize",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "server": {
+      "name": "<redacted:null>",
+      "version": "<redacted:null>"
+     },
+     "protocol": "other"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/list",
+     "id": 2
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "response",
+     "from": "server",
+     "id": 2,
+     "method": "tools/list",
+     "ok": true,
+     "bytes": 257,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 5,
+     "kind": "tools",
+     "tools": [
+      {
+       "name": "get_ticket",
+       "class": "read"
+      },
+      {
+       "name": "delete_ticket",
+       "class": "write"
+      }
+     ],
+     "params": {
+      "get_ticket": [
+       "ticket_id"
+      ],
+      "delete_ticket": [
+       "ticket_id"
+      ]
+     }
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 6,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 3,
+     "tool": "get_ticket",
+     "class": "read",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 7,
+     "kind": "response",
+     "from": "server",
+     "id": 3,
+     "method": "tools/call",
+     "tool": "get_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 8,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 9,
+     "kind": "response",
+     "from": "server",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 10,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 11,
+     "kind": "response",
+     "from": "server",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 12,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 13,
+     "kind": "response",
+     "from": "server",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 14,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 4,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 15,
+     "kind": "response",
+     "from": "server",
+     "id": 4,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 16,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 5,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 17,
+     "kind": "response",
+     "from": "server",
+     "id": 5,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 18,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 6,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 19,
+     "kind": "response",
+     "from": "server",
+     "id": 6,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 20,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 21,
+     "kind": "response",
+     "from": "server",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 22,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 23,
+     "kind": "response",
+     "from": "server",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 24,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 25,
+     "kind": "response",
+     "from": "server",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 26,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 7,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 27,
+     "kind": "response",
+     "from": "server",
+     "id": 7,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 28,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": "#0",
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 29,
+     "kind": "response",
+     "from": "server",
+     "id": "#0",
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 30,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": "#0",
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 2
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 31,
+     "kind": "response",
+     "from": "server",
+     "id": "#0",
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 32,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 8
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 33,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 9,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>"
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 34,
+     "kind": "response",
+     "from": "server",
+     "id": "#1",
+     "unpaired": "unknown",
+     "ok": true,
+     "bytes": 14
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 35,
+     "kind": "notification",
+     "from": "client",
+     "method": "notifications/cancelled"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 36,
+     "kind": "response",
+     "from": "server",
+     "id": "#1",
+     "unpaired": "unknown",
+     "ok": true,
+     "bytes": 14
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 37,
+     "kind": "notification",
+     "from": "client",
+     "method": "tools/call"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 38,
+     "kind": "response",
+     "from": "server",
+     "id": "#1",
+     "unpaired": "unknown",
+     "ok": true,
+     "bytes": 14
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 39,
+     "kind": "other",
+     "from": "client"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 40,
+     "kind": "response",
+     "from": "server",
+     "id": "#2",
+     "unpaired": "gap",
+     "ok": true,
+     "bytes": 14
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 41,
+     "kind": "other",
+     "from": "client"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 42,
+     "kind": "response",
+     "from": "server",
+     "id": "#1",
+     "unpaired": "gap",
+     "ok": true,
+     "bytes": 14
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 43,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "delete_ticket",
+     "class": "write",
+     "args": {
+      "ticket_id": "<redacted:number>",
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 44,
+     "kind": "response",
+     "from": "server",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "delete_ticket",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 45,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 18,
+     "responses": 21,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     }
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 10
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "response",
+     "from": "server",
+     "id": 10,
+     "method": "ping",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "<unlisted>",
+     "args": {
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "response",
+     "from": "server",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "<unlisted>",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 5,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 2,
+     "responses": 2,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     }
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 12
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "response",
+     "from": "server",
+     "id": 12,
+     "method": "ping",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "<unlisted>",
+     "args": {
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 4,
+     "kind": "response",
+     "from": "server",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "<unlisted>",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 5,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "<unlisted>",
+     "args": {
+      "<redacted:key>": 2
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 6,
+     "kind": "response",
+     "from": "server",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "<unlisted>",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 7,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 3,
+     "responses": 3,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     }
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http",
+     "shared": true
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "request",
+     "from": "client",
+     "method": "tools/call",
+     "id": 11,
+     "tool": "<unlisted>",
+     "args": {
+      "<redacted:key>": 1
+     },
+     "args_hash": "H"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "response",
+     "from": "server",
+     "id": 11,
+     "method": "tools/call",
+     "tool": "<unlisted>",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0,
+     "content": []
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 1,
+     "responses": 1,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     }
+    }
+   ],
+   [
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 0,
+     "kind": "session_start",
+     "v": 1,
+     "transport": "http"
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 1,
+     "kind": "request",
+     "from": "client",
+     "method": "ping",
+     "id": 13
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 2,
+     "kind": "response",
+     "from": "server",
+     "id": 13,
+     "method": "ping",
+     "ok": true,
+     "bytes": 14,
+     "ms": 0
+    },
+    {
+     "t": "T",
+     "session": "S",
+     "seq": 3,
+     "kind": "session_end",
+     "reason": "close",
+     "requests": 1,
+     "responses": 1,
+     "dropped": 0,
+     "pairing_stopped": {
+      "client": null,
+      "server": null
+     },
+     "lost": {
+      "client": 0,
+      "server": 0
+     }
+    }
+   ]
+  ]
+ }
+}

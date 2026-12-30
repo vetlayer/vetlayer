@@ -1,0 +1,129 @@
+VetLayer report
+
+1. Totals
+  Sessions: 1
+  Tool calls passed on: 3
+  Calls passed on that returned an error: 0
+  Calls passed on with no recorded response: 2
+  Sessions in which pairing stopped: 1
+  Responses recorded as unpaired: 1
+  First session start: 2026-03-01T09:30:00.002Z
+  Last session start: 2026-03-01T09:30:00.002Z
+
+  A confirmed call told by the guard's word alone, whose message was lost, has no tool and no
+  arguments in the recording. Sections 2 and 4 count such calls, section 2 as <lost>, which is no
+  tool; sections 3, 5, 6 and 7 do not.
+
+2. Tools
+  Tool calls passed on, per tool; calls the guard held or refused are left out. Err rate is the
+  errors over the calls that have a recorded response; No resp is the calls with no recorded
+  response.
+
+  Tool          Calls  Errors  No resp  Err rate
+  <lost>            1       0        1       n/a
+  <unlisted>        1       0        1       n/a
+  list_tickets      1       0        0      0.0%
+
+3. Pairs and triples of calls
+  This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
+  them. A pair or a triple is not counted across a confirmed call told by the guard's word alone.
+
+  No session has two tool calls passed on.
+
+  No session has three tool calls passed on.
+
+4. Sessions whose last tool call passed on returned an error
+  0 of 1 sessions with a tool call passed on.
+
+  In no session did the last tool call passed on return an error.
+
+5. Calls to write tools with no earlier read call
+  This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
+  them.
+
+  No call passed on to a tool VetLayer classes as a write came without an earlier call passed on
+  to a tool it classes as a read.
+
+6. Tools listed and never called
+  This section counts the calls recorded as requests. 1 call told by the guard's word alone
+  (section 9) is not among them: its tool is not on record, so a tool listed here may have been
+  called.
+
+  Tools a tool list named that no recorded call used; calls the guard held or refused count as
+  calls here.
+
+  Tools listed: 9
+  Listed and never called: 8
+
+  delete_ticket
+  get_customer_by_id
+  get_customers
+  get_ticket_by_id
+  get_tickets
+  post_ticket_comments
+  post_tickets
+  put_ticket_by_id
+
+7. Repeated identical calls
+  This section counts the calls recorded as requests. 1 call passed on (section 1) is not among
+  them. A run ends at a confirmed call told by the guard's word alone.
+
+  No call passed on was repeated with the same tool and the same arguments in a session.
+
+8. Pairing of responses with requests
+  The recorder pairs a response with its request until, on the requesting side, a line is not
+  plain, a line is reported lost, or more requests are outstanding than it tracks. A response it
+  did not pair is recorded as unpaired. While pairing runs, a single response is unpaired too when
+  it matches no single outstanding request, or when its result has a key that looks like one the
+  recorder reads or has keys too long to be compared. A tool call that was passed on and whose
+  response was not paired is counted above as a call with no recorded response: whether it
+  returned an error is not known. The responses include the proxy's own answers to calls it held
+  or refused.
+
+  Sessions in which pairing stopped: 1 of 1
+  Responses recorded: 3
+  Responses recorded as unpaired: 1
+
+  Side is the side whose requests are no longer paired. From the line that stopped it, no response
+  to that side's requests is paired, including responses to its earlier requests.
+
+  Side    Cause  Sessions
+  client  lost          1
+
+  Meaning of the causes shown:
+    lost: a line was reported as lost before it could be recorded
+
+9. The guard
+  With the guard on, the proxy decides about a call before it passes it on. For a held call it
+  made a proposal and a confirmation token in place of passing the call on; a confirmed call
+  carried such a token and was passed on; a refused call was not passed on, and got a refusal
+  where the proxy could answer it. The sections above that count calls passed on count confirmed
+  calls and leave held and refused ones out.
+
+  Sessions recorded with the guard on: 1 of 1
+  Calls held: 0
+  Calls confirmed: 1
+  Calls refused: 0
+
+  A call that the guard decided about, and whose message could not be recorded, is told by its
+  word alone: it is counted here, and as <lost>, which is no tool, in the tables. A confirmed one
+  is among the calls passed on. A line told by its word alone counts as one call, also when it was
+  a batch or no call at all.
+
+  Calls whose message was lost, told by their word: 1 (held 0, confirmed 1, refused 0)
+
+  A confirmed call may not have been sent when the recording has no response that can be matched
+  to it: the recording cannot tell.
+
+  Tool    Held  Confirmed  Refused
+  <lost>     0          1        0
+
+  In sessions recorded with the guard on, no call to a tool VetLayer classes as a write went
+  without a decision of the guard.
+
+  In sessions recorded without the guard, no call went to a tool VetLayer classes as a write.
+
+  In sessions recorded with the guard on that hold a recorded tool list, every recorded name of a
+  guarded tool is in a recorded tool list of its session.
+
+  Sessions with the guard on and a recorded tool list: 1
