@@ -36,7 +36,7 @@ class Log(Unrecorded):
     def __init__(self, log: list[tuple]) -> None:
         self.log = log
 
-    def decided(self, word, cause=None, *, accepted=False) -> None:
+    def decided(self, word, cause=None, *, accepted=False, call=False) -> None:
         self.log.append(("decided", word, cause, accepted))
 
     def replied(self, answer) -> None:

@@ -140,15 +140,16 @@ from mcp.types import (
 )
 
 from vetlayer.guard import (
+    _ABSENT,
     REFUSALS,
     Decision,
     FirstToolList,
     Guard,
     GuardConfig,
+    _answered_id,
     _beside,
     _known,
     _new_token,
-    _readable_id,
     _result,
     changes_objects,
     fold_shown,
@@ -312,13 +313,15 @@ class Verdict:
 class Forward:
     """What goes to the server in place of the request. With `listing`, the answer comes back to
     `HttpGuard.read_list`. A `verdict` is there for a confirmed call: the recording has the call
-    as the client sent it. `unrecorded` is the answer for the case that the call cannot be
+    as the client sent it. `call` says that the guard counted it as a tool call that it passed on
+    and decided nothing else about. `unrecorded` is the answer for the case that the call cannot be
     recorded first: with `require_recording` every confirmed call has one."""
 
     body: bytes = field(repr=False)
     headers: Headers = field(repr=False)
     listing: Listing | None = None
     verdict: Verdict | None = None
+    call: bool = False
     unrecorded: "Reply | None" = None
 
 
@@ -358,20 +361,31 @@ def _told(reply: Reply, word: str, cause: str | None = None) -> Reply:
     return replace(reply, verdict=Verdict(word, cause))
 
 
+def _id_of(message: object) -> object:
+    """The id that a refusal of the message has, or `_ABSENT` where the guard would write none:
+    with no id that can be written back, or no `method` that is a str, so that it is no request."""
+    number = _answered_id(message)
+    if number is _ABSENT or type(message.get("method")) is not str:  # type: ignore[attr-defined]
+        return _ABSENT
+    return number
+
+
 def _error(message: object, code: int, sentence: str, status: int = 400) -> Reply:
-    """A JSON-RPC error, with the id of the message when it can be read."""
-    number = message["id"] if _readable_id(message) else None  # type: ignore[index]
+    """A JSON-RPC error, with the id of `_id_of`, or null."""
+    number = _id_of(message)
+    number = None if number is _ABSENT else number
     error = {"code": code, "message": sentence}
     return _json_reply(status, serialize({"jsonrpc": "2.0", "id": number, "error": error}))
 
 
 def _refusal(message: object, sentence: str) -> Reply:
     """A refusal in the form the guard gives its own: a tool result for a call, an error for
-    another request, and a 400 for what cannot be answered."""
-    if not _readable_id(message) or type(message.get("method")) is not str:  # type: ignore
+    another request, each with the id of the message, and a 400 for what cannot be answered."""
+    number = _id_of(message)
+    if number is _ABSENT:
         return _error(None, INVALID_REQUEST, sentence)
     if message["method"] == "tools/call":  # type: ignore[index]
-        return _json_reply(200, serialize(_result(message["id"], sentence)))  # type: ignore
+        return _json_reply(200, serialize(_result(number, sentence)))
     return _error(message, INVALID_REQUEST, sentence, 200)
 
 
@@ -1149,6 +1163,7 @@ class HttpGuard:
                 caller.spend(message)
             return _told(_refusal(message, SENTENCES["misplaced"]), "refused")
         guard = self._new_guard() if caller is None else caller.guard
+        before = guard.forwarded_calls
         decision = guard.decide(message)
         if decision.cause == "not_a_message" or (
             decision.kind == "forward" and not _are_messages(message)
@@ -1156,7 +1171,8 @@ class HttpGuard:
             reply = _error(message, INVALID_REQUEST, SENTENCES["message"])
             return _told(reply, "refused", "not_a_message")
         if decision.kind == "forward":
-            return Forward(body, headers, self._listing(message, who))
+            call = guard.forwarded_calls > before
+            return Forward(body, headers, self._listing(message, who), call=call)
         if decision.guard != "refused":
             raise _Failed
         return self._refused(decision)

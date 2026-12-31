@@ -524,12 +524,15 @@ def test_a_removed_file_costs_only_its_own_call(tmp_path, monkeypatch, capfd, ho
 
 @pytest.mark.parametrize(
     "how",
-    ["removed", "replaced", "folder moved", "folder removed", "a link", "emptied", "cut to half"],
+    [
+        *("removed", "replaced", "folder moved", "folder removed", "a link"),
+        *("emptied", "cut to half", "added to"),
+    ],
 )
 def test_a_recording_that_is_not_where_the_report_looks_records_nothing_first(tmp_path, capfd, how):
-    """Somebody moves the file or its folder away, or empties the file or cuts it. The call is
-    refused, and the next one opens a recording where it belongs. A folder that is reached through a
-    link is where it belongs."""
+    """Somebody moves the file or its folder away, or empties the file, cuts it or adds to it. The
+    call is refused, and the next one opens a recording where it belongs. A folder that is reached
+    through a link is where it belongs."""
     directory = tmp_path / "d"
     if how == "a link":
         (tmp_path / "real").mkdir(mode=0o700)
@@ -551,6 +554,9 @@ def test_a_recording_that_is_not_where_the_report_looks_records_nothing_first(tm
             os.truncate(path, 0)
         if how == "cut to half":
             os.truncate(path, path.stat().st_size // 2)
+        if how == "added to":
+            with path.open("ab") as file:
+                file.write(b"{}\n")
         answer = text_of_none(shop.send(with_token(call(), token)))
         assert (REFUSED in answer) == (how != "a link")
         assert len(shop.shop.ran) == (how == "a link")
@@ -559,7 +565,7 @@ def test_a_recording_that_is_not_where_the_report_looks_records_nothing_first(tm
         assert shop.shop.ran[-1] == call(number=2)
         assert len(shop.shop.ran) == 1 + (how == "a link")
     assert "recording has stopped" not in capfd.readouterr().err
-    if how in ("emptied", "cut to half"):
+    if how in ("emptied", "cut to half", "added to"):
         path.unlink()  # what is left of it is no recording: the next one has to say it all
     found = words(directory)
     assert found[-2:] == [("held", None), ("confirmed", None)]

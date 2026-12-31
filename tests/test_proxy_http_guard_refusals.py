@@ -22,11 +22,13 @@ from http_guard_support import (
     call,
     encoded,
     error_of,
+    id_back,
     rig,
     rpc,
     send,
     text_of,
     token_of,
+    with_answer,
     with_token,
 )
 from http_proxy_support import (
@@ -237,15 +239,86 @@ def test_a_refusal_of_any_row_with_an_id_out_of_range_is_answered_with_its_id(wh
         assert shop.upstream.requests == []
 
 
-def test_a_refusal_of_the_layer_itself_writes_back_only_an_id_that_pairing_accepts():
-    """The layer's own refusals, unlike the guard's, write an id back only when pairing accepts
-    it. Here a ping carries an answer to the layer's question: with the id 1 it gets a 200 with
-    that id, with the id 2**31 a 400 with `"id": null`."""
-    asked = rpc("ping", {"inputResponses": {http_guard.ANSWER: {}}})
+# The layer's own refusals: how each comes about for a message with this id, its sentence, and the
+# status of the answer, None for a tool result.
+
+
+def _misplaced(shop, number):
+    return shop.send(rpc("ping", {"inputResponses": {http_guard.ANSWER: {}}}, number))
+
+
+def _unknown_state(shop, number):
+    shop.hold()
+    return shop.send(with_answer(call(number=number), "vetlayer-confirm:zq-none"))
+
+
+def _declined(shop, number):
+    state = shop.ask()
+    return shop.send(with_answer(call(number=number, _meta=FORMS), state, {"action": "decline"}))
+
+
+def _anonymous(shop, number):
+    return shop.send(call(number=number), RIDER, who=OTHER)
+
+
+def _mismatch(shop, number):
+    return shop.send(call(number=number), "Mcp-Method: ping")
+
+
+def _unsafe_key(shop, number):
+    return shop.send(rpc("ping", {"__proto__": {}}, number))
+
+
+OWN_REFUSALS = {
+    "misplaced": (_misplaced, 200),
+    "state": (_unknown_state, None),
+    "declined": (_declined, None),
+    "two_callers": (_anonymous, None),
+    "headers": (_mismatch, 400),
+    "keys": (_unsafe_key, 400),
+}
+OUT_OF_RANGE = [-1, 2**31, 2**63, "", " a", "x" * 129, "caf\u00e9"]
+
+
+@pytest.mark.parametrize("number", [1, "a", *OUT_OF_RANGE])
+@pytest.mark.parametrize("what", OWN_REFUSALS)
+def test_a_refusal_of_the_layer_itself_has_the_id_as_one_of_the_guard_has(what, number):
+    """So that the client does not wait, whoever of the two refused."""
+    refuse, status = OWN_REFUSALS[what]
     with rig() as shop:
-        assert error_of(shop.send(asked), 200) == (1, -32600, SENTENCES["misplaced"])
-        out = shop.send(asked | {"id": 2**31})
-        assert error_of(out) == (None, -32600, SENTENCES["misplaced"])
+        answer = refuse(shop, number)
+        if status is None:
+            assert text_of(answer) == SENTENCES[what]
+        else:
+            assert error_of(answer, status)[2] == SENTENCES[what]
+        written = json.loads(answer.body)["id"]
+        assert (type(written), written) == (type(number), number)
+        assert shop.shop.ran == shop.shop.others == []
+
+
+@pytest.mark.parametrize("number", [None, True, 1.5, [1], "x" * 2000, 10**1100])
+@pytest.mark.parametrize("what", OWN_REFUSALS)
+def test_a_refusal_of_the_layer_itself_has_no_id_where_the_guard_answers_none(what, number):
+    refuse, _ = OWN_REFUSALS[what]
+    with rig() as shop:
+        code = -32600 if what != "headers" else MISMATCH
+        assert error_of(refuse(shop, number)) == (None, code, SENTENCES[what])
+        assert shop.shop.ran == shop.shop.others == []
+
+
+@pytest.mark.parametrize("number", [1, "a", 2**31])
+@pytest.mark.parametrize(
+    "rest", [{"result": {}}, {"error": {"code": 1, "message": "no"}}, {"method": 7}, {}]
+)
+def test_what_is_no_request_is_refused_without_its_id(rest, number):
+    """The id of an answer of the client is one that the server gave. Written back, it could be
+    taken for the answer to a request of the client with that number."""
+    message = {"jsonrpc": "2.0", "id": number, **rest}
+    with rig() as shop:
+        out = shop.send(message, "Mcp-Method: ping")
+        assert error_of(out) == (None, MISMATCH, SENTENCES["headers"])
+        out = shop.send({**message, "__proto__": {}})
+        assert error_of(out) == (None, -32600, SENTENCES["keys"])
         assert shop.upstream.requests == []
 
 
@@ -470,9 +543,8 @@ PROMPT = rpc("prompts/get", {"name": "greet"})
 )
 def test_a_header_that_does_not_fit_the_body_is_refused(message, headers):
     with rig() as shop:
-        number = message.get("id") if isinstance(message, dict) else None
         said = error_of(shop.send(message, *headers))
-        assert said == (number, MISMATCH, SENTENCES["headers"])
+        assert said == (id_back(message), MISMATCH, SENTENCES["headers"])
         assert shop.upstream.requests == []
 
 

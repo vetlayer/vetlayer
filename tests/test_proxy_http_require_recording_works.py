@@ -618,12 +618,10 @@ def test_no_call_reaches_the_server_that_the_file_does_not_have_whatever_happens
         connection.sendall(ok(seen))
 
     options = {
-        "confirm": 0.02,
         "retry": 0.0,
         "look": 0.0,
         "recordings": 4,
         "spare": 0.0,
-        "jobs": 12,
         "max_file_bytes": 9000,
     }
     numbers = iter(range(1, 10_000))
@@ -653,9 +651,17 @@ def test_no_call_reaches_the_server_that_the_file_does_not_have_whatever_happens
             assert sum(got.values()) == 12
             return got
 
-        names = iter(range(8))
-        found = together(8, lambda: client(next(names)))
-        settled(TRAILS[-1])
+        found: list[dict] = []
+        # On a slow machine the first limits can refuse every call.
+        for limit, jobs in ((0.02, 12), (0.1, 25), (0.5, 100), (2.5, 1000)):
+            TRAILS[-1].limits = replace(TRAILS[-1].limits, confirm=limit, jobs=jobs)
+            names = iter(range(8))
+            found += together(8, lambda names=names: client(next(names)))
+            settled(TRAILS[-1])
+            if sum(got["ran"] for got in found) >= 4:
+                break
+        assert sum(got["ran"] for got in found) >= 1, "the random part refused every call"
+        assert sum(got["refused"] for got in found) >= 1, "nothing went wrong"
         trouble.clear()  # and then a call goes through again
         TRAILS[-1].limits = replace(TRAILS[-1].limits, confirm=WAIT)
         assert ran(shop.send(with_token(call(), shop.hold())))
@@ -695,6 +701,8 @@ def test_what_the_wait_does_not_promise_is_written_down():
         f"While {limits.recordings:,} recordings are open and in use, or as many as the process "
         "may have, the guarded calls of one more client are refused.",
         "The limit of that is a call that is in the file already when it is refused",
+        "or somebody had cut the file at the end of a line, or added to it",
+        "A file that somebody cut and filled up again to the same size is not noticed",
         "Other requests do not wait for the disk.",
         f"Up to {limits.waiting} calls (`TrailLimits.waiting`) wait at once, "
         f"{limits.waiting_each} of one caller (`TrailLimits.waiting_each`), and each of them holds "

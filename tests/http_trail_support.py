@@ -43,6 +43,23 @@ def told(events: list[dict]) -> list[tuple]:
     return [(e["kind"], e.get("from"), e.get("guard"), e.get("cause")) for e in inner]
 
 
+def shown(events: list[dict]) -> int:
+    """How many calls passed on a recording shows, as the report counts them: a call that the
+    layer answered was not. A held call and its confirmation can have one id."""
+    passed, last = 0, {}
+    for event in events:
+        word = event.get("guard")
+        if event["kind"] == "request":
+            goes_on = event.get("method") == "tools/call" and word in (None, "confirmed")
+            last[event["id"]] = goes_on
+            passed += goes_on
+        elif event["kind"] == "response" and event["from"] == "proxy":
+            passed -= last.pop(event["id"], False)
+        elif event["kind"] == "other":
+            passed += word == "confirmed"
+    return passed
+
+
 def message(number: Any = 1, method: str = "ping", **params: Any) -> bytes:
     body = {"jsonrpc": "2.0", "id": number, "method": method}
     return json.dumps(body | ({"params": params} if params else {})).encode()
@@ -274,8 +291,16 @@ class Sync(Desk):
         return found
 
     def close(self) -> list[list[dict[str, Any]]]:
-        """Do what waits, close every recording, and say what the files hold."""
+        """Do what waits, close every recording, and say what the files hold. No file with a guard
+        shows more confirmed calls than its count of calls passed on."""
         self.go()
         self.trail._finish()
         self.trail.close()
-        return self.files()
+        files = self.files()
+        for events in files:
+            if events and "guard_passed_on" in events[-1]:
+                worded = [
+                    event for event in events if event.get("guard") or event["kind"] != "request"
+                ]
+                assert shown(worded) <= events[-1]["guard_passed_on"], events
+        return files

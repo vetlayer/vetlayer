@@ -2,6 +2,7 @@
 time, and the same report, so that `report` does not care which one made it."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from guard_proxy_support import GUARDED, Session, call, config, held_token, line, ping, stub_line
@@ -37,12 +38,18 @@ def script() -> list[tuple[str, dict | list, str | None]]:
     ]
 
 
-def over_stdio(tmp_path: Path) -> Path:
+# Calls with an id that pairing does not accept: the guard answers them, and no answer is paired.
+# Over stdio that stops the pairing of the session and over HTTP that of its exchange, so the
+# report says it of the one only, and the two are compared by their events.
+ODD = [("plain", call("delete_ticket", ARGS, number), None) for number in (2**31, "caf\u00e9")]
+
+
+def over_stdio(tmp_path: Path, more: Sequence[tuple] = ()) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     clock = Clock()
     tokens: dict[str, str] = {}
     with Session(tmp_path, config(), answers={"9": LISTED}, clock=clock) as session:
-        for step, message, keep in script():
+        for step, message, keep in [*script(), *more]:
             if step == "list":
                 session.send(line(message))
                 session.forwarded.append(line(message))
@@ -88,14 +95,14 @@ def stubbed(seen, connection) -> None:
     connection.sendall(reply("200 OK", JSON, body=body))
 
 
-def over_http(tmp_path: Path) -> Path:
+def over_http(tmp_path: Path, more: Sequence[tuple] = ()) -> Path:
     tokens: dict[str, str] = {}
     listing = json.dumps(json.loads(LISTED)).encode()
     with rig(tmp_path / "recording", tools=tuple(sorted(GUARDED))) as shop:
         shop.shop.answers["tools/list"] = reply("200 OK", JSON, body=listing)
         for method in ("tools/call", "ping"):
             shop.shop.answers[method] = stubbed
-        for step, message, keep in script():
+        for step, message, keep in [*script(), *more]:
             if step == "hold":
                 tokens[keep] = shop.hold(message)
             elif step in ("confirm", "late"):
@@ -123,8 +130,8 @@ def events_of(directory: Path) -> list[dict]:
 
 
 def test_the_same_script_gives_the_same_events_over_both(tmp_path):
-    stdio = events_of(over_stdio(tmp_path / "stdio"))
-    http = events_of(over_http(tmp_path / "http"))
+    stdio = events_of(over_stdio(tmp_path / "stdio", ODD))
+    http = events_of(over_http(tmp_path / "http", ODD))
     assert [event["kind"] for event in stdio] == [event["kind"] for event in http]
     for ours, theirs in zip(stdio, http, strict=True):
         assert ours == theirs
@@ -149,25 +156,12 @@ def report_of(directory: Path) -> dict:
     return data
 
 
-# What the report says of a recording whose proxy did not write the guard's count of calls
-# passed on: the HTTP proxy does not write it, and the stdio proxy does.
-WITHOUT_COUNT = {
-    "sessions_with_count": 0,
-    "sessions_without_count": 1,
-    "passed_on_by_guard": 0,
-    "passed_on_recorded": 0,
-    "not_recorded": 0,
-    "recorded_beyond": 0,
-}
-
-
-def test_the_report_of_both_is_the_same_but_for_the_guards_count(tmp_path):
+def test_the_report_of_both_is_the_same(tmp_path):
     over_stdio(tmp_path / "stdio")
     over_http(tmp_path / "http")
     one = report_of(tmp_path / "stdio" / "recording")
     two = report_of(tmp_path / "http" / "recording")
-    assert "guard_count" not in one["guard"]
-    assert two["guard"].pop("guard_count") == WITHOUT_COUNT
+    assert "guard_count" not in one["guard"], "the guard's count is there and shows no difference"
     assert one == two
     assert one["guard"]["held"] == 3 and one["guard"]["confirmed"] == 1
     assert one["guard"]["refused"] == 5 and one["totals"]["calls_answered_by_guard"] == 8

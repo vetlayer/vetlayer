@@ -1,7 +1,8 @@
 """With `require_recording` left out nothing is different: one run of the real layer, with the guard
 and without it, gives the answers, the requests to the server and the recordings that are stored in
-`fixtures/proxy/http_option_off.json`. They were made with the code from before the option. Only
-what every run makes anew is taken out: times, ports, session ids, tokens, and the hashes that
+`fixtures/proxy/http_option_off.json`. They were made with the code from before the option;
+since then only `guard_passed_on` came to the last line of a recording with a guard. Only what every
+run makes anew is taken out: times, ports, session ids, tokens, and the hashes that
 depend on the salt."""
 
 import json
