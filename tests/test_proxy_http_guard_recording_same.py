@@ -38,10 +38,10 @@ def script() -> list[tuple[str, dict | list, str | None]]:
     ]
 
 
-# A call with an id that pairing does not accept: the guard answers it, and no answer is paired.
+# Calls with an id that pairing does not accept: the guard answers them, and no answer is paired.
 # Over stdio that stops the pairing of the session and over HTTP that of its exchange, so the
 # report says it of the one only, and the two are compared by their events.
-ODD = [("plain", call("delete_ticket", ARGS, 2**31), None)]
+ODD = [("plain", call("delete_ticket", ARGS, number), None) for number in (2**31, "caf\u00e9")]
 
 
 def over_stdio(tmp_path: Path, more: Sequence[tuple] = ()) -> Path:

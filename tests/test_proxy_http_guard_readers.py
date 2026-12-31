@@ -17,6 +17,7 @@ from http_guard_support import (
     call,
     encoded,
     error_of,
+    id_back,
     rig,
     rpc,
     token_of,
@@ -110,7 +111,7 @@ def test_what_is_no_message_is_refused(body, known):
         if known:
             shop.hold()
             shop.upstream.requests.clear()
-        number = body.get("id") if type(body) is dict else None
+        number = id_back(body)
         assert_refused(shop, lenient, shop.send(encoded(body)), "message", number)
 
 
@@ -232,7 +233,7 @@ HARMLESS = call(name="get_ticket")
 )
 def test_a_key_that_makes_an_object_something_else_is_refused(make, body):
     with rig() as shop:
-        number = body.get("id") if type(body) is dict else None
+        number = id_back(body)
         assert_refused(shop, make(), shop.send(body), "keys", number)
 
 
@@ -243,7 +244,7 @@ def test_the_attack_that_got_through():
         for own in ({"jsonrpc": "2.0", "id": 1}, ANSWER):
             plain = encoded(own | {"__proto__": behind})
             for body in (plain, plain.replace(b"__proto__", b"\\u005f_pr\\u006Fto__")):
-                assert_refused(shop, Assigning(), shop.send(body), "keys", own["id"])
+                assert_refused(shop, Assigning(), shop.send(body), "keys", None)
 
 
 def test_a_message_that_changes_every_object_of_the_server_is_refused():
@@ -328,7 +329,8 @@ def with_lines(lines: str) -> bytes:
 def test_a_message_on_a_line_of_a_message_is_refused(body, end):
     with rig() as shop:
         sent = (body % INSIDE).replace("\n", end).encode()
-        assert_refused(shop, in_lines, shop.send(sent), "lines", 1)
+        number = id_back(json.loads(sent))
+        assert_refused(shop, in_lines, shop.send(sent), "lines", number)
 
 
 @pytest.mark.parametrize(
@@ -594,7 +596,7 @@ def with_query(shop, query: str, message: object = PING, *headers: str):
 def test_a_call_in_the_query_is_refused(query, message):
     with rig() as shop:
         assert_refused(
-            shop, with_the_query, with_query(shop, query, message), "query", message["id"]
+            shop, with_the_query, with_query(shop, query, message), "query", id_back(message)
         )
 
 
@@ -689,7 +691,7 @@ def test_a_call_in_the_cookies_is_refused(cookies):
     """PHP has them in `$_REQUEST` beside the query, unless its settings say otherwise."""
     with rig() as shop:
         answer = shop.send(ANSWER, *(f"Cookie: {cookie}" for cookie in cookies))
-        assert_refused(shop, with_the_query, answer, "query", 4)
+        assert_refused(shop, with_the_query, answer, "query", None)
 
 
 @pytest.mark.parametrize(

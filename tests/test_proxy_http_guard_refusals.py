@@ -22,6 +22,7 @@ from http_guard_support import (
     call,
     encoded,
     error_of,
+    id_back,
     rig,
     rpc,
     send,
@@ -305,6 +306,22 @@ def test_a_refusal_of_the_layer_itself_has_no_id_where_the_guard_answers_none(wh
         assert shop.shop.ran == shop.shop.others == []
 
 
+@pytest.mark.parametrize("number", [1, "a", 2**31])
+@pytest.mark.parametrize(
+    "rest", [{"result": {}}, {"error": {"code": 1, "message": "no"}}, {"method": 7}, {}]
+)
+def test_what_is_no_request_is_refused_without_its_id(rest, number):
+    """The id of an answer of the client is one that the server gave. Written back, it could be
+    taken for the answer to a request of the client with that number."""
+    message = {"jsonrpc": "2.0", "id": number, **rest}
+    with rig() as shop:
+        out = shop.send(message, "Mcp-Method: ping")
+        assert error_of(out) == (None, MISMATCH, SENTENCES["headers"])
+        out = shop.send({**message, "__proto__": {}})
+        assert error_of(out) == (None, -32600, SENTENCES["keys"])
+        assert shop.upstream.requests == []
+
+
 @pytest.mark.parametrize("number", [-1, 2**31, 2**63, "", " a", "x" * 129, "caf\u00e9"])
 def test_a_guarded_call_with_an_id_out_of_range_is_answered_with_its_id(number):
     with rig() as shop:
@@ -526,9 +543,8 @@ PROMPT = rpc("prompts/get", {"name": "greet"})
 )
 def test_a_header_that_does_not_fit_the_body_is_refused(message, headers):
     with rig() as shop:
-        number = message.get("id") if isinstance(message, dict) else None
         said = error_of(shop.send(message, *headers))
-        assert said == (number, MISMATCH, SENTENCES["headers"])
+        assert said == (id_back(message), MISMATCH, SENTENCES["headers"])
         assert shop.upstream.requests == []
 
 

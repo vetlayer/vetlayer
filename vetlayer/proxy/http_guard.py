@@ -361,9 +361,18 @@ def _told(reply: Reply, word: str, cause: str | None = None) -> Reply:
     return replace(reply, verdict=Verdict(word, cause))
 
 
-def _error(message: object, code: int, sentence: str, status: int = 400) -> Reply:
-    """A JSON-RPC error, with the id of the message where the guard would write it back."""
+def _id_of(message: object) -> object:
+    """The id that a refusal of the message has, or `_ABSENT` where the guard would write none:
+    with no id that can be written back, or no `method` that is a str, so that it is no request."""
     number = _answered_id(message)
+    if number is _ABSENT or type(message.get("method")) is not str:  # type: ignore[attr-defined]
+        return _ABSENT
+    return number
+
+
+def _error(message: object, code: int, sentence: str, status: int = 400) -> Reply:
+    """A JSON-RPC error, with the id of `_id_of`, or null."""
+    number = _id_of(message)
     number = None if number is _ABSENT else number
     error = {"code": code, "message": sentence}
     return _json_reply(status, serialize({"jsonrpc": "2.0", "id": number, "error": error}))
@@ -372,8 +381,8 @@ def _error(message: object, code: int, sentence: str, status: int = 400) -> Repl
 def _refusal(message: object, sentence: str) -> Reply:
     """A refusal in the form the guard gives its own: a tool result for a call, an error for
     another request, each with the id of the message, and a 400 for what cannot be answered."""
-    number = _answered_id(message)
-    if number is _ABSENT or type(message.get("method")) is not str:  # type: ignore[attr-defined]
+    number = _id_of(message)
+    if number is _ABSENT:
         return _error(None, INVALID_REQUEST, sentence)
     if message["method"] == "tools/call":  # type: ignore[index]
         return _json_reply(200, serialize(_result(number, sentence)))

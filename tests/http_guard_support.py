@@ -213,6 +213,12 @@ def state_of(answer: Answer) -> str:
     return result["requestState"]
 
 
+def id_back(message: object) -> object:
+    """The id that a refusal of this message has: its own if it is a request, else none."""
+    request = type(message) is dict and type(message.get("method")) is str
+    return message.get("id") if request else None
+
+
 def error_of(answer: Answer, status: int = 400) -> tuple[object, int, str]:
     """The id, the code and the sentence of an answer that is a JSON-RPC error."""
     assert (answer.status, answer.all("content-type")) == (status, ["application/json"]), answer
