@@ -73,6 +73,20 @@ Tables (a `NULL` is an unknown):
   event of another side). They are no rows of `calls`, so their tool is not known. An event that
   tells a lost message by its word is a row of `calls` (below) and is not counted here, unless it
   cannot be one: then it is counted here as the others are, so that each word is counted once.
+  `guard_whole` is 1 when every call the guard held or confirmed in the session is on this record,
+  so that the confirmed ones can be subtracted from the held ones, else 0; whatever leaves a doubt
+  gives 0. It is 1 only when all of this is so: `guard` is 1; the `session_start` event's
+  `transport` is exactly `stdio` (over HTTP a call can be held in one recording and confirmed in
+  another); the session has an `ended`, and its `session_end` says what was lost with no word
+  (`guard_unsaid`); `guard_unsaid` and `guard_unwritten` are 0; no line of the file was skipped; the
+  `seq` of its events runs from 0 without a gap or a repeat, as the recorder writes it, so no line
+  is missing or there twice; no call came after the session's bound of calls; no note says that the
+  recording stopped or started again; each `guard` of an event is one of the recorder's words, and
+  each `held` or `confirmed` is in a row with an `args_hash`, in a row of a lost message or counted
+  outside the rows; and no more calls are recorded as passed on than `guard_passed_on` says, when it
+  is there. A full file (`truncated`) and a `dropped` above 0 are no doubt of their own: a message
+  of the client that was not written is told by its word or counted in one of the two numbers, and
+  the stdio proxy gives the recorder no word but the three.
 - `calls`: one row per `tools/call` request the client made, paired by the recorder with its
   response (a response is attached only when it carries no `unpaired` field and its `method`
   and `tool` match the request). `ok`, `ms`, `bytes` and `error_code` are NULL without one.
@@ -209,7 +223,7 @@ __all__ = [
     "reindex",
 ]
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 LOST_CALL = "<lost>"  # the `tool` of a lost message that the guard decided about; no tool has it
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILES = 100_000
@@ -252,7 +266,8 @@ SCHEMA = (
     " pairing_stopped_server TEXT, responses INTEGER NOT NULL, unpaired INTEGER NOT NULL,"
     " guard INTEGER NOT NULL, tool_lists INTEGER NOT NULL, guard_unwritten INTEGER NOT NULL,"
     " guard_unsaid INTEGER NOT NULL, guard_passed_on INTEGER,"
-    " held_outside_calls INTEGER NOT NULL, confirmed_outside_calls INTEGER NOT NULL)",
+    " held_outside_calls INTEGER NOT NULL, confirmed_outside_calls INTEGER NOT NULL,"
+    " guard_whole INTEGER NOT NULL)",
     "CREATE TABLE calls (session TEXT NOT NULL, seq INTEGER NOT NULL, tool TEXT NOT NULL,"
     " ok INTEGER, ms INTEGER, bytes INTEGER, error_code INTEGER, is_write INTEGER,"
     " guarded INTEGER, confirmed INTEGER, guard TEXT, guard_cause TEXT, args_hash TEXT, t TEXT,"
@@ -268,7 +283,7 @@ SCHEMA = (
     " listed INTEGER NOT NULL, PRIMARY KEY (session, name))",
     "CREATE TABLE built_from (files INTEGER NOT NULL, digest TEXT NOT NULL)",
 )
-_INSERT_SESSION = "INSERT INTO sessions VALUES (" + ", ".join(["?"] * 21) + ")"
+_INSERT_SESSION = "INSERT INTO sessions VALUES (" + ", ".join(["?"] * 22) + ")"
 _INSERT_CALL = "INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INSERT_GUARD_OTHER = "INSERT INTO guard_other VALUES (?, ?, ?)"
 _INSERT_SESSION_TOOL = "INSERT INTO session_tools VALUES (?, ?)"
@@ -536,6 +551,8 @@ class _Session:
 
     `guarded` holds each name of a guarded tool and whether a tool list read so far names it.
     `late` is True when a name was added after a tool list, which was then not compared with it.
+    `doubt` is True when something read so far leaves a doubt that every held and confirmed call is
+    on the record, other than what a field of its own says (see `guard_whole`).
     """
 
     id: str
@@ -548,8 +565,10 @@ class _Session:
     responses: int = 0
     unpaired: int = 0
     guard: int = 0
+    stdio: bool = False
     tool_lists: int = 0
     guard_unwritten: int = 0
+    says_unsaid: bool = False  # the closing event has a `guard_unsaid`
     unsaid: int = 0  # what the closing event says, or what a recording of before gives reason for
     missed: int = 0
     stopped_notes: int = 0
@@ -557,6 +576,7 @@ class _Session:
     guard_passed_on: int | None = None
     held_outside: int = 0
     confirmed_outside: int = 0
+    doubt: bool = False
     guard_other: dict[str, int] = field(default_factory=dict)
     guarded: dict[str, int] = field(default_factory=dict)
     late: bool = False
@@ -573,6 +593,7 @@ class _Session:
     _initialized: bool = False
     _identified: bool = False
     _ended: bool = False
+    _next_seq: int = 0
 
     @property
     def guard_unsaid(self) -> int:
@@ -586,6 +607,23 @@ class _Session:
         return self.unsaid + self.missed + self.stopped_notes
 
     @property
+    def guard_whole(self) -> int:
+        """1 when every call the guard held or confirmed is on the record of this session, else 0:
+        the conditions are in the module's docstring. To be read after the last line."""
+        passed = self.confirmed_outside + sum(passed_on(call.guard) for call in self.calls)
+        return int(
+            self.guard == 1
+            and self.stdio
+            and self.ended is not None
+            and self.says_unsaid
+            and not self.guard_unsaid
+            and not self.guard_unwritten
+            and not self.lines_skipped
+            and not self.doubt
+            and (self.guard_passed_on is None or passed <= self.guard_passed_on)
+        )
+
+    @property
     def protocol(self) -> str | None:
         return self.answered or self.offered
 
@@ -596,7 +634,11 @@ class _Session:
         return found
 
     def see(self, event: dict[str, Any]) -> None:
-        """Note the time of an accepted event if it is in the recorder's format."""
+        """Note the time of an accepted event if it is in the recorder's format, and whether its
+        `seq` is the next one."""
+        if _count(event.get("seq")) != self._next_seq:
+            self.doubt = True
+        self._next_seq += 1
         moment = _stamp(event.get("t"))
         if moment is not None:
             self.last_event = moment
@@ -615,9 +657,11 @@ class _Session:
         lost one that cannot be a row."""
         calls = len(self.calls)
         accepted = self._take(event)
+        word = _guard_word(event)
+        if word is None and "guard" in event:
+            self.doubt = True  # a word that is not known
         if not accepted or len(self.calls) != calls:
             return accepted
-        word = _guard_word(event)
         if word == "refused":
             cause = _guard_cause(event) or OTHER
             self.guard_other[cause] = self.guard_other.get(cause, 0) + 1
@@ -626,6 +670,8 @@ class _Session:
                 self.held_outside += 1
             else:
                 self.confirmed_outside += 1
+        elif word is not None:
+            self.doubt = True  # counted nowhere
         return accepted
 
     def _take(self, event: dict[str, Any]) -> bool:
@@ -648,6 +694,7 @@ class _Session:
             if what == "recording_started_again":
                 missed = _count(event.get("missed"))
                 self.missed += 1 if missed is None else missed
+                self.doubt = True  # what came before is in another file
             elif what == "recording_stopped":
                 self.stopped_notes = 1
             return isinstance(what, str) and what in NOTES
@@ -663,7 +710,8 @@ class _Session:
                     event.get("guard_passed_on"), high=MAX_GUARD_PASSED_ON
                 )
             self.guard_unwritten = _unreadable_is_one(event, "guard_unwritten")
-            if "guard_unsaid" in event:
+            self.says_unsaid = "guard_unsaid" in event
+            if self.says_unsaid:
                 self.unsaid = _unreadable_is_one(event, "guard_unsaid")
             else:
                 # A recording of before says what it lost only in numbers.
@@ -696,6 +744,7 @@ class _Session:
         if seq is not None and seq in self._seqs:
             return False  # a copy of a line that is a row already
         if seq is None or len(self.calls) >= MAX_CALLS_PER_SESSION:
+            self.doubt = True
             return True  # no row: `take` counts the word as one outside the rows
         self._seqs.add(seq)
         call = _Call(seq, LOST_CALL, moment, None, None)
@@ -755,6 +804,8 @@ class _Session:
         call.guard = _guard_word(event)
         if call.guard == "refused":
             call.guard_cause = _guard_cause(event)
+        elif call.guard is not None and call.args_hash is None:
+            self.doubt = True  # no other call can be matched with it
         self.calls.append(call)
         stat_ = self.tool(tool)
         if stat_ is not None:
@@ -932,6 +983,7 @@ def _read_once(handle: Any, name: str, known: tuple[str, ...]) -> _Session | Non
             session = _Session(name, started=_stamp(event.get("t")))
             session.guarded = dict.fromkeys(known, 0)
             session.guard = 1 if event.get("guard") is True else 0
+            session.stdio = event.get("transport") == "stdio"
             session.see(event)
             continue
         kind = event.get("kind")
@@ -1091,6 +1143,7 @@ def _insert_session(connection: sqlite3.Connection, session: _Session) -> None:
             session.guard_passed_on,
             session.held_outside,
             session.confirmed_outside,
+            session.guard_whole,
         ),
     )
     connection.executemany(

@@ -336,12 +336,12 @@ def test_a_call_held_and_confirmed_by_any_form_is_passed_on_once_held_once_confi
     expected = {"both": (1, 1), "first": (1, 0), "confirmation": (0, 1)}[form]
     assert (found["outside_requests"]["held"], found["outside_requests"]["confirmed"]) == expected
     assert found["never_confirmed"]["never_confirmed"] == 0
-    assert found["never_confirmed"]["confirmation_not_known"] == 1
+    assert "confirmation_not_known" not in found["never_confirmed"]  # one held, one confirmed
     assert "guard_count" not in found
     text = render_text(data)
     assert "  Tool calls passed on: 1\n" in text
-    assert "  Held calls never confirmed: at least 0 and at most 1 of 1\n" in text
-    assert SENTENCES["guard_never_none"] not in text
+    assert "  Held calls never confirmed: 0 of 1\n" in text
+    assert SENTENCES["guard_never_none"] in text
 
 
 def test_the_table_and_the_line_outside_it_add_up_to_the_counts(tmp_path):
@@ -369,17 +369,20 @@ def test_a_held_call_whose_confirmation_may_be_outside_is_not_said_to_be_never_c
     never = data_of(tmp_path)["guard"]["never_confirmed"]
     # Session 1: post_tickets is held with a confirmation outside in its session, and the call
     # held outside has no tool; session 2: the held call has its confirmation outside; session
-    # 3: put_ticket_by_id is held and nothing in its session was confirmed outside.
+    # 3: put_ticket_by_id is held and nothing in its session was confirmed outside. In session 1 two
+    # calls were held and one was confirmed, so one of the two is open, and in session 2 one and
+    # one, so none is.
     assert never == {
         "held": 4,
         "never_confirmed": 1,
         "without_hash": 0,
         "tools": [{"tool": "put_ticket_by_id", "held": 1, "never_confirmed": 1}],
-        "confirmation_not_known": 3,
-        "never_confirmed_at_most": 4,
+        "confirmation_not_known": 1,
+        "never_confirmed_at_most": 2,
+        "at_most_held_minus_confirmed": True,
     }
     text = flat(render_text(data_of(tmp_path)))
-    assert "Held calls never confirmed: at least 1 and at most 4 of 4" in text
+    assert "Held calls never confirmed: at least 1 and at most 2 of 4" in text
     assert "Tool Never confirmed, at least Held put_ticket_by_id 1 1" in text
     assert flat(SENTENCES["guard_never_unknown"]) in text
     assert SENTENCES["guard_never_none"] not in text

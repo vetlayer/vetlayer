@@ -64,6 +64,7 @@ def test_the_session_row(tmp_path):
         "guard_passed_on": None,
         "held_outside_calls": 0,
         "confirmed_outside_calls": 0,
+        "guard_whole": 0,
     }
 
 
@@ -298,6 +299,7 @@ def test_the_schema_is_the_documented_one(tmp_path):
             "guard_passed_on",
             "held_outside_calls",
             "confirmed_outside_calls",
+            "guard_whole",
         ],
         "calls": [
             "session",
