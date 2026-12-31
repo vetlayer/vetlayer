@@ -93,8 +93,10 @@ def test_the_lost_confirmed_call_is_among_the_calls_passed_on(tmp_path, stall):
     data = make_report(session.directory).data
     assert data["totals"]["tool_calls"] == 1
     never = data["guard"]["never_confirmed"]
-    # The held call may have been settled by the lost confirmed one: a range from 0 to 1.
-    assert (never["never_confirmed"], never["confirmation_not_known"]) == (0, 1)
+    # One call was held and one was confirmed, and the recording has both, so the lost confirmed
+    # call settled the held one.
+    assert (never["held"], never["never_confirmed"]) == (1, 0)
+    assert "confirmation_not_known" not in never
     assert "lost_may_confirm" not in never
 
 

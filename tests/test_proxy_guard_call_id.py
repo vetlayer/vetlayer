@@ -2,10 +2,10 @@
 without an id that is a str or an int is refused, and every such line is in the recording and the
 report under its own cause, `call_id`.
 
-Such a call has no readable id, so the proxy drops it and says so on stderr. The recorder writes
-it as a `notification` event when it has no id and as an `other` event when it has one, never as
-a request, so the report counts it among the lines refused outside calls. Each test asserts what
-the upstream got, and that the recording and the report agree with it.
+Such a call has no id that is written back, so the proxy drops it and says so on stderr. The
+recorder writes it as a `notification` event when it has no id and as an `other` event when it has
+one, never as a request, so the report counts it among the lines refused outside calls. Each test
+asserts what the upstream got, and that the recording and the report agree with it.
 """
 
 import json
