@@ -294,17 +294,15 @@ CAUSES = {
     "other_tool": (other_tool, {"tools": ("delete_ticket", "post_tickets")}, True),
     "other_arguments": (other_arguments, {}, True),
     "lookalike": (lookalike, {}, True),
-    # As with `call_id_range` below: the proxy answers with the id 2**31 written back, and no
-    # answer is recorded for such an id.
-    "unreadable": (unreadable, {}, False),
+    "unreadable": (unreadable, {}, True),
     "not_a_message": (message, {}, False),
     "unsafe_key": (keys, {}, True),
     "extra_key": (extra_key, {}, True),
     "jsonrpc_version": (jsonrpc_version, {}, True),
     "call_id": (call_id, {}, False),
-    # The proxy answers, with the id written back, but the recorder pairs no answer with an
-    # id it does not accept, so the call is an `other` event and no response follows it.
-    "call_id_range": (call_id_range, {}, False),
+    # The call is an `other` event, for the recorder pairs nothing with such an id, and the answer
+    # of the proxy after it is not paired, as over stdio.
+    "call_id_range": (call_id_range, {}, True),
     "cap": (cap, {"config": {"max_calls": 1}}, True),
     "token_param_taken": (token_param_taken, {}, True),
 }

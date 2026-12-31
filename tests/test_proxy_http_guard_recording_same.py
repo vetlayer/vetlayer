@@ -2,6 +2,7 @@
 time, and the same report, so that `report` does not care which one made it."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from guard_proxy_support import GUARDED, Session, call, config, held_token, line, ping, stub_line
@@ -37,12 +38,18 @@ def script() -> list[tuple[str, dict | list, str | None]]:
     ]
 
 
-def over_stdio(tmp_path: Path) -> Path:
+# A call with an id that pairing does not accept: the guard answers it, and no answer is paired.
+# Over stdio that stops the pairing of the session and over HTTP that of its exchange, so the
+# report says it of the one only, and the two are compared by their events.
+ODD = [("plain", call("delete_ticket", ARGS, 2**31), None)]
+
+
+def over_stdio(tmp_path: Path, more: Sequence[tuple] = ()) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     clock = Clock()
     tokens: dict[str, str] = {}
     with Session(tmp_path, config(), answers={"9": LISTED}, clock=clock) as session:
-        for step, message, keep in script():
+        for step, message, keep in [*script(), *more]:
             if step == "list":
                 session.send(line(message))
                 session.forwarded.append(line(message))
@@ -88,14 +95,14 @@ def stubbed(seen, connection) -> None:
     connection.sendall(reply("200 OK", JSON, body=body))
 
 
-def over_http(tmp_path: Path) -> Path:
+def over_http(tmp_path: Path, more: Sequence[tuple] = ()) -> Path:
     tokens: dict[str, str] = {}
     listing = json.dumps(json.loads(LISTED)).encode()
     with rig(tmp_path / "recording", tools=tuple(sorted(GUARDED))) as shop:
         shop.shop.answers["tools/list"] = reply("200 OK", JSON, body=listing)
         for method in ("tools/call", "ping"):
             shop.shop.answers[method] = stubbed
-        for step, message, keep in script():
+        for step, message, keep in [*script(), *more]:
             if step == "hold":
                 tokens[keep] = shop.hold(message)
             elif step in ("confirm", "late"):
@@ -123,8 +130,8 @@ def events_of(directory: Path) -> list[dict]:
 
 
 def test_the_same_script_gives_the_same_events_over_both(tmp_path):
-    stdio = events_of(over_stdio(tmp_path / "stdio"))
-    http = events_of(over_http(tmp_path / "http"))
+    stdio = events_of(over_stdio(tmp_path / "stdio", ODD))
+    http = events_of(over_http(tmp_path / "http", ODD))
     assert [event["kind"] for event in stdio] == [event["kind"] for event in http]
     for ours, theirs in zip(stdio, http, strict=True):
         assert ours == theirs

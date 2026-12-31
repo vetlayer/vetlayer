@@ -140,15 +140,16 @@ from mcp.types import (
 )
 
 from vetlayer.guard import (
+    _ABSENT,
     REFUSALS,
     Decision,
     FirstToolList,
     Guard,
     GuardConfig,
+    _answered_id,
     _beside,
     _known,
     _new_token,
-    _readable_id,
     _result,
     changes_objects,
     fold_shown,
@@ -361,19 +362,21 @@ def _told(reply: Reply, word: str, cause: str | None = None) -> Reply:
 
 
 def _error(message: object, code: int, sentence: str, status: int = 400) -> Reply:
-    """A JSON-RPC error, with the id of the message when it can be read."""
-    number = message["id"] if _readable_id(message) else None  # type: ignore[index]
+    """A JSON-RPC error, with the id of the message where the guard would write it back."""
+    number = _answered_id(message)
+    number = None if number is _ABSENT else number
     error = {"code": code, "message": sentence}
     return _json_reply(status, serialize({"jsonrpc": "2.0", "id": number, "error": error}))
 
 
 def _refusal(message: object, sentence: str) -> Reply:
     """A refusal in the form the guard gives its own: a tool result for a call, an error for
-    another request, and a 400 for what cannot be answered."""
-    if not _readable_id(message) or type(message.get("method")) is not str:  # type: ignore
+    another request, each with the id of the message, and a 400 for what cannot be answered."""
+    number = _answered_id(message)
+    if number is _ABSENT or type(message.get("method")) is not str:  # type: ignore[attr-defined]
         return _error(None, INVALID_REQUEST, sentence)
     if message["method"] == "tools/call":  # type: ignore[index]
-        return _json_reply(200, serialize(_result(message["id"], sentence)))  # type: ignore
+        return _json_reply(200, serialize(_result(number, sentence)))
     return _error(message, INVALID_REQUEST, sentence, 200)
 
 

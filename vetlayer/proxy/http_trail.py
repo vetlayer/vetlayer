@@ -254,7 +254,6 @@ from vetlayer.record import (
     Allowlist,
     Recorder,
     SaltRefused,
-    id_kind,
     load_salt,
     parse_message,
 )
@@ -1480,9 +1479,10 @@ class Trail:
 
     def _own(self, exchange: _Exchange, data: bytes) -> None:
         """The layer's own answer. One that answers no request, with no id, is not recorded: it
-        stands for nothing the client asked."""
+        stands for nothing the client asked. One with an id that pairing does not accept is, as
+        over stdio, and the recorder writes no more of that id than of a server's."""
         message = parse_message(data, line=False)
-        if type(message) is dict and id_kind(message.get("id")) is not None:
+        if type(message) is dict and type(message.get("id")) in (int, str):
             self._tell(exchange, "message", "proxy", message)
 
     def _end(self, exchange: _Exchange, whole: bool) -> None:
